@@ -141,6 +141,7 @@ export function createSecurityHandler(auth: Auth, db: SecurityStore, origin: str
     if (!credential?.startsWith('Bearer ')) return status(401);
     const claims = await auth.verifyIdToken(credential.slice(7), true).catch(() => null);
     if (!claims) return status(401);
+    if (claims.uid === 'covo-presence-writer' || claims.covoPresenceWriter === true) return status(403);
     if((scope==='mls' || groupAttachment) && typeof claims.covoDevice!=='string')return status(403);
     const unverified=claims.email_verified!==true;
     // These routes always read admission inside accountGuard. Reuse the transactional read.

@@ -1,4 +1,4 @@
-import { createPresenceAccess } from './presenceAccess';
+import { createPresenceAccess, createPresenceIdToken } from './presenceAccess';
 import {createRegistrationReceiptKey} from './registrationReceipt';
 export { PushInbox } from './push';
 import { cert, getApps, initializeApp } from 'firebase-admin/app';
@@ -35,6 +35,7 @@ interface Env {
   FIRESTORE_EMULATOR_HOST?: string;
   COVO_LEGACY_RTDB_URL?: string;
   COVO_PRESENCE_RTDB_URL?: string;
+  COVO_PRESENCE_AUTH_API_KEY?: string;
   COVO_ACCOUNT_LEGACY_RTDB_URL?:string;
 }
 
@@ -89,7 +90,13 @@ function start(env: Env) {
   const storageCursorKey = env.COVO_DM_ATTACHMENTS && deriveStorageCursorKey(
     (env.COVO_FIREBASE_SERVICE_ACCOUNT || crypto.randomUUID()) + '\0' + (env.COVO_STORAGE_CURSOR_SECRET ?? ''),
   );
-  return createSecurityHandler(getAuth(firebase), {
+  const auth = getAuth(firebase);
+  const presenceToken = env.COVO_PRESENCE_AUTH_API_KEY
+    ? createPresenceIdToken(auth, env.COVO_PRESENCE_AUTH_API_KEY, local ? 'http://' + authEmulator : undefined, origin)
+    : undefined;
+  const presence = env.COVO_PRESENCE_RTDB_URL ? createPresenceAccess(env.COVO_PRESENCE_RTDB_URL,
+    presenceToken ?? token, local, fetch, Date.now, Boolean(presenceToken)) : undefined;
+  return createSecurityHandler(auth, {
     async transaction(work) {
       try { return await store.transaction(work); }
       catch (error) {
@@ -105,7 +112,7 @@ function start(env: Env) {
     JSON.stringify([projectId,env.COVO_FIRESTORE_DATABASE_ID,origin])),purgeDiagnostics,
   env.COVO_ACCOUNT_LEGACY_RTDB_URL?createLegacyAccountCleanup(env.COVO_ACCOUNT_LEGACY_RTDB_URL,token,local):undefined,
   env.COVO_PERSIST_MLS_ORIGINAL_DEVICE === '1',
-  env.COVO_PRESENCE_RTDB_URL ? createPresenceAccess(env.COVO_PRESENCE_RTDB_URL, token, local) : undefined);
+  presence);
 }
 
 export default {

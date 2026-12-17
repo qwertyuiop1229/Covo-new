@@ -3,9 +3,10 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { assertFails, initializeTestEnvironment } from '@firebase/rules-unit-testing';
 import { get, goOffline, goOnline, onDisconnect, onValue, ref, set } from 'firebase/database';
-import type { Auth } from 'firebase-admin/auth';
+import { getAuth, type Auth } from 'firebase-admin/auth';
+import { deleteApp, initializeApp } from 'firebase-admin/app';
 import { createSecurityHandler } from '../../security-server/http';
-import { createPresenceAccess } from '../../security-server/presenceAccess';
+import { createPresenceAccess, createPresenceIdToken } from '../../security-server/presenceAccess';
 import { restSecurityStore } from '../../security-server/restStore';
 import { accountDeletionConfirmation } from '../../src/types/accountDeletion';
 import type { AccountRestrictions } from '../../src/types/accountAccess';
@@ -14,6 +15,8 @@ test('registration, suspension and deletion govern existing RTDB identities', { 
   const projectId = 'demo-covo-presence-access';
   const firestoreHost = process.env.FIRESTORE_EMULATOR_HOST ?? '';
   const databaseHost = process.env.FIREBASE_DATABASE_EMULATOR_HOST ?? '';
+  const authHost = process.env.FIREBASE_AUTH_EMULATOR_HOST ?? '';
+  if (authHost) assert.match(authHost,/^127\.0\.0\.1:\d+$/);
   assert.match(firestoreHost, /^127\.0\.0\.1:\d+$/);
   assert.match(databaseHost, /^127\.0\.0\.1:\d+$/);
   for (const key of ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy']) delete process.env[key];
@@ -37,7 +40,17 @@ test('registration, suspension and deletion govern existing RTDB identities', { 
   let writes = 0;
   const held = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
-  const presence = createPresenceAccess(databaseUrl, async () => 'owner', true, async (url, init) => {
+  const firebase = authHost ? initializeApp({ projectId }, 'presence-service-test') : undefined;
+  if (firebase) t.after(() => deleteApp(firebase));
+  const serviceToken = firebase ? createPresenceIdToken(getAuth(firebase), 'local-testing-key', 'http://' + authHost) : undefined;
+  if (serviceToken) {
+    const scoped = await serviceToken();
+    const outside = new URL(databaseUrl);
+    outside.pathname = '/messages.json';
+    outside.searchParams.set('auth', scoped);
+    assert.equal((await fetch(outside)).status, 401);
+  }
+  const presence = createPresenceAccess(databaseUrl, serviceToken ?? (async () => 'owner'), true, async (url, init) => {
     if (fail) return new Response(null, {status:503});
     if (init?.method === 'PUT') {
       writes++;
@@ -49,7 +62,7 @@ test('registration, suspension and deletion govern existing RTDB identities', { 
       }
     } else reads++;
     return fetch(url, init);
-  });
+  }, Date.now, Boolean(serviceToken));
 
   const origin = 'https://covo.example';
   const auth = {
