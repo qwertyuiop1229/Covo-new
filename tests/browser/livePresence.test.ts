@@ -83,14 +83,20 @@ test('live presence merges connections and enforces access with the deployed rul
   const browser = await (engine === 'webkit' ? webkit : engine === 'firefox' ? firefox : chromium).launch();
   t.after(() => browser.close());
   const origin = 'http://127.0.0.1:' + (server.httpServer!.address() as AddressInfo).port;
-  const writes = new WeakMap<object, number>();
+  const writes = new WeakMap<Page, number>();
+  const traffic = new WeakMap<Page, { sockets: number; sent: number; received: number }>();
   const open = async (uid: string, mobile = false, configure?: (page: Page) => Promise<void>) => {
     const tablet = process.env.COVO_PRESENCE_FORM === 'ipad';
     const page = await browser.newPage({ hasTouch: mobile, viewport: mobile ? (tablet ? {width:820,height:1180} : {width:390,height:844}) : {width:1200,height:850} });
+    const stats = { sockets: 0, sent: 0, received: 0 };
+    traffic.set(page, stats);
     await configure?.(page);
     page.on('websocket', socket => {
       if (new URL(socket.url()).host !== process.env.FIREBASE_DATABASE_EMULATOR_HOST) return;
+      stats.sockets++;
+      socket.on('framereceived', ({payload}) => { stats.received += Buffer.byteLength(payload); });
       socket.on('framesent', ({payload}) => {
+        stats.sent += Buffer.byteLength(payload);
         if (typeof payload === 'string' && /"a":"p".*presenceV2\/accounts\/[^/]+\/sessions\//.test(payload)) {
           writes.set(page, (writes.get(page) ?? 0) + 1);
         }
@@ -185,10 +191,12 @@ test('live presence merges connections and enforces access with the deployed rul
   await observed('online');
   await expectRecords(1);
   const beforeDuplicate = writes.get(mobile) ?? 0;
+  const socketsBeforeDuplicate = traffic.get(mobile)!.sockets;
   assert.ok(beforeDuplicate > 0);
   await mobile.evaluate("fixture.event('focus'); fixture.event('focus'); fixture.visibility(false); fixture.network(true);");
   await expectRecords(1);
   assert.equal(writes.get(mobile), beforeDuplicate);
+  assert.equal(traffic.get(mobile)!.sockets, socketsBeforeDuplicate);
 
   await pc.evaluate('fixture.publish()');
   await expectRecords(2);
@@ -213,11 +221,19 @@ test('live presence merges connections and enforces access with the deployed rul
   // Change the wall clock without firing JS timers, as with a suspended process.
   const backgroundTime = await mobile.evaluate(() => Date.now());
   const writesBeforeSleep = writes.get(mobile) ?? 0;
+  const mobileTraffic = traffic.get(mobile)!;
+  const trafficBeforeSleep = { ...mobileTraffic };
   await mobile.clock.setSystemTime(backgroundTime + 15 * 60 * 1000 + 1);
   await mobile.evaluate('fixture.visibility(false)');
   await observed('online');
   await expectRecords(1);
   assert.ok((writes.get(mobile) ?? 0) > writesBeforeSleep);
+  t.diagnostic(JSON.stringify({
+    resumeSockets: mobileTraffic.sockets - trafficBeforeSleep.sockets,
+    resumeSentBytes: mobileTraffic.sent - trafficBeforeSleep.sent,
+    resumeReceivedBytes: mobileTraffic.received - trafficBeforeSleep.received,
+  }));
+  assert.equal(mobileTraffic.sockets, trafficBeforeSleep.sockets, 'a live transport survives a delayed background timer');
   await mobile.evaluate("fixture.event('pagehide'); fixture.visibility(true);");
   await observed('offline');
   await mobile.evaluate("fixture.event('pageshow');");

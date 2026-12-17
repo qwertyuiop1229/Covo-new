@@ -154,9 +154,8 @@ export function trackPresenceActivity(changed: (state: Activity) => void) {
   const foreground = () => {
     if (document.hidden || isPrerendering()) return;
     clearTimeout(blurTimer);
-    // A suspended WebKit process may never run the background expiry timer.
-    // Retire that connection once before resuming if its deadline passed.
-    if (hiddenSince !== undefined && Date.now() - hiddenSince >= pauseAfter) setActivity('paused');
+    // If the background timer never ran, keep a live transport. A real
+    // disconnection is handled by Firebase and .info/connected.
     suspended = false;
     obscured = false;
     lastInput = Date.now();
