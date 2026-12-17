@@ -1,0 +1,227 @@
+import { ArrowDown } from 'lucide-react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+
+const buffer = 20;
+const estimate = 68;
+type Line = { id: string; confirmedAt?: number };
+type WindowState = { start: number; end: number; before: number; after: number };
+type Position = { id: string; top: number };
+export type TimelineHandle = { jump(id: string): void; latest(): void };
+
+function lastRead(key: string, lines: readonly Line[]) {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(key) ?? 'null');
+    if (Array.isArray(saved)) for (const id of saved) {
+      const index = lines.findIndex((line) => line.id === id);
+      if (index >= 0) return index;
+    }
+  } catch { /* Storage can be disabled in private browsing. */ }
+  return -1;
+}
+
+// Only ids are persisted. Row heights, decrypted content and search stay in memory.
+export function ChatTimeline<T extends Line>({ lines, own, onVisible, roomKey, handle, render, scroll, prefix }: {
+  onVisible?:(lines:T[])=>void;
+  lines: readonly T[]; own(line: T): boolean; roomKey: string; prefix: string;
+  handle: React.RefObject<TimelineHandle | null>; scroll: React.RefObject<HTMLDivElement | null>;
+  render(line: T, index: number): ReactNode;
+}) {
+  const key = 'covo.read.v1.' + roomKey;
+  const [initial] = useState(() => {
+    const seen = roomKey ? lastRead(key, lines) : -1;
+    const first = seen < 0 ? -1 : lines.findIndex((line, i) => i > seen && !own(line));
+    return { seen, first };
+  });
+  const root = useRef<HTMLDivElement>(null);
+  const heights = useRef(new Map<string, number>());
+  const [marker, setMarker] = useState<string | undefined>(lines[initial.first]?.id);
+  const seenId = useRef(lines[initial.seen]?.id);
+  const seenIndex = useRef(initial.seen);
+  const [away, setAway] = useState(false);
+  const follow = useRef(initial.first < 0);
+  const previous = useRef(lines);
+  const anchor = useRef<Position | undefined>(undefined);
+  const target = useRef<{ id?: string; focus?: boolean } | null>({ id: lines[initial.first]?.id });
+  const [range, setRange] = useState<WindowState>(() => {
+    const index = initial.first < 0 ? lines.length : initial.first;
+    const start = Math.max(0, index - buffer - 10);
+    const end = Math.min(lines.length, index + buffer + 12);
+    return { start, end, before: start * estimate, after: (lines.length - end) * estimate };
+  });
+  useLayoutEffect(() => {
+    const list = root.current;
+    const viewport = scroll.current ?? list?.closest<HTMLElement>('.covo-history');
+    if (!viewport || !list) return;
+    const old = previous.current;
+    previous.current = lines;
+    const tail = lines.at(-1);
+    const added = tail && old.at(-1)?.id !== tail.id && !old.some((item) => item.id === tail.id);
+    if (added && ((follow.current && !document.hidden) || own(tail))) target.current = {};
+    if (marker && !lines.some((line) => line.id === marker)) {
+      const index = old.findIndex((line) => line.id === marker);
+      setMarker(lines.find((line, i) => i >= index && !own(line))?.id);
+    } else if (added && (!follow.current || document.hidden) && !marker) {
+      const previousTail = lines.findIndex((item) => item.id === old.at(-1)?.id);
+      const first = lines.find((line, i) => i > previousTail && !own(line));
+      if (first) {
+        setMarker(first.id);
+        if (document.hidden && follow.current) {
+          follow.current = false;
+          target.current = { id: first.id };
+        }
+      }
+    }
+    if (seenId.current) {
+      const index = lines.findIndex((line) => line.id === seenId.current);
+      seenIndex.current = index >= 0 ? index : lastRead(key, lines);
+    }
+    const rows = Array.from(list.querySelectorAll<HTMLElement>(':scope > [data-chat-row]'));
+    const top = () => viewport.getBoundingClientRect().top;
+    const height = (idx: number) => heights.current.get(lines[idx]?.id) ?? estimate;
+    const offsets = [0];
+    function measure() {
+      for (const row of rows) heights.current.set(row.dataset.chatRow!, row.getBoundingClientRect().height);
+      for (let i = 0; i < lines.length; i++) offsets[i + 1] = offsets[i] + height(i);
+    }
+    function move(start: number, end: number, force = false) {
+      const next = { start, end, before: offsets[start], after: offsets[lines.length] - offsets[end] };
+      if (force || start !== range.start || end !== range.end || next.before !== range.before || next.after !== range.after) setRange(next);
+    }
+    function center(index: number, force = false) {
+      move(Math.max(0, index - buffer - 8), Math.min(lines.length, index + buffer + 12), force);
+    }
+    function remember(index: number) {
+      if (!roomKey || document.hidden || index <= seenIndex.current || !lines[index]) return;
+      seenIndex.current = index;
+      seenId.current = lines[index].id;
+      try {
+        // A short chain keeps the position usable after a retraction.
+        localStorage.setItem(key, JSON.stringify(lines.slice(Math.max(0, index - 4), index + 1).reverse().map((l) => l.id)));
+      } catch { /* Session-only position. */ }
+    }
+    function update() {
+      if (target.current || !viewport!.clientHeight || document.hidden) return;
+      const boxTop = top();
+      const bottom = boxTop + viewport!.clientHeight;
+      const gap = viewport!.scrollHeight - viewport!.scrollTop - viewport!.clientHeight;
+      follow.current = gap < 36;
+      setAway(gap > 70);
+      const visible:T[]=[];
+      const now=Date.now();
+      const unobstructed=!document.hidden && document.hasFocus()
+        && !document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]');
+      let first = -1, last = -1, read = -1;
+      for (const row of rows) {
+        const rect = row.getBoundingClientRect();
+        if (rect.bottom <= boxTop || rect.top >= bottom) continue;
+        const index = Number(row.dataset.index);
+        if (first < 0) {
+          first = index;
+          anchor.current = { id: row.dataset.chatRow!, top: rect.top - boxTop };
+        }
+        last = index;
+        if (unobstructed && rect.bottom <= bottom + 1 &&
+            rect.bottom-Math.max(boxTop,rect.top)>=Math.min(32,rect.height)) {
+          read = index;
+          const line=lines[index];
+          if (onVisible && line?.confirmedAt && Math.abs(now-line.confirmedAt)<30000 && !own(line)) {
+            const y=(Math.max(boxTop,rect.top)+Math.min(bottom,rect.bottom))/2;
+            if (unobstructed && row.contains(document.elementFromPoint(rect.left+rect.width/2,y))) visible.push(line);
+          }
+        }
+      }
+      if(visible.length)onVisible?.(visible);
+      if(read>=0){
+        const row=rows[read-range.start];
+        const rect=row?.getBoundingClientRect();
+        if(rect && row.contains(document.elementFromPoint(rect.left+rect.width/2,(Math.max(boxTop,rect.top)+rect.bottom)/2)))remember(read);
+      }
+      if (first < 0) {
+        // Dragging the scrollbar can land directly in an unmounted portion.
+        const y = boxTop - list!.getBoundingClientRect().top;
+        if (y >= offsets[lines.length] || y + viewport!.clientHeight < 0) return;
+        anchor.current = undefined;
+        const index = offsets.findIndex((value) => value > y);
+        center(Math.max(0, index < 0 ? lines.length - 1 : index - 1));
+      } else {
+        const start = Math.max(0, first - buffer), end = Math.min(lines.length, last + buffer + 1);
+        if (Math.abs(start - range.start) >= 4 || Math.abs(end - range.end) >= 4 || end > range.end || start < range.start) move(start, end);
+      }
+    }
+    measure();
+    if (!target.current && range.start >= lines.length) target.current = {};
+    const destination = target.current;
+    const go = (id?: string) => {
+      const index = id ? lines.findIndex((line) => line.id === id) : lines.length;
+      if (index < 0) return;
+      target.current = { id, focus: true };
+      center(index, true);
+    };
+    handle.current = { jump: go, latest: () => go() };
+    if (destination) {
+      const index = destination.id ? lines.findIndex((line) => line.id === destination.id) : lines.length;
+      const row = rows.find((item) => item.dataset.chatRow === destination.id);
+      if ((index >= 0 && index < lines.length && !row) || (index === lines.length && range.end !== lines.length)) {
+        center(index);
+        return;
+      }
+      target.current = null;
+      if (row) {
+        viewport.scrollTop += row.getBoundingClientRect().top - top() - (destination.focus ? viewport.clientHeight * .28 : 10);
+        if (destination.focus) {
+          row.querySelector<HTMLElement>('article.covo-message, [data-chat-message], [tabindex="-1"]')?.focus({ preventScroll: true });
+          if (!list.closest('[data-reduce-motion="true"]') && !matchMedia('(prefers-reduced-motion: reduce)').matches)
+            row.animate([{ backgroundColor: 'rgba(120,151,235,.28)' }, { backgroundColor: 'transparent' }], { duration: 1150 });
+        }
+      } else {
+        viewport.scrollTop = viewport.scrollHeight;
+        if (destination.focus && !list.closest('[data-reduce-motion="true"]') && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          list.animate([{ opacity: .72 }, { opacity: 1 }],
+            { duration: 175, easing: 'cubic-bezier(.2,.7,.3,1)' });
+        }
+      }
+    } else if (anchor.current) {
+      const row = rows.find((item) => item.dataset.chatRow === anchor.current?.id);
+      if (row) viewport.scrollTop += row.getBoundingClientRect().top - top() - anchor.current.top;
+    }
+    update();
+    let frame = 0;
+    function schedule() {
+      if (!frame) frame = requestAnimationFrame(() => { frame = 0; update(); });
+    }
+    const observer = new ResizeObserver(() => {
+      measure();
+      if (follow.current && !target.current && !document.hidden) viewport.scrollTop = viewport.scrollHeight;
+      schedule();
+    });
+    observer.observe(viewport);
+    observer.observe(list);
+    viewport.addEventListener('scroll', schedule, { passive: true });
+    document.addEventListener('visibilitychange', schedule);
+    window.addEventListener('focus',schedule);
+    document.addEventListener('close',schedule,true);
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      viewport.removeEventListener('scroll', schedule);
+      document.removeEventListener('visibilitychange', schedule);
+      window.removeEventListener('focus',schedule);
+      document.removeEventListener('close',schedule,true);
+      handle.current = null;
+    };
+  }, [lines, range, marker, roomKey, key, scroll, handle, own, onVisible]);
+  return <>
+    <div ref={root} id={prefix + 'timeline'} className="covo-timeline" style={{ paddingTop: range.before, paddingBottom: range.after }}>
+      {lines.slice(range.start, range.end).map((line, i) => (
+        <div data-chat-row={line.id} data-index={range.start + i} key={line.id}>
+          {marker === line.id && <div className="covo-unread" role="separator" aria-label="新規メッセージ"><span>新規メッセージ</span></div>}
+          {render(line, range.start + i)}
+        </div>
+      ))}
+    </div>
+    <button type="button" aria-label="最新のメッセージへ" className="covo-jump" aria-hidden={!away} tabIndex={away ? 0 : -1}
+      aria-controls={prefix + 'timeline'} onClick={() => handle.current?.latest()}>
+      <ArrowDown size={21} strokeWidth={2.4} aria-hidden="true" />
+    </button>
+  </>;
+}

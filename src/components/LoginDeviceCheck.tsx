@@ -1,0 +1,73 @@
+import type {DeviceLifecycle} from '../crypto/deviceLifecycle';
+import {withRequestDeadline} from '../services/requestDeadline';
+import {keepUnlock} from '../sessionAdmission';
+import {useRef,useState,useEffect,useLayoutEffect} from 'react';
+import {signOut,type User} from 'firebase/auth';
+import {auth,firebaseConfig} from '../firebase';
+import {openDeviceVaultStore} from '../crypto/deviceStore';
+import {deviceKeysEqual} from '../crypto/deviceKeys';
+import {rememberedDeviceStore} from '../crypto/rememberedDevice';
+import {createLifecycleClient,openSessionDeviceKeys} from '../services/deviceLifecycleClient';
+import {ChatDeviceGate} from './ChatDeviceGate';
+import {DeviceLifecyclePanel} from './DeviceLifecyclePanel';
+import {readChatLock} from '../security/chatLock';
+
+const namespace = firebaseConfig.projectId+'-'+(firebaseConfig.firestoreDatabaseId ?? '(default)');
+const noop = () => {};
+
+export function LoginDeviceCheck({user,onReady,onInteractionRequired}:{user:User;onReady:(user:User)=>void;onInteractionRequired?:()=>void}) {
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  useLayoutEffect(()=>{if(error)onInteractionRequired?.();},[error,onInteractionRequired]);
+  const [attempt,retry]=useState(0);
+  const added=useRef<DeviceLifecycle | undefined>(undefined);
+  const request=useRef<AbortController | undefined>(undefined);
+  const live=useRef(true);
+  const running=useRef(false);
+  useEffect(()=>{live.current=true;return ()=>{live.current=false;request.current?.abort();};},[]);
+  async function verify(secret:string, remember=false) {
+    if(running.current) return;
+    running.current=true;
+    setBusy(true);
+    try {
+      const vault=await openDeviceVaultStore(namespace).read(user.uid);
+      if(!vault?.registered) throw new Error();
+      const id=vault.publicKeys.deviceId;
+      const keys=await openSessionDeviceKeys(user,vault,secret);
+      if(!live.current || auth.currentUser!==user || readChatLock(user.uid)) return;
+      const controller=new AbortController();
+      request.current=controller;
+      const committed=added.current;
+      added.current=undefined;
+      const roster=committed ?? await withRequestDeadline(controller.signal,signal=>createLifecycleClient(user).read(signal));
+      if(!live.current || auth.currentUser!==user || readChatLock(user.uid)) return;
+      const entry=roster.devices[id];
+      if(!entry || entry.revoked || !deviceKeysEqual(entry.keys,vault.publicKeys)){
+        setError('この端末の登録は無効です。別のブラウザーでログインして端末を追加してください。');
+        return;
+      }
+      if(remember && !vault.localUnlock) await rememberedDeviceStore(namespace,user.uid,id).save(secret);
+      if(live.current && auth.currentUser===user && !readChatLock(user.uid)) {
+        if(!vault.localUnlock) keepUnlock(user,id,secret);
+        if(roster.backup || roster.deliveryDevices?.length===2) {
+          void import('../services/prepareLinked').then(({prepareLinked})=>
+            prepareLinked(namespace,user,vault.publicKeys,secret,keys.deviceSigningKey,roster.revision)).catch(()=>undefined);
+        }
+        onReady(user);
+      }
+    } catch {
+      setError('確認できませんでした。接続と端末のロック解除情報を確認してください。');
+    } finally {running.current=false;setBusy(false);}
+  }
+  return <main className="h-[100dvh] overflow-y-auto grid place-items-center px-4 py-10">
+    <div className="w-full max-w-md space-y-4 covo-view">
+      <h1 className="text-xl font-bold">端末の確認</h1>
+      <p className="break-all text-sm text-[var(--dc-text-secondary)]">{user.email}</p>
+      {error ? <div className="covo-section space-y-3"><p role="alert">{error}</p>
+        <button className="covo-primary" onClick={()=>{setError('');retry(attempt+1);}}>もう一度確認</button></div> :
+        <ChatDeviceGate key={attempt} user={user} namespace={namespace} opened={false} busy={busy} unlock={verify} onInteractionRequired={onInteractionRequired}
+          transfer={<DeviceLifecyclePanel login onAdded={state=>{added.current=state;}} user={user} onManaged={noop} />} />}
+      <button className="covo-secondary min-h-11" disabled={busy} onClick={()=>void signOut(auth)}>ログアウト</button>
+    </div>
+  </main>;
+}

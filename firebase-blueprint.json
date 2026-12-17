@@ -1,0 +1,336 @@
+{
+  "entities": {
+    "PublicUserProfile": {
+      "title": "PublicUserProfile",
+      "description": "Public profile information for Covo users (no PII).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-z0-9_]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "pronouns": { "type": "string", "minLength": 0, "maxLength": 24 },
+        "bio": { "type": "string", "minLength": 0, "maxLength": 240 },
+        "avatarColor": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "bannerColor": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "avatarDecoration": { "type": "string", "enum": ["none", "neon", "sakura", "aurora", "gold"] },
+        "profileThemeColors": { "type": "array", "description": "Two hex colors for profile border gradient." },
+        "status": { "type": "string", "enum": ["online", "idle", "dnd", "offline"] },
+        "customStatus": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "displayName", "avatarColor", "bannerColor", "status", "createdAt", "updatedAt"]
+    },
+    "UserHandle": {
+      "title": "UserHandle",
+      "description": "Maps lowercase @username handles to user UIDs for exact lookup and uniqueness.",
+      "type": "object",
+      "properties": {
+        "handle": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-z0-9_]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "avatarColor": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["handle", "uid", "displayName", "avatarColor", "updatedAt"]
+    },
+    "PrivateUserAccount": {
+      "title": "PrivateUserAccount",
+      "description": "Private user PII and UI preferences isolated from public reads.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "theme": { "type": "string", "enum": ["ash", "dark", "onyx", "light"] },
+        "density": { "type": "string", "enum": ["compact", "default", "spacious"] },
+        "fontSize": { "type": "number" },
+        "reduceMotion": { "type": "boolean" },
+        "desktopNotif": { "type": "boolean" },
+        "soundNotif": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "theme", "density", "fontSize", "updatedAt"]
+    },
+    "JoinedServerRef": {
+      "title": "JoinedServerRef",
+      "description": "Owner-scoped reference to a server the user belongs to.",
+      "type": "object",
+      "properties": {
+        "serverId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["owner", "member"] },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["serverId", "role", "joinedAt"]
+    },
+    "BlockedUser": {
+      "title": "BlockedUser",
+      "description": "Owner-scoped record of a blocked target UID.",
+      "type": "object",
+      "properties": {
+        "targetUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["targetUid", "createdAt"]
+    },
+    "Friendship": {
+      "title": "Friendship",
+      "description": "Deterministic 1-on-1 friend relationship or pending request between two users.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 260, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "users": { "type": "array", "description": "Two sorted UIDs." },
+        "requesterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["pending", "accepted"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "users", "requesterId", "recipientId", "status", "createdAt", "updatedAt"]
+    },
+    "Server": {
+      "title": "Server",
+      "description": "A Covo community server containing channels and members.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "shortName": { "type": "string", "minLength": 1, "maxLength": 4 },
+        "accentColor": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "description": { "type": "string", "minLength": 0, "maxLength": 240 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "shortName", "accentColor", "description", "ownerId", "memberCount", "createdAt", "updatedAt"]
+    },
+    "ServerMember": {
+      "title": "ServerMember",
+      "description": "Membership record inside a server subcollection.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["owner", "member"] },
+        "nickname": { "type": "string", "minLength": 0, "maxLength": 32 },
+        "roleIds": { "type": "array", "description": "Assigned ServerRole IDs for this member." },
+        "permissions": {
+          "type": "object",
+          "description": "Denormalized effective permission booleans synced by owner/manageRoles admin.",
+          "properties": {
+            "administrator": { "type": "boolean" },
+            "manageServer": { "type": "boolean" },
+            "manageRoles": { "type": "boolean" },
+            "manageChannels": { "type": "boolean" },
+            "manageMessages": { "type": "boolean" },
+            "kickMembers": { "type": "boolean" },
+            "createInvites": { "type": "boolean" },
+            "sendMessages": { "type": "boolean" }
+          }
+        },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "role", "joinedAt"]
+    },
+    "ServerRole": {
+      "title": "ServerRole",
+      "description": "Custom role with color, hoist grouping, and granular permissions inside a server.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "serverId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "color": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "position": { "type": "number" },
+        "hoist": { "type": "boolean" },
+        "permissions": {
+          "type": "object",
+          "properties": {
+            "administrator": { "type": "boolean" },
+            "manageServer": { "type": "boolean" },
+            "manageRoles": { "type": "boolean" },
+            "manageChannels": { "type": "boolean" },
+            "manageMessages": { "type": "boolean" },
+            "kickMembers": { "type": "boolean" },
+            "createInvites": { "type": "boolean" },
+            "sendMessages": { "type": "boolean" }
+          },
+          "required": [
+            "administrator",
+            "manageServer",
+            "manageRoles",
+            "manageChannels",
+            "manageMessages",
+            "kickMembers",
+            "createInvites",
+            "sendMessages"
+          ]
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "serverId", "name", "color", "position", "hoist", "permissions", "createdAt", "updatedAt"]
+    },
+    "ServerEvent": {
+      "title": "ServerEvent",
+      "description": "Scheduled community event inside a server with bounded RSVP list.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "serverId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "minLength": 0, "maxLength": 400 },
+        "location": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "startAt": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "rsvpIds": { "type": "array", "description": "Member UIDs who marked interested/going." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "serverId", "title", "description", "location", "startAt", "createdBy", "rsvpIds", "createdAt", "updatedAt"]
+    },
+    "ServerChannel": {
+      "title": "ServerChannel",
+      "description": "Text or announcement channel inside a server.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "serverId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "topic": { "type": "string", "minLength": 0, "maxLength": 200 },
+        "type": { "type": "string", "enum": ["text", "announcement"] },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "serverId", "name", "type", "createdBy", "createdAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "A real-time text message inside a server channel or DM thread.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "channelId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "content": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "replyToId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "pinned": { "type": "boolean" },
+        "edited": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "editedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "channelId", "authorId", "content", "pinned", "edited", "createdAt"]
+    },
+    "MessageReactionDoc": {
+      "title": "MessageReactionDoc",
+      "description": "Single-user emoji reaction record inside a channel or DM thread.",
+      "type": "object",
+      "properties": {
+        "messageId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "emoji": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messageId", "userId", "emoji", "createdAt"]
+    },
+    "ServerInvite": {
+      "title": "ServerInvite",
+      "description": "Shareable invite code linking to a server.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 4, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "serverId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "serverName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "serverShortName": { "type": "string", "minLength": 1, "maxLength": 4 },
+        "serverAccentColor": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "usedCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "serverId", "serverName", "serverShortName", "serverAccentColor", "createdBy", "usedCount", "createdAt"]
+    },
+    "DirectMessageThread": {
+      "title": "DirectMessageThread",
+      "description": "1-on-1 DM thread keyed deterministically by sorted participant UIDs.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 260, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participantIds": { "type": "array", "description": "Exactly 2 sorted participant UIDs." },
+        "lastMessageText": { "type": "string", "minLength": 0, "maxLength": 200 },
+        "lastMessageSenderId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "participantIds", "lastMessageText", "lastMessageSenderId", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users_public/{userId}": {
+      "schema": { "$ref": "#/entities/PublicUserProfile" },
+      "description": "Public profile for user lookup and chat display."
+    },
+    "/handles/{handle}": {
+      "schema": { "$ref": "#/entities/UserHandle" },
+      "description": "Unique lowercase @handle registry for user search."
+    },
+    "/users_private/{userId}": {
+      "schema": { "$ref": "#/entities/PrivateUserAccount" },
+      "description": "Private PII and personal settings readable/writable only by owner."
+    },
+    "/users_private/{userId}/joinedServers/{serverId}": {
+      "schema": { "$ref": "#/entities/JoinedServerRef" },
+      "description": "List of server IDs the user has joined."
+    },
+    "/users_private/{userId}/blocked/{targetUid}": {
+      "schema": { "$ref": "#/entities/BlockedUser" },
+      "description": "Owner-scoped block list."
+    },
+    "/friendships/{pairId}": {
+      "schema": { "$ref": "#/entities/Friendship" },
+      "description": "Deterministic 1-on-1 friend requests and accepted friendships."
+    },
+    "/servers/{serverId}": {
+      "schema": { "$ref": "#/entities/Server" },
+      "description": "Server root metadata."
+    },
+    "/servers/{serverId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/ServerMember" },
+      "description": "Server membership master source of truth."
+    },
+    "/servers/{serverId}/roles/{roleId}": {
+      "schema": { "$ref": "#/entities/ServerRole" },
+      "description": "Custom roles and permission sets inside a server."
+    },
+    "/servers/{serverId}/events/{eventId}": {
+      "schema": { "$ref": "#/entities/ServerEvent" },
+      "description": "Scheduled events inside a server."
+    },
+    "/servers/{serverId}/channels/{channelId}": {
+      "schema": { "$ref": "#/entities/ServerChannel" },
+      "description": "Channels belonging to a server."
+    },
+    "/servers/{serverId}/channels/{channelId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Real-time messages inside a server channel (fallback when RTDB disabled)."
+    },
+    "/servers/{serverId}/channels/{channelId}/reactions/{reactionId}": {
+      "schema": { "$ref": "#/entities/MessageReactionDoc" },
+      "description": "Reactions on messages inside a server channel (fallback when RTDB disabled)."
+    },
+    "/invites/{code}": {
+      "schema": { "$ref": "#/entities/ServerInvite" },
+      "description": "Server invite codes (single-get only, list denied)."
+    },
+    "/dmThreads/{threadId}": {
+      "schema": { "$ref": "#/entities/DirectMessageThread" },
+      "description": "1-on-1 DM threads restricted to the two participants."
+    },
+    "/dmThreads/{threadId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Real-time messages inside a 1-on-1 DM thread (fallback when RTDB disabled)."
+    },
+    "/dmThreads/{threadId}/reactions/{reactionId}": {
+      "schema": { "$ref": "#/entities/MessageReactionDoc" },
+      "description": "Reactions on messages inside a DM thread (fallback when RTDB disabled)."
+    }
+  }
+}

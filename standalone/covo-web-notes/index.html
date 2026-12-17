@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>メモ帳</title>
+<style>
+  :root { color-scheme: dark light; font-family: system-ui, sans-serif; }
+  body { margin: 0; background: #111827; color: #eef2ff; }
+  main { box-sizing: border-box; max-width: 54rem; margin: 0 auto; padding: clamp(1rem, 5vw, 3rem); }
+  h1 { font-size: 1.8rem; margin: 0 0 .65rem; }
+  p { margin: 0 0 1.25rem; color: #bec9e1; }
+  label { display: block; margin-bottom: .5rem; font-weight: 650; }
+  textarea { box-sizing: border-box; width: 100%; min-height: min(60dvh, 40rem); resize: vertical; padding: 1rem; border: 1px solid #43506a; border-radius: .85rem; background: #192337; color: inherit; font: inherit; font-size: 1rem; line-height: 1.65; }
+  textarea:focus-visible, button:focus-visible { outline: 2px solid #91bdff; outline-offset: 3px; }
+  footer { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-top: .75rem; }
+  output { color: #bec9e1; font-size: .88rem; }
+  button { padding: .6rem .9rem; border: 1px solid #43506a; border-radius: .6rem; color: inherit; background: #24324c; font: inherit; cursor: pointer; }
+</style>
+<script src="notes.js" defer></script>
+</head>
+<body>
+<main>
+  <h1>メモ帳</h1>
+  <p id="storage-note">メモはこのブラウザーに保存されます。</p>
+  <label for="note">メモ</label>
+  <textarea id="note" aria-describedby="storage-note" placeholder="ここに書く"></textarea>
+  <footer><output id="status" aria-live="polite">入力すると自動保存します</output><button id="download" type="button">テキストを保存</button></footer>
+</main>
+</body>
+</html>

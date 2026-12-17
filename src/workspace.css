@@ -1,0 +1,95 @@
+
+.settings-shade { position:fixed; inset:0; z-index:50; background:rgb(5 7 11 / .74); }
+@media(min-width:48rem) {
+  .settings-shade > .covo-overlay-pane {
+    inset:0; margin:auto; width:min(1400px,94vw); height:min(90dvh,1232px);
+    border:1px solid var(--dc-border-subtle); border-radius:15px; overflow:hidden;
+    box-shadow:0 22px 90px #0005;
+  }
+  .settings-shade > div > div:has(> nav), .settings-shade header > div { max-width:none }
+  .settings-shade nav { background:var(--dc-bg-sidebar); padding:18px 15px; width:clamp(210px,21vw,254px) }
+  .settings-shade header > div { min-height:50px; padding-inline:20px 10px }
+}
+.profile-shortcut { display:flex; align-items:center; gap:12px; padding:8px; width:100%; text-align:left; border-radius:12px; margin-bottom:12px }
+.profile-shortcut:hover { background:var(--dc-bg-modifier-hover) }
+.settings-shade :is(input:not([type]), input[type=text], input[type=password], textarea):not([placeholder="設定を検索"]) {
+  border:1px solid var(--dc-border-subtle); border-radius:10px; padding:11px 13px;
+  background:var(--dc-bg-input); transition:box-shadow .14s,border-color .14s;
+}
+.settings-shade :is(input,textarea):focus-visible { outline:none; border-color:#7795bc; box-shadow:0 0 0 3px #7795bc22 }
+.avatar-editor { margin:14px 0; font-size:14px }
+.crop-panel { display:grid; justify-items:center; background:var(--dc-bg-sidebar); padding:18px 10px; gap:18px; border-radius:16px; margin-top:12px }
+.crop-panel canvas { width:min(100%,256px); height:auto; aspect-ratio:1; border-radius:50%; cursor:grab; touch-action:none; box-shadow:0 0 0 2px #fffc,0 5px 22px #0003 }
+.crop-panel canvas:active { cursor:grabbing }
+.crop-panel input { accent-color:#7795bc; min-height:38px }
+.layout-options { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px }
+.layout-options button { font-size:clamp(11px,2.8vw,14px); font-weight:600; padding:12px 4px; border-radius:12px; border:1px solid var(--dc-border-subtle); transition:background .15s }
+.layout-options button[aria-pressed=true] { border-color:#819bc4; background:#7194bf20; box-shadow:inset 0 0 0 1px #819bc4 }
+.layout-options span { display:grid; height:52px; padding:4px; width:min(90%,110px); margin:0 auto 9px; align-content:center; gap:6px }
+.layout-options i { height:6px; border-radius:6px; background:currentColor; opacity:.45; width:76% }
+.layout-options i:nth-child(2) { width:56%; opacity:.76 }
+.layout-options button:first-child i { margin-left:18%; position:relative }
+.layout-options button:first-child i:before { content:''; position:absolute; left:-12px; top:-1px; width:8px; height:8px; border-radius:50%; background:currentColor }
+.layout-options button:nth-child(2) span { gap:4px }
+.layout-options button:nth-child(2) i { height:4px }
+.layout-options button:last-child i { height:10px; width:55% }
+.layout-options button:last-child i:nth-child(2) { justify-self:end; background:#7698cd }
+
+[data-hold-menu], article.covo-message { -webkit-touch-callout:none }
+[data-bubbles] .covo-timeline > [data-chat-row] { padding-block-end:10px }
+[data-bubbles] :is(.covo-message,.covo-chat-line) { gap:9px; align-items:flex-start }
+[data-bubbles] :is(.covo-message,.covo-chat-line) > .flex-1 { flex:0 1 auto; max-width:min(76%, 36rem); overflow-wrap:anywhere }
+[data-bubbles] :is(.covo-message[data-mine=true],[data-mine=true] .covo-chat-line) { flex-direction:row-reverse }
+[data-bubbles] :is(.covo-message[data-mine=true],[data-mine=true] .covo-chat-line) > :first-child,
+[data-compact-messages] .covo-message > :first-child,
+[data-bubbles] :is([data-mine=true],[data-dm]) :is(.bubble-meta button,.bubble-author),
+[data-bubbles] .covo-message[data-mine=true] p.font-semibold:not(:has([role=status])) { display:none }
+[data-bubbles] :is(.bubble-text,.covo-message-body) {
+  width:fit-content; max-width:100%; background:var(--dc-bg-elevated); padding:9px 14px;
+  border-radius:5px 18px 18px 18px; box-shadow:inset 0 0 0 1px var(--dc-border-subtle);
+  line-height:1.53; overflow-wrap:anywhere;
+}
+[data-bubbles] [data-mine=true] :is(.bubble-text,.covo-message-body) {
+  margin-left:auto; background:linear-gradient(135deg,#344f76,#273d5d); color:white;
+  border-radius:18px 5px 18px 18px;
+}
+[data-bubbles] :is(.bubble-text,.covo-message-body):has(.covo-emoji-only),
+[data-bubbles] :is(.bubble-text,.covo-message-body):has(> .covo-sticker-art) {
+  background:transparent; box-shadow:none; padding:1px 0;
+}
+[data-bubbles] .covo-legacy-hover-toolbar { display:none }
+[data-chat-message][data-menu-selected] { background:var(--dc-bg-modifier-selected); }
+[data-bubbles] [data-chat-message][data-menu-selected] { background:transparent; }
+[data-bubbles] :is(.covo-message,[data-chat-message])[data-menu-selected] :is(.covo-message-body,.bubble-text) {
+  outline:2px solid color-mix(in srgb,var(--dc-text-link) 68%,transparent);
+  outline-offset:3px;
+  transform:translateY(-1px);
+}
+@media(prefers-reduced-motion:no-preference) {
+  [data-bubbles] :is(.covo-message-body,.bubble-text) { transition:transform .13s ease, outline-color .13s ease; }
+}
+[data-bubbles] .covo-reaction-chip {
+  border-color: transparent; min-height: 1.7rem; border-radius:999px;
+  background:var(--dc-bg-modifier-hover); padding-inline:.38rem;
+}
+[data-bubbles] .covo-reaction-chip[aria-pressed="true"] {
+  border-color:color-mix(in srgb,var(--dc-text-link) 55%,transparent);
+  background:color-mix(in srgb,var(--dc-brand) 52%,var(--dc-bg-elevated));
+}
+[data-bubbles] .covo-message[data-mine=true] [aria-label="リアクション一覧"] { justify-content:flex-end }
+[data-bubbles] [data-mine=true] :is(.bubble-text,.covo-message-body) a { color:#cfe6ff; text-decoration:underline }
+[data-bubbles] [data-mine=true] .bubble-meta { justify-content:flex-end }
+[data-bubbles] .covo-message .font-semibold { margin-bottom:3px }
+[data-bubbles] .covo-message[data-dm] .font-semibold:not(:has([role=status])) { display:none }
+@keyframes pane-enter { from {opacity:0; translate:0 4px} }
+@media(prefers-reduced-motion:no-preference) {
+  .pane-enter,.crop-panel { animation:pane-enter .15s ease-out }
+  [data-reduce-motion=true] :is(.pane-enter,.crop-panel) { animation:none }
+}
+
+.avatar-editor { width:100%; min-width:0; flex:1 1 205px }
+.avatar-editor:has(canvas) { flex-basis:100% }
+@media(min-width:48rem) {
+  .settings-shade nav .space-y-6 > * { margin-bottom:12px }
+  .settings-shade nav button[aria-current],.settings-shade nav button:not(.profile-shortcut) { min-height:34px; padding-block:7px }
+}

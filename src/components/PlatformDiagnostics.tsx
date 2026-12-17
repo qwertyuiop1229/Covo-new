@@ -1,0 +1,252 @@
+import { LoadingStatus } from './LoadingStatus';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import type { User } from 'firebase/auth';
+import { DIAGNOSTIC_RETENTION_MS } from '../security/diagnosticSchema';
+import { PlatformControlError, requestPlatform } from '../services/platformControlClient';
+import type {
+  DiagnosticExport, DiagnosticFilters, DiagnosticOperation, DiagnosticPosition, PlatformDiagnostic, PlatformDiagnosticPage,
+} from '../types/platformDiagnostics';
+import { withDiagnosticDeadline } from '../services/diagnosticsClient';
+import { summarizeDiagnostics } from '../types/platformDiagnostics';
+import { diagnosticSourceLabels } from './DiagnosticPreview';
+
+const diagnosticCodeLabels: Record<string, string> = {
+  warn:'コンソールの警告', assert:'動作チェックに失敗', resource:'画像やファイルの読み込みに失敗',
+  'csp-connect': 'ブラウザーが通信をブロック', 'csp-block': 'ページの安全設定で読み込みを制限',
+  'popup-policy': '認証ウィンドウの状態確認を制限', 'popup-failed': '認証ウィンドウを開けないか通信に失敗',
+  error: 'コンソールでエラーを検出',
+  exception: 'JavaScript の例外', rejection: '非同期処理の失敗',
+  'render-failed': '画面表示に失敗', permission: 'アクセスが拒否された',
+  quota: '利用上限に到達', unavailable: 'サービスへ一時的に接続できない',
+  conflict: '更新が競合', 'rate-limit': '短時間の操作回数が上限に到達',
+  network: '通信に失敗', other: 'その他のエラー',
+  'decrypt-failed': '復号に失敗', 'encrypt-failed': '暗号化に失敗',
+  'open-failed': '端末の保存領域を開けない', 'read-failed': '端末データの読み込みに失敗',
+  'write-failed': '端末データの保存に失敗', 'registration-failed': 'PWA の登録に失敗',
+};
+const labels = { new: '未確認', reviewed: '確認済み' } as const;
+const format = new Intl.DateTimeFormat('ja-JP', { dateStyle: 'short', timeStyle: 'short' });
+type Query = { filters: DiagnosticFilters; after?: DiagnosticPosition };
+const mark = () => ({ mono: performance.now(), wall: Date.now() });
+const elapsed = (start: ReturnType<typeof mark>) => Math.max(performance.now() - start.mono, Date.now() - start.wall);
+type Snapshot = { page: PlatformDiagnosticPage; start: ReturnType<typeof mark> };
+
+function readFilters(element: HTMLFormElement) {
+  return Object.fromEntries([...new FormData(element)].map(([key, value]) => [key, String(value).trim()])
+    .filter(([, value]) => value)) as DiagnosticFilters;
+}
+
+export function PlatformDiagnostics({ user, canExport, canManage }: { user: User; canExport: boolean; canManage: boolean }) {
+  const [query, setQuery] = useState<Query>({ filters: {} });
+  const [snapshot, setSnapshot] = useState<Snapshot>();
+  const [clock, setClock] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState('');
+  const [notice, setNotice] = useState('');
+  const [denied, setDenied] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const loading = !snapshot && !failure;
+  const operation = useRef<AbortController | undefined>(undefined);
+  useEffect(() => () => operation.current?.abort(), []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const start = mark();
+    void withDiagnosticDeadline(controller.signal, (signal) =>
+      requestPlatform<PlatformDiagnosticPage>(user, 'diagnostics', signal, { op: 'list', ...query })).then((page) => {
+      if (controller.signal.aborted) return;
+      setSnapshot({ page, start });
+      setClock(elapsed(start));
+    }).catch((error) => {
+      if (controller.signal.aborted) return;
+      const forbidden = error instanceof PlatformControlError && [401, 403].includes(error.status);
+      if (forbidden) setDirty(false);
+      setDenied(forbidden);
+      setFailure(forbidden ? '診断情報の閲覧権限がありません。' : '診断情報を読み込めませんでした。');
+    });
+    return () => controller.abort();
+  }, [user, query]);
+
+  const asOf = snapshot ? snapshot.page.asOf + clock : 0;
+  const entries = snapshot?.page.entries.filter((entry) => entry.expiresAt > asOf) ?? [];
+  const fullPage = snapshot && !query.after && !snapshot.page.next;
+  const stale = snapshot?.page.versions.some((entry) => entry.firstExpiry <= asOf);
+  const versions = fullPage && stale ? summarizeDiagnostics(entries, query.filters.source)
+    : snapshot?.page.versions.filter((entry) => entry.firstExpiry > asOf) ?? [];
+  const nextExpiry = Math.min(...entries.map((entry) => entry.expiresAt), ...versions.map((entry) => entry.firstExpiry));
+
+  useEffect(() => {
+    if (!snapshot || !Number.isFinite(nextExpiry)) return;
+    let timer: number | undefined;
+    const update = () => {
+      window.clearTimeout(timer);
+      if (document.hidden) return;
+      const now = elapsed(snapshot.start);
+      const delay = nextExpiry - snapshot.page.asOf - now;
+      if (delay <= 0) setClock((previous) => Math.max(previous, now));
+      else timer = window.setTimeout(update, Math.ceil(delay));
+    };
+    update();
+    document.addEventListener('visibilitychange', update);
+    window.addEventListener('pageshow', update);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', update);
+      window.removeEventListener('pageshow', update);
+    };
+  }, [snapshot, nextExpiry]);
+
+  function navigate(next: Query) {
+    setSnapshot(undefined);
+    setFailure('');
+    setNotice('');
+    setQuery(next);
+  }
+
+  function filter(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || loading || (!dirty && snapshot && !query.after)) return;
+    setDirty(false);
+    navigate({ filters: readFilters(event.currentTarget) });
+  }
+
+  async function perform(action: DiagnosticOperation) {
+    if (!snapshot || operation.current || denied || dirty) return;
+    const controller = new AbortController();
+    const started = mark();
+    operation.current = controller;
+    setBusy(true);
+    setFailure('');
+    setNotice('');
+    try {
+      if (action.op === 'export') {
+        const result = await withDiagnosticDeadline(controller.signal, (signal) =>
+          requestPlatform<DiagnosticExport>(user, 'diagnostics', signal, action));
+        if (controller.signal.aborted) return;
+        const now = result.asOf + elapsed(started);
+        const reports = result.entries.filter((entry) => entry.expiresAt > now);
+        if (!reports.length) { setNotice('出力できる診断がありません。'); return; }
+        const file = URL.createObjectURL(new Blob([JSON.stringify({ entries: reports }, null, 2)], { type: 'application/json' }));
+        const link = document.createElement('a');
+        link.href = file;
+        link.download = 'covo-diagnostics.json';
+        link.click();
+        window.setTimeout(() => URL.revokeObjectURL(file), 1000);
+        setNotice('診断レポートを出力しました。');
+      } else {
+        await withDiagnosticDeadline(controller.signal, (signal) =>
+          requestPlatform<void>(user, 'diagnostics', signal, action));
+        if (controller.signal.aborted) return;
+        navigate({ ...query });
+        setNotice('対応状況を更新しました。');
+      }
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      if (error instanceof PlatformControlError) {
+        if ([401, 403].includes(error.status)) {
+          setSnapshot(undefined);
+          setDirty(false);
+          setDenied(true);
+          setFailure('操作の権限を確認できませんでした。「更新」で閲覧権限を再確認できます。');
+          return;
+        }
+        if (action.op === 'status' && [404, 409].includes(error.status)) {
+          navigate({ ...query });
+          setNotice('診断の期限が切れたか、別の運営者が対応状況を変更しました。');
+          return;
+        }
+      }
+      setFailure(action.op === 'status' ? '変更結果を確認できません。「更新」で対応状況を確認してください。'
+        : '診断の操作を完了できませんでした。接続を確認してお試しください。');
+    } finally {
+      operation.current = undefined;
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  }
+
+  function updateStatus(entry: PlatformDiagnostic) {
+    const { uid, id, expiresAt, status } = entry;
+    void perform({ op: 'status', target: { uid, id, expiresAt }, expected: status, status: status === 'new' ? 'reviewed' : 'new' });
+  }
+
+  return <section className="covo-section min-w-0 space-y-4" aria-labelledby="platform-diagnostics">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <h2 id="platform-diagnostics" className="font-bold">診断情報</h2>
+        <p className="control-help">利用者が送信した診断レポート。アカウントIDで絞り込めます。</p>
+      </div>
+      <button type="button" className="covo-secondary min-h-11" disabled={busy || loading || dirty} onClick={() => { setDenied(false); navigate({ ...query }); }}>更新</button>
+    </div>
+    {!denied && <form onSubmit={filter} onChange={(event) => {
+      setDirty(JSON.stringify(readFilters(event.currentTarget)) !== JSON.stringify(query.filters));
+    }} className="grid gap-3 sm:grid-cols-2">
+      <label className="grid gap-1 text-sm">エラー種別
+        <select name="source" defaultValue={query.filters.source ?? ''} className="covo-field min-w-0 min-h-11 w-full">
+          <option value="">すべて</option>
+          {Object.entries(diagnosticSourceLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select>
+      </label>
+      <label className="grid gap-1 text-sm">アプリのバージョン
+        <input name="version" defaultValue={query.filters.version ?? ''} className="covo-field min-w-0 min-h-11 w-full" maxLength={11} pattern="[0-9]{1,3}[.][0-9]{1,3}[.][0-9]{1,3}" placeholder="0.0.0" />
+      </label>
+      <label className="grid gap-1 text-sm">アカウントID
+        <input name="uid" defaultValue={query.filters.uid ?? ''} className="covo-field min-w-0 min-h-11 w-full"
+          maxLength={128} pattern="[A-Za-z0-9_\-]{1,128}" autoComplete="off" spellCheck={false} />
+      </label>
+      <label className="grid gap-1 text-sm">対応状況
+        <select name="status" defaultValue={query.filters.status ?? ''} className="covo-field min-w-0 min-h-11 w-full">
+          <option value="">すべて</option>
+          {Object.entries(labels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select>
+      </label>
+      <div><button className="covo-primary min-h-11" disabled={busy || loading || (!dirty && !!snapshot && !query.after)} type="submit">絞り込む</button></div>
+    </form>}
+    {dirty && <p role="status" className="text-sm">条件を変更しました。「絞り込む」で一覧に反映してください。</p>}
+    {failure && <p role="alert" className="text-sm">{failure}</p>}
+    {notice && <p role="status" className="text-sm">{notice}</p>}
+    {!snapshot && !failure && <LoadingStatus>診断情報を確認中…</LoadingStatus>}
+    {snapshot && <>
+      {!fullPage && stale && <p className="text-sm">期限切れを含むバージョンの集計は「更新」で再計算できます。</p>}
+      {versions.length > 0 && <details className="rounded-xl border border-[var(--dc-border-subtle)] p-3">
+        <summary className="cursor-pointer text-sm font-semibold">バージョン別の集計</summary>
+        <ul className="mt-2 space-y-1 text-sm">{versions.map((entry) => <li key={entry.version}>
+          {entry.version} · 診断 {entry.reports.toLocaleString('ja-JP')} 件 · 発生 {entry.occurrences.toLocaleString('ja-JP')} 回
+        </li>)}</ul>
+      </details>}
+      {entries.length ? <ul className="grid gap-3">
+        {entries.map((entry) => <li key={entry.uid + ':' + entry.id} className="control-diagnostic space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="control-tag" data-tone={entry.status === 'new' ? 'warning' : undefined}>{labels[entry.status]}</span>
+              <time className="text-sm font-semibold" dateTime={new Date(entry.expiresAt - DIAGNOSTIC_RETENTION_MS).toISOString()}>
+                {format.format(entry.expiresAt - DIAGNOSTIC_RETENTION_MS)}
+              </time>
+            </div>
+            {canManage && <button type="button" className="covo-secondary min-h-11 text-sm" disabled={busy || dirty}
+              onClick={() => updateStatus(entry)}>{entry.status === 'new' ? '確認済みにする' : '未確認に戻す'}</button>}
+          </div>
+          <p className="break-all text-sm text-[var(--dc-text-secondary)]">アカウント {entry.uid} · バージョン {entry.report.appVersion} · {entry.report.environment.browser}</p>
+          <p className="text-xs text-[var(--dc-text-secondary)]">閲覧期限 {format.format(entry.expiresAt)}</p>
+          <details>
+            <summary className="cursor-pointer text-sm">エラーの内訳（{entry.report.errors.length}種類）</summary>
+            {entry.report.errors.length ? <ul className="ml-3 mt-2 space-y-2 text-sm">
+              {entry.report.errors.map((error) => <li key={error.source + ':' + error.code}>
+                <p className="break-words">{diagnosticSourceLabels[error.source]} · {diagnosticCodeLabels[error.code] ?? error.code} · {error.count.toLocaleString('ja-JP')} 回</p>
+                <p className="text-xs text-[var(--dc-text-secondary)]">{format.format(Date.parse(error.firstMinute))}
+                  {error.firstMinute !== error.lastMinute && ' 〜 ' + format.format(Date.parse(error.lastMinute))}</p>
+              </li>)}
+            </ul> : <p className="mt-1 text-sm">エラー記録がありません。</p>}
+          </details>
+        </li>)}
+      </ul> : <p className="text-sm">このページに閲覧できる診断はありません。</p>}
+      <div className="flex flex-wrap gap-2">
+        {query.after && <button type="button" className="covo-secondary min-h-11" disabled={busy || dirty}
+          onClick={() => navigate({ filters: query.filters })}>最初のページ</button>}
+        {snapshot.page.next && <button type="button" className="covo-secondary min-h-11" disabled={busy || dirty}
+          onClick={() => navigate({ filters: query.filters, after: snapshot.page.next! })}>次のページ</button>}
+        {canExport && entries.length > 0 && <button type="button" className="covo-secondary min-h-11" disabled={busy || dirty}
+          onClick={() => void perform({ op: 'export', targets: entries.map(({ uid, id, expiresAt }) => ({ uid, id, expiresAt })) })}>このページを出力</button>}
+      </div>
+    </>}
+  </section>;
+}

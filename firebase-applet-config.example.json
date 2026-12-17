@@ -1,0 +1,7 @@
+{
+  "projectId": "demo-covo-local",
+  "appId": "1:1234567890:web:local",
+  "apiKey": "local-emulator-key",
+  "authDomain": "demo-covo-local.firebaseapp.com",
+  "firestoreDatabaseId": "(default)"
+}
