@@ -13,7 +13,7 @@ test('live presence merges connections and enforces access with the deployed rul
   for (const name of ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy']) delete process.env[name];
   const env = await initializeTestEnvironment({ projectId, database: { rules: await readFile('database.rules.json', 'utf8') } });
   await env.clearDatabase();
-  await env.withSecurityRulesDisabled(ctx => set(ref(ctx.database(), 'presenceAccess'), { Alice: true, Bob: true }));
+  await env.withSecurityRulesDisabled(ctx => set(ref(ctx.database(), 'presenceV2/accounts'), { Alice: { access: { enabled: true } }, Bob: { access: { enabled: true } } }));
   t.after(() => env.cleanup());
   const server = await createServer({
     configFile: false, logLevel: 'error', server: { host: '127.0.0.1', port: 0, hmr: false },
@@ -91,7 +91,7 @@ test('live presence merges connections and enforces access with the deployed rul
     page.on('websocket', socket => {
       if (new URL(socket.url()).host !== process.env.FIREBASE_DATABASE_EMULATOR_HOST) return;
       socket.on('framesent', ({payload}) => {
-        if (typeof payload === 'string' && /"a":"p".*presenceV2\/sessions\//.test(payload)) {
+        if (typeof payload === 'string' && /"a":"p".*presenceV2\/accounts\/[^/]+\/sessions\//.test(payload)) {
           writes.set(page, (writes.get(page) ?? 0) + 1);
         }
       });
@@ -104,11 +104,11 @@ test('live presence merges connections and enforces access with the deployed rul
   const observed = (mode: string) => bob.waitForFunction(value => document.querySelector('#presence')?.textContent === value, mode, {timeout:5000});
   await bob.evaluate('fixture.watch(); void 0');
   await observed('offline');
-  assert.equal(await eve.evaluate("fixture.canRead('presenceV2/modes/Alice')"), false);
-  assert.equal(await eve.evaluate("fixture.canWrite('presenceAccess/Eve',true)"), false);
-  assert.equal(await bob.evaluate("fixture.canRead('presenceV2/sessions')"), false);
+  assert.equal(await eve.evaluate("fixture.canRead('presenceV2/accounts/Alice/mode')"), false);
+  assert.equal(await eve.evaluate("fixture.canWrite('presenceV2/accounts/Eve/access',{enabled:true})"), false);
+  assert.equal(await bob.evaluate("fixture.canRead('presenceV2/accounts')"), false);
   assert.equal(await bob.evaluate("fixture.canRead('presence/Alice')"), false);
-  assert.equal(await bob.evaluate("fixture.canWrite('presenceV2/modes/Alice','online')"), false);
+  assert.equal(await bob.evaluate("fixture.canWrite('presenceV2/accounts/Alice/mode','online')"), false);
   await pc.evaluate("fixture.mode('online')");
   await pc.evaluate('fixture.publish()');
   await observed('online');
@@ -122,7 +122,7 @@ test('live presence merges connections and enforces access with the deployed rul
   await observed('dnd');
   await phone.evaluate("fixture.mode('offline')");
   await observed('offline');
-  assert.equal(await bob.evaluate("fixture.canRead('presenceV2/sessions/Alice')"), false);
+  assert.equal(await bob.evaluate("fixture.canRead('presenceV2/accounts/Alice/sessions')"), false);
   await phone.evaluate("fixture.mode('online')");
   await observed('online');
   await phone.close();
@@ -135,7 +135,7 @@ test('live presence merges connections and enforces access with the deployed rul
   async function recordCounts() {
     let count = 0;
     await env.withSecurityRulesDisabled(async ctx => {
-      const snapshot = await get(ref(ctx.database(), 'presenceV2/sessions/Alice'));
+      const snapshot = await get(ref(ctx.database(), 'presenceV2/accounts/Alice/sessions'));
       count = Object.keys(snapshot.val() ?? {}).length;
     });
     return count;
@@ -247,7 +247,7 @@ test('live presence merges connections and enforces access with the deployed rul
       socket.onMessage(message => {
         if (typeof message === 'string' && message.startsWith('{')) {
           const packet = JSON.parse(message).d;
-          if (dropAck && packet?.a === 'p' && packet.b?.p?.includes('/presenceV2/sessions/Alice/') && packet.b?.d === true) {
+          if (dropAck && packet?.a === 'p' && packet.b?.p?.includes('/presenceV2/accounts/Alice/sessions/') && packet.b?.d === true) {
             dropAck = false;
             withheld = packet.r;
           }
@@ -296,12 +296,12 @@ test('live presence merges connections and enforces access with the deployed rul
   await cancelled.evaluate('fixture.publish()');
   await observed('online');
   await env.withSecurityRulesDisabled(ctx => update(ref(ctx.database()), {
-    'presenceAccess/Alice': null,
-    'presenceV2/modes/Alice': null,
-    'presenceV2/sessions/Alice': null,
+    'presenceV2/accounts/Alice/access': null,
+    'presenceV2/accounts/Alice/mode': null,
+    'presenceV2/accounts/Alice/sessions': null,
   }));
   await observed('offline');
-  assert.equal(await cancelled.evaluate("fixture.canWrite('presenceV2/modes/Alice','online')"), false);
-  assert.equal(await bob.evaluate("fixture.canRead('presenceV2/sessions/Alice')"), false);
+  assert.equal(await cancelled.evaluate("fixture.canWrite('presenceV2/accounts/Alice/mode','online')"), false);
+  assert.equal(await bob.evaluate("fixture.canRead('presenceV2/accounts/Alice/sessions')"), false);
   await expectRecords(0);
 });

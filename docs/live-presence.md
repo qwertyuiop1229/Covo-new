@@ -14,12 +14,18 @@ iOS・iPadOSのバックグラウンドでは、ブラウザーのタイマー�
 
 ## 検証環境での有効化
 
-1. Firebase の検証用プロジェクトに `database.rules.json` を反映します。旧メッセージ、旧ステータスなどのパスは引き続き拒否されます。
-2. Firebase Console などの管理権限で `presenceAccess/{uid}` に `true` を登録します。この一覧はクライアントから読み書きできません。既存のアプリ入場が承認されたユーザーを対象とし、本番への適用前に承認・停止・削除との連動を用意します。
-3. `VITE_COVO_PRESENCE_DATABASE_URL` に検証用インスタンスのURLを指定してビルドします。空なら現行の手動ステータス表示を使います。
+1. Firebase の検証用プロジェクトに `database.rules.json` を反映します。旧メッセージや旧在席パスへの読み書きは閉じたままです。
+2. Security Worker（Node 版ではサーバープロセス）の設定 `COVO_PRESENCE_RTDB_URL` に同じ Firebase プロジェクトの RTDB URL を指定します。Worker のサービスアカウントに RTDB 更新権限が必要です。
+3. フロントの `VITE_COVO_PRESENCE_DATABASE_URL` に同じ URL を指定してビルドします。空なら従来の手動ステータス表示を使用します。
+4. Google とメールの登録承認、停止、解除、削除、以前の端末からの再接続を確認します。手動の利用者リストは不要です。初回だけ、承認済みアカウントが通常どおりログインすると権限を補完します。一時停止が期限切れの場合も次の認証済み登録状態確認で復帰します。
 
-在席用回線を保持している1ブラウザータブが1接続です。PC20タブとスマホ20タブなら40接続です。Sparkの100同時接続枠には他のRTDB利用も含まれます。回線切断の直後はFirebaseが切断を確定するまで時間差があります。
+停止・削除では Firestore に確定する前に RTDB を閉じ、古い端末の記録をまとめて消します。許可側は Firestore の確定後に反映します。RTDB が応答しないと停止リクエストをエラーで返します。RTDB を閉じた後に Firestore が失敗した場合は閉じたままで、同じ操作を再試行できます。削除後、RTDB に残るのは過去の許可を無効にする最小限の拒否記録だけです。
+
+登録状態を確認した時点で在席権限に変化がなければ、RTDBの管理用読み取り1回・書き込み0回です。新規承認、普通の停止や解除、削除開始では通常、管理用の読み取り1回と書き込み1回です。競合時は最大5回かつ4秒以内で比較更新を試みます。開いたタブが回線に再接続するだけでは管理APIは呼びません。
+
+1ブラウザータブが1接続です。PC20タブとスマホ20タブなら40接続です。Sparkの100同時接続枠には他のRTDB利用も含まれます。回線切断の直後はFirebaseが切断を確定するまで時間差があります。
 
 ```powershell
+npx --yes firebase-tools@15.39.0 emulators:exec --config firebase.emulator.json --project demo-covo-presence-access --only firestore,database "tsx --test tests/browser/presenceAccess.test.ts"
 npx --yes firebase-tools@15.39.0 emulators:exec --config firebase.emulator.json --project demo-covo-presence --only database "tsx --test tests/browser/livePresence.test.ts"
 ```

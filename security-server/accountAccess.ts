@@ -1,3 +1,4 @@
+import type { PresenceAccess } from './presenceAccess';
 import {sealRegistration,verifyRegistration} from './registrationReceipt';
 import {invitationApproval,invitationId,invitationTag,type InvitationClaim} from '../src/crypto/invitation';
 import {contactBinding} from '../src/crypto/firstContact';
@@ -142,7 +143,7 @@ async function activeInvitedContact(tx:SecurityTransaction,uid:string,scope:stri
 }
 
 export function createAccountAccessService(db: SecurityStore, now = Date.now, anchors=contactSigners, registrationKey?:Promise<CryptoKey>,
-  currentVerifiedEmail?:(uid:string)=>Promise<string|undefined>) {
+  currentVerifiedEmail?:(uid:string)=>Promise<string|undefined>, presence?: PresenceAccess) {
   return {
     async enter(uid: string, emailClaim: unknown, value: unknown, verified=true) {
       requireAccess(platformIdPattern.test(uid) && object(value, ['op', 'code', 'invitation', 'keys'])
@@ -150,8 +151,10 @@ export function createAccountAccessService(db: SecurityStore, now = Date.now, an
         && (value.code === undefined || (value.op === 'admit' && validCode(value.code))), 400, 'invalid-registration');
       const address = safeEmail(emailClaim);
       const at = now();
-      return db.transaction(async (txn) => {
+      let presenceOperation = '';
+      const result = await db.transaction(async (txn) => {
         const [settings, limits, admission] = await Promise.all([txn.read(settingsPath), txn.read(accountPath(uid)), txn.read(admissionPath(uid))]);
+        presenceOperation = typeof limits?.presenceOperation === 'string' ? limits.presenceOperation : '';
         if(!verified){
           requireAccess(address && (!admission || matchesManualAdmission(admission,address)),403,'verification-required');
           if(!admission)requireAccess(!await txn.read('users_public/'+uid),403,'verification-required');
@@ -205,6 +208,12 @@ export function createAccountAccessService(db: SecurityStore, now = Date.now, an
         txn.create('registrationApplications/'+uid,{email:address,at,unverified:!verified});
         return {...status,requested:true,rejected:false};
       });
+      if (presence && result.admitted && (value.op === 'status' || value.op === 'admit')) {
+        // A presence outage must not block chat login. A later authorized
+        // registration status request can retry the idempotent projection.
+        await presence.sync(uid, result.restrictions, presenceOperation).catch(() => undefined);
+      }
+      return result;
     },
 
     async manage(uid: string, authTime: number, value: unknown) {
@@ -241,7 +250,9 @@ export function createAccountAccessService(db: SecurityStore, now = Date.now, an
       requireAccess(read || op==='publishContact' || (id && reason.length > 0 && reason.length <= 200), 400, 'invalid-access-operation');
       if (!read) requireRecentPlatformAuth(authTime, at);
 
-      return db.transaction(async (txn) => {
+      let projection: { restrictions: AccountRestrictions; operation: string } | undefined;
+      const result = await db.transaction(async (txn) => {
+        projection = undefined;
         const grant = await txn.read('platformAdmins/' + uid);
         requireAccess(grant?.active === true && grant.permissions?.[account ? accessPermissions.accounts : accessPermissions.registration] === true,
           403, 'access-administration-denied');
@@ -313,6 +324,11 @@ export function createAccountAccessService(db: SecurityStore, now = Date.now, an
           input.warning, address, input.at, input.enabled, reason,...(input.inviteProof ? [input.scope,(input.inviteProof as Proof).id,(input.inviteProof as Proof).binding,(input.inviteProof as Proof).issuer,(input.inviteProof as Proof).issued,(input.inviteProof as Proof).inviteDevice] : [])]));
         if (prior) {
           requireAccess(prior.actorId === uid && prior.action === action && prior.operationHash === signature, 409, 'access-changed');
+          if (presence && (op === 'resolveApplication' && input.enabled || op === 'restrict' && input.mode !== undefined)) {
+            const raw = await txn.read(accountPath(target));
+            const state = restrictions(raw);
+            if (!isAccountUnavailable(state, at)) projection = { restrictions: state, operation: raw?.presenceOperation ?? '' };
+          }
           return;
         }
         if (op === 'resolveApplication') {
@@ -322,6 +338,10 @@ export function createAccountAccessService(db: SecurityStore, now = Date.now, an
           requireAccess(application && safeEmail(application.email), 404, 'application-not-found');
           requireAccess(input.at===application.at,409,'access-changed');
           if(input.enabled){
+            if (presence) {
+              const raw = await txn.read(accountPath(target));
+              projection = { restrictions: restrictions(raw), operation: raw?.presenceOperation ?? '' };
+            }
             const invitation=application.invitation as InvitationClaim|undefined;
             const verifiedEnrollment=application.verifiedEnrollment;
             const admission={at,...(application.unverified===true && {passwordAddress:application.email})};
@@ -377,9 +397,11 @@ export function createAccountAccessService(db: SecurityStore, now = Date.now, an
           requireAccess(profile && targetGrant?.active !== true && raw?.deleting !== true, 403, 'account-restriction-denied');
           const current = restrictions(raw);
           requireAccess(current.revision === input.revision, 409, 'access-changed');
-          if (enumValue(input.mode, accountModes) && duration(input.hours) && (input.mode !== 'suspended' || input.hours > 0)) {
+          const hours = input.hours;
+          const modeChanged = enumValue(input.mode, accountModes) && duration(hours) && (input.mode !== 'suspended' || hours > 0);
+          if (modeChanged) {
             current.mode = input.mode as AccountMode;
-            current.until = input.mode === 'suspended' ? at + input.hours * hour : 0;
+            current.until = input.mode === 'suspended' ? at + hours * hour : 0;
           } else if (enumValue(input.feature, restrictedFeatures) && duration(input.hours)) {
             current.limits[input.feature] = input.hours ? at + input.hours * hour : 0;
           } else if (typeof input.warning === 'string' && input.warning.trim().length <= 200) {
@@ -387,13 +409,24 @@ export function createAccountAccessService(db: SecurityStore, now = Date.now, an
           } else {
             throw new AccountAccessError(400, 'invalid-access-operation');
           }
-          txn.set(accountPath(target), { ...current, revision: current.revision + 1 });
+          current.revision++;
+          if (presence && modeChanged) {
+            if (isAccountUnavailable(current, at)) {
+              // Revoke before committing the canonical restriction. A failed
+              // transaction can leave access closed, never incorrectly open.
+              await presence.fence(target, current.revision, id);
+            } else projection = { restrictions: current, operation: id };
+          }
+          const presenceOperation = modeChanged ? id : raw?.presenceOperation;
+          txn.set(accountPath(target), { ...current, ...(presenceOperation && { presenceOperation }) });
         }
         txn.create(audit, { action, actorId: uid, targetId: target || null, reason, at, operation: op, operationHash: signature,
           ...(typeof input.mode === 'string' && { mode: input.mode }),
           ...(typeof input.feature === 'string' && { feature: input.feature }),
           ...(typeof input.hours === 'number' && { hours: input.hours }) });
       });
+      if (presence && projection) await presence.sync(target, projection.restrictions, projection.operation);
+      return result;
     },
   };
 }

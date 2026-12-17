@@ -1,3 +1,4 @@
+import type { PresenceAccess } from './presenceAccess';
 import type {createLegacyAccountCleanup} from './legacyServerData';
 import type {AttachmentStorage} from './attachments';
 import { accountDeletionConfirmation, type AccountDeletionState } from '../src/types/accountDeletion';
@@ -13,7 +14,7 @@ function ensure(value: unknown, status: number, code: string): asserts value {
 }
 const batchSize = 20;
 
-export function createAccountDeletion(db: SecurityStore, removeAuth: (uid: string) => Promise<void>, attachments?:AttachmentStorage, legacyCleanup?:ReturnType<typeof createLegacyAccountCleanup>) {
+export function createAccountDeletion(db: SecurityStore, removeAuth: (uid: string) => Promise<void>, attachments?:AttachmentStorage, legacyCleanup?:ReturnType<typeof createLegacyAccountCleanup>, presence?: PresenceAccess) {
   return async (uid: string, authTime: number, body: unknown): Promise<AccountDeletionState> => {
     ensure(platformIdPattern.test(uid) && body && typeof body === 'object' && !Array.isArray(body), 400, 'invalid-deletion');
     const input = body as Record<string, unknown>;
@@ -27,6 +28,7 @@ export function createAccountDeletion(db: SecurityStore, removeAuth: (uid: strin
     const guardPath = 'accountRestrictions/' + uid;
     const result = await db.transaction(async (txn) => {
       const job = await txn.read(jobPath) as Job | undefined;
+      if (op === 'start' && job) await presence?.deleteAccount(uid);
       if (op === 'status' || (op === 'start' && job)) {
         return { stage: job?.stage ?? 'ready', revision: job?.revision ?? 0 } as const;
       }
@@ -38,6 +40,7 @@ export function createAccountDeletion(db: SecurityStore, removeAuth: (uid: strin
         ]);
         ensure(!grant?.active && !registry?.ownerIds?.includes(uid), 409, 'deletion-operator');
         ensure(!quota?.serverIds?.length && !joined.length, 409, 'deletion-server-membership');
+        await presence?.deleteAccount(uid);
         const next: Job = { stage: 'data', revision: 1, index: 0 };
         txn.set(guardPath, { ...prior, mode: 'locked', until: 0, deleting: true, revision: (prior?.revision ?? 0) + 1 });
         txn.create(jobPath, next);
@@ -127,6 +130,7 @@ export function createAccountDeletion(db: SecurityStore, removeAuth: (uid: strin
     });
     if (result.stage === 'complete') {
       try {
+        await presence?.deleteAccount(uid);
         try{await legacyCleanup?.account(uid);}catch{throw new AccountDeletionError(503,'deletion-legacy-unavailable');}
         await removeAuth(uid);
       }

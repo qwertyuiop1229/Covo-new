@@ -1,3 +1,4 @@
+import { createPresenceAccess } from './presenceAccess';
 import { createSecurityServer } from './nodeServer';
 import { firestoreSecurityStore } from './store';
 import { applicationDefault, initializeApp } from 'firebase-admin/app';
@@ -14,7 +15,12 @@ const auth = getAuth(firebase);
 const database = process.env.COVO_FIRESTORE_DATABASE_ID;
 const db = database ? getFirestore(firebase, database) : getFirestore(firebase);
 const legacyUrl = process.env.COVO_LEGACY_RTDB_URL;
-const cleanup = legacyUrl ? createLegacyServerCleanup(legacyUrl, async () => firebase.options.credential
-  ? (await firebase.options.credential.getAccessToken()).access_token : 'owner', projectId.startsWith('demo-')) : undefined;
-createSecurityServer(auth, firestoreSecurityStore(db), origin, undefined, cleanup)
+const token = async () => firebase.options.credential
+  ? (await firebase.options.credential.getAccessToken()).access_token : 'owner';
+const emulator = projectId.startsWith('demo-');
+const cleanup = legacyUrl ? createLegacyServerCleanup(legacyUrl, token, emulator) : undefined;
+const presenceUrl = process.env.COVO_PRESENCE_RTDB_URL;
+const presence = presenceUrl ? createPresenceAccess(presenceUrl, token, emulator) : undefined;
+createSecurityServer(auth, firestoreSecurityStore(db), origin, undefined, cleanup,
+  undefined, undefined, undefined, undefined, undefined, undefined, undefined, false, presence)
   .listen(Number(process.env.COVO_SECURITY_PORT ?? 3100), '0.0.0.0');

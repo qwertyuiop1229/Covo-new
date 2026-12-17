@@ -1,3 +1,4 @@
+import { createPresenceAccess } from './presenceAccess';
 import {createRegistrationReceiptKey} from './registrationReceipt';
 export { PushInbox } from './push';
 import { cert, getApps, initializeApp } from 'firebase-admin/app';
@@ -33,6 +34,7 @@ interface Env {
   FIREBASE_AUTH_EMULATOR_HOST?: string;
   FIRESTORE_EMULATOR_HOST?: string;
   COVO_LEGACY_RTDB_URL?: string;
+  COVO_PRESENCE_RTDB_URL?: string;
   COVO_ACCOUNT_LEGACY_RTDB_URL?:string;
 }
 
@@ -102,7 +104,8 @@ function start(env: Env) {
   createRegistrationReceiptKey(env.COVO_FIREBASE_SERVICE_ACCOUNT || crypto.randomUUID(),
     JSON.stringify([projectId,env.COVO_FIRESTORE_DATABASE_ID,origin])),purgeDiagnostics,
   env.COVO_ACCOUNT_LEGACY_RTDB_URL?createLegacyAccountCleanup(env.COVO_ACCOUNT_LEGACY_RTDB_URL,token,local):undefined,
-  env.COVO_PERSIST_MLS_ORIGINAL_DEVICE === '1');
+  env.COVO_PERSIST_MLS_ORIGINAL_DEVICE === '1',
+  env.COVO_PRESENCE_RTDB_URL ? createPresenceAccess(env.COVO_PRESENCE_RTDB_URL, token, local) : undefined);
 }
 
 export default {

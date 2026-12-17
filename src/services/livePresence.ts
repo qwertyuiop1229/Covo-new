@@ -3,21 +3,21 @@ import { getDatabase, goOffline, goOnline, onDisconnect, onValue, push, ref, rem
 import type { UserStatus } from '../types/covo';
 
 export const presenceUrl: string | undefined = import.meta.env.VITE_COVO_PRESENCE_DATABASE_URL || undefined;
-const root = 'presenceV2';
+const account = (uid: string) => 'presenceV2/accounts/' + uid;
 
 export function presenceDatabase(app: FirebaseApp) {
   return presenceUrl ? getDatabase(app, presenceUrl) : null;
 }
 
 export function observePresenceMode(db: Database, uid: string, receive: (mode: UserStatus | undefined) => void, denied = () => receive(undefined)) {
-  return onValue(ref(db, root + '/modes/' + uid), snapshot => {
+  return onValue(ref(db, account(uid) + '/mode'), snapshot => {
     const mode = snapshot.val();
     receive(mode === 'online' || mode === 'idle' || mode === 'dnd' || mode === 'offline' ? mode : undefined);
   }, denied);
 }
 
 export function savePresenceMode(db: Database, uid: string, mode: UserStatus) {
-  return set(ref(db, root + '/modes/' + uid), mode);
+  return set(ref(db, account(uid) + '/mode'), mode);
 }
 
 export function observeLivePresence(db: Database, uid: string, receive: (status: UserStatus) => void) {
@@ -39,7 +39,7 @@ export function observeLivePresence(db: Database, uid: string, receive: (status:
       update();
       return;
     }
-    stopSessions = onValue(ref(db, root + '/sessions/' + uid), snapshot => {
+    stopSessions = onValue(ref(db, account(uid) + '/sessions'), snapshot => {
       let visible = false;
       snapshot.forEach(child => { if (child.val() === true) visible = true; });
       connectionStatus = visible ? 'online' : snapshot.exists() ? 'idle' : 'offline';
@@ -81,7 +81,7 @@ export function publishPresence(db: Database, uid: string, foreground: () => boo
     if (previous && previous === pendingWrite) void remove(previous).catch(() => undefined);
     currentValue = undefined;
     if (!snapshot.val()) return;
-    const path = push(ref(db, root + '/sessions/' + uid));
+    const path = push(ref(db, account(uid) + '/sessions'));
     void onDisconnect(path).remove().then(() => {
       if (epoch !== generation) return;
       if (!active) return onDisconnect(path).cancel();

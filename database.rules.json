@@ -3,19 +3,19 @@
     ".read": false,
     ".write": false,
     "presenceV2": {
-      "modes": {
+      "accounts": {
         "$uid": {
-          ".read": "auth != null && root.child('presenceAccess').child(auth.uid).val() == true && root.child('presenceAccess').child($uid).val() == true",
-          ".write": "auth != null && auth.uid == $uid && (auth != null && root.child('presenceAccess').child(auth.uid).val() == true)",
-          ".validate": "(newData.val() == 'online' || newData.val() == 'idle' || newData.val() == 'dnd' || newData.val() == 'offline')"
-        }
-      },
-      "sessions": {
-        "$uid": {
-          ".read": "auth != null && root.child('presenceAccess').child(auth.uid).val() == true && root.child('presenceAccess').child($uid).val() == true && root.child('presenceV2').child('modes').child($uid).val() != 'offline'",
-          "$session": {
-            ".write": "auth != null && auth.uid == $uid && (!newData.exists() || ((auth != null && root.child('presenceAccess').child(auth.uid).val() == true) && root.child('presenceV2').child('modes').child($uid).val() != 'offline'))",
-            ".validate": "newData.isBoolean() && $session.matches(/^[A-Za-z0-9_-]{20}$/)"
+          "mode": {
+            ".read": "auth != null && root.child('presenceV2/accounts').child(auth.uid).child('access/enabled').val() == true",
+            ".write": "auth != null && auth.uid == $uid && data.parent().child('access/enabled').val() == true",
+            ".validate": "newData.val() == 'online' || newData.val() == 'idle' || newData.val() == 'dnd' || newData.val() == 'offline'"
+          },
+          "sessions": {
+            ".read": "auth != null && root.child('presenceV2/accounts').child(auth.uid).child('access/enabled').val() == true && data.parent().child('access/enabled').val() == true && data.parent().child('mode').val() != 'offline'",
+            "$session": {
+              ".write": "auth != null && auth.uid == $uid && (!newData.exists() || (data.parent().parent().child('access/enabled').val() == true && data.parent().parent().child('mode').exists() && data.parent().parent().child('mode').val() != 'offline'))",
+              ".validate": "newData.isBoolean() && $session.matches(/^[A-Za-z0-9_-]{20}$/)"
+            }
           }
         }
       }

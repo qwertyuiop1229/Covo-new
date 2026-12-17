@@ -64,7 +64,7 @@ export function useLivePresence(user: FirebaseUser | null, app: Parameters<typeo
         setSharedMode({ owner: user, mode: selected });
       }
       lifecycle.setEnabled(Boolean(selected && selected !== 'offline'));
-    }, () => lifecycle.setEnabled(false));
+    }, lifecycle.stop);
     stopPublishing.current = lifecycle.stop;
     return () => {
       active = false;

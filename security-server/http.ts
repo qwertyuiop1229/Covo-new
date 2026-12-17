@@ -1,3 +1,4 @@
+import type { PresenceAccess } from './presenceAccess';
 import type {createLegacyAccountCleanup} from './legacyServerData';
 import { linkedDirectory, LinkedDenied } from './linkedDirectory';
 import { notifyDm, type PushCall, type Schedule } from './push';
@@ -53,12 +54,12 @@ async function readJson(request: Request, maxBytes = 96 * 1024): Promise<unknown
 export function createSecurityHandler(auth: Auth, db: SecurityStore, origin: string, attachmentStorage?: AttachmentStorage,
   cleanupLegacyServer?: (server: string) => Promise<void>, submitDiagnostic?: SubmitDiagnostic, manageDiagnostics?: ManageDiagnostics,
   storageCursorKey?: Promise<CryptoKey>, push?: PushCall, registrationKey?:Promise<CryptoKey>, purgeDiagnostics?:(uid:string)=>Promise<void>,
-  legacyAccountCleanup?:ReturnType<typeof createLegacyAccountCleanup>, persistOriginalMlsDevice = false) {
+  legacyAccountCleanup?:ReturnType<typeof createLegacyAccountCleanup>, persistOriginalMlsDevice = false, presence?: PresenceAccess) {
   const readRecoverySupport = createRecoverySupportReader(db);
   const accountAccess = createAccountAccessService(db,undefined,undefined,registrationKey,registrationKey?async uid=>{
     const account=await auth.getUser(uid);
     return account.emailVerified && !account.disabled ? account.email : undefined;
-  }:undefined);
+  }:undefined,presence);
   const deleteAccount = createAccountDeletion(db, async uid=>{
     try{
       if(push && !(await push({op:'purge',uid})).ok)throw Error();
@@ -70,7 +71,7 @@ export function createSecurityHandler(auth: Auth, db: SecurityStore, origin: str
       const code=(error as {code?:string}).code;
       if(code!=='auth/user-not-found')throw new AccountDeletionError(403,'deletion-auth-self-required');
     }
-  }, attachmentStorage,legacyAccountCleanup);
+  }, attachmentStorage,legacyAccountCleanup,presence);
   const operations = createServiceOperations(db);
   const readStorage = createPlatformStorageReader(db, attachmentStorage, storageCursorKey);
   const admin = createServerAdminService(db);
