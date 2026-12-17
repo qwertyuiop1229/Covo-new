@@ -3,8 +3,8 @@ import { readFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import { initializeTestEnvironment } from '@firebase/rules-unit-testing';
-import { get, ref, set } from 'firebase/database';
-import { chromium, webkit } from 'playwright';
+import { get, ref, set, update } from 'firebase/database';
+import { chromium, firefox, webkit, type Page } from 'playwright';
 import { createServer } from 'vite';
 
 test('live presence merges connections and enforces access with the deployed rules file', { timeout: 45_000 }, async t => {
@@ -42,6 +42,10 @@ test('live presence merges connections and enforces access with the deployed rul
               stopMobile = () => { stop(); lifecycle.stop(); };
             },
             stopMobile() { stopMobile?.(); },
+            prerender(value) {
+              Object.defineProperty(document,'prerendering',{configurable:true,value});
+              if (!value) document.dispatchEvent(new Event('prerenderingchange'));
+            },
             visibility(hidden) {
               Object.defineProperty(document,'hidden',{configurable:true,value:hidden});
               document.dispatchEvent(new Event('visibilitychange'));
@@ -75,12 +79,15 @@ test('live presence merges connections and enforces access with the deployed rul
   });
   await server.listen();
   t.after(() => server.close());
-  const browser = await (process.env.COVO_PRESENCE_BROWSER === 'webkit' ? webkit : chromium).launch();
+  const engine = process.env.COVO_PRESENCE_BROWSER;
+  const browser = await (engine === 'webkit' ? webkit : engine === 'firefox' ? firefox : chromium).launch();
   t.after(() => browser.close());
   const origin = 'http://127.0.0.1:' + (server.httpServer!.address() as AddressInfo).port;
   const writes = new WeakMap<object, number>();
-  const open = async (uid: string, mobile = false) => {
-    const page = await browser.newPage({ viewport: mobile ? {width:390,height:844} : {width:1200,height:850} });
+  const open = async (uid: string, mobile = false, configure?: (page: Page) => Promise<void>) => {
+    const tablet = process.env.COVO_PRESENCE_FORM === 'ipad';
+    const page = await browser.newPage({ hasTouch: mobile, viewport: mobile ? (tablet ? {width:820,height:1180} : {width:390,height:844}) : {width:1200,height:850} });
+    await configure?.(page);
     page.on('websocket', socket => {
       if (new URL(socket.url()).host !== process.env.FIREBASE_DATABASE_EMULATOR_HOST) return;
       socket.on('framesent', ({payload}) => {
@@ -143,7 +150,10 @@ test('live presence merges connections and enforces access with the deployed rul
     assert.equal(count, expected);
   }
   await mobile.clock.install();
-  await mobile.evaluate("fixture.startMobile(); fixture.event('focus');");
+  await mobile.evaluate("fixture.prerender(true); fixture.startMobile(); fixture.event('focus');");
+  await mobile.waitForFunction(() => document.querySelector('#connected')?.textContent === 'false');
+  await expectRecords(0);
+  await mobile.evaluate("fixture.prerender(false); fixture.event('focus');");
   await observed('online');
   await expectRecords(1);
   await mobile.evaluate("fixture.visibility(true); fixture.event('blur');");
@@ -161,7 +171,13 @@ test('live presence merges connections and enforces access with the deployed rul
   await observed('idle');
   await mobile.evaluate("fixture.event('touchstart');");
   await observed('online');
+  const beforeTransient = writes.get(mobile) ?? 0;
+  await mobile.evaluate("fixture.event('blur'); fixture.event('focus');");
+  await mobile.clock.runFor(450);
+  assert.equal(await bob.locator('#presence').textContent(), 'online');
+  assert.equal(writes.get(mobile), beforeTransient);
   await mobile.evaluate("fixture.event('blur');");
+  await mobile.clock.runFor(450);
   await observed('idle');
   await mobile.evaluate("fixture.event('focus');");
   await observed('online');
@@ -190,6 +206,16 @@ test('live presence merges connections and enforces access with the deployed rul
   await expectRecords(0);
   await mobile.evaluate("fixture.network(true); fixture.event('focus');");
   await observed('online');
+  await mobile.evaluate('fixture.visibility(true)');
+  await observed('idle');
+  // Change the wall clock without firing JS timers, as with a suspended process.
+  const backgroundTime = await mobile.evaluate(() => Date.now());
+  const writesBeforeSleep = writes.get(mobile) ?? 0;
+  await mobile.clock.setSystemTime(backgroundTime + 15 * 60 * 1000 + 1);
+  await mobile.evaluate('fixture.visibility(false)');
+  await observed('online');
+  await expectRecords(1);
+  assert.ok((writes.get(mobile) ?? 0) > writesBeforeSleep);
   await mobile.evaluate("fixture.event('pagehide'); fixture.visibility(true);");
   await observed('offline');
   await mobile.evaluate("fixture.event('pageshow');");
@@ -207,5 +233,75 @@ test('live presence merges connections and enforces access with the deployed rul
   await observed('offline');
   await mobile.waitForFunction(() => document.querySelector('#connected')?.textContent === 'false');
   await mobile.evaluate("fixture.event('pageshow'); fixture.event('focus'); fixture.network(true);");
+  await expectRecords(0);
+
+  // Drop the acknowledgement after the real RTDB server receives the set.
+  // The browser can replay that set when reconnecting, but its old key must
+  // still be removed, and another device's key must survive.
+  if (engine !== 'webkit' && engine !== 'firefox') {
+    let dropAck = true;
+    const lost = Promise.withResolvers<void>();
+    const lossy = await open('Alice', true, page => page.routeWebSocket(/\/\.ws(?:\?|$)/, socket => {
+      const upstream = socket.connectToServer();
+      let withheld: number | undefined;
+      socket.onMessage(message => {
+        if (typeof message === 'string' && message.startsWith('{')) {
+          const packet = JSON.parse(message).d;
+          if (dropAck && packet?.a === 'p' && packet.b?.p?.includes('/presenceV2/sessions/Alice/') && packet.b?.d === true) {
+            dropAck = false;
+            withheld = packet.r;
+          }
+        }
+        upstream.send(message);
+      });
+      upstream.onMessage(message => {
+        if (withheld !== undefined && typeof message === 'string' && message.startsWith('{') && JSON.parse(message).d?.r === withheld) {
+          lost.resolve();
+          withheld = undefined;
+          return;
+        }
+        socket.send(message);
+      });
+    }));
+    await pc.evaluate('fixture.publish()');
+    await expectRecords(1);
+    await lossy.evaluate('fixture.publish()');
+    const ackTimeout = AbortSignal.timeout(5000);
+    await Promise.race([lost.promise, new Promise((_, reject) => ackTimeout.addEventListener('abort', () => reject(new Error('No RTDB acknowledgement observed')), {once:true}))]);
+    await expectRecords(2);
+    await lossy.evaluate('fixture.offline()');
+    await expectRecords(1);
+    await observed('online');
+    await lossy.evaluate('fixture.online()');
+    await expectRecords(2);
+    await lossy.evaluate('fixture.close()');
+    await expectRecords(1);
+    await observed('online');
+    await pc.evaluate('fixture.close()');
+    await observed('offline');
+    await expectRecords(0);
+
+    const killed = await open('Alice');
+    await killed.evaluate('fixture.publish()');
+    await observed('online');
+    const cdp = await killed.context().newCDPSession(killed);
+    const crashed = killed.waitForEvent('crash', {timeout:5000});
+    void cdp.send('Page.crash').catch(() => undefined);
+    await crashed;
+    await observed('offline');
+    await expectRecords(0);
+  }
+
+  const cancelled = await open('Alice');
+  await cancelled.evaluate('fixture.publish()');
+  await observed('online');
+  await env.withSecurityRulesDisabled(ctx => update(ref(ctx.database()), {
+    'presenceAccess/Alice': null,
+    'presenceV2/modes/Alice': null,
+    'presenceV2/sessions/Alice': null,
+  }));
+  await observed('offline');
+  assert.equal(await cancelled.evaluate("fixture.canWrite('presenceV2/modes/Alice','online')"), false);
+  assert.equal(await bob.evaluate("fixture.canRead('presenceV2/sessions/Alice')"), false);
   await expectRecords(0);
 });

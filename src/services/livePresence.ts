@@ -104,53 +104,66 @@ export function publishPresence(db: Database, uid: string, foreground: () => boo
 
 const idleAfter = 5 * 60 * 1000;
 const pauseAfter = 15 * 60 * 1000;
+const blurGrace = 400;
 type Activity = 'active' | 'away' | 'paused';
+const isPrerendering = () => (document as Document & { prerendering?: boolean }).prerendering === true;
 
 export function trackPresenceActivity(changed: (state: Activity) => void) {
   let lastInput = Date.now();
   let hiddenSince: number | undefined;
+  let blurTimer: ReturnType<typeof setTimeout> | undefined;
   let obscured = document.hidden || !document.hasFocus();
   let suspended = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let state: Activity | undefined;
 
+  const setActivity = (next: Activity) => {
+    if (state === next) return;
+    state = next;
+    changed(next);
+  };
   const check = () => {
     clearTimeout(timer);
     const now = Date.now();
     if (document.hidden || obscured) hiddenSince ??= now;
     else hiddenSince = undefined;
     const remaining = hiddenSince === undefined ? idleAfter - (now - lastInput) : pauseAfter - (now - hiddenSince);
-    const next = suspended || hiddenSince !== undefined && remaining <= 0 ? 'paused'
+    const paused = suspended || isPrerendering();
+    const next = paused || hiddenSince !== undefined && remaining <= 0 ? 'paused'
       : hiddenSince !== undefined || remaining <= 0 ? 'away' : 'active';
-    timer = !suspended && remaining > 0 ? setTimeout(check, remaining) : undefined;
-    if (state !== next) {
-      state = next;
-      changed(next);
-    }
+    timer = !paused && remaining > 0 ? setTimeout(check, remaining) : undefined;
+    setActivity(next);
   };
 
-  const input = () => {
-    if (document.hidden) return;
-    const needsResume = suspended || obscured;
-    suspended = false;
-    obscured = false;
-    lastInput = Date.now();
-    if (needsResume || state !== 'active') check();
-  };
   const foreground = () => {
-    if (document.hidden) return;
+    if (document.hidden || isPrerendering()) return;
+    clearTimeout(blurTimer);
+    // A suspended WebKit process may never run the background expiry timer.
+    // Retire that connection once before resuming if its deadline passed.
+    if (hiddenSince !== undefined && Date.now() - hiddenSince >= pauseAfter) setActivity('paused');
     suspended = false;
     obscured = false;
     lastInput = Date.now();
     check();
   };
+  const input = () => {
+    if (document.hidden || isPrerendering()) return;
+    clearTimeout(blurTimer);
+    lastInput = Date.now();
+    if (suspended || obscured || state !== 'active') foreground();
+  };
   const focus = () => { if (!suspended || document.hasFocus()) foreground(); };
-  const blur = () => { obscured = true; check(); };
+  const blur = () => {
+    clearTimeout(blurTimer);
+    // Native popovers and fast window changes can emit a brief blur only.
+    blurTimer = setTimeout(() => { obscured = true; check(); }, blurGrace);
+  };
   const visibility = () => {
+    clearTimeout(blurTimer);
     if (document.hidden) check();
     else foreground();
   };
-  const pause = () => { suspended = true; check(); };
+  const pause = () => { clearTimeout(blurTimer); suspended = true; check(); };
   const resume = () => foreground();
   const events = ['pointerdown', 'touchstart', 'keydown', 'wheel', 'scroll', 'mousemove'] as const;
   for (const event of events) window.addEventListener(event, input, { passive: true, capture: true });
@@ -161,11 +174,13 @@ export function trackPresenceActivity(changed: (state: Activity) => void) {
   document.addEventListener('visibilitychange', visibility);
   document.addEventListener('freeze', pause);
   document.addEventListener('resume', resume);
+  document.addEventListener('prerenderingchange', visibility);
   // A background page may get pageshow before visibilitychange. Wait until it
   // is visible before clearing suspension or reopening the connection.
   check();
   return () => {
     clearTimeout(timer);
+    clearTimeout(blurTimer);
     for (const event of events) window.removeEventListener(event, input, true);
     window.removeEventListener('focus', focus);
     window.removeEventListener('blur', blur);
@@ -174,6 +189,7 @@ export function trackPresenceActivity(changed: (state: Activity) => void) {
     document.removeEventListener('visibilitychange', visibility);
     document.removeEventListener('freeze', pause);
     document.removeEventListener('resume', resume);
+    document.removeEventListener('prerenderingchange', visibility);
   };
 }
 
