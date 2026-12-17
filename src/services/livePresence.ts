@@ -1,5 +1,5 @@
 import type { FirebaseApp } from 'firebase/app';
-import { getDatabase, onDisconnect, onValue, push, ref, remove, set, type Database } from 'firebase/database';
+import { getDatabase, goOffline, goOnline, onDisconnect, onValue, push, ref, remove, set, type Database } from 'firebase/database';
 import type { UserStatus } from '../types/covo';
 
 export const presenceUrl: string | undefined = import.meta.env.VITE_COVO_PRESENCE_DATABASE_URL || undefined;
@@ -44,7 +44,7 @@ export function observeLivePresence(db: Database, uid: string, receive: (status:
       snapshot.forEach(child => { if (child.val() === true) visible = true; });
       connectionStatus = visible ? 'online' : snapshot.exists() ? 'idle' : 'offline';
       update();
-    }, () => { connectionStatus = 'offline'; update(); });
+    }, () => { stopSessions = undefined; connectionStatus = 'offline'; update(); });
   });
   return () => { stopMode(); stopSessions?.(); };
 }
@@ -54,6 +54,8 @@ export function publishPresence(db: Database, uid: string, foreground: () => boo
   let connection: ReturnType<typeof push> | undefined;
   let currentValue: boolean | undefined;
   let generation = 0;
+  let latestWrite = 0;
+  let pendingWrite: ReturnType<typeof push> | undefined;
 
   const refresh = () => {
     if (!active || !connection) return;
@@ -61,17 +63,28 @@ export function publishPresence(db: Database, uid: string, foreground: () => boo
     if (value === currentValue) return;
     currentValue = value;
     const path = connection;
-    return set(path, value).catch(() => { if (connection === path) currentValue = undefined; });
+    const write = ++latestWrite;
+    pendingWrite = path;
+    return set(path, value).catch(() => {
+      if (connection === path && write === latestWrite) currentValue = undefined;
+    }).finally(() => {
+      if (write === latestWrite) pendingWrite = undefined;
+    });
   };
 
   const stop = onValue(ref(db, '.info/connected'), snapshot => {
     const epoch = ++generation;
+    const previous = connection;
     connection = undefined;
+    // RTDB can replay an unacknowledged set on the next transport. Queue its
+    // removal behind it so a retired connection cannot appear online again.
+    if (previous && previous === pendingWrite) void remove(previous).catch(() => undefined);
     currentValue = undefined;
     if (!snapshot.val()) return;
     const path = push(ref(db, root + '/sessions/' + uid));
     void onDisconnect(path).remove().then(() => {
-      if (!active || epoch !== generation) return;
+      if (epoch !== generation) return;
+      if (!active) return onDisconnect(path).cancel();
       connection = path;
       return refresh();
     }).catch(() => undefined);
@@ -84,45 +97,131 @@ export function publishPresence(db: Database, uid: string, foreground: () => boo
       stop();
       const path = connection;
       connection = undefined;
-      if (path) return remove(path).catch(() => undefined);
+      if (path) return remove(path).then(() => onDisconnect(path).cancel()).catch(() => undefined);
     },
   };
 }
 
-export function trackPresenceActivity(changed: () => void) {
-  const idleAfter = 5 * 60 * 1000;
-  let lastInput = performance.now();
+const idleAfter = 5 * 60 * 1000;
+const pauseAfter = 15 * 60 * 1000;
+type Activity = 'active' | 'away' | 'paused';
+
+export function trackPresenceActivity(changed: (state: Activity) => void) {
+  let lastInput = Date.now();
+  let hiddenSince: number | undefined;
+  let obscured = document.hidden || !document.hasFocus();
+  let suspended = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let available = !document.hidden;
+  let state: Activity | undefined;
 
   const check = () => {
     clearTimeout(timer);
-    timer = undefined;
-    if (!document.hidden) {
-      const remaining = idleAfter - (performance.now() - lastInput);
-      if (remaining > 0) timer = setTimeout(check, remaining);
+    const now = Date.now();
+    if (document.hidden || obscured) hiddenSince ??= now;
+    else hiddenSince = undefined;
+    const remaining = hiddenSince === undefined ? idleAfter - (now - lastInput) : pauseAfter - (now - hiddenSince);
+    const next = suspended || hiddenSince !== undefined && remaining <= 0 ? 'paused'
+      : hiddenSince !== undefined || remaining <= 0 ? 'away' : 'active';
+    timer = !suspended && remaining > 0 ? setTimeout(check, remaining) : undefined;
+    if (state !== next) {
+      state = next;
+      changed(next);
     }
-    const next = timer !== undefined;
-    if (available === next) return;
-    available = next;
-    changed();
   };
+
   const input = () => {
-    lastInput = performance.now();
-    if (timer === undefined) check();
+    if (document.hidden) return;
+    const needsResume = suspended || obscured;
+    suspended = false;
+    obscured = false;
+    lastInput = Date.now();
+    if (needsResume || state !== 'active') check();
   };
-  const events = ['pointerdown', 'keydown', 'wheel'] as const;
-  for (const event of events) window.addEventListener(event, input, { passive: true });
-  document.addEventListener('visibilitychange', check);
-  window.addEventListener('pageshow', check);
+  const foreground = () => {
+    if (document.hidden) return;
+    suspended = false;
+    obscured = false;
+    lastInput = Date.now();
+    check();
+  };
+  const focus = () => { if (!suspended || document.hasFocus()) foreground(); };
+  const blur = () => { obscured = true; check(); };
+  const visibility = () => {
+    if (document.hidden) check();
+    else foreground();
+  };
+  const pause = () => { suspended = true; check(); };
+  const resume = () => foreground();
+  const events = ['pointerdown', 'touchstart', 'keydown', 'wheel', 'scroll', 'mousemove'] as const;
+  for (const event of events) window.addEventListener(event, input, { passive: true, capture: true });
+  window.addEventListener('focus', focus);
+  window.addEventListener('blur', blur);
+  window.addEventListener('pagehide', pause);
+  window.addEventListener('pageshow', resume);
+  document.addEventListener('visibilitychange', visibility);
+  document.addEventListener('freeze', pause);
+  document.addEventListener('resume', resume);
+  // A background page may get pageshow before visibilitychange. Wait until it
+  // is visible before clearing suspension or reopening the connection.
   check();
+  return () => {
+    clearTimeout(timer);
+    for (const event of events) window.removeEventListener(event, input, true);
+    window.removeEventListener('focus', focus);
+    window.removeEventListener('blur', blur);
+    window.removeEventListener('pagehide', pause);
+    window.removeEventListener('pageshow', resume);
+    document.removeEventListener('visibilitychange', visibility);
+    document.removeEventListener('freeze', pause);
+    document.removeEventListener('resume', resume);
+  };
+}
+
+export function followPresenceLifecycle(db: Database, uid: string) {
+  let enabled = false;
+  let stopped = false;
+  let activity: Activity = 'paused';
+  let session: ReturnType<typeof publishPresence> | undefined;
+
+  const reconcile = () => {
+    if (!enabled || activity === 'paused') {
+      void session?.close();
+      session = undefined;
+    } else if (session) {
+      void session.refresh();
+    } else {
+      session = publishPresence(db, uid, () => activity === 'active');
+    }
+  };
+  // The RTDB connection is dedicated to presence. Release it on page
+  // suspension or prolonged backgrounding without interrupting chat.
+  const syncTransport = () => {
+    if (activity === 'paused' || !navigator.onLine) goOffline(db);
+    else goOnline(db);
+  };
+  const stopTracking = trackPresenceActivity(next => {
+    const pausedBefore = activity === 'paused';
+    activity = next;
+    reconcile();
+    if (pausedBefore || next === 'paused') syncTransport();
+  });
+  window.addEventListener('offline', syncTransport);
+  window.addEventListener('online', syncTransport);
   return {
-    available: () => available,
+    setEnabled(next: boolean) {
+      if (stopped || enabled === next) return;
+      enabled = next;
+      reconcile();
+    },
     stop() {
-      clearTimeout(timer);
-      for (const event of events) window.removeEventListener(event, input);
-      document.removeEventListener('visibilitychange', check);
-      window.removeEventListener('pageshow', check);
+      if (stopped) return;
+      stopped = true;
+      enabled = false;
+      reconcile();
+      stopTracking();
+      window.removeEventListener('offline', syncTransport);
+      window.removeEventListener('online', syncTransport);
+      goOffline(db);
     },
   };
 }
