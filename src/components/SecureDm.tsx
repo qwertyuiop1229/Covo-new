@@ -28,9 +28,9 @@ import type { User } from 'firebase/auth';
 import { auth, db, firebaseConfig } from '../firebase';
 import { openDeviceVaultStore } from '../crypto/deviceStore';
 import { accountKeyFingerprint } from '../crypto/deviceKeys';
-import { createOlmConversation, createOlmIdentity, DM_SEND_QUEUE_LIMIT, loadOlm, openOlmStore, verifyOlmBundle, type DmLine, type OlmBundle, type OlmStore } from '../crypto/olmDm';
+import { createOlmConversation, DM_SEND_QUEUE_LIMIT, loadOlm, openOlmStore, type DmLine, type OlmBundle, type OlmStore } from '../crypto/olmDm';
 import { clearSessionDeviceKeys, openActiveDmConnection, openSessionDeviceKeys } from '../services/deviceLifecycleClient';
-import { createOlmDmDirectory, OlmDmAccessError, OlmPeerChangedError } from '../services/firestoreOlmDm';
+import { createOlmDmDirectory, ensureOlmIdentity, OlmDmAccessError, OlmPeerChangedError } from '../services/firestoreOlmDm';
 import { ChatDeviceGate, deviceAccessMessage } from './ChatDeviceGate';
 import { rememberedDeviceStore } from '../crypto/rememberedDevice';
 import { securityConfigured } from '../services/securityApiClient';
@@ -465,24 +465,11 @@ export function SecureDm({ user, peerId, thread, name, profiles, legacy, blocked
         }
       }
       const keyDirectory = createOlmDmDirectory(active.database, user.uid,
-        () => hasLoginProof(user) && auth.currentUser === user && !readChatLock(user.uid));
+        () => mounted.current && hasLoginProof(user) && auth.currentUser === user && !readChatLock(user.uid));
       const opened = await openOlmStore(namespace + (active.epoch ? '-epoch-' + active.epoch : ''), user.uid, passphrase);
       let keep = false;
       try {
-        const own = await keyDirectory.read(user.uid);
-        const bundle = await opened.update(async (current) => {
-          if (!current && own) throw new Error('Existing Olm key missing locally');
-          const state = current ?? await createOlmIdentity(vault.publicKeys, keys.deviceSigningKey);
-          if (own && (own.signature !== state.bundle.signature || (own.epoch ?? 0) !== active.epoch)) {
-            throw new Error('Local identity mismatch');
-          }
-          return { state, result: state.bundle };
-        });
-        if (!mounted.current) return;
-        // The fresh directory read already verified the published identity.
-        // A missing bundle still needs the transaction to resolve concurrent first publication.
-        if (own) await verifyOlmBundle(bundle, user.uid);
-        else await keyDirectory.publish(bundle);
+        const bundle = await ensureOlmIdentity(keyDirectory, opened, vault.publicKeys, keys.deviceSigningKey, active.epoch);
         const ownFingerprint = await accountKeyFingerprint(bundle.device);
         if (!mounted.current) return;
         await checkPeer(bundle.signature, opened, keyDirectory);

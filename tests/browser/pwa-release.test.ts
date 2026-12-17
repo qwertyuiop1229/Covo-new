@@ -630,7 +630,8 @@ for(const manual of [true,false])test('production entry requires admission for '
     const page=await browser.newPage({serviceWorkers:'block'});
     page.setDefaultTimeout(6000);
     const chunks:string[]=[];
-    let verified=false, admitted=false, loginOK=false, requested=false, sent=0;
+    let verified=false, tokenVerified=false, admitted=false, loginOK=false, requested=false, sent=0, refreshes=0;
+    const registrationRequests: {op:string; verified:boolean}[]=[];
     const email='local@example.test';
     const localId='fixture';
     await page.route('**/*', route=>{
@@ -638,8 +639,18 @@ for(const manual of [true,false])test('production entry requires admission for '
       const url=new URL(req.url());
       if(url.origin===origin){
         if(url.pathname==='/_session/start') {
-          if(req.postDataJSON().op==='apply'||verified)requested=true;
-          return admitted && requested ? route.fulfill({status:204}) : route.fulfill({json:{admitted:false,requested,mode:'approval',restrictions:{mode:'active'}}});
+          const {op,keys}=req.postDataJSON();
+          const token=req.headers().authorization.split('.')[1];
+          const verifiedClaim=JSON.parse(Buffer.from(token,'base64url').toString()).email_verified;
+          registrationRequests.push({op,verified:verifiedClaim});
+          if(op==='applyRegistrationDevice'){
+            assert.equal(verifiedClaim,true);
+            assert.equal(keys.uid,localId);
+          }
+          if(op==='apply'||op==='applyRegistrationDevice')requested=true;
+          return admitted && requested ? route.fulfill({status:204}) : route.fulfill({json:{admitted:false,requested,mode:'approval',
+            registrationDeviceReady:op==='prepareRegistration'&&verifiedClaim&&!requested,
+            devicePrepared:requested&&!manual,restrictions:{mode:'active'}}});
         }
         if(url.pathname.startsWith('/assets/App-')) chunks.push(url.pathname);
         return route.continue();
@@ -650,7 +661,8 @@ for(const manual of [true,false])test('production entry requires admission for '
       if(url.pathname.endsWith('sendOobCode')){sent++;return route.fulfill({headers,json:{email}});}
       if(!loginOK && url.pathname.endsWith('signInWithPassword')) return route.fulfill({headers,status:400,json:{error:{message:'INVALID_LOGIN_CREDENTIALS'}}});
       const now=Math.floor(Date.now()/1000);
-      const payload=Buffer.from(JSON.stringify({sub:localId,iat:now,auth_time:now,exp:now+3600,email_verified:verified,firebase:{sign_in_provider:'password'}})).toString('base64url');
+      if(url.pathname.endsWith('/token')){refreshes++;tokenVerified=verified;}
+      const payload=Buffer.from(JSON.stringify({sub:localId,iat:now,auth_time:now,exp:now+3600,email_verified:tokenVerified,firebase:{sign_in_provider:'password'}})).toString('base64url');
       const token='e30.'+payload+'.fixture';
       const json=url.pathname.endsWith('accounts:lookup') ? {users:[{email,localId,emailVerified:verified}]} :
         url.pathname.endsWith('/token') ? {access_token:token,expires_in:'3600',refresh_token:'fixture'} :
@@ -676,10 +688,17 @@ for(const manual of [true,false])test('production entry requires admission for '
       await page.getByText('メールの確認を完了する').click();
       await page.getByRole('alert').waitFor();
       assert.equal(chunks.length,0);
+      const beforeVerification=registrationRequests.length;
+      const beforeRefresh=refreshes;
       verified=true;
       await page.getByText('メールの確認を完了する').click();
+      await page.getByRole('button',{name:'承認状況を確認',exact:true}).waitFor();
+      assert.deepEqual(registrationRequests.slice(beforeVerification),[
+        {op:'prepareRegistration',verified:true},{op:'applyRegistrationDevice',verified:true},
+      ]);
+      assert.equal(refreshes-beforeRefresh,1);
     }
-    await page.getByText('承認状況を確認').waitFor();
+    await page.getByRole('button',{name:'承認状況を確認',exact:true}).waitFor();
     assert.equal(sent,manual?0:1);
     assert.equal(chunks.length,0);
     admitted=true;
@@ -694,7 +713,7 @@ for(const manual of [true,false])test('production entry requires admission for '
       fresh.observe(document.body,{childList:true});
     });
     const loaded=page.waitForResponse(r=>r.url().startsWith(origin+'/assets/App-')&&r.url().endsWith('.js')&&r.ok());
-    await page.getByText('承認状況を確認').click();
+    await page.getByRole('button',{name:'承認状況を確認',exact:true}).click();
     await loaded;
     assert.equal(await page.locator('#covo-launch[data-continuous=yes]').count(),1);
     assert.equal(await page.locator('.covo-launch').count(),1);

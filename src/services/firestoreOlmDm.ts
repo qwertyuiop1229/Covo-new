@@ -1,5 +1,6 @@
 import { collection, doc, getDocFromServer, runTransaction, serverTimestamp, type DocumentSnapshot, type Firestore, type Transaction } from 'firebase/firestore';
-import { prekeysOf, verifyOlmBundle, type DmInboxRecord, type DmTransport, type OlmBundle } from '../crypto/olmDm';
+import { createOlmIdentity, openOlmStore, prekeysOf, verifyOlmBundle, type DmInboxRecord, type DmTransport, type OlmBundle, type OlmStore } from '../crypto/olmDm';
+import { deviceKeysEqual, type DevicePublicKeys } from '../crypto/deviceKeys';
 import type { DmInboxStart } from '../crypto/dmInboxCursor';
 import { subscribeOlmDmInbox } from './olmDmInbox';
 
@@ -13,6 +14,42 @@ export class OlmDmAccessError extends Error {
 
 function firestoreCode(error: unknown) {
   return error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+}
+
+export async function ensureOlmIdentity(directory: ReturnType<typeof createOlmDmDirectory>, store: OlmStore,
+  device: DevicePublicKeys, signingKey: CryptoKey, epoch: number) {
+  const own = await directory.read(device.uid);
+  const bundle = await store.update(async (current) => {
+    if (!current && own) throw new Error('Existing Olm key missing locally');
+    const state = current ?? await createOlmIdentity(device, signingKey);
+    if (!deviceKeysEqual(state.bundle.device, device)
+      || (own && (own.signature !== state.bundle.signature || (own.epoch ?? 0) !== epoch))) {
+      throw new Error('Local identity mismatch');
+    }
+    return { state, result: state.bundle };
+  });
+  if (own) await verifyOlmBundle(bundle, device.uid);
+  else await directory.publish(bundle);
+  return bundle;
+}
+
+export async function prepareFirstOlmIdentity(db: Firestore, namespace: string, device: DevicePublicKeys,
+  secret: string, signingKey: CryptoKey, current: () => boolean) {
+  const marker = 'covo-olm-ready:' + namespace + ':' + device.deviceId;
+  const saved = () => {
+    try { return localStorage.getItem(marker) === '1'; } catch { return false; }
+  };
+  if (!navigator.locks || saved()) return;
+  await navigator.locks.request(marker, async () => {
+    if (!current() || saved()) return;
+    const store = await openOlmStore(namespace, device.uid, secret);
+    try {
+      await ensureOlmIdentity(createOlmDmDirectory(db, device.uid, current), store, device, signingKey, 0);
+      if (current()) {
+        try { localStorage.setItem(marker, '1'); } catch { /* Optional performance hint. */ }
+      }
+    } finally { store.close(); }
+  });
 }
 
 export function createOlmDmDirectory(db: Firestore, uid: string, active: () => boolean) {

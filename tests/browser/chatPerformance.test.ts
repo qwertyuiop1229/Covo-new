@@ -1090,7 +1090,7 @@ test('measure both chat screens with real encryption, local services and indepen
       console.log('Linked UI devices',size,'API calls',requests,'idle',requests-before);
       const initialWrites=writes, initialReads=downloads;
       await phone.locator('input[type=file]').setInputFiles({name:'sample.txt',mimeType:'text/plain',buffer:Buffer.from('private text example')});
-      await phone.getByRole('button',{name:'暗号化して添付を送信'}).click();
+      await phone.getByRole('button',{name:'暗号化して送信',exact:true}).click();
       for(const p of pages) await p.getByRole('button',{name:'sample.txt をプレビュー'}).waitFor();
       assert.equal(writes-initialWrites,1);
       assert.equal(downloads-initialReads,0);

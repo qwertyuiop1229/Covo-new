@@ -21,9 +21,10 @@ export function RegistrationGate({ user, status, update, wrongInviteAccount, con
     setError('');
     try{
       if(!sent || resend){await sendCovoVerificationEmail(user);setSent(true);return;}
+      // reload() notifies Entry, which refreshes a stale credential before
+      // asking the registration service to prepare the device.
       await user.reload();
       if(!user.emailVerified){setError('メール内のリンクを開いてから、もう一度確認してください。');return;}
-      await user.getIdToken(true);
     }catch{setError('確認できませんでした。時間をおいてもう一度お試しください。');}
     finally{setBusy(false);}
   }
@@ -68,9 +69,9 @@ export function RegistrationGate({ user, status, update, wrongInviteAccount, con
         ? '停止期限 ' + new Intl.DateTimeFormat('ja-JP', { dateStyle: 'medium', timeStyle: 'short' }).format(restrictions.until)
         : '現在のアカウントはCovoを利用できません。')
         : mode==='closed' ? '現在は申請を受け付けていません。'
-        : status?.requested ? '管理者に申請を送りました。この画面は閉じても大丈夫です。承認後に下のボタンを押すか、同じアカウントでログインしてください。'
-        : status?.rejected ? '登録内容を確認して、必要なら再申請してください。' : manual && approval ? '確認メールを使わずに申請できます。管理者にはこのアドレスが未確認と表示されます。承認後はメールアドレスとパスワードでログインできます。' : '登録状況をもう一度確認してください。'}</p>
-      {status?.requested && status.devicePrepared && !blocked && <p className="text-sm text-[var(--dc-text-secondary)]">鍵の準備ができました。承認後は、最初にこのブラウザーで開いてください。</p>}
+        : status?.requested ? '管理者に申請を送りました。この画面は閉じても大丈夫です。承認後は「承認状況を確認」を押すか、同じアカウントでログインしてください。'
+        : status?.rejected ? '登録内容を確認して、必要なら再申請してください。' : manual && approval ? '確認メールを使わずに申請できます。管理者にはこのアドレスが未確認と表示されます。承認後はメールアドレスとパスワードでログインできます。' : '「状態を再確認」を押して、登録状況を確認してください。'}</p>
+      {status?.requested && status.devicePrepared && !blocked && <p className="text-sm text-[var(--dc-text-secondary)]">承認後は、登録に使ったこのブラウザーで最初にログインしてください。</p>}
       {blocked && restrictions?.warning && <p className="whitespace-pre-wrap break-words text-sm">{restrictions.warning}</p>}
       {error && <p role="alert" className="text-sm">{error}</p>}
       {manual && approval && <button type="button" disabled={busy} className="covo-primary w-full min-h-11" onClick={()=>void run('apply')}>{busy?'処理中…':'確認メールなしで管理者に申請'}</button>}

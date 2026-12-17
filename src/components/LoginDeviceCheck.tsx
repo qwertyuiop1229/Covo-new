@@ -3,11 +3,12 @@ import {withRequestDeadline} from '../services/requestDeadline';
 import {keepUnlock} from '../sessionAdmission';
 import {useRef,useState,useEffect,useLayoutEffect} from 'react';
 import {signOut,type User} from 'firebase/auth';
-import {auth,firebaseConfig} from '../firebase';
+import {auth,db,firebaseConfig} from '../firebase';
 import {openDeviceVaultStore} from '../crypto/deviceStore';
 import {deviceKeysEqual} from '../crypto/deviceKeys';
 import {rememberedDeviceStore} from '../crypto/rememberedDevice';
 import {createLifecycleClient,openSessionDeviceKeys} from '../services/deviceLifecycleClient';
+import {prepareFirstOlmIdentity} from '../services/firestoreOlmDm';
 import {ChatDeviceGate} from './ChatDeviceGate';
 import {DeviceLifecyclePanel} from './DeviceLifecyclePanel';
 import {readChatLock} from '../security/chatLock';
@@ -47,6 +48,14 @@ export function LoginDeviceCheck({user,onReady,onInteractionRequired}:{user:User
         return;
       }
       if(remember && !vault.localUnlock) await rememberedDeviceStore(namespace,user.uid,id).save(secret);
+      if (vault.localUnlock && user.emailVerified && roster.activeDeviceId === id && roster.revision === 0
+        && roster.activeEpoch === 0 && !roster.backup && (!roster.deliveryDevices || roster.mlsOriginalDevice)) {
+        // Give first-time recipients a chance to publish before opening the
+        // workspace. Firestore trouble must not trap them on the login screen.
+        await withRequestDeadline(controller.signal, () =>
+          prepareFirstOlmIdentity(db,namespace,vault.publicKeys,secret,keys.deviceSigningKey,
+            () => !controller.signal.aborted && auth.currentUser===user && !readChatLock(user.uid)), 2500).catch(()=>undefined);
+      }
       if(live.current && auth.currentUser===user && !readChatLock(user.uid)) {
         if(!vault.localUnlock) keepUnlock(user,id,secret);
         if(roster.backup || roster.deliveryDevices?.length===2) {

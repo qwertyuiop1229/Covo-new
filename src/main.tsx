@@ -77,8 +77,16 @@ function Entry() {
     const controller = new AbortController();
     request.current = controller;
     try {
-      const {token,signInProvider} = await user.getIdTokenResult();
+      let credentials = await user.getIdTokenResult();
       if (controller.signal.aborted || user !== auth.currentUser) return;
+      // Firebase can notify after reload() before the ID token includes the
+      // email verification. A stale claim must not reach the registration API.
+      if (user.emailVerified && credentials.claims.email_verified !== true) {
+        credentials = await user.getIdTokenResult(true);
+        if (credentials.claims.email_verified !== true) throw new PlatformControlError(403, 'verification-required');
+      }
+      if (controller.signal.aborted || user !== auth.currentUser) return;
+      const {token,signInProvider} = credentials;
       const invite=user.email && currentInvite();
       const [inviteId,inviteSecret,expectedAddress]=invite?invite.split('.'):[];
       if(expectedAddress && expectedAddress!==await inviteAddressTag(inviteSecret,inviteId,user.email!)){
