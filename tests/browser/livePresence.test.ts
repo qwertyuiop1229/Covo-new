@@ -26,7 +26,7 @@ test('live presence merges connections and enforces access with the deployed rul
         return `
           import { initializeApp } from 'firebase/app';
           import { connectDatabaseEmulator, get, getDatabase, goOffline, goOnline, onValue, ref, set } from 'firebase/database';
-          import { followPresenceLifecycle, observeLivePresence, observePresenceMode, publishPresence, savePresenceMode } from '/src/services/livePresence.ts';
+          import { followPresenceLifecycle, observeLivePresence, observeOwnPresenceMode, publishPresence, savePresenceMode } from '/src/services/livePresence.ts';
           const uid = new URLSearchParams(location.search).get('uid');
           const db = getDatabase(initializeApp({projectId: '${projectId}', databaseURL: 'https://${projectId}.firebaseio.com'}));
           connectDatabaseEmulator(db, '127.0.0.1', ${Number(process.env.FIREBASE_DATABASE_EMULATOR_HOST!.split(':')[1])}, {mockUserToken:{sub:uid}});
@@ -38,7 +38,7 @@ test('live presence merges connections and enforces access with the deployed rul
           window.fixture = {
             startMobile() {
               const lifecycle = followPresenceLifecycle(db, uid);
-              const stop = observePresenceMode(db, uid, mode => lifecycle.setEnabled(Boolean(mode && mode !== 'offline')));
+              const stop = observeOwnPresenceMode(db, uid, () => 'online', mode => lifecycle.setEnabled(Boolean(mode && mode !== 'offline')), lifecycle.stop);
               stopMobile = () => { stop(); lifecycle.stop(); };
             },
             stopMobile() { stopMobile?.(); },
@@ -131,6 +131,8 @@ test('live presence merges connections and enforces access with the deployed rul
   await observed('online');
   await pc.evaluate('fixture.close()');
   await observed('offline');
+  // A fresh approved account has no saved mode. Initialization must leave its session online.
+  await env.withSecurityRulesDisabled(ctx => set(ref(ctx.database(), 'presenceV2/accounts/Alice/mode'), null));
   const mobile = await open('Alice', true);
   async function recordCounts() {
     let count = 0;

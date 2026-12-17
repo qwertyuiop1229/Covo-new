@@ -4,7 +4,7 @@ export async function withRequestDeadline<T>(parent: AbortSignal, run: (signal: 
   const controller = new AbortController();
   const cancel = () => controller.abort(parent.reason);
   parent.addEventListener('abort', cancel, { once: true });
-  const timer = window.setTimeout(() => controller.abort(new DOMException('Request timeout', 'TimeoutError')), timeout);
+  const timer = setTimeout(() => controller.abort(new DOMException('Request timeout', 'TimeoutError')), timeout);
   const { signal } = controller;
   try {
     const stopped = new Promise<never>((_, reject) => {
@@ -12,7 +12,7 @@ export async function withRequestDeadline<T>(parent: AbortSignal, run: (signal: 
     });
     return await Promise.race([run(signal), stopped]);
   } finally {
-    window.clearTimeout(timer);
+    clearTimeout(timer);
     parent.removeEventListener('abort', cancel);
   }
 }

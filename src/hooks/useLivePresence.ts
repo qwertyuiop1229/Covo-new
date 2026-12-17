@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { User as FirebaseUser } from 'firebase/auth';
 import type { User, UserStatus } from '../types/covo';
-import { observeLivePresence, observePresenceMode, presenceDatabase, presenceUrl, followPresenceLifecycle, savePresenceMode } from '../services/livePresence';
+import { observeLivePresence, observeOwnPresenceMode, presenceDatabase, presenceUrl, followPresenceLifecycle, savePresenceMode } from '../services/livePresence';
 
 export function useLivePresence(user: FirebaseUser | null, app: Parameters<typeof presenceDatabase>[0], ids: string[], mode?: UserStatus) {
   const [statuses, setStatuses] = useState<{ owner: FirebaseUser; users: Record<string, UserStatus> }>();
@@ -51,18 +51,10 @@ export function useLivePresence(user: FirebaseUser | null, app: Parameters<typeo
   useEffect(() => {
     if (!db || !user) return;
     let active = true;
-    let initial = true;
     const lifecycle = followPresenceLifecycle(db, user.uid);
-    const stopMode = observePresenceMode(db, user.uid, selected => {
+    const stopMode = observeOwnPresenceMode(db, user.uid, () => modeRef.current, selected => {
       if (!active) return;
-      if (!selected && initial && modeRef.current) {
-        initial = false;
-        void savePresenceMode(db, user.uid, modeRef.current).catch(() => undefined);
-      }
-      if (selected) {
-        initial = false;
-        setSharedMode({ owner: user, mode: selected });
-      }
+      if (selected) setSharedMode({ owner: user, mode: selected });
       lifecycle.setEnabled(Boolean(selected && selected !== 'offline'));
     }, lifecycle.stop);
     stopPublishing.current = lifecycle.stop;

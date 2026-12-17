@@ -65,7 +65,7 @@ export function LoginDeviceCheck({user,onReady,onInteractionRequired}:{user:User
       <p className="break-all text-sm text-[var(--dc-text-secondary)]">{user.email}</p>
       {error ? <div className="covo-section space-y-3"><p role="alert">{error}</p>
         <button className="covo-primary" onClick={()=>{setError('');retry(attempt+1);}}>もう一度確認</button></div> :
-        <ChatDeviceGate key={attempt} user={user} namespace={namespace} opened={false} busy={busy} unlock={verify} onInteractionRequired={onInteractionRequired}
+        <ChatDeviceGate login key={attempt} user={user} namespace={namespace} opened={false} busy={busy} unlock={verify} onInteractionRequired={onInteractionRequired}
           transfer={<DeviceLifecyclePanel login onAdded={state=>{added.current=state;}} user={user} onManaged={noop} />} />}
       <button className="covo-secondary min-h-11" disabled={busy} onClick={()=>void signOut(auth)}>ログアウト</button>
     </div>

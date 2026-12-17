@@ -1,5 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { connectFirestoreEmulator, initializeFirestore } from 'firebase/firestore';
+import { connectFirestoreEmulator as connectLiteEmulator, getFirestore as getLiteFirestore } from 'firebase/firestore/lite';
 import { createFirestoreDeviceDirectory } from '../../src/services/firestoreDeviceDirectory';
 import { createDeviceEnrollment } from '../../src/crypto/deviceEnrollment';
 import { openDeviceVaultStore } from '../../src/crypto/deviceStore';
@@ -13,9 +14,13 @@ if (location.hostname !== '127.0.0.1' || !port) throw new Error('Emulator only')
 const uid = 'race-account';
 const namespace = 'race-emulator';
 const store = openDeviceVaultStore(namespace);
-const db = initializeFirestore(initializeApp({projectId:'demo-covo-race'}, 'race'), { experimentalForceLongPolling: true });
-connectFirestoreEmulator(db, '127.0.0.1', port, { mockUserToken: { sub: uid, email_verified: true } });
-const directory = createFirestoreDeviceDirectory(db, uid, () => true);
+const app = initializeApp({projectId:'demo-covo-race'}, 'race');
+const db = initializeFirestore(app, { experimentalForceLongPolling: true });
+const lite = getLiteFirestore(app);
+const options = { mockUserToken: { sub: uid, email_verified: true } };
+connectFirestoreEmulator(db, '127.0.0.1', port, options);
+connectLiteEmulator(lite, '127.0.0.1', port, options);
+const directory = createFirestoreDeviceDirectory(db, uid, () => true, lite);
 let pending: Awaited<ReturnType<typeof newPairRequest>>;
 const counts = { reads: 0, attempts: 0, committed: 0 };
 export const race = {

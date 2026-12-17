@@ -496,6 +496,11 @@ if (process.env.GCLOUD_PROJECT === 'demo-covo-race') test('two browsers race fir
   const browsers = await Promise.all([chromium.launch(), webkit.launch()]);
   try {
     const pages = await Promise.all([browsers[0].newPage(), browsers[1].newPage({ viewport:{width:390,height:844}, hasTouch:true })]);
+    let directoryReads = 0;
+    for (const page of pages) {
+      await page.route('**/google.firestore.v1.Firestore/Listen/channel**', route => route.abort());
+      page.on('request', req => { if (req.url().includes('documents:batchGet') && req.postData()?.includes('/documents/cryptoIdentities/')) directoryReads++; });
+    }
     let waiting = 0;
     let release!: () => void;
     const ready = new Promise<void>(resolve => { release = resolve; });
@@ -514,6 +519,7 @@ if (process.env.GCLOUD_PROJECT === 'demo-covo-race') test('two browsers race fir
     assert.equal(results[j].counts.committed, 0);
     assert.equal(results[j].registered, false);
     assert.deepEqual(results.map(r=>r.counts.reads),[2,2]);
+    assert.equal(directoryReads, 8); // 6 directory reads and 2 transaction reads
     assert.equal(await pages[i].evaluate(async p => ((await import(p)) as Module).race.protectedWinner(), path), true);
     const request = await pages[j].evaluate(async p => ((await import(p)) as Module).race.request(), path);
     const approval = await pages[i].evaluate(async ({path,request}) => ((await import(path)) as Module).race.approve(request), {path,request});

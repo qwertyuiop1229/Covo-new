@@ -20,6 +20,22 @@ export function savePresenceMode(db: Database, uid: string, mode: UserStatus) {
   return set(ref(db, account(uid) + '/mode'), mode);
 }
 
+export function observeOwnPresenceMode(db: Database, uid: string, preferred: () => UserStatus | undefined,
+  receive: (mode: UserStatus | undefined) => void, denied: () => void) {
+  let initial = true;
+  return observePresenceMode(db, uid, selected => {
+    const fallback = initial && !selected ? preferred() : undefined;
+    initial = false;
+    if (fallback) {
+      // A local RTDB write can synchronously deliver the new value. Do not
+      // emit the superseded empty snapshot after the new mode was reported.
+      void savePresenceMode(db, uid, fallback).catch(() => undefined);
+      return;
+    }
+    receive(selected);
+  }, denied);
+}
+
 export function observeLivePresence(db: Database, uid: string, receive: (status: UserStatus) => void) {
   let stopSessions: (() => void) | undefined;
   let selected: UserStatus | undefined;

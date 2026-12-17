@@ -3,7 +3,8 @@ import {sessionUnlock} from '../sessionAdmission';
 import {hasLoginProof} from '../sessionAdmission';
 import type { User } from 'firebase/auth';
 import { ShieldCheck } from 'lucide-react';
-import { auth, db } from '../firebase';
+import { auth, db, firebaseConfig } from '../firebase';
+import { getFirestore as getLiteFirestore } from 'firebase/firestore/lite';
 import { createDeviceEnrollment } from '../crypto/deviceEnrollment';
 import { openDeviceVaultStore } from '../crypto/deviceStore';
 import { createFirestoreDeviceDirectory } from '../services/firestoreDeviceDirectory';
@@ -17,14 +18,16 @@ export function deviceAccessMessage(error: unknown) {
   if (error.message === 'Revoked device') return 'この端末は失効したか、登録されていません。';
 }
 
-export function ChatDeviceGate({ namespace, user, unlock, busy, onOpenSecurity, dm, opened, transfer, onInteractionRequired, quietStart }: {
+export function ChatDeviceGate({ namespace, user, unlock, busy, onOpenSecurity, dm, opened, transfer, onInteractionRequired, quietStart, login }: {
   namespace: string; user: User; unlock: (secret: string, remember?: boolean) => void;
   onInteractionRequired?:()=>void; transfer?: React.ReactNode; opened: boolean; busy: boolean; onOpenSecurity?: () => void; dm?: boolean;
   quietStart?: boolean;
+  login?: boolean;
 }) {
   const { mode, retry } = useRememberedDeviceUnlock(namespace, user.uid, unlock, async () => {
     const current = () => auth.currentUser === user && hasLoginProof(user) && !readChatLock(user.uid);
-    const directory = createFirestoreDeviceDirectory(db, user.uid, current);
+    const directory = createFirestoreDeviceDirectory(db, user.uid, current,
+      login ? getLiteFirestore(auth.app, firebaseConfig.firestoreDatabaseId) : undefined);
     return createDeviceEnrollment(user.uid, openDeviceVaultStore(namespace), directory, namespace).registerGenerated();
   }, opened, id=>sessionUnlock(user,id));
   const waiting = !opened && (mode === 'checking' || busy);
