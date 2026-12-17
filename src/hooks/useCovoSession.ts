@@ -13,7 +13,6 @@ import { onAuthStateChanged, signOut, type User as FirebaseUser } from 'firebase
 import {
   collection,
   doc,
-  getDocFromServer,
   limit,
   onSnapshot,
   orderBy,
@@ -36,6 +35,7 @@ import {
   deleteServerEventInFirestore,
   deleteServerInFirestore,
   ensureUserInitialized,
+  readProfileStartupDocument,
   fetchPublicUser,
   leaveServerInFirestore,
   mapChannelDoc,
@@ -214,7 +214,7 @@ export function useCovoSession(preview = DEMO_ONLY) {
       const signupMeta = pendingSignupRef.current ?? pendingSignup(user.uid);
       const [{ publicUser, prefs }, limits, status] = await Promise.all([
         ensureUserInitialized(user, signupMeta?.displayName, signupMeta?.handle),
-        getDocFromServer(doc(db, 'accountRestrictions', user.uid)).catch(() => undefined), service,
+        readProfileStartupDocument('accountRestrictions', user.uid).catch(() => undefined), service,
       ]);
       if (auth.currentUser !== user) return;
       setServiceStatus(status);

@@ -76,7 +76,7 @@ export function RegistrationGate({ user, status, update, wrongInviteAccount, con
       {error && <p role="alert" className="text-sm">{error}</p>}
       {manual && approval && <button type="button" disabled={busy} className="covo-primary w-full min-h-11" onClick={()=>void run('apply')}>{busy?'処理中…':'確認メールなしで管理者に申請'}</button>}
       {manual && !blocked && !expired && <div className="space-y-2">
-        {sent && <p role="status" className="text-sm">確認メールを送信しました。メールのリンクを開き、この画面に戻ってください。</p>}
+        {sent && <p role="status" className="text-sm">確認メールを送信しました。見当たらない場合は、迷惑メールもご確認ください。メールのリンクを開いたら、この画面に戻ってください。</p>}
         <button type="button" disabled={busy} className="covo-secondary min-h-11 w-full" onClick={()=>void verify()}>{sent?'メールの確認を完了する':'メールアドレスを確認してから申請'}</button>
         {sent && <button type="button" disabled={busy} className="covo-secondary min-h-11 w-full"
           onClick={()=>void verify(true)}>確認メールをもう一度送る</button>}

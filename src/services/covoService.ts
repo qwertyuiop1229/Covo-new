@@ -25,7 +25,9 @@ import {
   updateDoc,
   writeBatch,
 } from 'firebase/firestore';
-import { auth, db, handleFirestoreError, OperationType } from '../firebase';
+import { doc as liteDoc, getDoc as getLiteDoc, getFirestore as getLiteFirestore, Timestamp as LiteTimestamp } from 'firebase/firestore/lite';
+import { auth, db, firebaseConfig, handleFirestoreError, OperationType } from '../firebase';
+import { withRequestDeadline } from './requestDeadline';
 import type {
   AvatarDecorationId,
   Channel,
@@ -93,7 +95,7 @@ function pickAvatarColor(seed: string): string {
 }
 
 export function timestampToIso(value: unknown): string {
-  if (value instanceof Timestamp) {
+  if (value instanceof Timestamp || value instanceof LiteTimestamp) {
     return value.toDate().toISOString();
   }
   if (typeof value === 'string') return value;
@@ -128,6 +130,11 @@ export function mapPublicDocToUser(id: string, data: Record<string, unknown>): U
   };
 }
 
+export function readProfileStartupDocument(collection: string, id: string) {
+  const database = getLiteFirestore(auth.app, firebaseConfig.firestoreDatabaseId);
+  return withRequestDeadline(new AbortController().signal, () => getLiteDoc(liteDoc(database, collection, id)));
+}
+
 export async function ensureUserInitialized(
   fbUser: FirebaseUser,
   preferredDisplayName?: string,
@@ -138,19 +145,10 @@ export async function ensureUserInitialized(
   const pubRef = doc(db, 'users_public', uid);
   const privRef = doc(db, 'users_private', uid);
 
-  let pubSnap;
-  try {
-    pubSnap = await getDoc(pubRef);
-  } catch (err) {
-    handleFirestoreError(err, OperationType.GET, `users_public/${uid}`);
-  }
-
-  let privSnap;
-  try {
-    privSnap = await getDoc(privRef);
-  } catch (err) {
-    handleFirestoreError(err, OperationType.GET, `users_private/${uid}`);
-  }
+  const [pubSnap, privSnap] = await Promise.all([
+    readProfileStartupDocument('users_public', uid).catch(err => handleFirestoreError(err, OperationType.GET, pubRef.path)),
+    readProfileStartupDocument('users_private', uid).catch(err => handleFirestoreError(err, OperationType.GET, privRef.path)),
+  ]);
 
   const defaultPrefs: PrivatePreferences = {
     theme: 'ash',
@@ -189,23 +187,21 @@ export async function ensureUserInitialized(
   );
   let chosenHandle = isValidHandle(baseCandidate) ? baseCandidate : `user_${uid.slice(0, 6).toLowerCase()}`;
 
-  try {
-    const existingHandle = await getDoc(doc(db, 'handles', chosenHandle));
-    if (existingHandle.exists() && existingHandle.data()?.uid !== uid) {
-      const suffix = uid.slice(0, 4).toLowerCase().replace(/[^a-z0-9]/g, 'x');
-      chosenHandle = `${chosenHandle.slice(0, COVO_LIMITS.HANDLE_MAX - 5)}_${suffix}`;
-    }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.GET, `handles/${chosenHandle}`);
-  }
-
   const avatarColor = pickAvatarColor(uid);
   const bannerColor = '#3B429F';
 
   const batch = writeBatch(db);
   if (!pubSnap.exists()) {
     const ownershipRef = doc(db, 'serverOwnership', uid);
-    if (!(await getDoc(ownershipRef)).exists()) batch.set(ownershipRef, { serverIds: [], changedServer: '' });
+    const [existingHandle, ownership] = await Promise.all([
+      readProfileStartupDocument('handles', chosenHandle).catch(err => handleFirestoreError(err, OperationType.GET, 'handles/' + chosenHandle)),
+      readProfileStartupDocument('serverOwnership', uid).catch(err => handleFirestoreError(err, OperationType.GET, ownershipRef.path)),
+    ]);
+    if (existingHandle.exists() && existingHandle.data()?.uid !== uid) {
+      const suffix = uid.slice(0, 4).toLowerCase().replace(/[^a-z0-9]/g, 'x');
+      chosenHandle = `${chosenHandle.slice(0, COVO_LIMITS.HANDLE_MAX - 5)}_${suffix}`;
+    }
+    if (!ownership.exists()) batch.set(ownershipRef, { serverIds: [], changedServer: '' });
     batch.set(pubRef, {
       uid,
       username: chosenHandle,
@@ -250,7 +246,7 @@ export async function ensureUserInitialized(
     handleFirestoreError(err, OperationType.WRITE, 'users_public/'+uid);
   }
 
-  const freshPub = await getDoc(pubRef);
+  const freshPub = pubSnap.exists() ? pubSnap : await readProfileStartupDocument('users_public', uid);
   return {
     publicUser: freshPub.exists()
       ? mapPublicDocToUser(uid, freshPub.data())
