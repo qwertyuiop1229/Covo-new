@@ -208,7 +208,7 @@ export function createAccountAccessService(db: SecurityStore, now = Date.now, an
         txn.create('registrationApplications/'+uid,{email:address,at,unverified:!verified});
         return {...status,requested:true,rejected:false};
       });
-      if (presence && result.admitted && (value.op === 'status' || value.op === 'admit')) {
+      if (presence && result.admitted && (['status', 'admit', 'prepareRegistration', 'prepareInvite'].includes(String(value.op)))) {
         // A presence outage must not block chat login. A later authorized
         // registration status request can retry the idempotent projection.
         await presence.sync(uid, result.restrictions, presenceOperation).catch(() => undefined);

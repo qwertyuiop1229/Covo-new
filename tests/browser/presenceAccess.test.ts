@@ -116,6 +116,14 @@ test('registration, suspension and deletion govern existing RTDB identities', { 
     assert.equal(reads - readsBefore,1);
     assert.equal(writes,writesBefore);
   }
+  const legacy = 'AlreadyApproved';
+  await db.transaction(async tx => { tx.set('registrationAdmissions/' + legacy, {at:Date.now()}); });
+  // The current Pages email-verified login uses prepareRegistration rather than status.
+  assert.equal((await readAccount(legacy)),null);
+  const {createAccountAccessService}=await import('../../security-server/accountAccess');
+  const service=createAccountAccessService(db,undefined,undefined,undefined,undefined,presence);
+  assert.equal((await service.enter(legacy,'legacy@example.test',{op:'prepareRegistration'})).admitted,true);
+  assert.equal((await readAccount(legacy))?.access.enabled,true);
   const emailDevice = env.authenticatedContext('EmailAccount',{email_verified:false}).database();
   const emailMode = 'presenceV2/accounts/EmailAccount/mode';
   await set(ref(emailDevice,emailMode),'online');
