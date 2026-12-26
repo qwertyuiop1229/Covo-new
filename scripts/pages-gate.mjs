@@ -1,3 +1,4 @@
+import {convertLegacyInvite} from '../next-covo/full-app/legacy-invite.mjs';
 // Invoked exclusively by Pages. Private payloads are never published as static JS.
 const enc = new TextEncoder();
 const cookie = '__Host-covo-access';
@@ -11,7 +12,7 @@ function setCookie(headers,name,value,ttl,hidden=true) {
 function decode64(s) {
   return Uint8Array.from(atob(s), c=>c.charCodeAt(0));
 }
-export function createGate({origin,backend,files,enrollment=[],signingKey,cipherKey}) {
+export function createGate({origin,backend,files,enrollment=[],signingKey,cipherKey,legacyInviteDestination}) {
   let signing, cipher;
   function mac() {
     return signing ??= crypto.subtle.importKey('raw',decode64(signingKey),{name:'HMAC',hash:'SHA-256'},false,['sign','verify']);
@@ -47,7 +48,8 @@ export function createGate({origin,backend,files,enrollment=[],signingKey,cipher
     if (!env.COVO_AUTH) return deny(502);
     const result=await env.COVO_AUTH.fetch(backend+'/security/v1/registration',{
       method:'POST',redirect:'manual',headers:{Authorization:token,'Content-Type':'application/json',Origin:origin},
-      body:JSON.stringify({op:input.op,code:input.code,...(input.op==='applyInvite' && {invitation:input.invitation}),...(input.op==='applyRegistrationDevice' && {keys:input.keys})})
+      body:JSON.stringify({op:input.op,code:input.code,sessionProtocol:input.sessionProtocol===1?1:undefined,
+        ...(input.op==='applyInvite' && {invitation:input.invitation}),...(input.op==='applyRegistrationDevice' && {keys:input.keys})})
     });
     if (result.status===401 || result.status===403) {
       clear();
@@ -55,6 +57,7 @@ export function createGate({origin,backend,files,enrollment=[],signingKey,cipher
     }
     const text=await result.text();
     const body=text ? JSON.parse(text) : null;
+    if (result.status===409 && body?.error==='session-upgrade-required') clear();
     if (result.status>=300 && result.status<400) return deny(502);
     if(result.status!==200 || typeof body?.admitted!=='boolean') {
 
@@ -87,6 +90,13 @@ export function createGate({origin,backend,files,enrollment=[],signingKey,cipher
       const url=new URL(request.url);
       const path=url.pathname;
       if(url.origin!==origin) return deny();
+      if(legacyInviteDestination && (path==='/'||path.startsWith('/invite/'))){
+        if(!['GET','HEAD'].includes(request.method)) return deny(405);
+        const location=convertLegacyInvite(url.href,legacyInviteDestination);
+        if(location) return new Response(null,{status:302,headers:{...privateHeaders,Location:location}});
+        if(path==='/') return env.ASSETS.fetch(request);
+        return deny(404);
+      }
       if(path==='/_session/deletion'){
         if(request.method!=='POST' || request.headers.get('Origin')!==origin)return deny();
         const token=request.headers.get('Authorization');

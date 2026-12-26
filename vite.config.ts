@@ -88,7 +88,7 @@ export default defineConfig(({ mode }) => {
         workbox: {
           clientsClaim: true,
           globPatterns: ['index.html','assets/index-*.js','assets/index-*.css','assets/workbox-window*.js'],
-          navigateFallbackDenylist: [/^\/(?:assets|src|sealed|_session)\//],
+          navigateFallbackDenylist: [/^\/(?:assets|src|sealed|_session)\//, /[?&]covo-retry=1(?:&|$)/],
           importScripts: ['/push-sw.js'],
           globIgnores: ['**/ios-startup/**', '**/PlatformConsole-*.js'],
           navigateFallback: '/index.html',

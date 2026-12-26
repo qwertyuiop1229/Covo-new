@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 const out=process.argv[2];
+const indexIntegrity='sha256-'+createHash('sha256').update(readFileSync(join(out,'index.html'))).digest('base64');
+assert.ok(readFileSync(join(out,'sw.js'),'utf8').includes('integrity:'+JSON.stringify(indexIntegrity)));
 const origin='https://covo-talk.pages.dev';
 const source=readFileSync(join(out,'_worker.js'));
 const gate=(await import('data:text/javascript;base64,'+source.toString('base64'))).default;
@@ -10,6 +13,7 @@ let active=false;
 let mode='active';
 let admitted=true;
 let invitationReady=false;
+let upgradedSessionRequired=false;
 const token='Bearer header.'+Buffer.from(JSON.stringify({exp:Math.floor(Date.now()/1000)+900})).toString('base64url')+'.fixture';
 env.COVO_AUTH={};
 env.COVO_AUTH.fetch=async(url,options)=>{
@@ -20,9 +24,12 @@ env.COVO_AUTH.fetch=async(url,options)=>{
   }
   assert.equal(url,'https://covo-security-api.astro-fray-server.workers.dev/security/v1/registration');
   assert.equal(options.headers.Authorization,token);
+  if(upgradedSessionRequired && JSON.parse(options.body).sessionProtocol!==1){
+    return Response.json({error:'session-upgrade-required'},{status:409});
+  }
   return !active ? new Response(null,{status:401}) : Response.json({mode:'closed',admitted,invitationReady,registrationDeviceReady:invitationReady,restrictions:{mode}});
 };
-const start=(path='/_session/start',op='status')=>gate.fetch(new Request(origin+path,{method:'POST',headers:{Origin:origin,Authorization:token,'Content-Type':'application/json'},body:JSON.stringify({op})}),env);
+const start=(path='/_session/start',op='status',sessionProtocol)=>gate.fetch(new Request(origin+path,{method:'POST',headers:{Origin:origin,Authorization:token,'Content-Type':'application/json'},body:JSON.stringify({op,sessionProtocol})}),env);
 const get=(path,Cookie='',extra={})=>gate.fetch(new Request(origin+path,{headers:{Cookie,...extra}}),env);
 assert.equal((await start()).status,401);
 active=true;
@@ -45,6 +52,13 @@ const standardCookie=standard.headers.getSetCookie().find(v=>v.startsWith('__Hos
 assert.equal((await get(enrollment,standardCookie)).status,200);
 assert.equal((await get(app,standardCookie)).status,403);
 admitted=true;
+upgradedSessionRequired=true;
+const outdated=await start();
+assert.equal(outdated.status,409);
+assert.equal((await outdated.json()).error,'session-upgrade-required');
+assert.equal(outdated.headers.getSetCookie().filter(value=>value.includes('Max-Age=0')).length,2);
+assert.equal((await start('/_session/start','status',1)).status,204);
+upgradedSessionRequired=false;
 const result=await start();
 assert.equal(result.status,204);
 assert.match(result.headers.get('set-cookie'),/HttpOnly/);

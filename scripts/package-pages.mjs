@@ -1,5 +1,5 @@
 import { mkdirSync, readFileSync, readdirSync, writeFileSync, mkdtempSync } from 'node:fs';
-import { createCipheriv, randomBytes } from 'node:crypto';
+import { createCipheriv, createHash, randomBytes } from 'node:crypto';
 import { join, dirname, extname } from 'node:path';
 import { build } from 'esbuild';
 import { loadEnv } from 'vite';
@@ -29,8 +29,11 @@ function save(path,bytes) {
 }
 const types={'.js':'text/javascript; charset=utf-8','.css':'text/css','.wasm':'application/wasm','.png':'image/png','.jpg':'image/jpeg'};
 const include=['/_session/*','/assets/*','/src/*','/sealed/*','/_worker.js'];
+const legacyInviteDestination=process.argv.includes('--include-legacy-invite-redirect')?'https://covo-talk.web.app':undefined;
+if(legacyInviteDestination)include.push('/','/invite/*');
 const exclude=[];
 const html=readFileSync('dist/index.html','utf8');
+const htmlIntegrity='sha256-'+createHash('sha256').update(html).digest('base64');
 for(const entry of readdirSync('dist',{recursive:true,withFileTypes:true})){
   if(!entry.isFile())continue;
   const path=join(entry.parentPath,entry.name).replaceAll('\\','/').slice(4);
@@ -38,8 +41,15 @@ for(const entry of readdirSync('dist',{recursive:true,withFileTypes:true})){
   const data=readFileSync('dist'+path);
   if(path.endsWith('.map')) throw Error('No maps permitted');
   if(!path.startsWith('/assets/')&&!path.startsWith('/src/')){
-    if(!/^\/(?:twemoji-17\/LICENSE\.txt$|ios-startup\/|index\.html$|_headers$|manifest\.webmanifest$|[a-zA-Z0-9._-]+\.(png|ico|svg)$|(?:sw|push-sw|workbox-[\w-]+)\.js$)/.test(path)) throw Error(path);
-    save(path,data);
+    if(!/^\/(?:twemoji-17\/(?:UNICODE-)?LICENSE\.txt$|ios-startup\/|index\.html$|_headers$|manifest\.webmanifest$|[a-zA-Z0-9._-]+\.(png|ico|svg)$|(?:sw|push-sw|workbox-[\w-]+)\.js$)/.test(path)) throw Error(path);
+    if(path==='/sw.js'){
+      // A deployment can change while the worker fills its cache. Refuse to
+      // install if the index returned by the edge belongs to another release.
+      const worker=data.toString();
+      const entry=/url:"index\.html",revision:"[a-f0-9]+"/g;
+      if([...worker.matchAll(entry)].length!==1)throw Error('Missing PWA index cache entry');
+      save(path,worker.replace(entry,'$&,integrity:'+JSON.stringify(htmlIntegrity)));
+    } else save(path,data);
     continue;
   }
   if((/^\/assets\/index-[\w-]+\.(js|css)$/.test(path)&&html.includes('"'+path+'"'))||
@@ -59,6 +69,6 @@ for(const entry of readdirSync('dist',{recursive:true,withFileTypes:true})){
 }
 if(!Object.keys(files).some(p=>p.startsWith('/assets/App-')&&p.endsWith('.js'))||exclude.length!==3)throw Error('Entry mismatch');
 save('/_routes.json',JSON.stringify({version:1,include,exclude}));
-const config={origin,backend,files,enrollment:[...enrollment].filter(path=>Object.hasOwn(files,path)),signingKey:randomBytes(32).toString('base64'),cipherKey:cipherKey.toString('base64')};
+const config={origin,backend,files,legacyInviteDestination,enrollment:[...enrollment].filter(path=>Object.hasOwn(files,path)),signingKey:randomBytes(32).toString('base64'),cipherKey:cipherKey.toString('base64')};
 await build({stdin:{contents:"import {createGate} from './scripts/pages-gate.mjs'; export default createGate("+JSON.stringify(config)+");",resolveDir:process.cwd()},format:'esm',bundle:true,outfile:join(out,'_worker.js')});
 console.log(out);
