@@ -20,11 +20,12 @@ const ServerPill: React.FC<{ active: boolean; unread?: boolean; hovered?: boolea
   const height = active ? 36 : hovered ? 20 : unread ? 8 : 0;
   return (
     <span
-      className="dc-pill absolute left-0 top-1/2 -translate-y-1/2 w-1 rounded-r-full bg-[var(--dc-text-primary)] pointer-events-none"
+      className="dc-pill absolute left-0 w-1 rounded-r-full bg-[var(--dc-text-primary)] pointer-events-none"
       style={{
         height: `${height}px`,
         opacity: height > 0 ? 1 : 0,
       }}
+      data-unread-marker={Boolean(unread && !active) || undefined}
       aria-hidden="true"
     />
   );
@@ -39,7 +40,7 @@ const ServerButton: React.FC<{
   onContextMenu: (e: React.MouseEvent) => void;
 }> = ({ server, active, muted = false, showUnread, onSelect, onContextMenu }) => {
   const [hovered, setHovered] = useState(false);
-  const [imgFailed, setImgFailed] = useState(false);
+  const [failedImage, setFailedImage] = useState<string>();
   const unread = showUnread && !muted && server.channels.some((c) => c.unread);
   const mentionCount = muted || !showUnread
     ? 0
@@ -66,16 +67,16 @@ const ServerButton: React.FC<{
             color: active || hovered ? '#FFFFFF' : 'var(--dc-text-primary)',
           }}
         >
-          {server.iconUrl && !imgFailed ? (
+          {server.iconUrl && server.iconUrl !== failedImage ? (
             <img
               src={server.iconUrl}
               alt={server.name}
               referrerPolicy="no-referrer"
-              onError={() => setImgFailed(true)}
+              onError={() => setFailedImage(server.iconUrl)}
               className="w-full h-full object-cover"
             />
           ) : (
-            <span className="text-sm font-bold tracking-tight">{server.shortName}</span>
+            <span className="covo-server-label font-bold tracking-tight">{server.shortName}</span>
           )}
         </button>
       </Tooltip>

@@ -33,7 +33,7 @@ export const DiscoverView: React.FC<{
     } catch {
       dispatch({
         type: 'SHOW_TOAST',
-        message: '招待が見つからないか、有効期限が切れています',
+        message: '参加できませんでした。招待リンクとサーバーの空き（定員30人）を確認してください。',
       });
     } finally {
       setJoiningInvite(false);

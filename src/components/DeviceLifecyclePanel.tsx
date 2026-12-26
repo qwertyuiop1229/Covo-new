@@ -3,14 +3,12 @@ import { recordDiagnostic } from '../security/diagnostics';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { FirebaseError } from 'firebase/app';
 import { EmailAuthProvider, reauthenticateWithCredential, reauthenticateWithPopup, type User } from 'firebase/auth';
-import QRCode from 'qrcode';
-import {imageQr} from '../utils/imageQr';
 import { auth, firebaseConfig, googleProvider } from '../firebase';
 import { deviceKeysEqual, exportAccountMaterial, unlockDeviceVault, type DeviceVault } from '../crypto/deviceKeys';
 import { openDeviceVaultStore } from '../crypto/deviceStore';
 import {
   approvePairing, createRecoveryBackup, finishPairing, newPairRequest, openRecoveryBackup, pairingCode, signAction,
-  type DeviceLifecycle, type PairApproval, type PairRequest,
+  validatePairRequest, type DeviceLifecycle, type PairApproval, type PairRequest,
 } from '../crypto/deviceLifecycle';
 import { createOlmIdentity, openOlmStore } from '../crypto/olmDm';
 import { createLifecycleClient } from '../services/deviceLifecycleClient';
@@ -22,16 +20,19 @@ import { rememberedDeviceStore } from '../crypto/rememberedDevice';
 const namespace = `${firebaseConfig.projectId}-${firebaseConfig.firestoreDatabaseId ?? '(default)'}`;
 const field = 'w-full rounded-md border border-[var(--dc-border-subtle)] bg-[var(--dc-bg-input)] px-3 py-2 text-sm';
 const button = 'rounded-md border border-[var(--dc-border-strong)] px-3 py-2 text-sm font-semibold text-[var(--dc-text-primary)] disabled:opacity-50';
-type Mode = 'extend' | 'choose' | 'lost' | 'backup' | 'restore' | 'join' | 'approve';
-type Qr = { image: string; value: string; code?: string };
+type Mode = 'join-code' | 'approve-code' | 'replace' | 'extend' | 'choose' | 'lost' | 'backup' | 'restore' | 'join' | 'approve';
+type PairingDisplay = { file: File; value: string; code?: string; expires: number };
+const pairingFileLimit = 8192;
 const replacementCodeStore = (vault: DeviceVault, backupId: string) =>
   rememberedDeviceStore(namespace + '-recovery', vault.uid, vault.publicKeys.deviceId + ':' + backupId);
 
 
 
-async function qr(value: object, code?: string): Promise<Qr> {
-  const json = JSON.stringify(value);
-  return { image: await QRCode.toDataURL(json, { margin: 4, width: 640, errorCorrectionLevel: 'M' }), value: json, code };
+function pairingDisplay(payload: PairRequest | PairApproval, code?: string): PairingDisplay {
+  const value = JSON.stringify(payload);
+  const request = 'recipientKey' in payload;
+  const file = new File([value], request ? 'covo-device-request.txt' : 'covo-device-approval.txt', { type: 'text/plain' });
+  return { file, value, code, expires: request ? payload.expires : payload.grant.expires };
 }
 
 class RecoveryGuidance extends Error {}
@@ -45,7 +46,27 @@ export function DeviceLifecyclePanel({ user, onManaged, onSwitchAccount, login, 
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [fault, setFault] = useState(false);
-  const [display, setDisplay] = useState<Qr | null>(null);
+  const [display, setDisplay] = useState<PairingDisplay | null>(null);
+  const [pairingDownload,setPairingDownload]=useState<{ file: File; url: string }>();
+  const [pairingQr,setPairingQr]=useState<{ value: string; image: string }>();
+  const [pairingNotice,setPairingNotice]=useState('');
+  const [pairingInputName,setPairingInputName]=useState('');
+  const [relayCode, setRelayCode] = useState('');
+  const [relayReady, setRelayReady] = useState(false);
+  const [relayRequest, setRelayRequest] = useState<PairRequest>();
+  const [targetSelected, setTargetSelected] = useState(false);
+  const [restoreDetails, setRestoreDetails] = useState(false);
+  const restoreSecret = useRef('');
+  const shareable = Boolean(display && typeof navigator.share === 'function' && navigator.canShare?.({ files: [display.file] }));
+  const pairingUrl = pairingDownload?.file === display?.file ? pairingDownload?.url : undefined;
+  useEffect(()=>{
+    setPairingQr(undefined);
+    setPairingNotice('');
+    if (!display) { setPairingDownload(undefined); return; }
+    const url = URL.createObjectURL(display.file);
+    setPairingDownload({ file:display.file, url });
+    return ()=>URL.revokeObjectURL(url);
+  },[display]);
   const [scanned, setScanned] = useState('');
   const [recoveryCode, setRecoveryCode] = useState('');
   const [storedCodeId, setStoredCodeId] = useState<string>();
@@ -68,14 +89,17 @@ export function DeviceLifecyclePanel({ user, onManaged, onSwitchAccount, login, 
   const client = createLifecycleClient(user);
   const store = openDeviceVaultStore(namespace);
   const currentDevice = local && state?.devices[local.publicKeys.deviceId];
-  const approved = Boolean(currentDevice && !currentDevice.revoked);
-  const requiresFreshBrowser = Boolean(local?.registered || currentDevice);
+  const matchedDevice = local && currentDevice && deviceKeysEqual(currentDevice.keys, local.publicKeys) ? currentDevice : undefined;
+  const approved = Boolean(matchedDevice && !matchedDevice.revoked);
+  const revokedHere = matchedDevice?.revoked === true;
+  const requiresFreshBrowser = Boolean((local?.registered || currentDevice) && !revokedHere);
   const revocable = Object.entries(state?.devices ?? {}).filter(([id, item]) => id !== local?.publicKeys.deviceId && !item.revoked);
   const browserManaged = Boolean(local?.localUnlock);
-  const extending = mode === 'extend';
+  const replacing = mode === 'replace';
+  const extending = mode === 'extend' || replacing;
   const full = revocable.length >= 2;
   const newDeviceFlow = extending || mode === 'join' || mode === 'restore';
-  const needsNewDevicePass = newDeviceFlow && (local ? !local.localUnlock : manualNewDevice);
+  const needsNewDevicePass = newDeviceFlow && (local && !revokedHere ? !local.localUnlock : manualNewDevice);
   const pendingStoredCode = storedCodeId && state?.backup?.id === storedCodeId;
   const [usePassword,setUsePassword]=useState(()=>prefersPassword(user));
   const hasGoogle = user.providerData.some((provider) => provider.providerId === 'google.com');
@@ -155,19 +179,60 @@ export function DeviceLifecyclePanel({ user, onManaged, onSwitchAccount, login, 
       } else if (code === 'auth/wrong-password' || code === 'auth/invalid-credential' || code === 'auth/invalid-login-credentials') {
         setNotice('操作を完了できませんでした。本人確認欄にはCovoにログインするときのパスワードを入力してください。');
       } else if (extending) {
-        setNotice('この端末の追加を確認できませんでした。本人確認をやり直してください。登録済みの端末が2台ある場合は、先に使わない端末を解除してください。');
+        setNotice('この端末の追加を確認できませんでした。本人確認をやり直してください。別の端末で登録を変更した場合は、この画面を開き直してください。');
       } else if (mode==='restore' && !requiresFreshBrowser) {
         setNotice('操作を完了できませんでした。設定を閉じてもう一度開き、「この端末でチャットできます」が表示されるか確認してください。表示されない場合はネット接続とブラウザーの保存設定を確認してください。');
       } else {
-        setNotice('操作を完了できませんでした。入力内容、登録状態、QR の有効期限、接続を確認してください。');
+        setNotice('操作を完了できませんでした。入力内容、登録状態、手続きの有効期限、接続を確認してください。');
       }
     }
     finally { setBusy(false); setStep(''); running.current = false; }
   }
 
-  async function qrInput(file?: File) {
-    if (!file) return;
-    await run(async () => setScanned(await imageQr(file)));
+  async function loadPairingFile(file: File, image: boolean) {
+    setScanned('');
+    setPairingInputName('');
+    await run(async () => {
+      try {
+        if (!image && file.size > pairingFileLimit) throw new Error();
+        const value = (image ? await (await import('../utils/imageQr')).imageQr(file) : await file.text()).trim();
+        if (value.length > pairingFileLimit) throw new Error();
+        const parsed = JSON.parse(value);
+        if (mode === 'approve') {
+          validatePairRequest(parsed, user.uid);
+        } else if (mode === 'join') {
+          const request = pending.current?.request;
+          if (!request || request.expires <= Date.now() || parsed.grant?.uid !== user.uid ||
+            parsed.grant?.payload?.id !== request.id || typeof parsed.ciphertext !== 'string' ||
+            typeof parsed.encapsulation !== 'string') throw new Error();
+        } else return;
+        setScanned(value);
+        setPairingInputName(file.name);
+      } catch {
+        throw new RecoveryGuidance(image
+          ? 'QRコードを読み取れませんでした。「ファイルを選ぶ」から読み込むか、もう一方の端末で作り直してください。'
+          : 'このファイルを読み込めません。もう一方の端末で今の手続き用に作ったファイルを選んでください。');
+      }
+    });
+  }
+
+  async function sharePairing(displayed: PairingDisplay, copy = false) {
+    if (displayed.expires <= Date.now()) {
+      setPairingNotice('有効期限が切れました。新しい端末でやり直してください。');
+      return;
+    }
+    try {
+      if (copy) {
+        await navigator.clipboard.writeText(displayed.value);
+        setPairingNotice('コピーしました。もう一方の端末で貼り付けてください。');
+      } else {
+        await navigator.share({ files: [displayed.file], title: 'Covoの端末確認' });
+      }
+    } catch (error) {
+      if ((error as { name?: string })?.name !== 'AbortError') {
+        setPairingNotice('ファイルを保存して、もう一方の端末に渡してください。');
+      }
+    }
   }
 
   async function stageOlm(vault: DeviceVault, passphrase: string, epoch: number, signer: CryptoKey) {
@@ -187,7 +252,7 @@ export function DeviceLifecyclePanel({ user, onManaged, onSwitchAccount, login, 
     setLocal({ ...vault, registered: true });
     setMode('choose'); setDisplay(null); setScanned(''); pending.current = null;
     setState(remote);
-    if (mode === 'join' || extending) onAdded?.(remote);
+    if (mode === 'join' || mode === 'join-code' || extending) onAdded?.(remote);
     if (!login || mode !== 'restore') announceDeviceEnrollment(true);
   }
 
@@ -266,9 +331,14 @@ export function DeviceLifecyclePanel({ user, onManaged, onSwitchAccount, login, 
     const accountPassword = String(data.get('accountPassword') ?? '');
     const recoveryPass = String(data.get('recoveryPass') ?? '');
     const confirmation = String(data.get('confirmRecovery') ?? '');
-    const rawSecret = String(data.get('secret') ?? '');
+    const rawSecret = mode === 'restore' ? restoreSecret.current : String(data.get('secret') ?? '');
     const secret = method === 'code' ? rawSecret.trim() : rawSecret;
     const enteredCode = String(data.get('pairCode') ?? '');
+    if ((mode === 'join' || mode === 'approve') && (!scanned.trim() || scanned.length > pairingFileLimit)) {
+      setFault(true);
+      setNotice('もう一方の端末で作ったファイルを選ぶか、内容を貼り付けてください。');
+      return;
+    }
     if ((mode === 'backup' || mode === 'restore') && recoveryPass !== confirmation) {
       setFault(true);
       setNotice('新しい復旧用パスフレーズと確認欄が一致していません。');
@@ -305,27 +375,25 @@ export function DeviceLifecyclePanel({ user, onManaged, onSwitchAccount, login, 
         if(mode==='restore') throw new RecoveryGuidance('バックアップの確認に失敗しました。接続を確認してからもう一度お試しください。');
         throw error;
       });
-      if((extending || mode==='join') && Object.values(latest.devices).filter(d=>!d.revoked).length>=2) {
+      if((mode==='extend' || mode==='join') && Object.values(latest.devices).filter(d=>!d.revoked).length>=2) {
         setState(latest);
         setMode('choose');
         setDisplay(null);
         pending.current=null;
-        throw new RecoveryGuidance('すでに2台登録されています。以前の端末はそのまま使えます。');
+        throw new RecoveryGuidance('すでに2台登録されています。回復情報がある場合は、使わなくなった端末を引き継げます。');
       }
       const alreadyRegistered = (id: string) => Boolean(latest.devices[id]);
+      const previous = local && latest.devices[local.publicKeys.deviceId];
+      const revokedKeys = previous?.revoked ? previous.keys : undefined;
+      if (replacing && (!target || !Object.hasOwn(latest.devices, target) || latest.devices[target].revoked)) {
+        setState(latest);
+        selectMode('choose');
+        throw new RecoveryGuidance('選んだ端末の登録が変わりました。引き継ぐ端末をもう一度選んでください。');
+      }
       if (mode === 'join') {
         if (!pending.current) throw new Error('Pairing not started');
         const approval: PairApproval = JSON.parse(scanned);
-        const material = await finishPairing(pending.current, approval, latest);
-        const { vault, keys } = await stageDeviceVault(namespace, user.uid, store, material, newPass, alreadyRegistered);
-        setLocal(vault);
-        const id = vault.publicKeys.deviceId;
-        const claim = await signAction(user.uid, id, latest.revision, 'pair-device', pending.current.request.id,
-          pending.current.claimSigner, pending.current.request.expires);
-        const command = await signAction(user.uid, id, latest.revision, 'add',
-          { device: vault.publicKeys, grant: approval.grant, claim }, keys.deviceSigningKey);
-        await completeRegistration(command, vault, undefined, newPass);
-        pending.current = null; setDisplay(null); setScanned('');
+        await registerPairing(approval, latest, newPass);
         return;
       }
       if (mode === 'restore' || extending) {
@@ -335,15 +403,17 @@ export function DeviceLifecyclePanel({ user, onManaged, onSwitchAccount, login, 
         const saved = await openRecoveryBackup(user.uid, latest.accountPublicKey, latest.backup, method, secret)
           .catch(()=>{ throw new RecoveryGuidance(method==='code' ? 'このバックアップを開けませんでした。現在のアカウントで最後に発行された回復コードを確認してください。復旧方法を「復旧用パスフレーズ」に変えて試すこともできます。' : 'バックアップを開けませんでした。以前の復旧用パスフレーズを確認するか、最新の回復コードを使ってください。'); });
         setStep('2 / 3　このブラウザーに鍵を保存しています');
-        const { vault, secret: unlockSecret, keys } = await stageDeviceVault(namespace, user.uid, store, saved.material, newPass, alreadyRegistered);
+        const { vault, secret: unlockSecret, keys } = await stageDeviceVault(namespace, user.uid, store, saved.material, newPass, alreadyRegistered, revokedKeys);
         setLocal(vault);
         if (extending) {
           const id = vault.publicKeys.deviceId;
           const backupId = latest.backup.id;
           const claim = await signAction(user.uid,id,latest.revision,'claim-backup',backupId,keys.deviceSigningKey);
-          const command = await signAction(user.uid,id,latest.revision,'add-with-backup',
-            {device:vault.publicKeys,backupId,claim},saved.proof);
-          setStep('3 / 3　この端末を追加しています');
+          const bundle = replacing && latest.activeDeviceId === target
+            ? await stageOlm(vault, unlockSecret, latest.revision + 1, keys.deviceSigningKey) : undefined;
+          const command = await signAction(user.uid, id, latest.revision, replacing ? 'replace-with-backup' : 'add-with-backup',
+            { device: vault.publicKeys, backupId, claim, ...(replacing && { target }), ...(bundle && { bundle }) }, saved.proof);
+          setStep(replacing ? '3 / 3　選んだ端末を引き継いでいます' : '3 / 3　この端末を追加しています');
           await completeRegistration(command,vault,undefined,newPass);
           form.reset();
           setCompleted(true);
@@ -358,6 +428,7 @@ export function DeviceLifecyclePanel({ user, onManaged, onSwitchAccount, login, 
           { device: vault.publicKeys, bundle, backupId: latest.backup.id, replacementBackup: nextBackup.backup }, saved.proof);
         setStep('3 / 3　この端末への切り替えを確認しています');
         await completeRegistration(command, vault, nextBackup.backup.id, newPass);
+        restoreSecret.current='';
         form.reset();
         if (vault.localUnlock) setStoredCodeId(nextBackup.backup.id);
         setRecoveryCode(nextBackup.recoveryCode);
@@ -371,7 +442,7 @@ export function DeviceLifecyclePanel({ user, onManaged, onSwitchAccount, login, 
         void import('../services/prepareLinked').then(({prepareLinked})=>
           prepareLinked(namespace,user,local.publicKeys,deviceSecret,keys.deviceSigningKey,latest.revision)).catch(()=>undefined);
         const request: PairRequest = JSON.parse(scanned);
-        setDisplay(await qr(await approvePairing(request, user.uid, id, latest.revision, keys.deviceSigningKey, material, enteredCode)));
+        setDisplay(pairingDisplay(await approvePairing(request, user.uid, id, latest.revision, keys.deviceSigningKey, material, enteredCode)));
         setScanned('');
         return;
       }
@@ -399,8 +470,8 @@ export function DeviceLifecyclePanel({ user, onManaged, onSwitchAccount, login, 
       void import('../services/prepareLinked').then(({prepareLinked})=>
         prepareLinked(namespace,user,local.publicKeys,deviceSecret,keys.deviceSigningKey,confirmed.revision)).catch(()=>undefined);
       setMode('choose'); setRecoveryCode(result.recoveryCode);
-    }, mode === 'approve' ? '承認 QR を新しい端末で読み取ってください。'
-      : extending || mode === 'join' ? '新しい端末を登録しました。以前の端末も使えます。過去の履歴は会話上部の「履歴を引き継ぐ」から移せます。'
+    }, mode === 'approve' ? '承認ファイルを新しい端末に渡してください。'
+      : extending || mode === 'join' ? '新しい端末を登録しました。以前の端末も使えます。会話上部の「履歴を引き継ぐ」から、保存した暗号化ファイルを開くか、別の端末から履歴を移せます。'
       : mode === 'restore' ? '復旧が完了しました。以前の端末とコードは失効しました。過去の履歴は復元されません。新しい回復コードを保存してください。通知は設定から再登録できます。'
       : 'バックアップを保存しました。表示された回復コードを安全な場所に保管してください。');
   }
@@ -483,42 +554,138 @@ export function DeviceLifecyclePanel({ user, onManaged, onSwitchAccount, login, 
 
   useEffect(() => { setClipboardNotice(''); }, [recoveryCode]);
 
+  async function registerPairing(approval: PairApproval, latest: DeviceLifecycle, newPass?: string) {
+    const pair = pending.current;
+    if (!pair) throw new RecoveryGuidance('新しい端末で確認コードを作り直してください。');
+    const material = await finishPairing(pair, approval, latest);
+    const previous = local && latest.devices[local.publicKeys.deviceId];
+    const { vault, keys } = await stageDeviceVault(namespace, user.uid, store, material, newPass,
+      id => Boolean(latest.devices[id]), previous?.revoked ? previous.keys : undefined);
+    setLocal(vault);
+    const id = vault.publicKeys.deviceId;
+    const claim = await signAction(user.uid, id, latest.revision, mode === 'join-code' ? 'pair-device-relay' : 'pair-device',
+      pair.request.id, pair.claimSigner, pair.request.expires);
+    const command = await signAction(user.uid, id, latest.revision, 'add',
+      { device: vault.publicKeys, grant: approval.grant, claim }, keys.deviceSigningKey);
+    await completeRegistration(command, vault, undefined, newPass);
+  }
+
+  function startCode(retry = false) {
+    if (!retry) selectMode('join-code');
+    void run(async () => {
+      const existing = retry ? pending.current : undefined;
+      const pair = existing && existing.request.expires > Date.now() ? existing : await newPairRequest(user.uid);
+      pending.current = pair;
+      await client.pair('start', pair.request).catch(() => {
+        throw new RecoveryGuidance('確認コードを発行できません。接続を確認してください。別の端末でコードを作成済みの場合は、そのコードの5分間の期限が切れてから再試行できます。');
+      });
+      setRelayCode(await pairingCode(pair.request));
+      setRelayReady(true);
+    });
+  }
+
+  function checkApproval() {
+    void run(async () => {
+      const pair = pending.current;
+      if (!pair || pair.request.expires <= Date.now()) {
+        setRelayReady(false);
+        throw new RecoveryGuidance('コードの有効期限が切れました。新しいコードを発行してください。');
+      }
+      const result = await client.pair('finish', pair.request.id);
+      if (!result.approval || !result.state) {
+        setNotice('まだ承認されていません。以前の端末で承認を済ませてから、もう一度押してください。');
+        return;
+      }
+      await registerPairing(result.approval, result.state);
+      setNotice('この端末を登録しました。');
+    });
+  }
+
+  function approveCode(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    if (!relayRequest) {
+      const code = String(fields.get('code') ?? '').replace(/[\s-]/g, '').toUpperCase();
+      if (!/^[0-9A-F]{12}$/.test(code)) {
+        setFault(true);
+        setNotice('新しい端末に表示された12文字のコードを入力してください。');
+        return;
+      }
+      void run(async () => {
+        const { request } = await client.pair('lookup', code).catch(() => {
+          throw new RecoveryGuidance('コードを確認できません。同じアカウントでログインし、新しい端末に出ているコードを確認してください。');
+        });
+        if (!request) throw new Error('Missing pairing request');
+        validatePairRequest(request, user.uid);
+        if (await pairingCode(request) !== code) throw new RecoveryGuidance('コードが一致しません。新しい端末の画面を確認してください。');
+        setRelayCode(code);
+        setRelayRequest(request);
+      });
+      return;
+    }
+    const request = relayRequest;
+    const passphrase = String(fields.get('devicePass') ?? '');
+    const password = String(fields.get('accountPassword') ?? '');
+    void run(async () => {
+      if (!approved || !local || !state) throw new Error('Approved device required');
+      const secret = await confirmDeviceSecret(local, passphrase, password);
+      const keys = await unlockDeviceVault(local, secret);
+      const material = await exportAccountMaterial(local, secret);
+      const approval = await approvePairing(request, user.uid, local.publicKeys.deviceId, state.revision,
+        keys.deviceSigningKey, material, relayCode);
+      await client.pair('approve', approval);
+      setRelayReady(true);
+      setCompleted(true);
+    }, '承認しました。新しい端末で「承認を確認する」を押してください。');
+  }
+
   function startPairing() {
     selectMode('join');
     void run(async () => {
       const pair = await newPairRequest(user.uid);
-      const picture = await qr(pair.request, await pairingCode(pair.request));
+      const picture = pairingDisplay(pair.request, await pairingCode(pair.request));
       pending.current = pair;
       setDisplay(picture);
     });
   }
 
   function selectMode(next: Mode) {
-    setMode(next); setDisplay(null); setScanned(''); setNotice(''); pending.current = null;
+    setPairingInputName('');
+    setRelayCode(''); setRelayReady(false); setRelayRequest(undefined); setTargetSelected(false);
+    setRestoreDetails(false); restoreSecret.current='';
+    setMode(next); setTarget(''); setDisplay(null); setScanned(''); setNotice(''); pending.current = null;
     setCompleted(false); setManualNewDevice(false); setMethod('code'); setFault(false);
   }
   const activeHere = approved && local?.publicKeys.deviceId === state?.activeDeviceId;
   const primary = 'covo-primary min-h-11 w-full sm:w-auto';
   return (
     <section className="covo-section covo-view space-y-4" aria-labelledby="lifecycle-title">
-      <h3 id="lifecycle-title" className="font-bold">{!state ? 'チャットの準備' : approved ? activeHere ? 'この端末でチャットできます' : 'この端末は登録済みです' :
-        extending ? '以前の端末を残して追加' : mode === 'lost' ? 'この端末で新しく始める' : mode === 'restore' ? 'バックアップから再開' : mode === 'join' ? '以前の端末で確認' : '以前の端末でCovoを開けますか？'}</h3>
+      <h3 id="lifecycle-title" className="text-lg font-semibold">{!state ? 'チャットの準備' : mode === 'approve-code' ? '新しい端末を承認' : mode === 'join-code' ? 'この端末を追加' : approved ? activeHere ? 'この端末でチャットできます' : 'この端末は登録済みです' :
+        replacing ? '使わなくなった端末を引き継ぐ' : extending ? '以前の端末を残して追加' : mode === 'lost' ? 'この端末で新しく始める' : mode === 'restore' ? 'バックアップから再開' : mode === 'join' ? '以前の端末で確認' : '以前の端末でCovoを開けますか？'}</h3>
       {notice && !state && <p role={fault ? 'alert' : 'status'} className="text-sm">{notice}</p>}
       {!state && notice && <button type="button" className={button} onClick={() => { setNotice(''); setRetry((value) => value + 1); }}>端末管理を再読み込み</button>}
       {!state && !notice && <p role="status" className="text-sm">この端末を確認しています…</p>}
       {state && (
         <>
           {!approved && !requiresFreshBrowser && mode === 'choose' && <div className="covo-view space-y-4 text-sm leading-relaxed">
-            {full ? <p>すでに2台登録されています。登録済みの端末で、使わない端末を解除してください。</p> : <>
+            {full ? <>
+              <p>端末が2台登録されています。アプリを入れ直した場合は、以前の登録を1台分引き継げます。</p>
+              {state.backup
+                ? <button className={primary} disabled={busy} onClick={()=>selectMode('replace')}>使わなくなった端末を引き継ぐ</button>
+                : <p>回復情報がまだありません。今もCovoを開ける端末で回復コードを作るか、使わない端末を解除してください。</p>}
+            </> : <>
               <p>この端末を追加すると、次回からそのまま使えます。以前の端末も引き続き使えます。</p>
               {state.backup && <button className="covo-primary min-h-12 w-full" onClick={()=>selectMode('extend')}>回復コード・パスフレーズで追加</button>}
-              <button className={button+' min-h-12 w-full'} onClick={startPairing}>以前の端末で開ける</button>
+              <button className={primary+' w-full'} onClick={()=>startCode()}>以前の端末で開ける</button>
+              {state.backup && revocable.length === 1 && <button type="button" className={button+' min-h-11 w-full'} onClick={()=>selectMode('replace')}>使わなくなった端末を引き継ぐ</button>}
             </>}
-            <div className="border-t border-[var(--dc-border-subtle)] pt-3 space-y-2">
-              <p className="text-xs text-[var(--dc-text-secondary)]">紛失・削除した場合のみ。こちらは以前の端末をすべて無効にします。</p>
-              <button type="button" className={button+' min-h-11 w-full'} onClick={()=>selectMode(state.backup ? 'restore' : 'lost')}>以前の端末が使えない</button>
-
-            </div>
+            <details className="border-t border-[var(--dc-border-subtle)] pt-3 space-y-2">
+              <summary className="cursor-pointer font-medium">以前の端末がどれも使えない</summary>
+              <p className="text-xs text-[var(--dc-text-secondary)]">以前の登録をすべて無効にします。</p>
+              {(!revokedHere || state.backup)
+                ? <button type="button" className={button+' min-h-11 w-full'} onClick={()=>selectMode(state.backup ? 'restore' : 'lost')}>すべての端末を使えなくなった</button>
+                : <p>回復情報もない場合、このブラウザーのデータを保持したまま、別のブラウザープロフィールで同じアカウントにログインすると新しく始められます。</p>}
+            </details>
           </div>}
           {!approved && requiresFreshBrowser && <p>このブラウザーには以前の登録情報が残っています。別のブラウザーで同じアカウントにログインしてください。</p>}
           {mode === 'lost' && !requiresFreshBrowser && state.backup === null && <div className="covo-view space-y-4 text-sm leading-relaxed">
@@ -538,44 +705,130 @@ export function DeviceLifecyclePanel({ user, onManaged, onSwitchAccount, login, 
               <button type="submit" className={primary} disabled={busy}>{busy ? '処理中…' : google ? 'Googleで本人確認して新しく始める' : '本人確認して新しく始める'}</button>
             </form>
           </div>}
-          {mode !== 'choose' && !recoveryCode && <button className={button+' min-h-11'} type="button" disabled={busy} onClick={()=>selectMode('choose')}>戻る</button>}
-          {login && approved && !busy && !recoveryCode && !pendingStoredCode && <button className={primary} onClick={()=>announceDeviceEnrollment(true)}>チャットを開く</button>}
+          {mode !== 'choose' && !recoveryCode && <button className={button+' min-h-11'} type="button" disabled={busy} onClick={()=>{if(replacing && targetSelected)setTargetSelected(false);else if(mode==='restore' && restoreDetails)setRestoreDetails(false);else selectMode('choose');}}>戻る</button>}
+          {login && approved && !busy && !recoveryCode && !pendingStoredCode && <button className={primary} onClick={()=>{onAdded?.(state);announceDeviceEnrollment(true);}}>チャットを開く</button>}
           {completed && notice && <p role="status" className="rounded-xl bg-[var(--dc-bg-input)] p-4 text-sm">{notice} 設定を閉じてチャットに戻れます。</p>}
           {approved && mode === 'choose' && !pendingStoredCode && !recoveryCode && <div className="space-y-3 text-sm">
             <p>{state.backup ? 'バックアップは保存済みです。' : 'スマホの紛失やアプリの削除に備えて、回復コードを作っておきましょう。'}</p>
             <div className="flex flex-wrap gap-2">
               <button className={state.backup ? button+' min-h-11' : primary} disabled={busy} onClick={()=>selectMode('backup')}>{state.backup ? '回復コードを作り直す' : '回復コードを作る'}</button>
-              <button className={button+' min-h-11'} disabled={busy} onClick={()=>selectMode('approve')}>端末を承認</button>
+              <button className={button+' min-h-11'} disabled={busy} onClick={()=>selectMode('approve-code')}>端末を承認</button>
             </div>
           </div>}
-          {mode === 'backup' && <p className="text-sm">復旧用の合言葉を16文字以上で決め、同じものを2回入力します。{state.backup && '保存すると以前の回復コードは使えなくなります。'}</p>}
-          {mode === 'approve' && <p className="text-sm">自分の新しい端末に表示されたQR画像か内容を使います。知らない端末は承認しないでください。</p>}
-          {mode === 'join' && !requiresFreshBrowser && <p className="text-sm leading-relaxed">{display ? '以前の端末で「設定」→「セキュリティセンター」→「端末を承認」を開きます。下のQR画像と照合コードを使って承認し、表示された承認用QR画像をこちらに入れてください。' : 'QRコードを準備しています…'}</p>}
-          {mode === 'join' && !requiresFreshBrowser && !pending.current && !busy && <button type="button" className={button} onClick={startPairing}>QRコードを作り直す</button>}
-          {display && <div className="space-y-2">
-            <img className="mx-auto h-auto max-w-full rounded-xl" src={display.image} width="320" height="320" alt={mode === 'join' ? '端末追加の QR コード' : '端末承認の QR コード'} />
-            {display.code && <p className="text-center font-mono tracking-wide select-text">照合コード {display.code}</p>}
-            {mode === 'join' && <button type="button" disabled={busy} className={button} onClick={startPairing}>期限切れの場合は作り直す</button>}
-            <details><summary className="text-sm">QR の内容を表示</summary><textarea aria-label="QR の内容" className={field} readOnly value={display.value} /></details>
+          {mode === 'join-code' && <div className="covo-device-step grid gap-4" key={relayReady?'code':'preparing'}>
+            {relayReady ? <>
+              <p className="text-sm">以前の端末で「設定 → セキュリティセンター → 端末を承認」を開き、このコードを入力してください。有効期限は5分です。</p>
+              <output aria-label="端末確認コード" className="select-all rounded-xl bg-[var(--dc-bg-input)] p-4 text-center font-mono text-lg tracking-wider sm:text-2xl">
+                {relayCode.match(/.{1,4}/g)?.join(' ')}
+              </output>
+              <button type="button" className={primary} disabled={busy} onClick={checkApproval}>承認を確認する</button>
+            </> : <>
+              <p className="text-sm">{busy ? '確認コードを準備しています…' : '確認コードを発行すると、以前の端末から承認できます。'}</p>
+              {!busy && <button type="button" className={primary} onClick={()=>startCode(true)}>確認コードを発行する</button>}
+            </>}
+            <button type="button" className={button} disabled={busy} onClick={startPairing}>ファイル・QRで進む</button>
           </div>}
-          {((!requiresFreshBrowser && (extending || mode === 'restore' || (mode === 'join' && pending.current))) || (approved && (mode === 'backup' || (mode === 'approve' && !display)))) && (
-            <form key={mode} onSubmit={submit} className="grid gap-2" aria-busy={busy}><fieldset className="grid min-w-0 gap-3" disabled={busy}>
+          {mode === 'approve-code' && !relayReady && <form key={relayRequest?'verify':'code'} onSubmit={approveCode} className="covo-device-step grid gap-3" aria-busy={busy}>
+            {relayRequest ? <>
+              <p className="font-semibold">新しい端末を登録しますか？</p>
+              <p className="text-sm">自分で操作している端末だけを承認してください。</p>
+              {browserManaged ? confirmationField() : <label className="text-sm">現在の端末用パスフレーズ
+                <input name="devicePass" type="password" className={field} required minLength={16} maxLength={512} disabled={busy} />
+              </label>}
+              <button className={primary} disabled={busy}>この端末を承認する</button>
+              <button type="button" className={button} disabled={busy} onClick={()=>{setRelayRequest(undefined);setFault(false);setNotice('');}}>別のコードを入力</button>
+            </> : <>
+              <p className="text-sm">新しい端末に表示されたコードを入力してください。</p>
+              <label className="text-sm">端末確認コード<input name="code" className={field} required maxLength={16} autoComplete="off" autoCapitalize="characters" spellCheck={false} disabled={busy} /></label>
+              <button className={primary} disabled={busy}>コードを確認する</button>
+              <button type="button" className={button} disabled={busy} onClick={()=>selectMode('approve')}>ファイル・QRで進む</button>
+            </>}
+          </form>}
+          {mode === 'restore' && !restoreDetails && <form className="covo-device-step grid gap-3" onSubmit={event=>{
+            event.preventDefault();
+            restoreSecret.current=String(new FormData(event.currentTarget).get('restoreSecret') ?? '');
+            setFault(false); setNotice(''); setRestoreDetails(true);
+          }}>
+            <p className="text-sm font-semibold">1 / 2　保存した回復情報を入力</p>
+            <p className="text-sm">手続きが完了すると、以前の端末はすべて無効になります。</p>
+            <label className="text-sm">復旧方法<select className={field} value={method} onChange={event=>setMethod(event.target.value==='code'?'code':'passphrase')}>
+              <option value="code">回復コード</option><option value="passphrase">復旧用パスフレーズ</option>
+            </select></label>
+            <label className="text-sm">{method==='code'?'回復コード':'以前の復旧用パスフレーズ'}
+              <input key={method} name="restoreSecret" type="password" className={field} required maxLength={512} />
+            </label>
+            <button className={primary}>次へ</button>
+          </form>}
+          {replacing && !targetSelected && <div className="covo-device-step grid gap-4">
+            <fieldset className="grid gap-2 text-sm">
+              <legend className="mb-2 font-semibold">1 / 2　使わなくなった端末を選ぶ</legend>
+              {revocable.map(([id]) => <label key={id} className="flex min-h-11 items-center gap-3 rounded-lg border border-[var(--dc-border-subtle)] px-3">
+                <input type="radio" name="replaceTarget" checked={target === id} onChange={()=>setTarget(id)} />
+                <span>{id === state.activeDeviceId ? 'メイン登録' : '追加登録'} <code className="break-all text-xs">{id}</code></span>
+              </label>)}
+            </fieldset>
+            <p className="text-xs text-[var(--dc-text-secondary)]">選んだ登録だけが無効になります。今も使える端末では、セキュリティセンターで登録IDを確認できます。</p>
+            <button type="button" className={primary} disabled={!target || busy} onClick={()=>setTargetSelected(true)}>次へ</button>
+          </div>}
+          {mode === 'backup' && <p className="text-sm">復旧用の合言葉を16文字以上で決め、同じものを2回入力します。{state.backup && '保存すると以前の回復コードは使えなくなります。'}</p>}
+          {mode === 'approve' && !display && <p className="text-sm">自分の新しい端末で作った依頼ファイルを選び、そちらの画面に表示された照合コードを入力してください。</p>}
+          {mode === 'join' && !requiresFreshBrowser && <p className="text-sm leading-relaxed">{display ? '依頼ファイルを以前の端末に渡します。以前の端末で「設定」→「セキュリティセンター」→「端末を承認」を開き、照合コードを入力してください。できた承認ファイルは、この画面で開きます。' : '端末の追加を準備しています…'}</p>}
+          {mode === 'join' && !requiresFreshBrowser && !pending.current && !busy && <button type="button" className={button} onClick={startPairing}>依頼ファイルを作り直す</button>}
+          {display && <div className="space-y-3 rounded-xl border border-[var(--dc-border-subtle)] p-3">
+            {display.code && <p className="text-sm font-semibold select-text">照合コード <span className="font-mono tracking-wide">{display.code}</span></p>}
+            <div className="flex flex-wrap gap-2">
+              {shareable && <button type="button" className={primary} onClick={()=>void sharePairing(display)}>ファイルを共有</button>}
+              {pairingUrl && <a className={shareable ? button+' inline-flex items-center' : primary+' inline-flex items-center justify-center'} href={pairingUrl} download={display.file.name}
+                onClick={event=>{if(display.expires<=Date.now()){event.preventDefault();setPairingNotice('有効期限が切れました。新しい端末でやり直してください。');}}}>{mode === 'join' ? '依頼ファイルを保存' : '承認ファイルを保存'}</a>}
+              <button type="button" className={button} onClick={()=>void sharePairing(display,true)}>内容をコピー</button>
+            </div>
+            <p className="text-xs text-[var(--dc-text-secondary)]">依頼を作ってから5分間有効です。ファイルは自分の端末間で共有してください。</p>
+            {pairingNotice && <p role="status" className="text-sm">{pairingNotice}</p>}
+            <details><summary className="cursor-pointer text-sm">QRコード・テキストで渡す</summary>
+              <button type="button" className={button+' my-2'} onClick={()=>void import('qrcode').then(async QRCode=>{
+                setPairingQr({value:display.value,image:await QRCode.toDataURL(display.value,{margin:4,width:640,errorCorrectionLevel:'M'})});
+              }).catch(()=>setPairingNotice('QRコードを作れませんでした。ファイルで渡してください。'))}>QRコードを表示</button>
+              {pairingQr?.value === display.value && <img className="mx-auto h-auto max-w-full rounded-xl" src={pairingQr.image} width="320" height="320"
+                alt={mode === 'join' ? '端末追加の QR コード' : '端末承認の QR コード'} />}
+              <textarea aria-label="確認データ" className={field} readOnly value={display.value} />
+            </details>
+            {mode === 'join' && <button type="button" disabled={busy} className={button} onClick={startPairing}>期限切れの場合は作り直す</button>}
+          </div>}
+          {((!requiresFreshBrowser && ((extending && (!replacing || targetSelected)) || (mode === 'restore' && restoreDetails) || (mode === 'join' && pending.current))) || (approved && (mode === 'backup' || (mode === 'approve' && !display)))) && (
+            <form key={mode} onSubmit={submit} className="covo-device-step grid gap-2" aria-busy={busy}><fieldset className="grid min-w-0 gap-3" disabled={busy}>
               {(mode === 'join' || mode === 'approve') && <>
-                <label className="text-sm">もう一方の端末のQRを撮影するか、画像を選択<input type="file" accept="image/png,image/jpeg,image/webp" className={field} disabled={busy}
-                  onChange={(event) => void qrInput(event.currentTarget.files?.[0])} /></label>
-                <label className="text-sm">QR の内容を貼り付け<textarea className={field} maxLength={8192} required value={scanned}
-                  onChange={(event) => setScanned(event.target.value)} /></label>
+                <label className="grid gap-1 text-sm">{mode === 'join' ? '承認ファイルを選ぶ' : '依頼ファイルを選ぶ'}
+                  <input type="file" accept=".txt,text/plain" className={field} onChange={event=>{
+                    const input=event.currentTarget;
+                    const file=input.files?.[0];
+                    input.value='';
+                    if(file)void loadPairingFile(file,false);
+                  }} />
+                </label>
+                {pairingInputName && <p role="status" className="break-all text-sm">読み込み済み　{pairingInputName}</p>}
+                <details><summary className="cursor-pointer text-sm">テキスト・QR画像から開く</summary>
+                  <label className="mt-2 block text-sm">内容を貼り付け<textarea aria-label="確認データを貼り付け" className={field} maxLength={pairingFileLimit} value={scanned}
+                    onChange={event=>{setScanned(event.target.value);setPairingInputName('');}} /></label>
+                  <label className="block text-sm">QR画像を選ぶ<input type="file" accept="image/png,image/jpeg,image/webp" className={field}
+                    onChange={event=>{
+                      const input=event.currentTarget;
+                      const file=input.files?.[0];
+                      input.value='';
+                      if(file)void loadPairingFile(file,true);
+                    }} /></label>
+                </details>
               </>}
               {mode === 'approve' && <label className="text-sm">新しい端末に表示された照合コード<input autoCapitalize="characters" autoComplete="off" spellCheck={false} name="pairCode" className={field} required maxLength={12} /></label>}
               {(extending || mode === 'restore') && <>
-                {extending ? <><p>保存した回復コードか復旧用パスフレーズを入力してください。過去の履歴はあとから引き継げます。</p>{confirmationField()}</> : <><p className="text-sm font-semibold">この端末でチャットを再開する</p><p className="text-sm">保存してある最新の回復コード（COVO1. で始まる49文字）か、以前の復旧用パスフレーズを使います。次回用の新しいパスフレーズを下の2欄に入力し、最後のボタンを押してください。</p></>}
+                {replacing && <p className="text-sm font-semibold">2 / 2　本人確認と回復情報の入力</p>}
+                {extending ? <>{confirmationField()}
                 <label className="text-sm">復旧方法<select className={field} value={method} onChange={(event) => setMethod(event.target.value === 'code' ? 'code' : 'passphrase')}>
                   <option value="code">回復コード</option><option value="passphrase">復旧用パスフレーズ</option>
                 </select></label>
                 <label className="text-sm">{method === 'code' ? '回復コード' : '以前の復旧用パスフレーズ'}<input key={method} name="secret" type="password" className={field} required maxLength={512} /></label>
-                {!extending && <p className="text-sm">復旧すると以前の端末と回復コードは失効し、DMやグループの過去の履歴は戻りません。以前の端末が使える場合は「以前の端末で開ける」から追加してください。新しい復旧用パスフレーズは16文字以上で、ログイン用とは別のものを設定してください。</p>}
+                </> : <p className="text-sm">2 / 2　次回用の復旧用パスフレーズを16文字以上で設定してください。完了すると以前の回復コードは無効になります。</p>}
               </>}
-              {newDeviceFlow && !local && <label className="flex items-center gap-2 text-sm">
+              {newDeviceFlow && (!local || revokedHere) && <label className="flex items-center gap-2 text-sm">
                 <input type="checkbox" checked={manualNewDevice} disabled={busy} onChange={(event) => setManualNewDevice(event.currentTarget.checked)} />
                 この端末用のパスフレーズを自分で設定する
               </label>}
@@ -589,8 +842,8 @@ export function DeviceLifecyclePanel({ user, onManaged, onSwitchAccount, login, 
                 <label className="text-sm">新しい復旧用パスフレーズ<input name="recoveryPass" type="password" className={field} required minLength={16} maxLength={512} /></label>
                 <label className="text-sm">新しい復旧用パスフレーズ（確認）<input name="confirmRecovery" type="password" className={field} required maxLength={512} /></label>
               </>}
-              <button className="covo-primary min-h-11" disabled={busy}>{extending ? '本人確認して追加' : mode === 'restore' ? '鍵を復旧して以前の端末を失効'
-                : mode === 'join' ? '承認を使って登録' : mode === 'approve' ? '承認 QR を作成' : '暗号化バックアップを保存'}</button></fieldset>
+              <button className="covo-primary min-h-11" disabled={busy}>{replacing ? '本人確認して引き継ぐ' : extending ? '本人確認して追加' : mode === 'restore' ? '鍵を復旧して以前の端末を失効'
+                : mode === 'join' ? '承認を使って登録' : mode === 'approve' ? '承認ファイルを作る' : '暗号化バックアップを保存'}</button></fieldset>
             </form>
           )}
           <div ref={resultRef} className="empty:hidden scroll-my-6">
@@ -620,14 +873,14 @@ export function DeviceLifecyclePanel({ user, onManaged, onSwitchAccount, login, 
             {pendingStoredCode && <button type="button" className={button + ' justify-self-start'} disabled={busy}
               onClick={acknowledgeRecoveryCode}>回復コードを保存しました</button>}
           </div>}
-          {approved && <details className="text-sm"><summary className="cursor-pointer py-3">登録した端末を確認</summary>
+          {approved && mode === 'choose' && <details className="text-sm"><summary className="cursor-pointer py-3">登録した端末を確認</summary>
           <ul className="space-y-1 text-sm">
             {Object.entries(state.devices).map(([id, item]) => <li key={id} className="break-all">
               <span className="font-mono">{id}</span> ・ {item.revoked ? '失効済み' + (item.revokedAt ? '（' + new Date(item.revokedAt).toLocaleDateString('ja-JP') + '）' : '') : id === state.activeDeviceId ? 'メイン端末' : '承認済み'}{id === local?.publicKeys.deviceId && ' ・ この端末'}
             </li>)}
           </ul>
           </details>}
-          {approved && (revocable.length > 0 || local?.publicKeys.deviceId !== state.activeDeviceId) && (
+          {approved && mode === 'choose' && (revocable.length > 0 || local?.publicKeys.deviceId !== state.activeDeviceId) && (
             <form onSubmit={manage} className="grid gap-2 border-t border-[var(--dc-border-subtle)] pt-3">
               {local?.publicKeys.deviceId !== state.activeDeviceId && <p className="text-sm">
                 登録した2台で同時にチャットできます。メイン端末の変更は任意です。過去の履歴は両方で会話を開き、上部の「履歴を引き継ぐ」から移せます。

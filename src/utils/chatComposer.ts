@@ -1,7 +1,7 @@
 import type { KeyboardEvent } from 'react';
 
 export function shouldSendOnEnter(event: KeyboardEvent<HTMLElement>, enabled: boolean) {
-  return enabled && event.key === 'Enter' && !event.shiftKey
+  return enabled && event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && !event.repeat
     && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229;
 }
 

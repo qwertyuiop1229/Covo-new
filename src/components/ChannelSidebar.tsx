@@ -67,11 +67,12 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
 }) => {
   const [serverMenuOpen, setServerMenuOpen] = useState(false);
   const [resizing, setResizing] = useState(false);
+  const drag = useRef<{ pointer: number; x: number; width: number } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+      if (menuRef.current && !e.composedPath().includes(menuRef.current)) {
         setServerMenuOpen(false);
       }
     };
@@ -79,23 +80,10 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
     return () => document.removeEventListener('mousedown', onDocClick);
   }, []);
 
-  useEffect(() => {
-    if (!resizing) return;
-    const onMouseMove = (e: MouseEvent) => {
-      dispatch({ type: 'SET_SIDEBAR_WIDTH', width: e.clientX - 72 });
-    };
-    const onMouseUp = () => setResizing(false);
-    document.addEventListener('mousemove', onMouseMove);
-    document.addEventListener('mouseup', onMouseUp);
-    return () => {
-      document.removeEventListener('mousemove', onMouseMove);
-      document.removeEventListener('mouseup', onMouseUp);
-    };
-  }, [resizing, dispatch]);
-
   const activeServer = state.servers.find((s) => s.id === state.activeServerId);
   const isServerOwner = Boolean(activeServer && activeServer.ownerId === state.currentUserId);
   const canCreateInvites = hasServerPermission(activeServer, state.currentUserId, 'createInvites');
+  const canManageRoles = hasServerPermission(activeServer, state.currentUserId, 'manageRoles');
   const canManageChannels = hasServerPermission(activeServer, state.currentUserId, 'manageChannels');
   const bottomPadding = state.connectedVoiceChannelId ? 'pb-[148px]' : 'pb-[76px]';
 
@@ -302,6 +290,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
               <AnimatedPresence show={serverMenuOpen} durationMs={125}>
                 {(isExiting) => (
                   <div
+                    inert={isExiting || undefined}
                     className={`${
                       isExiting ? 'animate-dc-pop-out' : 'animate-dc-pop'
                     } dc-floating-surface absolute top-[52px] left-2 right-2 rounded-xl p-1.5 z-50 border space-y-0.5`}
@@ -359,7 +348,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                       <Settings className="w-4 h-4" />
                     </button>
 
-                    <button
+                    {canManageRoles && <button
                       type="button"
                       onClick={() => {
                         dispatch({
@@ -372,7 +361,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                     >
                       <span>ロール・権限管理</span>
                       <Shield className="w-4 h-4" />
-                    </button>
+                    </button>}
 
                     <button
                       type="button"
@@ -410,7 +399,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                         onClick={() => {
                           dispatch({
                             type: 'SET_MODAL',
-                            modal: { type: 'server_settings', serverId: activeServer.id, tab: 'overview' },
+                            modal: { type: 'server_settings', serverId: activeServer.id, tab: 'overview', confirmDelete: true },
                           });
                           setServerMenuOpen(false);
                         }}
@@ -563,7 +552,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                                   style={{ height: 'var(--dc-channel-h)' }}
                                 >
                                   {state.appSettings.unreadBadge && ch.unread && !isSelected && !isMuted && (
-                                    <span className="absolute -left-2 top-1/2 -translate-y-1/2 w-1 h-2 rounded-r-full bg-[var(--dc-text-primary)]" />
+                                    <span aria-hidden="true" className="absolute -left-2 top-1/2 -translate-y-1/2 w-1 h-2 rounded-r-full bg-[var(--dc-text-primary)]" />
                                   )}
 
                                   <button
@@ -743,14 +732,34 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
         role="separator"
         aria-orientation="vertical"
         aria-label="チャンネルリストの幅を調整"
-        onMouseDown={(e) => {
+        aria-valuemin={210}
+        aria-valuemax={380}
+        aria-valuenow={state.sidebarWidth}
+        tabIndex={0}
+        onKeyDown={(e) => {
+          const widths: Record<string, number> = {
+            ArrowLeft: state.sidebarWidth - 12, ArrowRight: state.sidebarWidth + 12,
+            Home: 210, End: 380, Enter: 248,
+          };
+          if (!Object.hasOwn(widths, e.key)) return;
           e.preventDefault();
+          dispatch({ type: 'SET_SIDEBAR_WIDTH', width: widths[e.key] });
+        }}
+        onPointerDown={(e) => {
+          if (!e.isPrimary || e.button !== 0) return;
+          drag.current = { pointer: e.pointerId, x: e.clientX, width: state.sidebarWidth };
+          e.currentTarget.setPointerCapture(e.pointerId);
           setResizing(true);
         }}
-        onDoubleClick={() => dispatch({ type: 'SET_SIDEBAR_WIDTH', width: 248 })}
-        className={`hidden md:block absolute top-0 right-0 w-1 h-full cursor-col-resize transition-colors z-20 ${
-          resizing ? 'bg-[var(--dc-brand)]' : 'hover:bg-[var(--dc-brand)]/60'
-        }`}
+        onPointerMove={(e) => {
+          const start = drag.current;
+          if (start?.pointer === e.pointerId)
+            dispatch({ type: "SET_SIDEBAR_WIDTH", width: start.width + e.clientX - start.x });
+        }}
+        onLostPointerCapture={() => { drag.current = null; setResizing(false); }}
+        onDoubleClick={() => dispatch({ type: "SET_SIDEBAR_WIDTH", width: 248 })}
+        data-dragging={resizing || undefined}
+        className="covo-sidebar-resizer hidden md:block absolute inset-y-0 right-0 cursor-col-resize z-20"
       />
     </aside>
   );

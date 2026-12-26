@@ -1,11 +1,13 @@
 import {checkFirst,type Proof} from '../crypto/contactProof';
-import {requestSecurity} from '../services/securityApiClient';
+import {PlatformControlError,requestSecurity,requestWithTimeout} from '../services/securityApiClient';
 import {ContactQr} from './ContactQr';
 import {peerTrust,singleStatus} from '../crypto/peerTrust';
 import {hasLoginProof} from '../sessionAdmission';
 import { acknowledgeVisible } from '../services/pushService';
 import { HistoryTransfer } from './HistoryTransfer';
-import { openLinkedStore } from '../crypto/linkedDm';
+import type { BackupKey } from '../crypto/historyBackup';
+import type { dmHistoryBackup } from '../services/historyBackup';
+import { LinkedRosterUpdateRequired, openLinkedStore } from '../crypto/linkedDm';
 import { connectLinkedDm } from '../services/linkedDmClient';
 import { signalDm } from '../services/pushService';
 import { SecureMessageControls, SecurePins, SecureReactions, SecureReplyDraft, SecureReplyLink } from './SecureMessageControls';
@@ -36,12 +38,31 @@ import { rememberedDeviceStore } from '../crypto/rememberedDevice';
 import { securityConfigured } from '../services/securityApiClient';
 import { readChatLock } from '../security/chatLock';
 import { useLocalChatDraft } from '../hooks/useLocalChatDraft';
+import { useReadReceipts } from '../hooks/useReadReceipts';
+import { ReadReceipt } from './ReadReceipt';
 
 const namespace = `${firebaseConfig.projectId}-${firebaseConfig.firestoreDatabaseId ?? '(default)'}`;
 const contactScope=JSON.stringify([location.origin,namespace]);
 const button = 'covo-primary';
 const input = 'rounded-lg border border-[var(--dc-border-subtle)] bg-[var(--dc-bg-input)] px-3 py-2 text-sm';
 const isWaiting = (line: DmLine) => line.delivery === 'queued' || line.delivery === 'pending';
+const sessionChecks = new WeakMap<User, Promise<void>>();
+const resumeChecks = new WeakMap<User, Promise<void>>();
+const recheckAfterAwayMs = 5 * 60_000;
+
+function verifyDmSession(user: User, resume = false) {
+  const checks = resume ? resumeChecks : sessionChecks;
+  const pending = checks.get(user);
+  if (pending) return pending;
+  const check = requestWithTimeout<void>(user, resume ? 'session/resume' : 'session', new AbortController().signal).catch(async (error) => {
+    if (error instanceof PlatformControlError && error.status === 401 && auth.currentUser === user) {
+      await auth.signOut();
+    }
+    throw error;
+  }).finally(() => checks.delete(user));
+  checks.set(user, check);
+  return check;
+}
 
 export function SecureDm({ user, peerId, thread, name, profiles, legacy, blocked, sendRestricted = false, attachmentRestricted = false, reportingAllowed = true, menu, onOpenSecurity, enterToSend = true }: {
   user: User; peerId: string; thread: string; name: string; profiles: Record<string, CovoProfile>; legacy: React.ReactNode; blocked: boolean; menu: () => void; enterToSend?: boolean;
@@ -51,9 +72,15 @@ export function SecureDm({ user, peerId, thread, name, profiles, legacy, blocked
   const [linked,setLinked]=useState<Awaited<ReturnType<typeof connectLinkedDm>>>();
   const [preparing,setPreparing]=useState<{message:string;retry:()=>Promise<void>}>();
   const release=useRef<()=>void>(undefined);
+  const refreshLinked=useRef<(minimum: LinkedRosterUpdateRequired)=>Promise<void>>(undefined);
+  const refreshInbox=useRef<()=>void>(undefined);
+  const [rosterRefreshing,setRosterRefreshing]=useState(false);
   const storeRef = useRef<OlmStore | null>(null);
   const deliveryLock = JSON.stringify([namespace, user.uid, thread, 'dm-delivery']);
   const mounted = useRef(true);
+  const resumeBlocked = useRef(false);
+  const retryResume = useRef<() => void>(undefined);
+  const [resumeStatus, setResumeStatus] = useState<'ready'|'offline'|'checking'|'failed'>('ready');
   const contactRequest=useRef<AbortController|null>(null);
   function lookupFirst(fingerprint:string){
     return checkFirst(contactScope,peerId,fingerprint,async()=>{
@@ -74,6 +101,8 @@ export function SecureDm({ user, peerId, thread, name, profiles, legacy, blocked
   const saving = useRef(false);
   const draining = useRef(false);
   const paused = useRef(false);
+  // Restored outbound messages require an explicit retry in this chat session.
+  const resumeQueued = useRef(false);
   const queuedVersion = useRef(0);
   const reconnectedDuringSend = useRef(false);
   const [savingText, setSavingText] = useState(false);
@@ -97,7 +126,10 @@ export function SecureDm({ user, peerId, thread, name, profiles, legacy, blocked
   const [removing, setRemoving] = useState<string>();
   const [optimisticReaction, setOptimisticReaction] = useState<DmLine>();
   const [lines, setLines] = useState<DmLine[]>([]);
+  const backupCredentials = useRef<{deviceId:string;signer:CryptoKey;key:BackupKey}>(undefined);
   const [connection, setConnection] = useState<{ database: typeof db; epoch: number; deviceUser?: User } | null>(null);
+  const receipts = useReadReceipts(securityConfigured && confirmed && !blocked && resumeStatus === 'ready' && inboxStatus === 'ready'
+    ? connection?.database : undefined, 'dmThreads/' + thread + '/readReceipts', user.uid);
   const attachments = useMemo(() => dmAttachmentClient(user, connection?.deviceUser, thread), [user, connection?.deviceUser, thread]);
   const previewCache = useAttachmentPreviewCache(user, 'dm/' + thread, !!connection && confirmed && !blocked && inboxStatus === 'ready');
   const fileDraft = useAttachmentComposer(attachmentUploadEnabled && !attachmentRestricted && !sendRestricted && confirmed && !blocked, setError);
@@ -215,9 +247,30 @@ export function SecureDm({ user, peerId, thread, name, profiles, legacy, blocked
       let active=true;
       setInboxStatus('syncing');
       let stop:(()=>void)|undefined;
+      let refreshing=false;
+      let attempting=false;
+      const refresh=(reason:LinkedRosterUpdateRequired)=>{
+        sendPermission.current=null;
+        refreshing=true;
+        setRosterRefreshing(true);
+        stop?.();stop=undefined;
+        const attempt=()=>{
+          const reconnect=refreshLinked.current;
+          if(!reconnect || attempting)return;
+          attempting=true;
+          setInboxStatus('syncing');
+          void reconnect(reason).catch(error=>{
+            if(!active)return;
+            if(error instanceof OlmDmAccessError)closeDmAccess();
+            else setInboxStatus('failed');
+          }).finally(()=>{attempting=false;});
+        };
+        refreshInbox.current=attempt;
+        attempt();
+      };
       const resume=()=>{
         if(document.hidden){stop?.();stop=undefined;return;}
-        if(stop || !active) return;
+        if(stop || refreshing || !active) return;
         stop=linked.subscribe((rows,ready)=>{
           if(!active) return;
           setLines(rows);
@@ -229,12 +282,16 @@ export function SecureDm({ user, peerId, thread, name, profiles, legacy, blocked
           if(!active) return;
           const code=(reason as {code?:string})?.code;
           if(code==='permission-denied'||code==='unauthenticated') closeDmAccess();
+          else if(reason instanceof LinkedRosterUpdateRequired && refreshLinked.current) refresh(reason);
           else setInboxStatus('failed');
         });
       };
       document.addEventListener('visibilitychange',resume);
       resume();
-      return ()=>{active=false;stop?.();document.removeEventListener('visibilitychange',resume);};
+      return ()=>{
+        active=false;stop?.();refreshInbox.current=undefined;
+        document.removeEventListener('visibilitychange',resume);
+      };
     }
     const conversation=legacyRoom;
     if (!conversation || !transport || !confirmed) return;
@@ -319,11 +376,14 @@ export function SecureDm({ user, peerId, thread, name, profiles, legacy, blocked
   }
 
   function closeDmAccess() {
-    release.current?.(); release.current=undefined; setLinked(undefined);
+    resumeQueued.current = false;
+    backupCredentials.current = undefined;
+    release.current?.(); release.current=undefined; refreshLinked.current=undefined; setLinked(undefined);
     sendPermission.current = null;
     clearSessionDeviceKeys(user);
     fileDraft.clear();
     setConfirmed(false);
+    setRosterRefreshing(false);
     setLines([]);
     setReplyId(undefined);
     setPeer(null);
@@ -356,8 +416,7 @@ export function SecureDm({ user, peerId, thread, name, profiles, legacy, blocked
     return true;
   }
 
-  async function checkPeer(ownSignature: string, opened: OlmStore, keyDirectory = directory) {
-    const bundle = await keyDirectory.read(peerId);
+  async function checkPeer(ownSignature: string, opened: OlmStore, bundle: OlmBundle | null) {
     if (!mounted.current) return;
     setPeer(bundle);
     setConfirmed(false);
@@ -405,6 +464,8 @@ export function SecureDm({ user, peerId, thread, name, profiles, legacy, blocked
       const vault = await openDeviceVaultStore(namespace).read(user.uid);
       if (!vault?.registered) throw new Error('Register the device first');
       const keys = await openSessionDeviceKeys(user, vault, passphrase);
+      backupCredentials.current = {deviceId:vault.publicKeys.deviceId,signer:keys.deviceSigningKey,key:async (salt, context) =>
+        (await import('../crypto/deviceKeys')).deriveHistoryBackupKey(vault,passphrase,salt,context)};
       await loadOlm();
       const active = await openActiveDmConnection(user, vault.publicKeys.deviceId, keys.deviceSigningKey,false,peerId);
       if (remember && !vault.localUnlock && mounted.current && auth.currentUser === user && !readChatLock(user.uid)) {
@@ -423,14 +484,15 @@ export function SecureDm({ user, peerId, thread, name, profiles, legacy, blocked
           const current=()=>mounted.current && session.current() && auth.currentUser===user && !readChatLock(user.uid);
           if(!current()){cleanup();return;}
           const localStore=encrypted;
-          const connect=async()=>{
+          const connect=async(minimum?:LinkedRosterUpdateRequired)=>{
+            if(!current())return;
             try{
               const room=await connectLinkedDm(active.deviceUser,active.database,current,abort.signal,
                 vault.publicKeys,keys.deviceSigningKey,localStore,peerId,id=>signalDm(user,thread,peerId,id,true),
                 async ids=>{
                   const {submitDmHistory}=await import('../services/submitDmHistory');
                   if(current()) await submitDmHistory(user,active.deviceUser,thread,ids);
-                },keys.agreementKey);
+                },keys.agreementKey,minimum);
               const {legacyDmArchive}=await import('../crypto/olmDm');
               await room.importLocal(()=>legacyDmArchive(namespace+(active.epoch?'-epoch-'+active.epoch:''),user.uid,passphrase,thread,vault.publicKeys.deviceId),
                 ()=>createOlmDmDirectory(active.database,user.uid,current).read(peerId));
@@ -446,17 +508,23 @@ export function SecureDm({ user, peerId, thread, name, profiles, legacy, blocked
               setPreparing(undefined);
               setConnection(active);
               setLinked(room);
+              setRosterRefreshing(false);
             }catch(error){
               if(!current()) return;
               if(error instanceof Error && ['Awaiting sibling','Awaiting peer'].includes(error.message)){
                 setPreparing({message:error.message==='Awaiting sibling'
                   ? 'もう一台の端末でこのDMを一度開いてください。次回からは片方がオフラインでも送信できます。'
-                  : '相手の端末で準備が必要です。相手に、登録した端末でこのDMを一度開いてもらってください。',retry:connect});
+                  : '相手の端末で準備が必要です。相手に、登録した端末でこのDMを一度開いてもらってください。',retry:()=>connect(minimum)});
+                if(minimum) {
+                  setConfirmed(false);
+                  setLinked(undefined);
+                }
                 return;
               }
               throw error;
             }
           };
+          refreshLinked.current=connect;
           await connect();
           return;
         }catch(error){
@@ -469,10 +537,13 @@ export function SecureDm({ user, peerId, thread, name, profiles, legacy, blocked
       const opened = await openOlmStore(namespace + (active.epoch ? '-epoch-' + active.epoch : ''), user.uid, passphrase);
       let keep = false;
       try {
-        const bundle = await ensureOlmIdentity(keyDirectory, opened, vault.publicKeys, keys.deviceSigningKey, active.epoch);
+        const [bundle, peerBundle] = await Promise.all([
+          ensureOlmIdentity(keyDirectory, opened, vault.publicKeys, keys.deviceSigningKey, active.epoch),
+          keyDirectory.read(peerId),
+        ]);
         const ownFingerprint = await accountKeyFingerprint(bundle.device);
         if (!mounted.current) return;
-        await checkPeer(bundle.signature, opened, keyDirectory);
+        await checkPeer(bundle.signature, opened, peerBundle);
         if (!mounted.current) return;
         setFingerprints((current) => ({ ...current, own: ownFingerprint }));
         storeRef.current = opened;
@@ -507,14 +578,15 @@ export function SecureDm({ user, peerId, thread, name, profiles, legacy, blocked
     event.preventDefault();
     const form = event.currentTarget;
     const text = String(new FormData(form).get('message') ?? '');
-    if (!conversation || !confirmed || blocked || sendRestricted || gate.current || readChatLock(user.uid)) return;
+    if (resumeBlocked.current || !conversation || !confirmed || blocked || sendRestricted || gate.current || readChatLock(user.uid)) return;
     if (fileDraft.files.length) {
       if (!attachmentUploadEnabled || attachmentRestricted) { setError('添付を送信できません。ファイルを外すと本文だけ送れます。'); return; }
       if (pendingOperation()) return;
       if (text.trim() && text.length > replyTextLimit) { setError('添付に返信する本文は1900文字までです。'); return; }
       let queued = false;
       void run(async () => {
-        queued = await fileDraft.send(text, attachments.uploadFile, async (posts) => {
+        if (!await allowQueueStart(conversation)) return;
+        queued = await fileDraft.send(text, previewCache?.withImagePreview(attachments.uploadFile) ?? attachments.uploadFile, async (posts) => {
           if (!canSend()) throw new Error('DM send was closed');
           const next = await conversation.enqueueMany(posts);
           if (!mounted.current) return;
@@ -535,8 +607,8 @@ export function SecureDm({ user, peerId, thread, name, profiles, legacy, blocked
     const id = crypto.randomUUID();
     saving.current = true;
     setSavingText(true);
-    void conversation.enqueue(payload, id).then((next) => {
-      if (!mounted.current) return;
+    void allowQueueStart(conversation).then((allowed) => allowed ? conversation.enqueue(payload, id) : undefined).then((next) => {
+      if (!next || !mounted.current) return;
       setDraft(current => current === text ? '' : current);
       setReplyId((current) => current === replyId ? undefined : current);
       updateQueue(next);
@@ -548,6 +620,19 @@ export function SecureDm({ user, peerId, thread, name, profiles, legacy, blocked
       saving.current = false;
       if (mounted.current) setSavingText(false);
     });
+  }
+
+  async function allowQueueStart(room: NonNullable<typeof conversation>) {
+    if (resumeQueued.current) return canSend();
+    const previous = await room.lines();
+    if (!canSend()) return false;
+    if (previous.some(isWaiting)) {
+      updateQueue(previous);
+      setError('以前の送信待ちがあります。「送信を再確認」から送信を再開できます。');
+      return false;
+    }
+    resumeQueued.current = true;
+    return true;
   }
 
   function submitAction(payload: string, reaction?: DmLine) {
@@ -579,18 +664,20 @@ export function SecureDm({ user, peerId, thread, name, profiles, legacy, blocked
 
   function canSend() {
     return mounted.current && conversation !== null && sendPermission.current === conversation
-      && auth.currentUser === user && hasLoginProof(user) && !readChatLock(user.uid);
+      && !resumeBlocked.current && auth.currentUser === user && hasLoginProof(user) && !readChatLock(user.uid);
   }
 
   function sendOutsideQueue(payload: string, id?: string) {
     return navigator.locks.request(deliveryLock, async () => {
       if (!conversation || !canSend()) throw new Error('DM send was closed');
+      await verifyDmSession(user);
+      if (!canSend()) throw new Error('DM send was closed');
       await conversation.send(payload, id);
     });
   }
 
-  async function drainQueue() {
-    if (!conversation || !canSend() || draining.current || gate.current || !navigator.onLine) return;
+  async function drainQueue(checkedAt?: number) {
+    if (!resumeQueued.current || !conversation || !canSend() || draining.current || gate.current || !navigator.onLine) return;
     draining.current = true;
     let observed = queuedVersion.current;
     paused.current = false;
@@ -598,6 +685,8 @@ export function SecureDm({ user, peerId, thread, name, profiles, legacy, blocked
     setError('');
     try {
       await navigator.locks.request(deliveryLock, async () => {
+        if (!canSend() || !navigator.onLine) return;
+        if (checkedAt === undefined || performance.now() - checkedAt > 1000) await verifyDmSession(user);
         while (canSend() && navigator.onLine) {
           observed = queuedVersion.current;
           reconnectedDuringSend.current = false;
@@ -628,10 +717,61 @@ export function SecureDm({ user, peerId, thread, name, profiles, legacy, blocked
     }
   }
 
-  const resumeOnline = useRef<() => void>(undefined);
+  const resumeOnline = useRef<(checkedAt?: number) => void>(undefined);
   useLayoutEffect(() => {
-    resumeOnline.current = waiting.length ? () => void drainQueue() : undefined;
+    resumeOnline.current = waiting.length ? (checkedAt) => void drainQueue(checkedAt) : undefined;
   });
+  useEffect(() => {
+    let awaySince = document.hidden || !navigator.onLine ? Date.now() : undefined;
+    let pending = false;
+    let active = true;
+    const wentAway = () => { awaySince ??= Date.now(); };
+    const checkReturn = (retry = false) => {
+      if (document.hidden || auth.currentUser !== user || pending) return;
+      const longAbsence = awaySince !== undefined && Date.now() - awaySince >= recheckAfterAwayMs;
+      if (!longAbsence && !(retry && resumeBlocked.current)) {
+        if (navigator.onLine) awaySince = undefined;
+        return;
+      }
+      resumeBlocked.current = true;
+      if (!navigator.onLine) {
+        setResumeStatus('offline');
+        return;
+      }
+      awaySince = undefined;
+      pending = true;
+      setResumeStatus('checking');
+      void verifyDmSession(user, true).then(() => {
+        if (!active || auth.currentUser !== user) return;
+        resumeBlocked.current = false;
+        setResumeStatus('ready');
+        resumeOnline.current?.(performance.now());
+      }).catch(() => {
+        if (active && auth.currentUser === user) setResumeStatus(navigator.onLine ? 'failed' : 'offline');
+      }).finally(() => { pending = false; });
+    };
+    const visibility = () => { if (document.hidden) wentAway(); else checkReturn(); };
+    const returned = () => checkReturn();
+    const online = () => checkReturn(true);
+    const events = new AbortController();
+    const options = { signal: events.signal };
+    retryResume.current = online;
+    document.addEventListener('visibilitychange', visibility, options);
+    document.addEventListener('freeze', wentAway, options);
+    document.addEventListener('resume', returned, options);
+    window.addEventListener('pagehide', wentAway, options);
+    window.addEventListener('pageshow', returned, options);
+    window.addEventListener('blur', wentAway, options);
+    window.addEventListener('focus', returned, options);
+    window.addEventListener('online', online, options);
+    window.addEventListener('offline', wentAway, options);
+    return () => {
+      active = false;
+      retryResume.current = undefined;
+      events.abort();
+    };
+  }, [user]);
+
   useEffect(() => {
     const resume = () => {
       if (draining.current) reconnectedDuringSend.current = true;
@@ -641,6 +781,32 @@ export function SecureDm({ user, peerId, thread, name, profiles, legacy, blocked
     return () => window.removeEventListener('online', resume);
   }, []);
 
+  const backup = sendRestricted ? undefined : backupCredentials.current;
+  const peerKey = peer?.device.accountSigningPublicKey;
+  const createBackup = async () => {
+    if (!backup || !connection || !conversation || !peerKey || !canSend()) throw Error('history-changed');
+    const {dmHistoryBackup} = await import('../services/historyBackup');
+    const config: Parameters<typeof dmHistoryBackup>[0] = {
+      ...backup, user, namespace, thread, peer:peerId, peerKey, linked:!!linked,
+      current:canSend, history:input=>conversation.backupHistory(input), changed:async()=>{
+        const next=await conversation.lines();
+        if(canSend())updateQueue(next);
+      },
+    };
+    return dmHistoryBackup(config);
+  };
+
+  if (resumeStatus !== 'ready') return (
+    <main className="covo-surface flex min-w-0 flex-1 flex-col text-[var(--dc-text-primary)]">
+      <button type="button" aria-label="一覧に戻る" className="covo-mobile-back" onClick={menu}><ArrowLeft size={21} /></button>
+      <div className="m-auto space-y-3 px-4 text-center">
+        <p role="status">{resumeStatus === 'checking' ? 'チャットを安全に開いています…'
+          : resumeStatus === 'offline' ? '接続が戻るとチャットを開けます。' : 'チャットを開けませんでした。'}</p>
+        {resumeStatus === 'failed' && <button type="button" className={button} onClick={() => retryResume.current?.()}>もう一度試す</button>}
+      </div>
+    </main>
+  );
+
   return (
     <main className="relative covo-surface covo-view flex min-w-0 flex-1 flex-col text-[var(--dc-text-primary)]">
       <header className="covo-chat-header covo-channel-head flex h-12 shrink-0 items-center gap-2 px-3 md:px-4">
@@ -648,11 +814,15 @@ export function SecureDm({ user, peerId, thread, name, profiles, legacy, blocked
         <AtSign size={19} className="shrink-0 text-[var(--dc-text-muted)]" aria-hidden="true" />
         <h1 className="min-w-0 flex-1 truncate text-[15px] font-bold">{name}</h1>
         <span className="covo-chip">暗号化 DM</span>
-        {confirmed && inboxStatus==='ready' && linked?.transfer && <HistoryTransfer run={async send=>{
+        {confirmed && inboxStatus==='ready' && !blocked && (linked?.transfer || backup && peerKey && connection && conversation) &&
+          <HistoryTransfer backup={backup && peerKey && connection && conversation ? {
+            save:async()=> (await createBackup()).save(),
+            restore:async file=> (await createBackup()).restore(file),
+          } : undefined} run={linked?.transfer ? async send=>{
           const count=await linked.transfer!(send);
           if(!send && mounted.current && auth.currentUser===user && !readChatLock(user.uid)) setLines(await linked.lines());
           return count;
-        }}/>}
+        } : undefined}/>}
         {confirmed && inboxStatus === 'ready' && <SecureMessageSearch messages={confirmedLines} author={(line) => line.sender === user.uid ? '自分' : name}
           jump={jumpToMessage} />}
         {confirmed && inboxStatus === 'ready' && <SecurePins pins={pins} jump={jumpToMessage} />}
@@ -674,7 +844,7 @@ export function SecureDm({ user, peerId, thread, name, profiles, legacy, blocked
                 if (!state) throw new Error('Local identity missing');
                 return { state, result: state.bundle.signature };
               });
-              await checkPeer(signature, store);
+              await checkPeer(signature, store, await directory.read(peerId));
             }, '相手の鍵を確認できませんでした。')}>相手の鍵を再確認</button>
           </div>
         )}
@@ -704,9 +874,10 @@ export function SecureDm({ user, peerId, thread, name, profiles, legacy, blocked
             {inboxStatus === 'syncing' && <p role="status" className="px-1 py-3 text-sm text-[var(--dc-text-secondary)]">暗号化履歴を同期しています…</p>}
             {inboxStatus === 'failed' && <div className="covo-section max-w-md space-y-2">
               <p role="alert" className="text-sm">暗号化履歴の同期が中断されました。接続を確認して再試行してください。</p>
-              <button type="button" className="covo-secondary" onClick={() => retryInbox((current) => current + 1)}>履歴の同期を再試行</button>
+              <button type="button" className="covo-secondary" onClick={() => { if(refreshInbox.current)refreshInbox.current(); else retryInbox((current) => current + 1); }}>履歴の同期を再試行</button>
             </div>}
-            {displayedLines.length > 0 && <ChatTimeline onVisible={rows=>acknowledgeVisible(user,rows.map(l=>l.id),!!linked?.transfer)} lines={displayedLines} scroll={scroll} handle={timeline} prefix={messagePrefix}
+            {displayedLines.length > 0 && <ChatTimeline onVisible={rows=>acknowledgeVisible(user,rows.map(l=>l.id),!!linked?.transfer)}
+              onReadReceipts={rows=>receipts.observe(rows.map(line => ({ ...line, author: line.sender })))} lines={displayedLines} scroll={scroll} handle={timeline} prefix={messagePrefix}
               roomKey={JSON.stringify([user.uid, 'dm', thread])} own={(entry) => entry.sender === user.uid}
               render={(line, index) => {
               const sender = displayName(line.sender);
@@ -723,9 +894,12 @@ export function SecureDm({ user, peerId, thread, name, profiles, legacy, blocked
                       {sendingId === line.id ? '送信中' : line.delivery === 'queued' ? '送信待ち' : line.delivery === 'pending' ? '送信未確認' : '送信停止・未送信の内容を確認してください'}
                     </span>}
                   </p>
+                  <div className="covo-receipted-content">
                   {line.files.length ? <div className={line.files.length > 1 ? 'covo-attachment-album' : undefined}>
                     {line.files.map(file => <DmAttachmentCard key={file.id} attachment={file} download={attachments.download} cache={line.delivery ? undefined : previewCache} />)}</div>
                     : <p className="covo-message-body whitespace-pre-wrap break-words"><ChatEmojiText text={line.text} /></p>}
+                  {line.sender === user.uid && !line.delivery && <ReadReceipt readers={receipts.readers?.[line.id]} profiles={profiles} fallbackName={name} />}
+                  </div>
                   {!line.delivery && <SecureReactions reactions={interactions.reactions.get(line.id)} uid={user.uid} busy={busy || blocked || sendRestricted} toggle={(emoji) => react(line.id, emoji)} />}
                 </div>
                 {!line.delivery && <SecureMessageControls busy={busy} pinned={interactions.pins.has(line.id)} direct readOnly={blocked || sendRestricted}
@@ -765,9 +939,9 @@ export function SecureDm({ user, peerId, thread, name, profiles, legacy, blocked
             const input = messageInput.current;
             return input ? insertChatEmoji(input, value) : false;
           }} />
-          <button className="covo-primary covo-send" aria-label="暗号化して送信" disabled={busy || savingText || (!fileDraft.files.length && (!draft.trim() || Boolean(replyId && !reply)))}><Send size={17} /></button>
-          {!queueSending && (waiting.length > 0 || error) && <button type="button" className={button} disabled={busy || savingText}
-            onClick={() => void drainQueue()}>送信を再確認</button>}
+          <button className="covo-primary covo-send" aria-label="暗号化して送信" disabled={busy || rosterRefreshing || savingText || (!fileDraft.files.length && (!draft.trim() || Boolean(replyId && !reply)))}><Send size={17} /></button>
+          {!queueSending && waiting.length > 0 && <button type="button" className={button} disabled={busy || savingText}
+            onClick={() => { resumeQueued.current = true; void drainQueue(); }}>送信を再確認</button>}
         </form>
       )}
     </main>

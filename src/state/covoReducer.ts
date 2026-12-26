@@ -89,6 +89,7 @@ export interface CovoState {
   contextMenu: ContextMenuState | null;
   replyToMessageId: string | null;
   toastMessage: string | null;
+  toastQueue?: string[];
 }
 
 export const INITIAL_STATE: CovoState = {
@@ -165,11 +166,13 @@ export type CovoAction =
   | { type: 'UPDATE_MY_PROFILE'; displayName: string; bio: string }
   | {
       type: 'UPDATE_MY_PROFILE_FULL';
+      done?: (ok: boolean) => void;
       payload: {
         displayName: string;
         pronouns: string;
         bio: string;
         bannerColor: string;
+        bannerUrl?: string;
         avatarUrl?: string;
         avatarColor: string;
         avatarDecoration: AvatarDecorationId;
@@ -196,8 +199,8 @@ export type CovoAction =
   | { type: 'MARK_SERVER_READ'; serverId: string }
   | { type: 'MARK_DM_READ'; threadId: string }
   | { type: 'DISMISS_MENTION'; messageId: string }
-  | { type: 'ADD_SERVER'; name: string; accentColor: string; onError?: (message: string) => void }
-  | { type: 'UPDATE_SERVER_OVERVIEW'; serverId: string; name: string; description: string; accentColor: string }
+  | { type: 'ADD_SERVER'; name: string; accentColor: string; iconUrl?: string; onError?: (message: string) => void }
+  | { type: 'UPDATE_SERVER_OVERVIEW'; serverId: string; name: string; description: string; accentColor: string; iconUrl?: string; done?: (ok: boolean) => void }
   | { type: 'DELETE_SERVER'; serverId: string }
   | { type: 'UPSERT_SERVER_ROLE'; serverId: string; role: ServerRole }
   | { type: 'DELETE_SERVER_ROLE'; serverId: string; roleId: string }
@@ -584,6 +587,7 @@ export function covoReducer(state: CovoState, action: CovoAction): CovoState {
             pronouns: action.payload.pronouns.trim(),
             bio: action.payload.bio,
             bannerColor: action.payload.bannerColor,
+            bannerUrl: action.payload.bannerUrl,
             avatarColor: action.payload.avatarColor,
             avatarUrl: action.payload.avatarUrl ?? me.avatarUrl,
             avatarDecoration: action.payload.avatarDecoration,
@@ -1339,7 +1343,7 @@ export function covoReducer(state: CovoState, action: CovoAction): CovoState {
       return { ...state, contextMenu: action.menu };
 
     case 'SHOW_TOAST':
-      return { ...state, toastMessage: action.message };
+      return { ...state, toastMessage: action.message, toastQueue: action.message ? [...(state.toastQueue ?? []), action.message].slice(-20) : [] };
 
     case 'HYDRATE_FIREBASE_SESSION':
       return {

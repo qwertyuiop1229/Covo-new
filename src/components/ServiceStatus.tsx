@@ -25,7 +25,9 @@ export function ServiceAnnouncement({ status }: { status: EffectiveServiceStatus
   const [dismissed, setDismissed] = useState(false);
   useEffect(() => {
     const notice = status.notice;
-    if (dismissed || !notice || (notice.audience === 'test' && !status.tester) || notice.end <= Date.now()) return;
+    const initial = performance.now();
+    const clock = status.serverNow === undefined ? Date.now : () => status.serverNow! + (performance.now() - initial);
+    if (dismissed || !notice || (notice.audience === 'test' && !status.tester) || notice.end <= clock()) return;
     let stopped = false;
     let requested = false;
     let timer: number | undefined;
@@ -39,7 +41,7 @@ export function ServiceAnnouncement({ status }: { status: EffectiveServiceStatus
     function schedule() {
       window.clearTimeout(timer);
       if (stopped || document.hidden || !notice) return;
-      const now = Date.now();
+      const now = clock();
       if (now >= notice.end) {
         setDetail(undefined);
         cleanup();
@@ -50,7 +52,7 @@ export function ServiceAnnouncement({ status }: { status: EffectiveServiceStatus
       if (now < notice.start || requested) return;
       requested = true;
       void loadServiceNotice(status.revision).then((next) => {
-        if (!stopped && Date.now() < notice.end) setDetail(next);
+        if (!stopped && clock() < notice.end) setDetail(next);
       }).catch(() => { requested = false; });
     }
     document.addEventListener('visibilitychange', schedule);
@@ -58,7 +60,7 @@ export function ServiceAnnouncement({ status }: { status: EffectiveServiceStatus
     window.addEventListener('online', schedule);
     schedule();
     return cleanup;
-  }, [dismissed, status.revision, status.notice, status.tester]);
+  }, [dismissed, status.revision, status.notice, status.tester, status.serverNow]);
   if (dismissed || !detail) return null;
   return <aside className="flex max-h-32 shrink-0 items-start gap-3 overflow-y-auto border-b border-[var(--dc-border-subtle)] bg-[var(--dc-bg-secondary)] px-4 py-2.5"
     aria-label="運営のお知らせ">

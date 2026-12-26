@@ -2,6 +2,7 @@ import type { User } from 'firebase/auth';
 import { auth } from '../firebase';
 import { securityEndpoint } from './deviceLifecycleClient';
 import type { MlsCommand, MlsSendReceipt, MlsView } from '../crypto/mlsGroup';
+import type { GroupCheckpoint } from '../crypto/historyBackup';
 import { readChatLock } from '../security/chatLock';
 import { fetchWithWorkerDiagnostics } from '../security/diagnostics';
 
@@ -10,17 +11,19 @@ export class MlsTransportError extends Error {
 }
 export interface MlsTransport {
   submitHistory?: (ids: string[]) => Promise<void>;
+  checkHistory?: (checkpoint: GroupCheckpoint) => Promise<MlsView>;
   read(cursor: number, moderationAfter?: number): Promise<MlsView>;
   execute(command: MlsCommand): Promise<MlsSendReceipt | void>;
 }
 
 export function createMlsTransport(user: User, deviceUser: User, server: string, channel: string): MlsTransport {
   const url = securityEndpoint('mls/' + encodeURIComponent(server) + '/' + encodeURIComponent(channel));
-  async function send(cursor: number, command?: MlsCommand | { op: 'retention'; ids: string[] }, moderationAfter?: number) {
+  async function send(cursor: number, command?: MlsCommand | { op: 'retention'; ids: string[] }, moderationAfter?: number, historyMembership?: number) {
     if (auth.currentUser !== user || user.uid !== deviceUser.uid || readChatLock(user.uid)) throw new MlsTransportError(403);
     const token = await deviceUser.getIdToken();
     if (auth.currentUser !== user || readChatLock(user.uid)) throw new MlsTransportError(403);
     const response = await fetchWithWorkerDiagnostics(url + '?after=' + cursor + '&devices=1' + (moderationAfter === undefined ? '' : '&moderationAfter=' + moderationAfter)
+      + (historyMembership === undefined ? '' : '&historyMembership=' + historyMembership)
       + (command?.op === 'send' ? '&receipt=1' : ''), {
       method: command ? 'POST' : 'GET', cache: 'no-store', credentials: 'omit', redirect: 'error',
       headers: { Authorization: 'Bearer ' + token, ...(command && { 'Content-Type': 'application/json' }) },
@@ -34,6 +37,11 @@ export function createMlsTransport(user: User, deviceUser: User, server: string,
     return response;
   }
   return {
+    async checkHistory({seq,moderation,member}) {
+      const result = await (await send(seq,undefined,moderation,member)).json() as MlsView & {historyVerified?:true};
+      if (result.historyVerified !== true) throw new MlsTransportError(409);
+      return result;
+    },
     submitHistory: async ids => { await send(0, { op: 'retention', ids }); },
     read: async (cursor, moderationAfter) => await (await send(cursor, undefined, moderationAfter)).json() as MlsView,
     execute: async (command) => {

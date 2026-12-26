@@ -1,4 +1,4 @@
-import { LoadingStatus } from './LoadingStatus';
+import {LoadingRows} from './LoadingSkeleton';
 import { useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { PlatformControlError, requestPlatformWithTimeout as requestPlatform } from '../services/platformControlClient';
@@ -133,8 +133,8 @@ export function PlatformReports({ user, canManage }: { user: User; canManage: bo
           {Object.entries(reportStates).map(([state, label]) => <option key={state} value={state}>{label}</option>)}
         </select>
       </label>
-      {!page && !failure && <LoadingStatus>通報を確認中…</LoadingStatus>}
-      {page && page.entries.length === 0 && <p className="text-sm">表示できる通報はありません。</p>}
+      {!page && !failure && <LoadingRows label="通報を確認中…" count={3}/>}
+      {page && page.entries.length === 0 && <p className="next-control-empty text-sm">表示できる通報はありません。</p>}
       {page && <ul className="divide-y divide-[var(--dc-border-subtle)]">
         {page.entries.map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
           <div className="min-w-0">

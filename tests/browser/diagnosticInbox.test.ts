@@ -14,7 +14,7 @@ const report: DiagnosticReport = {
   errors: [{ source: 'react', code: 'render-failed', firstMinute: '2026-12-13T00:03Z', lastMinute: '2026-12-13T00:06Z', count: 2 }],
 };
 
-test('SQLite inbox enforces cross-device and daily limits, retries safely and expires via alarm', { timeout: 30_000 }, async (t) => {
+test('SQLite inbox accepts repeated manual reports across devices, retries safely and expires via alarm', { timeout: 30_000 }, async (t) => {
   const workerRequire = createRequire(new URL('../../cloudflare-worker/package.json', import.meta.url));
   const { Miniflare, convertV4MiniflareOptions } = workerRequire('miniflare');
   const { build } = workerRequire('esbuild');
@@ -81,7 +81,7 @@ test('SQLite inbox enforces cross-device and daily limits, retries safely and ex
     }).then((response: Response) => response.json());
   const ids = [crypto.randomUUID(), crypto.randomUUID()];
   const concurrent = await Promise.all(ids.map((id) => submit('same-account', id)));
-  assert.deepEqual(concurrent.map((result) => result.status).sort(), [201, 429]);
+  assert.deepEqual(concurrent.map((result) => result.status).sort(), [201, 201]);
   const acceptedIndex = concurrent.findIndex((result) => result.status === 201);
   const accepted = concurrent[acceptedIndex];
   assert.ok(accepted.status === 201);
@@ -91,21 +91,21 @@ test('SQLite inbox enforces cross-device and daily limits, retries safely and ex
   assert.equal((await submit('same-account', acceptedId, { ...report, errors: [] })).status, 409);
   const batch = await Promise.all(Array.from({ length: 99 }, (_, index) => submit('test-' + index)));
   assert.ok(batch.every((result) => result.status === 201));
-  assert.equal((await submit('global-overflow')).status, 429);
+  assert.equal((await submit('global-overflow')).status, 201);
   const manage = (operation: DiagnosticOperation): Promise<Response> => runtime.dispatchFetch('https://inbox.local/manage', {
     method: 'POST', body: JSON.stringify(operation),
   });
   const onePage = await manage({ op: 'list', filters: { uid: 'same-account', source: 'react' } });
   assert.equal(onePage.headers.get('x-test-selects'), '1');
   const single = await onePage.json() as PlatformDiagnosticPage;
-  assert.deepEqual(single.versions, [{ version: '0.0.0', reports: 1, occurrences: 2, firstExpiry: accepted.expiresAt }]);
+  assert.deepEqual(single.versions, [{ version: '0.0.0', reports: 2, occurrences: 4, firstExpiry: Math.min(...concurrent.map(r=>r.status===201?r.expiresAt:Infinity)) }]);
   const multiple = await manage({ op: 'list', filters: { source: 'react', version: '0.0.0' } });
   assert.equal(multiple.headers.get('x-test-selects'), '2');
   const first = await multiple.json() as PlatformDiagnosticPage;
   assert.equal(first.entries.length, 20);
   assert.ok(first.next);
-  assert.equal(first.versions[0].reports, 100);
-  assert.equal(first.versions[0].occurrences, 200);
+  assert.equal(first.versions[0].reports, 102);
+  assert.equal(first.versions[0].occurrences, 204);
   const next = await (await manage({ op: 'list', filters: { source: 'react', version: '0.0.0' }, after: first.next })).json() as PlatformDiagnosticPage;
   assert.equal(next.entries.length, 20);
   assert.ok(next.entries.every(({ id }) => first.entries.every((entry) => entry.id !== id)));
@@ -128,7 +128,7 @@ test('SQLite inbox enforces cross-device and daily limits, retries safely and ex
   for (let i = 0; i < 50 && (await counts()).target; i++) {
     await new Promise((resolve) => setTimeout(resolve, 40));
   }
-  assert.deepEqual(await counts(), { total: 99, target: false });
+  assert.deepEqual(await counts(), { total: 100, target: false });
   const automatic=async(id:string)=>await (await runtime.dispatchFetch('https://inbox.local/submit',{
     method:'POST',body:JSON.stringify({uid:'auto-user',submission:{automatic:true,id,report}})
   })).json() as DiagnosticResult;

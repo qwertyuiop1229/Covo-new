@@ -1,6 +1,14 @@
+import { LegacyChannelExport } from './LegacyChannelExport';
+import { exportLegacyChannel } from '../crypto/legacyChannelExport';
+import type { AccountRestrictions } from '../types/accountAccess';
+import { watchGroupSignal } from '../services/groupSignal';
+import { ServerExpressionText } from './ServerExpressions';
 import { acknowledgeVisible } from '../services/pushService';
+import { useReadReceipts } from '../hooks/useReadReceipts';
+import { ReadReceipt } from './ReadReceipt';
 import {HistoryTransfer} from './HistoryTransfer';
 import {historyTransfer} from '../services/historyTransfer';
+import type { BackupKey } from '../crypto/historyBackup';
 import type {DeviceLifecycle} from '../crypto/deviceLifecycle';
 import { SecureMessageControls, SecurePins, SecureReactions, SecureReplyDraft, SecureReplyLink } from './SecureMessageControls';
 import { decodeSecureMessageAction, encodeSecureMessageAction, readSecureMessageActions, replyTextLimit } from '../utils/secureMessageActions';
@@ -14,11 +22,11 @@ import { AvatarWithStatus } from './AvatarWithStatus';
 import type { User as CovoProfile, Server } from '../types/covo';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import type { User } from 'firebase/auth';
-import { doc, getDocFromServer, onSnapshot, type Firestore } from 'firebase/firestore';
+import { collection, documentId, query, where, limit, doc, getDocFromServer, onSnapshot, type DocumentData, type Firestore } from 'firebase/firestore';
 import { Send, Hash, LockKeyhole, ArrowLeft, ShieldOff, UsersRound, MessageSquareMore } from 'lucide-react';
 import { auth, firebaseConfig } from '../firebase';
 import { openDeviceVaultStore } from '../crypto/deviceStore';
-import { MLS_SEND_QUEUE_LIMIT, openMlsRoom } from '../crypto/mlsRoomClient';
+import { MLS_SEND_QUEUE_LIMIT, openMlsRoom, type LiveSignal } from '../crypto/mlsRoomClient';
 import { MLS_LIMIT, removed, canAddMlsDevice, type MlsLine, type MlsView } from '../crypto/mlsGroup';
 import { clearSessionDeviceKeys, forgetGroupConnection, lifecycleConfigured, openActiveDmConnection, openSessionDeviceKeys } from '../services/deviceLifecycleClient';
 import { groupSyncRetryDelay, nextGroupSyncDelay } from '../utils/groupSync';
@@ -51,6 +59,7 @@ interface Props {
   menu: () => void;
   enterToSend?: boolean;
   sendingPaused?: boolean;
+  sessionRestrictions?: { current: AccountRestrictions | null | undefined };
   attachmentRestricted?: boolean;
   reportingAllowed?: boolean;
   onSelectThread?: (id: string) => void;
@@ -58,7 +67,7 @@ interface Props {
   loadProfiles: (uids: string[]) => Promise<void>;
 }
 
-export function SecureGroupChat({ server, channel, serverName, name, user, profiles, serverState, legacy, menu, loadProfiles, enterToSend = true, sendingPaused = false, attachmentRestricted = false, reportingAllowed = true, onSelectThread, onOpenSecurity }: Props) {
+export function SecureGroupChat({ server, channel, serverName, name, user, profiles, serverState, legacy, menu, loadProfiles, enterToSend = true, sendingPaused = false, attachmentRestricted = false, reportingAllowed = true, sessionRestrictions, onSelectThread, onOpenSecurity }: Props) {
   const messagePrefix = useId();
   const active = useRef<Client | null>(null);
   const mounted = useRef(true);
@@ -86,7 +95,7 @@ export function SecureGroupChat({ server, channel, serverName, name, user, profi
   const [savingText, setSavingText] = useState(false);
   const [queueSending, setQueueSending] = useState(false);
   const [outgoing, setOutgoing] = useState<Awaited<ReturnType<Client['outgoing']>>>(emptyOutgoing);
-  const [deviceSession, setDeviceSession] = useState<{ database: Firestore; id: string; agreement:CryptoKey; deviceUser: User } | null>(null);
+  const [deviceSession, setDeviceSession] = useState<{ database: Firestore; id: string; agreement:CryptoKey; deviceUser: User; backupKey: BackupKey } | null>(null);
   const attachments = useMemo(() => groupAttachmentClient(user, deviceSession?.deviceUser, server, channel),
     [user, deviceSession?.deviceUser, server, channel]);
   // One pending wake-up is enough while a send or another sync holds the session.
@@ -100,7 +109,14 @@ export function SecureGroupChat({ server, channel, serverName, name, user, profi
   }
   const wakeSync = useRef<(() => void) | null>(null);
   const rotationRank = useRef(0);
-  const lastRoom = useRef<string | null>(null);
+  const accountObservation = useRef<(value: AccountRestrictions | null | undefined) => void>(undefined);
+  const latestAccountObservation = useRef(sessionRestrictions?.current);
+  const sharedAccountWatch = sessionRestrictions !== undefined;
+  useEffect(() => {
+    latestAccountObservation.current = sessionRestrictions?.current;
+    accountObservation.current?.(sessionRestrictions?.current);
+  }, [sessionRestrictions?.current]);
+  const lastRoom = useRef<{ seq: number; revision: number } | undefined>(undefined);
   const roomExists = useRef(false);
   const [view, setView] = useState<MlsView | null>(null);
   const [ready, setReady] = useState(false);
@@ -124,6 +140,8 @@ export function SecureGroupChat({ server, channel, serverName, name, user, profi
   const participants=[...new Map((room?.roster??[]).filter(p=>!removed(room!,p)).map(p=>[p.uid,p])).values()];
   const waitingUsers=[...new Map((room?.joins??[]).filter(p=>!participants.some(m=>m.uid===p.uid)).map(p=>[p.uid,p])).values()];
   const rotating = Boolean(room && !room.closed && (room.removals.length || room.joins.length));
+  const receipts = useReadReceipts(lifecycleConfigured && ready && !!membership && !connectionLost && !rotating
+    ? deviceSession?.database : undefined, 'servers/' + server + '/channels/' + channel + '/mls/state/readReceipts', user.uid, participants.map(person => person.uid));
   const interactions = useMemo(() => readSecureMessageActions(ready ? lines : [], (line) => line.author,
     removing ? [...moderated, removing] : moderated, optimisticReaction), [ready, lines, moderated, removing, optimisticReaction]);
   const visibleLines = useMemo(() => interactions.messages.map(line => {
@@ -147,10 +165,11 @@ export function SecureGroupChat({ server, channel, serverName, name, user, profi
   const rosterUids = room ? [...new Set([...room.roster, ...room.joins].map(entry=>entry.uid))].join(',') : '';
   const hasOtherDevices = !room?.closed && [...(room?.roster ?? []), ...(room?.joins ?? [])].some((entry) => entry.uid !== user.uid);
   const hasPendingJoin = Boolean(!room?.closed && room?.joins.length);
-  const needsReconciliation = hasOtherDevices || hasPendingJoin;
+  const visitor = Boolean(room && !room.closed && !membership && !queued && !full && !room.removals.includes(user.uid) && !participants.some(p=>p.uid===user.uid));
+  const needsReconciliation = Boolean((membership && hasOtherDevices) || queued || (hasPendingJoin && full));
   // Pending joins can expire without a write. Other device switches always
   // publish a replacement Olm bundle in the lifecycle transaction.
-  const peerKey = hasOtherDevices && !hasPendingJoin
+  const peerKey = membership && hasOtherDevices && !hasPendingJoin
     ? JSON.stringify(participants.filter((p) => p.uid !== user.uid).map((p) => p.uid).sort()) : '';
   // The server list only monitors the first 50 members. Fill gaps for
   // participants in this room without subscribing to the entire server.
@@ -206,7 +225,8 @@ export function SecureGroupChat({ server, channel, serverName, name, user, profi
     rotationRank.current = room?.roster.findIndex(m=>m.uid===user.uid && m.device===deviceSession?.id) ?? -1;
     const moderationCurrent = (result.local.moderationCursor ?? 0) === (room?.moderationSeq ?? 0);
     const caughtUp = !room?.closed && Boolean(result.local.state) && result.local.cursor === room?.seq && moderationCurrent;
-    lastRoom.current = room && (!result.local.state || (result.local.cursor === room.seq && moderationCurrent)) ? room.seq + ':' + room.revision : null;
+    lastRoom.current = room && (!result.local.state || (result.local.cursor === room.seq && moderationCurrent))
+      ? { seq: room.seq, revision: room.revision } : undefined;
     setView(result.view);
     setLines(result.local.lines);
     setModerated(result.local.removedIds ?? []);
@@ -236,7 +256,9 @@ export function SecureGroupChat({ server, channel, serverName, name, user, profi
     const signalRef = doc(database, 'servers', server, 'channels', channel, 'mls', 'signal');
     let live = true;
     let signalAvailable = false;
-    let queuedSignal: string | undefined;
+    let signalDenied = false;
+    let accessDenied = false;
+    let queuedSignal: LiveSignal | undefined;
     let deviceAvailable = false;
     let offline = offlineForSend.current || !navigator.onLine;
     let failures = 0;
@@ -260,7 +282,10 @@ export function SecureGroupChat({ server, channel, serverName, name, user, profi
       observed.clear();
     }
 
-    const signalPending = () => queuedSignal !== undefined && queuedSignal !== lastRoom.current;
+    function signalPending() {
+      const last = lastRoom.current;
+      return queuedSignal !== undefined && (!last || queuedSignal.seq > last.seq || queuedSignal.revision > last.revision);
+    }
 
     function schedule(delay: number, signalOnly = false) {
       window.clearTimeout(timer);
@@ -269,6 +294,12 @@ export function SecureGroupChat({ server, channel, serverName, name, user, profi
 
     function scheduleFallback() {
       if (!pending && failures) { schedule(Math.max(0, retryAt - Date.now())); return; }
+      // A device outside the roster cannot receive the encrypted head. A join
+      // starts a new subscription. Do not poll the denied document while idle.
+      if (signalDenied && !membership && !queued && !pending) {
+        window.clearTimeout(timer);
+        return;
+      }
       const fromSignal = !pending && signalPending();
       const delay = nextGroupSyncDelay({ pending: pending || fromSignal, signalAvailable, deviceAvailable,
         needsReconciliation: needsReconciliation && !covered() });
@@ -283,6 +314,7 @@ export function SecureGroupChat({ server, channel, serverName, name, user, profi
     }
 
     function denyAccess(servicePaused = false) {
+      accessDenied = true;
       live = false;
       forgetGroupConnection(user);
       clearSessionDeviceKeys(user);
@@ -310,9 +342,11 @@ export function SecureGroupChat({ server, channel, serverName, name, user, profi
         deferredSync.current = () => schedule(0, signalOnly && !pending);
         return;
       }
+      if (readChatLock(user.uid) || auth.currentUser !== user) return;
+      const delivery = signalOnly && !pending && !reconnect && !failures && signalAvailable ? queuedSignal : undefined;
       pending = false;
       queuedSignal = undefined;
-      const operation = active.current?.sync();
+      const operation = active.current?.sync(true, delivery);
       if (!operation) return;
       backgroundSync.current = operation;
       try {
@@ -367,58 +401,106 @@ export function SecureGroupChat({ server, channel, serverName, name, user, profi
     }
 
     function watchSignal() {
-      stopSignal ??= onSnapshot(signalRef, { includeMetadataChanges: true }, (snapshot) => {
-        if (!live || document.hidden) return;
+      stopSignal ??= watchGroupSignal(signalRef, id, () => !accessDenied && auth.currentUser === user && !readChatLock(user.uid), (snapshot, replay) => {
+        if (!live || document.hidden || snapshot.metadata.hasPendingWrites) return;
+        signalDenied = false;
         const signalWasAvailable = signalAvailable;
         const signal = snapshot.data();
         signalAvailable = !snapshot.metadata.fromCache && (signal !== undefined || !roomExists.current);
         if (signalAvailable && (offline || (!signalWasAvailable && failures))) { onOnline(); return; }
-        if (signalAvailable && signal && signal.seq + ':' + signal.revision !== lastRoom.current) {
-          queuedSignal = signal.seq + ':' + signal.revision;
+        if (signalAvailable && signal) {
+          // A visitor can join against a freshly checked roster. Changes between
+          // other members do not require downloading every intermediate epoch.
+          if (visitor && signal.accepting === true && !pending && !failures) {
+            scheduleFallback();
+            return;
+          }
+          queuedSignal = replay ? { seq: signal.seq, revision: signal.revision } : signal as LiveSignal;
+        }
+        if (signalAvailable && signal && signalPending()) {
           // Only a membership revision changed. Give the first connected member
           // a head start. A newer sequence cancels this one-shot fallback.
-          if (!pending && !failures && rotationRank.current>0 && lastRoom.current?.startsWith(signal.seq+':')) {
+          if (!pending && !failures && rotationRank.current>0 && lastRoom.current?.seq === signal.seq) {
             schedule(350+Math.min(20,rotationRank.current)*95,true);
           } else scheduleFallback();
         } else if (!backgroundSync.current && !manualOperation.current) {
           scheduleFallback();
         }
-      }, () => { signalAvailable = false; resume(); });
+      }, () => { signalAvailable = false; signalDenied = true; resume(); });
+    }
+
+    function unavailable(path: string) {
+      if (observed.delete(path) && live && !document.hidden) scheduleFallback();
+    }
+
+    function observe(path: string, data?: DocumentData) {
+      if (!live || document.hidden) return;
+      const revision = JSON.stringify(data);
+      if (observed.has(path) && observed.get(path) === revision) return;
+      if (path === 'accountRestrictions/' + user.uid) {
+        window.clearTimeout(limitTimer);
+        const until = Number(data?.limits?.send);
+        const checkExpiry = () => {
+          const remaining = until - Date.now();
+          if (remaining <= 0) resume();
+          else limitTimer = window.setTimeout(checkExpiry, Math.min(remaining + 30, 2_000_000_000));
+        };
+        if (Number.isFinite(until) && until > Date.now()) checkExpiry();
+      }
+      // After all initial snapshots, confirm access with an authoritative read.
+      observed.set(path, revision);
+      if (covered() && deviceAvailable) resume();
     }
 
     function watchChanges(collection: string, key: string) {
       const path = collection + '/' + key;
-      const unavailable = () => {
-        if (observed.delete(path) && live && !document.hidden) scheduleFallback();
-      };
       stops.push(onSnapshot(doc(database, collection, key), { includeMetadataChanges: true }, (snapshot) => {
         if (!live || document.hidden) return;
-        if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) { unavailable(); return; }
-        const data = snapshot.data();
-        const revision = JSON.stringify(data);
-        if (observed.has(path) && observed.get(path) === revision) return;
-        if (collection === 'accountRestrictions') {
-          window.clearTimeout(limitTimer);
-          const until = Number(data?.limits?.send);
-          const checkExpiry = () => {
-            const remaining = until - Date.now();
-            if (remaining <= 0) resume();
-            else limitTimer = window.setTimeout(checkExpiry, Math.min(remaining + 30, 2_000_000_000));
-          };
-          if (Number.isFinite(until) && until > Date.now()) checkExpiry();
+        if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) unavailable(path);
+        else observe(path, snapshot.data());
+      }, () => unavailable(path)));
+    }
+
+    function watchPeers() {
+      const ids = [...new Set(peerIds)];
+      const individual = () => { for (const uid of ids) watchChanges('olmBundles', uid); };
+      if (ids.length < 2 || ids.length > 29) { individual(); return; }
+      const peers = query(collection(database, 'olmBundles'), where(documentId(), 'in', ids), limit(ids.length));
+      stops.push(onSnapshot(peers, {includeMetadataChanges:true}, snapshot=>{
+        if (!live || document.hidden) return;
+        if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) {
+          for (const uid of ids) unavailable('olmBundles/'+uid);
+          return;
         }
-        // Cross the subscription race with one authoritative read after all
-        // initial snapshots. Subsequent changes only wake the existing sync.
-        observed.set(path, revision);
-        if (covered() && deviceAvailable) resume();
-      }, unavailable));
+        // A missing document is also a state (legacy account or deleted key).
+        const values = new Map(snapshot.docs.map(row=>[row.id,row.data()]));
+        const before = covered();
+        let changed = false;
+        for (const uid of ids) {
+          const path='olmBundles/'+uid;
+          const revision=JSON.stringify(values.get(uid));
+          if (!observed.has(path) || observed.get(path)!==revision) changed=true;
+          observed.set(path,revision);
+        }
+        if ((!before || changed) && covered() && deviceAvailable) resume();
+      },()=>{
+        if(!live || document.hidden || !stops.length) return;
+        // Older Rules still allow individual reads only.
+        for(const uid of ids) unavailable('olmBundles/'+uid);
+        individual();
+      }));
     }
 
     function watchDevice() {
       if (peerIds.length && !stops.length) {
-        watchChanges('accountRestrictions', user.uid);
+        if (sharedAccountWatch) {
+          const accountPath = 'accountRestrictions/' + user.uid;
+          accountObservation.current = value => value === undefined ? unavailable(accountPath) : observe(accountPath, value ?? undefined);
+          accountObservation.current(latestAccountObservation.current);
+          stops.push(() => { accountObservation.current = undefined; });
+        } else watchChanges('accountRestrictions', user.uid);
         watchChanges('serviceStatus', 'current');
-        for (const uid of peerIds) watchChanges('olmBundles', uid);
+        watchPeers();
         for (const uid of outsideList) watchChanges('servers/' + server + '/members', uid);
       }
       stopDevice ??= onSnapshot(doc(database, 'deviceLifecycle', user.uid), { includeMetadataChanges: true }, (snapshot) => {
@@ -487,7 +569,7 @@ export function SecureGroupChat({ server, channel, serverName, name, user, profi
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
     };
-  }, [deviceSession, server, channel, user.uid, needsReconciliation, peerKey, missingKey]);
+  }, [deviceSession, server, channel, user.uid, membership && membership.packageId, queued, needsReconciliation, peerKey, missingKey, sharedAccountWatch, visitor]);
 
   async function run(task: () => Promise<void>, fallback: string, preview?: { reaction: MlsLine } | { removal: string }) {
     if (manualOperation.current || readChatLock(user.uid)) return;
@@ -539,6 +621,10 @@ export function SecureGroupChat({ server, channel, serverName, name, user, profi
           read: (cursor, moderation) => transport.then(value => value.read(cursor, moderation)),
           execute: command => transport.then(value => value.execute(command)),
           submitHistory: ids => transport.then(value => value.submitHistory?.(ids)),
+          checkHistory: checkpoint => transport.then(value=>{
+            if(!value.checkHistory) throw Error('history-changed');
+            return value.checkHistory(checkpoint);
+          }),
         }, keys.deviceSigningKey);
       try {
         const [result, {database, deviceUser}] = await Promise.all([session.sync(), connection]);
@@ -562,7 +648,8 @@ export function SecureGroupChat({ server, channel, serverName, name, user, profi
             setError('この端末での参加を確認できません。接続を確認してもう一度お試しください。');
           }
         }
-        setDeviceSession({ database, id: vault.publicKeys.deviceId, agreement: keys.agreementKey, deviceUser });
+        setDeviceSession({ database, id: vault.publicKeys.deviceId, agreement: keys.agreementKey, deviceUser,
+          backupKey:async (salt, context)=>(await import('../crypto/deviceKeys')).deriveHistoryBackupKey(vault,passphrase,salt,context) });
       } catch (error) {
         session.close();
         if (error instanceof MlsTransportError && [401, 403].includes(error.status)) {
@@ -598,7 +685,7 @@ export function SecureGroupChat({ server, channel, serverName, name, user, profi
     let queued = false;
     const current = () => mounted.current && active.current === session && !readChatLock(user.uid);
     try {
-      queued = await fileDraft.send(text, attachments.uploadFile, async (posts) => {
+      queued = await fileDraft.send(text, previewCache?.withImagePreview(attachments.uploadFile) ?? attachments.uploadFile, async (posts) => {
         if (!current()) throw new Error('Group chat was closed');
         const next = await session.enqueueMany(posts);
         if (!current()) return;
@@ -624,21 +711,23 @@ export function SecureGroupChat({ server, channel, serverName, name, user, profi
     }
   }
 
-  function submitMessage(text: string, clearDraft = false) {
+  function submitMessage(text: string, clearDraft = false, queue = clearDraft) {
     const session = active.current;
     if (!session || !maySend || !text.trim() || (manualOperation.current && !draining.current) || readChatLock(user.uid)) return;
     if (clearDraft && replyId && !reply) return;
     if (clearDraft && reply && text.length > replyTextLimit) { setError('返信は1900文字までです。'); return; }
     const payload = clearDraft && reply ? encodeSecureMessageAction({ type: 'reply', target: reply.id, text }) : text;
-    if (clearDraft) {
+    if (queue) {
       if (saving.current) return;
       saving.current = true;
       setSavingText(true);
       void session.enqueue(payload, crypto.randomUUID()).then((next) => {
         if (!mounted.current || active.current !== session) return;
         setOutgoing(next);
-        setDraft((current) => current === text ? '' : current);
-        setReplyId((current) => current === replyId ? undefined : current);
+        if (clearDraft) {
+          setDraft((current) => current === text ? '' : current);
+          setReplyId((current) => current === replyId ? undefined : current);
+        }
         queuedVersion.current++;
         if (!paused.current) {
           if (document.hidden && !postingPaused.current) interrupted.current = true;
@@ -771,6 +860,13 @@ export function SecureGroupChat({ server, channel, serverName, name, user, profi
   function jumpToMessage(id: string) {
     timeline.current?.jump(id);
   }
+  const historySession=active.current;
+  const sibling=room?.roster.find(m=>m.uid===user.uid && m.device!==deviceSession?.id);
+  const fileHistory=membership && membership.membershipStarted && historySession && deviceSession
+    ? historySession.backup(deviceSession.backupKey,JSON.stringify([namespace,user.uid,'group',server,channel]),
+      ()=>mounted.current && active.current===historySession && auth.currentUser===user && !readChatLock(user.uid),
+      setLines)
+    : undefined;
   return (
     <main className="relative covo-surface covo-view flex min-h-0 min-w-0 flex-1 flex-col" aria-label={name}>
       <header className="covo-chat-header covo-channel-head flex h-12 shrink-0 items-center gap-2 px-3 md:px-4">
@@ -778,12 +874,37 @@ export function SecureGroupChat({ server, channel, serverName, name, user, profi
         <Hash size={19} className="shrink-0 text-[var(--dc-text-muted)]" aria-hidden="true" />
         <h1 className="min-w-0 flex-1 truncate text-[15px] font-bold" title={serverName}>{name}</h1>
         <span className="covo-chip" role="status"><LockKeyhole size={13} aria-hidden="true" />{stateText}</span>
-        {ready && deviceSession && room && !rotating && membership && room.roster.some(m=>m.uid===user.uid && m.device!==deviceSession.id) &&
-          <HistoryTransfer run={async send=>{
+        {ready && membership && !connectionLost && !rotating && <LegacyChannelExport save={async signal => {
+          const session = active.current;
+          if (!session) throw new Error('history-changed');
+          const ensureCurrent = () => {
+            signal.throwIfAborted();
+            if (!mounted.current || active.current !== session || auth.currentUser !== user || readChatLock(user.uid)) throw new Error('history-changed');
+          };
+          ensureCurrent();
+          const initial = (await session.sync(false)).view;
+          if (!initial.room) throw new Error('history-changed');
+          const history = await session.history(initial.room);
+          const visible = readSecureMessageActions(history, line => line.author, (initial.moderated ?? []).map(line => line.id)).messages;
+          const result = await exportLegacyChannel({ server, channel, uid: user.uid }, visible.map(line => {
+            const files = parseAttachments(line.text);
+            return { ...line, files, text: files.length ? '' : line.text };
+          }), attachments.download, signal);
+          const current = (await session.sync(false)).view.room;
+          ensureCurrent();
+          if (!current || current.closed || current.seq !== initial.room.seq || current.revision !== initial.room.revision
+              || current.moderationSeq !== initial.room.moderationSeq) throw new Error('history-changed');
+          await session.history(current);
+          ensureCurrent();
+          return result;
+        }} />}
+        {ready && deviceSession && room && !rotating && membership && (fileHistory || sibling) &&
+          <HistoryTransfer backup={fileHistory}
+          run={sibling ? async send=>{
             const session=active.current!;
             const {database,id,agreement}=deviceSession;
             const current=()=>mounted.current && active.current===session && auth.currentUser===user && !readChatLock(user.uid);
-            const peer=room.roster.find(m=>m.uid===user.uid && m.device!==id)!;
+            const peer=sibling;
             const state=(await getDocFromServer(doc(database,'deviceLifecycle',user.uid))).data() as DeviceLifecycle;
             const local=state.devices[id],remote=state.devices[peer.device];
             if(local?.revoked!==false || remote?.revoked!==false)throw Error('history-changed');
@@ -795,7 +916,7 @@ export function SecureGroupChat({ server, channel, serverName, name, user, profi
                 if(current())setLines(lines);
                 return lines.length;
               })(send);
-          }}/>}
+          } : undefined}/>}
         {ready && <SecureMessageSearch messages={visibleLines} author={(line) => displayName(line.author)}
           jump={jumpToMessage} />}
         {ready && <SecurePins pins={pins} jump={jumpToMessage} />}
@@ -829,7 +950,8 @@ export function SecureGroupChat({ server, channel, serverName, name, user, profi
               )}
               {rotating && membership && <p className="covo-chip self-start">鍵の更新が確定すると投稿を再開できます。</p>}
               {legacy}
-              {visibleLines.length > 0 && <ChatTimeline onVisible={rows=>acknowledgeVisible(user,rows.map(l=>l.id),!!membership && !!room?.roster.some(m=>m.uid===user.uid && m.device!==deviceSession?.id))} lines={visibleLines} scroll={scroll} handle={timeline} prefix={messagePrefix}
+              {visibleLines.length > 0 && <ChatTimeline onVisible={rows=>acknowledgeVisible(user,rows.map(l=>l.id),!!membership && !!room?.roster.some(m=>m.uid===user.uid && m.device!==deviceSession?.id))}
+                onReadReceipts={receipts.observe} lines={visibleLines} scroll={scroll} handle={timeline} prefix={messagePrefix}
                 roomKey={JSON.stringify([user.uid, 'group', server, channel])} own={(entry) => entry.author === user.uid}
                 render={(item, index) => {
                 const parent = item.replyTo ? byId.get(item.replyTo) : undefined;
@@ -841,9 +963,12 @@ export function SecureGroupChat({ server, channel, serverName, name, user, profi
                     label={parent ? displayName(parent.author) + ' · ' + parent.text : undefined}
                     jump={parent ? () => jumpToMessage(parent.id) : undefined} />}
                   <p className="text-sm font-semibold"><ChatEmojiText text={displayName(item.author)} inline /></p>
+                  <div className="covo-receipted-content">
                   {item.files.length ? <div className={item.files.length > 1 ? 'covo-attachment-album' : undefined}>
                     {item.files.map(file => <DmAttachmentCard key={file.id} attachment={file} download={attachments.download} cache={previewCache} />)}</div>
-                    : <p className="covo-message-body whitespace-pre-wrap break-words"><ChatEmojiText text={item.text} /></p>}
+                    : <p className="covo-message-body whitespace-pre-wrap break-words"><ServerExpressionText scope={{ server, uid: user.uid }} text={item.text} /></p>}
+                  {item.author === user.uid && <ReadReceipt readers={receipts.readers?.[item.id]} profiles={profiles} group loadProfiles={loadProfiles} />}
+                  </div>
                   <SecureReactions reactions={interactions.reactions.get(item.id)} uid={user.uid} busy={busy || !maySend} toggle={(emoji) => react(item.id, emoji)} />
                 </div>
                 {(maySend || ((mayModerate || (lifecycleConfigured && reportingAllowed)) && item.author !== user.uid)) && <SecureMessageControls busy={busy} pinned={interactions.pins.has(item.id)}
@@ -905,11 +1030,11 @@ export function SecureGroupChat({ server, channel, serverName, name, user, profi
             {attachmentUploadEnabled && !attachmentRestricted &&
               <AttachmentBatchPicker draft={fileDraft} disabled={!mayAttach || busy || !!fileDraft.processing} />
             }
-            <EmojiComposer ref={messageInput} setValue={setDraft} rows={1} enterKeyHint={enterToSend ? 'send' : 'enter'} aria-label="グループメッセージ" className="covo-field covo-message-input min-w-0 flex-1" maxLength={reply || fileDraft.files.length ? replyTextLimit : 2000}
+            <EmojiComposer expressionScope={{ server, uid: user.uid }} ref={messageInput} setValue={setDraft} rows={1} enterKeyHint={enterToSend ? 'send' : 'enter'} aria-label="グループメッセージ" className="covo-field covo-message-input min-w-0 flex-1" maxLength={reply || fileDraft.files.length ? replyTextLimit : 2000}
               onKeyDown={(event) => submitOnComposerEnter(event, enterToSend)}
               value={draft} onChange={(event) => setDraft(event.target.value)} disabled={!maySend || busy} readOnly={savingText || !!fileDraft.processing}
               placeholder={maySend ? name + ' にメッセージ' : view?.canSend === false ? 'このチャンネルで送信する権限がありません' : '鍵が利用できると入力できます'} />
-            {maySend && <ChatEmojiPicker disabled={busy || savingText || !!fileDraft.processing} onSticker={(value) => submitMessage(value, false)} onEmoji={(value) => {
+            {maySend && <ChatEmojiPicker expressionScope={{ server, uid: user.uid }} disabled={busy || savingText || !!fileDraft.processing} onSticker={(value) => submitMessage(value, false, true)} onEmoji={(value) => {
               return messageInput.current ? insertChatEmoji(messageInput.current, value) : false;
             }} />}
             <button className="covo-primary covo-send" aria-label="グループメッセージを送信" disabled={!maySend || busy || savingText || !!fileDraft.processing || (!fileDraft.files.length && (!draft.trim() || Boolean(replyId && !reply)))}><Send size={17} /></button>

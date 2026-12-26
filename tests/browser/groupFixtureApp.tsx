@@ -26,6 +26,9 @@ import { createRoot } from 'react-dom/client';
 import type { User } from 'firebase/auth';
 import { SecureGroupChat } from '../../src/components/SecureGroupChat';
 import { SecureMessageControls } from '../../src/components/SecureMessageControls';
+import { HistoryTransfer } from '../../src/components/HistoryTransfer';
+import { openHistoryBackup, sealHistoryBackup } from '../../src/crypto/historyBackup';
+import { canRestoreDmBackup } from '../../src/crypto/historyBackup';
 import { SecureDm } from '../../src/components/SecureDm';
 import { dmInboxQa, dmUser } from './dmInboxFixture';
 import { driver, groupUser, initialServer, setup } from './groupFixture';
@@ -224,7 +227,28 @@ if(fixtureMode.has('pushRead')){
   document.body.append(dialog);
   dialog.showModal();
 }
-createRoot(document.getElementById('root')!).render(fixtureMode.has('lastChat') ? <LastChatFixture /> : fixtureMode.has('pushRead') ? <PushFixture/> : fixtureMode.has('lock') ? <LockFixture /> : fixtureMode.has('dmSync') ? <div className="flex h-dvh">
+function HistoryFileFixture() {
+  const [fileKey] = useState(()=>crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']));
+  const key = () => fileKey;
+  const [body,setBody] = useState('');
+  const [newer,setNewer] = useState(false);
+  const checkpoint = {linked:false,head:'test-head',legacy:null};
+  return <>
+    <button type="button" onClick={()=>{setBody('');setNewer(true);}}>保存後に取り消す</button>
+    <div>{body}</div>
+    <HistoryTransfer backup={{
+      save:()=>sealHistoryBackup(key,'test-room',checkpoint,[{id:'test-head',author:'test',text:'復元する本文',confirmedAt:Date.now()}]),
+      restore:async file=>{
+        const recovered = await openHistoryBackup(key,'test-room',file);
+        if (!canRestoreDmBackup(recovered.checkpoint,{...checkpoint,head:newer?'later-head':checkpoint.head})) throw Error('history-changed');
+        if (body) return 0;
+        setBody(recovered.lines[0].text);
+        return recovered.lines.length;
+      },
+    }} />
+  </>;
+}
+createRoot(document.getElementById('root')!).render(fixtureMode.has('historyFile') ? <HistoryFileFixture /> : fixtureMode.has('lastChat') ? <LastChatFixture /> : fixtureMode.has('pushRead') ? <PushFixture/> : fixtureMode.has('lock') ? <LockFixture /> : fixtureMode.has('dmSync') ? <div className="flex h-dvh">
   <SecureDm user={dmUser as User} name="DM受信テスト" peerId="peer" thread="local__peer" profiles={{}} legacy={[]}
     blocked={false} menu={() => {}} />
 </div> : fixtureMode.has('preview') ? <AttachmentPreviewFixture />

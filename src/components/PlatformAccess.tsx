@@ -1,3 +1,4 @@
+import {LoadingRows} from './LoadingSkeleton';
 import {RegistrationInvite,approveInvitation,approveRegistrationDevice} from './RegistrationInvite';
 import {RegistrationKeyCheck,SignerSetup} from './RegistrationKeyCheck';
 import { LoadingStatus } from './LoadingStatus';
@@ -218,7 +219,7 @@ export function PlatformAccess({ user, canRegister, canRestrict }: { user: User;
       <RegistrationInvite user={user}/>
       <SignerSetup key={user.uid} user={user}/>
       {approved && <RegistrationKeyCheck key={approved.uid} target={approved.uid} label={approved.label} user={user}/>}
-      {!settings && !failure && <LoadingStatus>申請を取得中…</LoadingStatus>}
+      {!settings && !failure && <LoadingRows label="申請を取得中…" count={3}/>}
       {!settings && failure && <button type="button" className="covo-secondary min-h-11" disabled={busy}
         onClick={() => { setFailure(''); setRefresh((value) => value + 1); }}>申請を再取得</button>}
       {settings && <div className="space-y-4">

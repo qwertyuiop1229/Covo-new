@@ -28,13 +28,16 @@ function highest(ids: string[], roles: ServerRole[]) {
   return Math.max(-1, ...roles.filter((role) => selected.has(role.id)).map((role) => role.position));
 }
 
-function validateRole(value: any, server: string): ServerRole {
+function validateRole(value: any, server: string, existing?: ServerRole): ServerRole {
   requireAdmin(value && typeof value.id === 'string' && id.test(value.id)
     && typeof value.name === 'string' && isValidRoleName(value.name)
     && typeof value.color === 'string' && isValidHexColor(value.color)
     && Number.isInteger(value.position) && value.position >= 0 && value.position <= 1000
     && typeof value.hoist === 'boolean' && value.permissions && typeof value.permissions === 'object', 400);
   const permissions = Object.fromEntries(ALL_SERVER_PERMISSIONS.map(({ key }) => {
+    if ((key === 'createExpressions' || key === 'manageExpressions') && value.permissions[key] === undefined) {
+      return [key, existing?.permissions[key] ?? false];
+    }
     requireAdmin(typeof value.permissions[key] === 'boolean', 400);
     return [key, value.permissions[key]];
   })) as ServerPermissionsMap;
@@ -223,7 +226,7 @@ export function createServerAdminService(store: SecurityStore) {
         || ALL_SERVER_PERMISSIONS.every(({ key }) => before[key] || !after[key] || actorPermissions[key]);
 
       if (op === 'saveRole' || op === 'deleteRole') {
-        const next = op === 'saveRole' ? validateRole(input.role, server) : undefined;
+        const next = op === 'saveRole' ? validateRole(input.role, server, roles.find(role => role.id === (input.role as { id?: unknown } | undefined)?.id)) : undefined;
         const targetRole = next?.id ?? input.roleId;
         requireAdmin(typeof targetRole === 'string' && id.test(targetRole), 400);
         const prior = roles.find((role) => role.id === targetRole);

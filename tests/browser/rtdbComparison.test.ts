@@ -182,6 +182,7 @@ test('compare scoped RTDB presence, typing and MLS wake-ups with the existing au
     const members = [{ uid: 'Bob', device: viewerId, since: 1 }, { uid: 'Alice', device: desktopId, since: 1 }];
     const room = { seq: 0, revision: 0, epoch: 0, roster: members, joins: [], removals: [], bans: [], closed: false };
     await database.transaction(async (txn) => {
+      for (const uid of ['Alice','Bob','Visitor']) txn.set('registrationAdmissions/' + uid, { at: 1 });
       txn.set(root, { ownerId: 'Alice' });
       txn.set(channelPath, { type: 'text', accessRoleId: 'reader' });
       txn.set(root + '/members/Alice', { uid: 'Alice' });

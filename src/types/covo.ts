@@ -4,7 +4,7 @@ export type UiDensity = 'compact' | 'default' | 'spacious';
 export type ChannelType = 'text' | 'voice' | 'announcement' | 'forum';
 export type FriendsTab = 'online' | 'all' | 'pending' | 'blocked' | 'add';
 export type DmSubView = 'friends' | { threadId: string };
-export type AvatarDecorationId = 'none' | 'neon' | 'sakura' | 'aurora' | 'gold';
+export type AvatarDecorationId = 'none' | 'neon' | 'sakura' | 'aurora' | 'gold' | 'frost' | 'orbit' | 'tide' | 'prism';
 
 export type SettingsTabId =
   | 'account'
@@ -28,6 +28,7 @@ export interface User {
   avatarColor: string;
   avatarDecoration?: AvatarDecorationId;
   bannerColor: string;
+  bannerUrl?: string;
   profileThemeColors?: [string, string];
   status: UserStatus;
   customStatus?: string;
@@ -109,10 +110,13 @@ export type ServerPermission =
   | 'manageChannels'
   | 'manageMessages'
   | 'kickMembers'
+  | 'createExpressions'
+  | 'manageExpressions'
   | 'createInvites'
   | 'sendMessages';
 
-export type ServerPermissionsMap = Record<ServerPermission, boolean>;
+export type ServerPermissionsMap = Record<Exclude<ServerPermission, 'createExpressions' | 'manageExpressions'>, boolean> &
+  Partial<Record<'createExpressions' | 'manageExpressions', boolean>>;
 
 export interface ServerRole {
   id: string;
@@ -212,7 +216,7 @@ export type ActiveModal =
   | { type: 'server_nickname'; serverId: string }
   | { type: 'invite'; serverId: string; channelName?: string }
   | { type: 'server_info'; serverId: string }
-  | { type: 'server_settings'; serverId: string; tab?: 'overview' | 'roles' | 'members' }
+  | { type: 'server_settings'; serverId: string; confirmDelete?: boolean; tab?: 'overview' | 'roles' | 'members' | 'emoji' | 'sticker' }
   | {
       type: 'confirm_delete_message';
       channelId: string;

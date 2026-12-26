@@ -1,15 +1,27 @@
+import {SkeletonBlock} from "./LoadingSkeleton";
+import { ExpressionImage } from './ServerExpressionImage';
+import { expressionKind, expressionToken, listExpressions, loadExpressionImage, parseExpressionToken, type ExpressionScope, type ServerExpression } from '../services/serverExpressions';
 import { ArrowUp, Clock3, LayoutGrid, Search, Smile, Sticker, X } from 'lucide-react';
-import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentPropsWithRef, type KeyboardEvent } from 'react';
+import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithRef, type KeyboardEvent } from 'react';
 
 import twemojiCodes from '../emoji-assets/twemojiCodes.json';
 
-const catalog = [
+const favorites = [
   ['😀', '笑顔', 'smile happy'], ['😂', '笑い泣き', 'laugh tears'], ['😍', '大好き', 'love heart'],
   ['😎', 'サングラス', 'cool'], ['😭', '大泣き', 'cry sad'], ['🤔', '考え中', 'think'],
   ['😳', 'びっくり', 'surprise'], ['👍', 'いいね', 'like thumbs'], ['👏', '拍手', 'clap'],
   ['🙌', 'ばんざい', 'celebrate'], ['❤️', 'ハート', 'heart love'], ['✨', 'きらきら', 'sparkles'],
   ['🎉', 'お祝い', 'party'], ['🔥', '炎', 'fire'], ['🐱', 'ねこ', 'cat'], ['🚀', 'ロケット', 'rocket'],
 ] as const;
+type Entry = readonly [code: string, emoji: string, label: string, english: string, keywords: string];
+type Catalog = Record<string, Entry[]>;
+let library: Promise<Catalog> | undefined;
+function loadCatalog() {
+  return library ??= import('../emoji-assets/catalog.json').then(data => data.default as unknown as Catalog).catch((error: unknown) => {
+    library = undefined;
+    throw error;
+  });
+}
 
 const assets = new Set(twemojiCodes);
 const quickAssets = import.meta.glob('../emoji-assets/*.png', { eager: true, import: 'default', query: '?url' }) as Record<string, string>;
@@ -39,22 +51,25 @@ function EmojiGraphic({ value, size, className, decorative = false }: {
 }
 
 const stickerPrefix = 'COVO-STICKER/1\n';
+// Previous clients render an unfamiliar standalone sticker as ordinary emoji.
+const stickerSuffix = '\u2063\u2063';
+const originalStickers = new Set<string>(favorites.map(([value]) => value));
 
 export function stickerMessage(emoji: string) {
-  return stickerPrefix + emoji;
+  return originalStickers.has(emoji) ? stickerPrefix + emoji : emoji + stickerSuffix;
 }
 
 export function stickerEmoji(text: string) {
-  if (!text.startsWith(stickerPrefix)) return undefined;
-  const emoji = text.slice(stickerPrefix.length);
-  return catalog.some(([entry]) => entry === emoji) ? emoji : undefined;
+  const emoji = text.startsWith(stickerPrefix) ? text.slice(stickerPrefix.length)
+    : text.endsWith(stickerSuffix) ? text.slice(0, -stickerSuffix.length) : '';
+  return asset(emoji) && emoji !== '\uE50A' ? emoji : undefined;
 }
 
 export const ChatEmojiText = memo(function ChatEmojiText({ text, inline = false }: { text: string; inline?: boolean }) {
   if (!/\p{Emoji_Presentation}|\uFE0F|\u20E3/u.test(text)) return text;
   const emoji = stickerEmoji(text);
   if (emoji && !inline) {
-    return <EmojiGraphic value={emoji} size={48} className="covo-sticker-art block my-1" />;
+    return <EmojiGraphic value={emoji} size={100} className="covo-sticker-art block my-1" />;
   }
   if (!inline) {
     const symbols = Array.from(graphemes.segment(text.trim()), ({ segment }) => segment)
@@ -85,12 +100,23 @@ function draftText(node: Node): string {
   return text;
 }
 
-function draftEmoji(value: string) {
+function draftEmoji(value: string, scope?: ExpressionScope) {
   const node = document.createElement('span');
   node.dataset.covoDraftEmoji = value;
   node.contentEditable = 'false';
   node.setAttribute('role', 'img');
   node.setAttribute('aria-label', value);
+  const custom = scope && parseExpressionToken(value);
+  if (custom && scope) {
+    node.textContent = ':' + custom.name + ':';
+    node.setAttribute('aria-label', custom.name);
+    void loadExpressionImage(scope, custom.slot, custom.id).then(url => {
+      if (!url) return;
+      const img = new Image(); img.src = url; img.alt = ''; img.draggable = false;
+      node.replaceChildren(img);
+    });
+    return node;
+  }
   const key = asset(value);
   if (!key) { node.textContent = value; return node; }
   const quick = quickAssets['../emoji-assets/' + key + '.png'];
@@ -115,12 +141,13 @@ function draftEmoji(value: string) {
 type EmojiComposerProps = Omit<ComponentPropsWithRef<'textarea'>, 'value' | 'onKeyDown'> & {
   value: string;
   setValue: (value: string) => void;
+  expressionScope?: ExpressionScope;
   onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void;
 };
 
 const draftEmojiEvent = 'covo-draft-emoji';
 
-export function EmojiComposer({ value, setValue, ref, className, onKeyDown, ...props }: EmojiComposerProps) {
+export function EmojiComposer({ value, setValue, expressionScope, ref, className, onKeyDown, ...props }: EmojiComposerProps) {
   const input = useRef<HTMLTextAreaElement>(null);
   const editor = useRef<HTMLDivElement>(null);
   const saved = useRef<Range | undefined>(undefined);
@@ -167,7 +194,7 @@ export function EmojiComposer({ value, setValue, ref, className, onKeyDown, ...p
     const pending = initial.current;
     if (pending) {
       initial.current = undefined;
-      const node = draftEmoji(pending.emoji);
+      const node = draftEmoji(pending.emoji, expressionScope);
       field.replaceChildren(document.createTextNode(pending.prefix), node, document.createTextNode(pending.suffix));
       placeCaret(field, node);
       setValue(draftText(field));
@@ -189,7 +216,7 @@ export function EmojiComposer({ value, setValue, ref, className, onKeyDown, ...p
       const { detail } = raw as CustomEvent<{ emoji: string; inserted: boolean }>;
       if (props.disabled || props.readOnly) return;
       if (editor.current) {
-        detail.inserted = insert(editor.current, draftEmoji(detail.emoji), detail.emoji.length);
+        detail.inserted = insert(editor.current, draftEmoji(detail.emoji, expressionScope), detail.emoji.length);
         return;
       }
       const start = native.selectionStart;
@@ -259,8 +286,10 @@ export function focusChatComposer(input: HTMLTextAreaElement | null) {
   (input?.parentElement?.querySelector<HTMLElement>('[data-covo-rich-draft]') ?? input)?.focus();
 }
 
-export function ChatEmojiPicker({ disabled, onEmoji, onSticker }: {
+export function ChatEmojiPicker({ disabled, onEmoji, onSticker, expressionScope, emojiOnly }: {
   disabled?: boolean;
+  expressionScope?: ExpressionScope;
+  emojiOnly?: boolean;
   onEmoji: (value: string) => boolean;
   onSticker: (value: string) => void;
 }) {
@@ -269,14 +298,63 @@ export function ChatEmojiPicker({ disabled, onEmoji, onSticker }: {
   const toggle = useRef<HTMLButtonElement>(null);
   const [mode, setMode] = useState<'emoji' | 'sticker' | null>(null);
   const [query, setQuery] = useState('');
+  const [serverRows, setServerRows] = useState<{ key: string; items: ServerExpression[] }>();
+  const [serverError, setServerError] = useState(false);
+  const [serverRetry, setServerRetry] = useState(0);
+  const [customPreview, setCustomPreview] = useState<ServerExpression>();
+  const serverKey = expressionScope?.uid + '/' + expressionScope?.server;
+  const isOpen = Boolean(mode);
+  useEffect(() => {
+    if (!isOpen || !expressionScope) return;
+    let current = true;
+    setServerError(false);
+    setServerRows(undefined);
+    void listExpressions(expressionScope).then(items => {
+      if (current) setServerRows({ key: serverKey, items });
+    }, () => { if (current) setServerError(true); });
+    return () => { current = false; };
+  }, [isOpen, serverKey, serverRetry]);
+
   const [feedback, setFeedback] = useState('');
-  const [preview, setPreview] = useState<(typeof catalog)[number]>();
+  const [preview, setPreview] = useState<Entry>();
   const [category, setCategory] = useState('all');
+  const [catalog, setCatalog] = useState<Catalog>();
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [limit, setLimit] = useState(96);
+  const results = useRef<HTMLDivElement>(null);
   const recent = useRef({ emoji: [] as string[], sticker: [] as string[] });
   const normalized = query.normalize('NFKC').trim().toLowerCase();
-  const entries = (category === 'recent' && mode && !normalized
-    ? recent.current[mode].flatMap(item => catalog.filter(([value]) => value === item))
-    : catalog).filter(([value, name, keywords]) => (value + ' ' + name + ' ' + keywords).includes(normalized));
+  const entries = useMemo(() => {
+    const fast: Entry[] = favorites.map(([value, label, keywords]) => [asset(value)!, value, label, keywords, '']);
+    const all = Object.values(catalog ?? {}).flat();
+    const allByCode = new Map(all.map(entry => [entry[0], entry]));
+    const ordered = [...fast.map((entry): Entry => {
+      const detail = allByCode.get(entry[0]);
+      return detail ? [entry[0], entry[1], entry[2], detail[3], `${entry[3]} ${detail[2]} ${detail[4]}`] : entry;
+    }),
+      ...all.filter(entry => !fast.some(favorite => favorite[0] === entry[0]))];
+    if (normalized) {
+      const terms = normalized.split(/\s+/);
+      return ordered.filter(entry => terms.every(term => entry.join(' ').normalize('NFKC').toLowerCase().includes(term)));
+    }
+    if (category === 'recent' && mode) {
+      return recent.current[mode].flatMap(value => {
+        const found = ordered.find(entry => entry[1] === value);
+        return found ? [found] : [];
+      });
+    }
+    return category === 'all' ? ordered : catalog?.[category] ?? [];
+  }, [catalog, category, mode, normalized]);
+
+  function fetchCatalog() {
+    setLoadFailed(false);
+    void loadCatalog().then(setCatalog, () => setLoadFailed(true));
+  }
+
+  useLayoutEffect(() => {
+    setLimit(96);
+    if (results.current) results.current.scrollTop = 0;
+  }, [mode, category, normalized]);
 
   function remember(kind: 'emoji' | 'sticker', value: string) {
     recent.current[kind] = [value, ...recent.current[kind].filter(item => item !== value)].slice(0, 16);
@@ -288,7 +366,7 @@ export function ChatEmojiPicker({ disabled, onEmoji, onSticker }: {
       if (event.target instanceof Node && !root.current?.contains(event.target)) {
         setMode(null);
         setQuery('');
-        setFeedback(''); setPreview(undefined);
+        setFeedback(''); setPreview(undefined); setCustomPreview(undefined);
       }
     }
     document.addEventListener('pointerdown', dismiss);
@@ -299,7 +377,7 @@ export function ChatEmojiPicker({ disabled, onEmoji, onSticker }: {
     setMode(null);
     setCategory('all');
     setQuery('');
-    setFeedback(''); setPreview(undefined);
+    setFeedback(''); setPreview(undefined); setCustomPreview(undefined);
     if (restoreFocus) toggle.current?.focus();
   }
 
@@ -314,7 +392,12 @@ export function ChatEmojiPicker({ disabled, onEmoji, onSticker }: {
     const columns = mode === 'sticker' ? 4 : 6;
     const offset = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -columns, ArrowDown: columns }[event.key] ?? 0;
     const position = choices.indexOf(event.target) + offset;
-    if (position >= 0 && position < choices.length) { event.preventDefault(); choices[position]?.focus(); }
+    if (position >= entries.length || position < 0) return;
+    event.preventDefault();
+    if (position >= choices.length) {
+      setLimit(current => current + 96);
+      requestAnimationFrame(() => root.current?.querySelectorAll<HTMLButtonElement>('[data-emoji-choice]')[position]?.focus());
+    } else choices[position]?.focus();
   }
 
   return (
@@ -323,34 +406,57 @@ export function ChatEmojiPicker({ disabled, onEmoji, onSticker }: {
     }}>
       <button ref={toggle} type="button" className="covo-icon" disabled={disabled} aria-label="絵文字とスタンプ"
         aria-expanded={Boolean(mode)} aria-controls={mode ? id : undefined}
-        onClick={() => mode ? close() : setMode('emoji')}><Smile size={19} aria-hidden="true" /></button>
+        onClick={() => { if (mode) close(); else { setMode('emoji'); if (!catalog) fetchCatalog(); } }}><Smile size={19} aria-hidden="true" /></button>
       {mode && !disabled && (
         <section id={id} aria-label="絵文字とスタンプを選ぶ" onKeyDown={onKeyDown}
           className="covo-emoji-panel absolute bottom-[calc(100%+0.5rem)] right-0 z-30 grid w-[min(26rem,100%)] gap-2 rounded-2xl border border-[var(--dc-border-subtle)] bg-[var(--dc-bg-elevated)] p-3 shadow-xl">
           <div className="covo-emoji-tabs flex items-center gap-1">
             <button type="button" className="covo-secondary flex items-center gap-2" aria-pressed={mode === 'emoji'}
-              onClick={() => { setMode('emoji'); setCategory('all'); setFeedback(''); setPreview(undefined); }}><Smile size={15} />絵文字</button>
-            <button type="button" className="covo-secondary flex items-center gap-2" aria-pressed={mode === 'sticker'}
-              onClick={() => { setMode('sticker'); setCategory('all'); setFeedback(''); setPreview(undefined); }}><Sticker size={15} />スタンプ</button>
+              onClick={() => { setMode('emoji'); setCategory('all'); setFeedback(''); setPreview(undefined); setCustomPreview(undefined); }}><Smile size={15} />絵文字</button>
+            {!emojiOnly && <button type="button" className="covo-secondary flex items-center gap-2" aria-pressed={mode === 'sticker'}
+              onClick={() => { setMode('sticker'); setCategory('all'); setFeedback(''); setPreview(undefined); setCustomPreview(undefined); }}><Sticker size={15} />スタンプ</button>}
             <button type="button" className="covo-icon ml-auto" aria-label="選択を閉じる" onClick={() => close()}><X size={16} /></button>
           </div>
           <div className="covo-emoji-search"><Search size={16} aria-hidden="true" /><input autoFocus={!window.matchMedia('(any-pointer: coarse)').matches} autoComplete="off" spellCheck={false} maxLength={60} value={query}
             className="covo-field w-full" aria-label="絵文字を検索" placeholder="絵文字の名前で検索"
-            onChange={(event) => { setQuery(event.target.value); setFeedback(''); setPreview(undefined); }} /></div>
+            onChange={(event) => { setQuery(event.target.value); setFeedback(''); setPreview(undefined); setCustomPreview(undefined); }} /></div>
           <div className="covo-emoji-library">
             <nav aria-label="絵文字の分類" className="covo-emoji-rail">
               <button type="button" className="covo-icon" aria-label="すべて" aria-pressed={category === 'all'} onClick={() => { setCategory('all'); setQuery(''); }}><LayoutGrid size={17} /></button>
               <button type="button" className="covo-icon" aria-label="最近使った項目" aria-pressed={category === 'recent'} onClick={() => { setCategory('recent'); setQuery(''); }}><Clock3 size={17} /></button>
             </nav>
-            <div className="covo-emoji-library-content">
+            <div className="covo-emoji-library-content" ref={results} onScroll={(event) => {
+              const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
+              if (limit < entries.length && scrollHeight - scrollTop - clientHeight < 160) setLimit(current => current + 96);
+            }}>
+              {!normalized && category !== 'recent' && catalog && <div className="covo-emoji-categories" aria-label="カテゴリ">
+                {Object.keys(catalog).map(name => <button type="button" key={name} aria-pressed={category === name}
+                  onClick={() => setCategory(name)}>{name}</button>)}
+              </div>}
+              {expressionScope && serverRows?.key === serverKey && (category === 'all' || normalized) && (() => {
+                const custom = serverRows.items.filter(item => expressionKind(item.slot) === mode
+                  && (!normalized || [item.name, item.emoji, item.description].some(value => value.toLowerCase().includes(normalized))));
+                if (!custom.length) return null;
+                return <section aria-label="サーバーの絵文字とスタンプ" className="mb-2">
+                  <p className="px-1 pb-1 text-xs font-semibold">このサーバー</p>
+                  <div className={'grid gap-1 ' + (mode === 'sticker' ? 'grid-cols-4' : 'grid-cols-6')}>
+                    {custom.map(item => <button type="button" className="covo-emoji-choice min-h-11 rounded-xl" key={item.id}
+                      aria-label={item.name} aria-pressed={mode === 'sticker' ? customPreview?.id === item.id : undefined} onClick={() => {
+                        if (mode === 'sticker') { setPreview(undefined); setCustomPreview(item); }
+                        else if (onEmoji(expressionToken(item))) close(false);
+                        else setFeedback('メッセージは2,000文字までです。');
+                      }}><ExpressionImage scope={expressionScope} item={item} size={mode === 'sticker' ? 34 : 26} decorative /></button>)}
+                  </div>
+                </section>;
+              })()}
               <p className="px-1 pb-1 text-xs font-semibold text-[var(--dc-text-secondary)]">{normalized ? '検索結果' : category === 'recent' ? '最近使った項目' : mode === 'sticker' ? 'スタンプ' : '絵文字'}</p>
               <div className={'grid gap-1 ' + (mode === 'sticker' ? 'grid-cols-4' : 'grid-cols-6')}>
-            {entries.map((entry) => {
-              const [value, label] = entry;
-              return <button key={value} data-emoji-choice type="button" aria-pressed={mode === 'sticker' ? preview?.[0] === value : undefined}
+            {entries.slice(0, limit).map((entry) => {
+              const [code, value, label] = entry;
+              return <button key={code} data-emoji-choice={code} type="button" aria-pressed={mode === 'sticker' ? preview?.[0] === code : undefined}
               title={label} aria-label={label} className="covo-emoji-choice flex min-h-11 items-center justify-center rounded-xl"
               onClick={() => {
-                if (mode === 'sticker') { setPreview(entry); return; }
+                if (mode === 'sticker') { setCustomPreview(undefined); setPreview(entry); return; }
                 if (onEmoji(value)) { remember('emoji', value); close(false); }
                 else setFeedback('メッセージは2,000文字までです。');
               }}>
@@ -358,17 +464,28 @@ export function ChatEmojiPicker({ disabled, onEmoji, onSticker }: {
             </button>;
             })}
               </div>
-              {!entries.length && <p role="status" className="px-1 py-2 text-sm">{category === 'recent' && !normalized ? 'まだ使った項目がありません。' : '該当する絵文字がありません。'}</p>}
+              {limit < entries.length && <button type="button" className="covo-secondary mt-2 w-full" onClick={() => setLimit(current => current + 96)}>さらに表示</button>}
+              {!catalog && !loadFailed && <div role="status" aria-label="絵文字を読み込んでいます" className="flex gap-2 py-2 covo-chat-loading-rows">{[1,2,3,4,5].map(n=><SkeletonBlock key={n} width={28} height={28} round/>)}</div>}
+              {expressionScope && serverError && <button type="button" className="covo-secondary mt-2"
+                onClick={() => { setCustomPreview(undefined); setServerRetry(count => count + 1); }}>サーバーの素材を読み込み直す</button>}
+              {loadFailed && <button type="button" className="covo-secondary mt-2" onClick={fetchCatalog}>一覧の読み込みを再試行</button>}
+              {catalog && !entries.length && <p role="status" className="px-1 py-2 text-sm">{category === 'recent' && !normalized ? 'まだ使った項目がありません。' : '該当する絵文字がありません。'}</p>}
             </div>
           </div>
           {feedback && <p role="status" className="text-sm">{feedback}</p>}
           {mode === 'sticker' && <div className="flex min-h-14 items-center gap-2 rounded-xl bg-[var(--dc-bg-modifier-hover)] px-2">
-            {preview ? <>
-              <EmojiGraphic value={preview[0]} size={42} decorative />
-              <span className="flex-1 text-sm">{preview[1]}</span>
+            {customPreview && expressionScope ? <>
+              <ExpressionImage scope={expressionScope} item={customPreview} size={42} decorative />
+              <span className="flex-1 text-sm">{customPreview.name}</span>
+            </> : preview ? <>
+              <EmojiGraphic value={preview[1]} size={42} decorative />
+              <span className="flex-1 text-sm">{preview[2]}</span>
             </> : <span className="flex-1 px-2 text-sm text-[var(--dc-text-muted)]">スタンプを選ぶ</span>}
-            <button type="button" className="covo-primary inline-flex min-h-11 items-center gap-1" disabled={!preview}
-              onClick={() => { if (preview) { remember('sticker', preview[0]); close(); onSticker(stickerMessage(preview[0])); } }}>
+            <button type="button" className="covo-primary inline-flex min-h-11 items-center gap-1" disabled={!preview && !customPreview}
+              onClick={() => {
+                if (customPreview) { close(); onSticker(expressionToken(customPreview)); }
+                else if (preview) { remember('sticker', preview[1]); close(); onSticker(stickerMessage(preview[1])); }
+              }}>
               <ArrowUp size={16} aria-hidden="true" />送信
             </button>
           </div>}

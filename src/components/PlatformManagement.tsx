@@ -1,3 +1,4 @@
+import {LoadingRows} from './LoadingSkeleton';
 import { LoadingStatus } from './LoadingStatus';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { User } from 'firebase/auth';
@@ -19,7 +20,7 @@ function usePanelSignal(user: User) {
   return lifetime;
 }
 
-export function PlatformGrants({ user, onOwnGrantChange }: { user: User; onOwnGrantChange(): void }) {
+export function PlatformGrants({ user, onOwnGrantChange, handleLookup = false }: { user: User; onOwnGrantChange(): void; handleLookup?: boolean }) {
   const lifetime = usePanelSignal(user);
   const [uid, setUid] = useState('');
   const [grant, setGrant] = useState<PlatformGrantView>();
@@ -32,10 +33,12 @@ export function PlatformGrants({ user, onOwnGrantChange }: { user: User; onOwnGr
   const pending = useRef<{ key: string; requestId: string }>(undefined);
   const provider = platformReauthentication(user);
 
+  const validId = handleLookup ? /^@?[A-Za-z0-9_-]{1,128}$/ : /^[A-Za-z0-9_-]{1,128}$/;
   const unchanged = !!grant && grant.active && !revoke && owner === grant.owner
     && grant.assignablePermissions.every((item) => grant.permissions.includes(item) === permissions.includes(item));
   const prerequisites = new Set<PlatformPermission>();
   for (const permission of permissions) {
+    if (permission === 'global.storage.open' || permission === 'global.storage.delete') prerequisites.add('global.storage.read');
     if (permission === 'global.reports.manage') prerequisites.add('global.reports.read');
     if (permission === 'global.diagnostics.export' || permission === 'global.diagnostics.manage') prerequisites.add('global.diagnostics.read');
     if (['global.servers.manage', 'global.servers.suspend', 'global.servers.delete',
@@ -48,7 +51,7 @@ export function PlatformGrants({ user, onOwnGrantChange }: { user: User; onOwnGr
     event.preventDefault();
     const signal = lifetime.current?.signal;
     const target = uid.trim();
-    if (busy || !signal || !/^[A-Za-z0-9_-]{1,128}$/.test(target)) return;
+    if (busy || !signal || !validId.test(target)) return;
     setBusy(true);
     setError('');
     setNotice('');
@@ -71,7 +74,7 @@ export function PlatformGrants({ user, onOwnGrantChange }: { user: User; onOwnGr
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const signal = lifetime.current?.signal;
-    if (busy || !signal || !grant || !provider || unchanged || incomplete) return;
+    if (busy || !signal || !grant || grant.readOnly || !provider || unchanged || incomplete) return;
     const form = event.currentTarget;
     const data = new FormData(form);
     const changes = { expectedRevision: grant.revision, active: !revoke, owner: !revoke && owner,
@@ -125,11 +128,11 @@ export function PlatformGrants({ user, onOwnGrantChange }: { user: User; onOwnGr
   return <section className="covo-section min-w-0 space-y-4" aria-labelledby="platform-grants-heading">
     <h2 id="platform-grants-heading" className="font-bold">運営権限</h2>
     <form className="flex flex-wrap items-end gap-2" onSubmit={lookup}>
-      <label className="grid min-w-48 flex-1 gap-1 text-sm">対象のユーザーID
-        <input className="covo-field w-full" value={uid} maxLength={128} required disabled={busy}
+      <label className="grid min-w-48 flex-1 gap-1 text-sm">{handleLookup ? 'CovoのユーザーIDまたはFirebase UID' : '対象のユーザーID'}
+        <input className="covo-field w-full" value={uid} maxLength={handleLookup ? 129 : 128} placeholder={handleLookup ? '@ユーザーID または Firebase UID' : undefined} required disabled={busy}
           onChange={(event) => { setUid(event.target.value); setGrant(undefined); setError(''); setNotice(''); }} />
       </label>
-      <button className="covo-secondary min-h-11" disabled={busy || !/^[A-Za-z0-9_-]{1,128}$/.test(uid.trim())}>権限を確認</button>
+      <button className="covo-secondary min-h-11" disabled={busy || !validId.test(uid.trim())}>権限を確認</button>
     </form>
     {error && <p role="alert" className="text-sm">{error}</p>}
     {notice && <p role="status" className="text-sm">{notice}</p>}
@@ -142,7 +145,7 @@ export function PlatformGrants({ user, onOwnGrantChange }: { user: User; onOwnGr
           現在の権限 {grant.permissions.map(permissionName).join('、')}
         </p>}
       </div>
-      {provider ? <fieldset disabled={busy} className="min-w-0 space-y-3">
+      {grant.readOnly ? <p role="status" className="text-sm">このアカウントの権限は閲覧できます。</p> : provider ? <fieldset disabled={busy} className="min-w-0 space-y-3">
         {grant.hasGrant && grant.active && <label className="flex min-h-11 items-center gap-2 text-sm">
           <input type="checkbox" checked={revoke} onChange={(event) => setRevoke(event.target.checked)} />運営権限を失効する
         </label>}
@@ -261,6 +264,7 @@ const accessAuditLabels: Record<string, string> = {
   resolveApplication: '登録申請の処理', restrict: '利用制限・お知らせの変更',
 };
 const auditLabels: Record<AuditAction, string> = {
+  platformStorageDeleted: 'ストレージのファイル削除',
   platformGrantChanged: '運営権限の変更', messageRemoved: '投稿の運営削除', platformServerChanged: 'サーバーの運営管理',
   platformServerAdministration: 'チャンネル・ロール・メンバーの管理',
   accountAccessChanged: 'アカウントの利用制限', registrationChanged: '登録・招待の変更', serviceOperationsChanged: 'サービス運用の変更', recoverySupportViewed: '復旧状態の確認',
@@ -320,8 +324,8 @@ export function PlatformAudit({ user }: { user: User }) {
       </label>
     </div>
     {error && <p role="alert" className="text-sm">{error}</p>}
-    {!page && !error && <p role="status" className="text-sm">監査ログを読み込み中…</p>}
-    {page?.entries.length === 0 && <p role="status" className="text-sm">該当する記録はありません。</p>}
+    {!page && !error && <LoadingRows label="監査ログを読み込み中…" count={3}/>}
+    {page?.entries.length === 0 && <p role="status" className="next-control-empty text-sm">該当する記録はありません。</p>}
     {page && <ul className="divide-y divide-[var(--dc-border-subtle)]">
       {page.entries.map((entry) => <li key={entry.id} className="min-w-0 space-y-1 py-3">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -339,8 +343,8 @@ export function PlatformAudit({ user }: { user: User }) {
             {entry.mode && ' · ' + entry.mode}{entry.feature && ' · ' + entry.feature}
             {entry.hours !== null && entry.hours > 0 && ' · ' + entry.hours + '時間'}
           </p> : entry.action === 'serviceOperationsChanged' ? <p className="text-xs text-[var(--dc-text-secondary)]">
-            {entry.fields.map((field) => ({ maintenance: 'メンテナンス', rollout: '公開範囲', notice: 'お知らせ', testers: 'テストユーザー' }[field])).filter(Boolean).join('、')}
-          </p> : entry.action === 'recoverySupportViewed' ? null : <p className="break-all text-xs text-[var(--dc-text-secondary)]">
+            {entry.fields.map((field) => ({ maintenance: 'メンテナンス', maintenanceUntil: '解除予定', maintenanceAudience: '停止対象', rollout: '公開範囲', notice: 'お知らせ', testers: 'テストユーザー' }[field])).filter(Boolean).join('、')}
+          </p> : entry.action === 'recoverySupportViewed' || entry.action === 'platformStorageDeleted' ? null : <p className="break-all text-xs text-[var(--dc-text-secondary)]">
           サーバー {entry.serverId ?? '不明'}
           {entry.action === 'messageRemoved' ? ' · チャンネル ' + (entry.channelId ?? '不明')
             : entry.action === 'platformServerAdministration' ? ' · ' + (administrationLabels[entry.operation ?? ''] ?? '管理操作')

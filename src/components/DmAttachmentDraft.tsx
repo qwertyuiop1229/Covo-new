@@ -11,7 +11,7 @@ type Compression =
   | { status: 'ready'; file: File }
   | { status: 'error'; message: string };
 
-export function AttachmentBatchPicker({ draft, disabled }: { draft: ReturnType<typeof useAttachmentComposer>; disabled: boolean }) {
+export function AttachmentBatchPicker({ draft, disabled }: { draft: Pick<ReturnType<typeof useAttachmentComposer>, 'add' | 'files'>; disabled: boolean }) {
   const input = useRef<HTMLInputElement>(null);
   const full = draft.files.length >= CHAT_ATTACHMENT_BATCH;
   return <>
@@ -66,7 +66,7 @@ function AttachmentDraftThumbnail({ file, remove, locked }: { file: File; remove
   </div>;
 }
 
-export function AttachmentBatchDraft({ draft, disabled }: { draft: ReturnType<typeof useAttachmentComposer>; disabled: boolean }) {
+export function AttachmentBatchDraft({ draft, disabled }: { draft: Pick<ReturnType<typeof useAttachmentComposer>, 'add' | 'files' | 'original' | 'setOriginal' | 'qualityLocked' | 'processing' | 'notice' | 'remove'>; disabled: boolean }) {
   if (!draft.files.length) return draft.notice
     ? <p role="status" className="w-full px-1 text-xs text-[var(--dc-text-secondary)]">{draft.notice}</p> : null;
   return <section aria-label="送信する添付ファイル" className="covo-draft-attachments w-full min-w-0">

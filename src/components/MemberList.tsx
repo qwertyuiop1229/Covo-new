@@ -8,6 +8,7 @@ import { AvatarWithStatus } from './AvatarWithStatus';
 interface MemberListProps {
   state: CovoState;
   compactOpen?: boolean;
+  width?: number;
   onSelectUser: (userId: string, rect: DOMRect) => void;
   onContextMenuUser?: (userId: string, x: number, y: number) => void;
 }
@@ -15,6 +16,7 @@ interface MemberListProps {
 export const MemberList: React.FC<MemberListProps> = ({
   state,
   compactOpen = false,
+  width,
   onSelectUser,
   onContextMenuUser,
 }) => {
@@ -82,6 +84,7 @@ export const MemberList: React.FC<MemberListProps> = ({
       data-compact-open={compactOpen || undefined}
       className="covo-member-list dc-theme-surface w-60 shrink-0 border-l overflow-y-auto dc-scroll px-2 py-4 space-y-5 hidden lg:block"
       style={{
+        width,
         backgroundColor: 'var(--dc-bg-sidebar)',
         borderColor: 'var(--dc-border-subtle)',
       }}

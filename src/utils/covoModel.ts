@@ -69,6 +69,8 @@ export const ALL_SERVER_PERMISSIONS: Array<{
     description: '違反メンバーをサーバーから強制退出させることができます。',
     dangerous: true,
   },
+  { key: 'createExpressions', label: '絵文字・スタンプの作成', description: 'サーバーに素材を追加し、自分が追加した素材を編集・削除できます。' },
+  { key: 'manageExpressions', label: '絵文字・スタンプの管理', description: 'サーバー内の素材を編集・削除できます。' },
   {
     key: 'createInvites',
     label: '招待の作成',
@@ -88,6 +90,8 @@ export const DEFAULT_MEMBER_PERMISSIONS: ServerPermissionsMap = {
   manageChannels: false,
   manageMessages: false,
   kickMembers: false,
+  createExpressions: false,
+  manageExpressions: false,
   createInvites: true,
   sendMessages: true,
 };
@@ -99,6 +103,8 @@ export const OWNER_PERMISSIONS: ServerPermissionsMap = {
   manageChannels: true,
   manageMessages: true,
   kickMembers: true,
+  createExpressions: true,
+  manageExpressions: true,
   createInvites: true,
   sendMessages: true,
 };
@@ -123,6 +129,8 @@ export function normalizePermissionsMap(
     manageChannels: typeof raw?.manageChannels === 'boolean' ? raw.manageChannels : fallback.manageChannels,
     manageMessages: typeof raw?.manageMessages === 'boolean' ? raw.manageMessages : fallback.manageMessages,
     kickMembers: typeof raw?.kickMembers === 'boolean' ? raw.kickMembers : fallback.kickMembers,
+    createExpressions: typeof raw?.createExpressions === 'boolean' ? raw.createExpressions : !!fallback.createExpressions,
+    manageExpressions: typeof raw?.manageExpressions === 'boolean' ? raw.manageExpressions : !!fallback.manageExpressions,
     createInvites: typeof raw?.createInvites === 'boolean' ? raw.createInvites : fallback.createInvites,
     sendMessages: typeof raw?.sendMessages === 'boolean' ? raw.sendMessages : fallback.sendMessages,
   };
@@ -151,6 +159,8 @@ export function computeEffectivePermissions(
     if (p.manageChannels) effective.manageChannels = true;
     if (p.manageMessages) effective.manageMessages = true;
     if (p.kickMembers) effective.kickMembers = true;
+    if (p.createExpressions) effective.createExpressions = true;
+    if (p.manageExpressions) effective.manageExpressions = true;
     if (p.createInvites) effective.createInvites = true;
     if (p.sendMessages) {
       hasExplicitSendOverride = true;
@@ -191,7 +201,7 @@ export function hasServerPermission(
   }
 
   // Legacy members without explicit permissions doc default to standard member permissions
-  return DEFAULT_MEMBER_PERMISSIONS[permission];
+  return DEFAULT_MEMBER_PERMISSIONS[permission] === true;
 }
 
 export function canModerateServerMember(server: Server | undefined, actorId: string, targetId: string): boolean {

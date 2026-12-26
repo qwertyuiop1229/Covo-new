@@ -1,6 +1,7 @@
 import type { SecurityStore, SecurityTransaction } from './store';
+import { requireServiceAccess } from './serviceOperations';
 import { deviceKeysEqual, verifyDevicePublicKeys, isDeviceId, type DevicePublicKeys } from '../src/crypto/deviceKeys';
-import { validatePairRequest, verifyAction, type DeviceLifecycle, type RecoveryBackup, type SignedAction, type PairRequest } from '../src/crypto/deviceLifecycle';
+import { pairingCode, validatePairRequest, verifyAction, type DeviceLifecycle, type RecoveryBackup, type SignedAction, type PairRequest, type PairApproval } from '../src/crypto/deviceLifecycle';
 import { verifyOlmBundle, type OlmBundle } from '../src/crypto/olmDm';
 
 export class LifecycleRejected extends Error {}
@@ -37,6 +38,7 @@ function isAction(value: unknown): value is SignedAction {
 
 export function createLifecycleService(db: SecurityStore, mintToken: (uid: string, deviceId: string, roster?: number) => Promise<string>, persistOriginalMlsDevice = false) {
   const stateRef = (uid: string) => 'deviceLifecycle/' + uid;
+  const pairingRef = (uid: string) => stateRef(uid) + '/pairing/current';
 
   async function readState(txn: SecurityTransaction, uid: string): Promise<{ state: DeviceLifecycle; stored: boolean }> {
     const existing = await txn.read(stateRef(uid));
@@ -82,6 +84,50 @@ export function createLifecycleService(db: SecurityStore, mintToken: (uid: strin
 
   return {
     read: (uid: string) => db.transaction(async (txn) => (await readState(txn, uid)).state),
+    async pair(uid: string, value: unknown) {
+      requireValid(hasFields(value, ['pairing', 'data']));
+      const path = pairingRef(uid);
+      return db.transaction(async txn => {
+        const entry = await txn.read(path);
+        if (value.pairing === 'start') {
+          requireValid(hasFields(value.data, ['version', 'uid', 'id', 'expires', 'recipientKey', 'claimKey']));
+          const request = value.data as unknown as PairRequest;
+          try { validatePairRequest(request, uid); } catch { throw new LifecycleRejected(); }
+          const { state } = await readState(txn, uid);
+          requireValid(Object.values(state.devices).filter(device => !device.revoked).length === 1);
+          const requestJson = JSON.stringify(request);
+          if (entry && entry.expires > Date.now()) {
+            requireValid(entry.requestJson === requestJson);
+          } else {
+            txn.set(path, { requestJson, id: request.id, expires: request.expires, code: await pairingCode(request) });
+          }
+          return {};
+        }
+        requireValid(entry && entry.expires > Date.now());
+        if (value.pairing === 'lookup') {
+          requireValid(typeof value.data === 'string' && /^[0-9A-F]{12}$/.test(value.data) && entry.code === value.data);
+          return { request: JSON.parse(entry.requestJson) as PairRequest };
+        }
+        if (value.pairing === 'finish') {
+          requireValid(entry.id === value.data);
+          if (!entry.approvalJson) return {};
+          const { state } = await readState(txn, uid);
+          const approval = JSON.parse(entry.approvalJson) as PairApproval;
+          requireValid(state.revision === approval.grant.revision && state.devices[approval.grant.deviceId]?.revoked === false);
+          return { approval, state };
+        }
+        requireValid(value.pairing === 'approve' && hasFields(value.data, ['grant', 'encapsulation', 'ciphertext'])
+          && isAction(value.data.grant) && encoded(value.data.encapsulation, 87) && encoded(value.data.ciphertext, 64, 4096));
+        const grant = value.data.grant;
+        const { state } = await readState(txn, uid);
+        const approver = state.devices[grant.deviceId];
+        requireValid(grant.uid === uid && grant.operation === 'grant' && grant.expires === entry.expires &&
+          grant.revision === state.revision && JSON.stringify(grant.payload) === entry.requestJson &&
+          approver && !approver.revoked && await verifyAction(grant, approver.keys.deviceSigningPublicKey));
+        if (!entry.approvalJson) txn.set(path, { ...entry, approvalJson: JSON.stringify(value.data) });
+        return {};
+      });
+    },
     async execute(uid: string, request: unknown, loginAt?: number) {
       requireValid(isAction(request) && request.uid === uid);
       const result = await db.transaction(async (txn) => {
@@ -92,11 +138,16 @@ export function createLifecycleService(db: SecurityStore, mintToken: (uid: strin
         if (request.operation === 'add' || request.operation === 'add-with-backup') {
           requireValid(Object.values(state.devices).filter(d => !d.revoked).length === 1);
         }
-        if (request.operation === 'add-with-backup') {
+        if (request.operation === 'add-with-backup' || request.operation === 'replace-with-backup') {
           const now = Math.floor(Date.now()/1000);
           requireValid(typeof loginAt === 'number' && Number.isSafeInteger(loginAt)
             && loginAt <= now + 5 && loginAt >= now - 120 && !current && Object.keys(state.devices).length < 64);
-          requireValid(state.backup && hasFields(body,['device','backupId','claim'])
+          const replacing = request.operation === 'replace-with-backup';
+          const replacesActive = replacing && (body as {target?:unknown} | null)?.target === state.activeDeviceId;
+          const fields = ['device', 'backupId', 'claim'];
+          if (replacing) fields.push('target');
+          if (replacesActive) fields.push('bundle');
+          requireValid(state.backup && hasFields(body, fields)
             && body.backupId === state.backup.id && isAction(body.claim)
             && await verifyAction(request,state.backup.proofPublicKey));
           const device = await validDevice(body.device,uid,state.accountPublicKey);
@@ -104,6 +155,15 @@ export function createLifecycleService(db: SecurityStore, mintToken: (uid: strin
           requireValid(device.deviceId === request.deviceId && claim.uid === uid && claim.deviceId === request.deviceId
             && claim.operation === 'claim-backup' && claim.payload === body.backupId && claim.revision === state.revision
             && await verifyAction(claim,device.deviceSigningPublicKey));
+          if (replacing) {
+            requireValid(typeof body.target === 'string' && Object.hasOwn(state.devices, body.target)
+              && Object.values(state.devices).filter(entry => !entry.revoked).length <= 2);
+            const replaced = state.devices[body.target];
+            requireValid(!replaced.revoked);
+            if (replacesActive) await activate(txn, state, device, body.bundle);
+            replaced.revoked = true;
+            replaced.revokedAt = Date.now();
+          }
           state.devices[device.deviceId] = {keys:device,revoked:false};
         } else if (request.operation === 'restart') {
           const now = Math.floor(Date.now() / 1000);
@@ -140,8 +200,14 @@ export function createLifecycleService(db: SecurityStore, mintToken: (uid: strin
           try { validatePairRequest(pair, uid); } catch { throw new LifecycleRejected('Invalid QR approval'); }
           const claim = body.claim;
           requireValid(grant.expires === pair.expires && claim.uid === uid && claim.revision === state.revision
-            && claim.deviceId === device.deviceId && claim.operation === 'pair-device' && claim.payload === pair.id
+            && claim.deviceId === device.deviceId && (claim.operation === 'pair-device' || claim.operation === 'pair-device-relay') && claim.payload === pair.id
             && await verifyAction(claim, pair.claimKey));
+          if (claim.operation === 'pair-device-relay') {
+            const relay = await txn.read(pairingRef(uid));
+            requireValid(relay?.id === pair.id && relay.expires === pair.expires && relay.approvalJson &&
+              JSON.stringify((JSON.parse(relay.approvalJson) as PairApproval).grant) === JSON.stringify(grant));
+            txn.delete(pairingRef(uid));
+          }
           state.devices[device.deviceId] = { keys: device, revoked: false };
         } else if (request.operation === 'recover') {
           requireValid(hasFields(body, ['device', 'bundle', 'backupId', 'replacementBackup']) && state.backup
@@ -168,6 +234,34 @@ export function createLifecycleService(db: SecurityStore, mintToken: (uid: strin
               if(previous) requireValid(previous.bundle.signature===bundle.signature);
               else txn.create(path,{bundle,claims:[]});
               return {state,session:false};
+            }
+            case 'history-access': {
+              requireValid(hasFields(body, ['peer','peerKey','linked']) && typeof body.peer === 'string'
+                && /^[A-Za-z0-9_-]{1,128}$/.test(body.peer) && body.peer !== uid
+                && typeof body.linked === 'boolean' && encoded(body.peerKey, 122));
+              requireValid(body.linked ? state.deliveryDevices?.includes(request.deviceId) : state.activeDeviceId === request.deviceId);
+              const peer = body.peer;
+              const path = 'dmThreads/' + [uid, peer].sort().join('__');
+              const [thread, blocked, reverse, settings, peerRoster] = await Promise.all([
+                txn.read(path),
+                txn.read('users_private/' + uid + '/blocked/' + peer),
+                txn.read('users_private/' + peer + '/blocked/' + uid),
+                txn.read('registrationSettings/current'),
+                txn.read(stateRef(peer)),
+              ]);
+              requireValid(!blocked && !reverse && thread?.participantIds?.length === 2
+                && thread.participantIds.includes(uid) && thread.participantIds.includes(peer)
+                && Boolean(thread.linkedDelivery) === body.linked);
+              requireServiceAccess(settings, uid, 'dm');
+              requireServiceAccess(settings, peer, 'dm');
+              const peerKey = peerRoster?.accountPublicKey ?? (await txn.read('cryptoIdentities/' + peer))?.accountSigningPublicKey;
+              requireValid(peerKey === body.peerKey && txn.latestDmMessageId);
+              const stream = body.linked ? 'linkedMessages' : 'encryptedMessages';
+              const [head, legacy] = await Promise.all([
+                txn.latestDmMessageId(path + '/' + stream),
+                body.linked ? txn.latestDmMessageId(path + '/encryptedMessages') : null,
+              ]);
+              return { state, session:false, historyHeads:{head,legacy} };
             }
             case 'dm-route': {
               requireValid(typeof body==='string' && /^[a-zA-Z0-9_-]{1,128}$/.test(body) && body!==uid);
@@ -231,14 +325,14 @@ export function createLifecycleService(db: SecurityStore, mintToken: (uid: strin
               throw new LifecycleRejected('Unknown operation');
           }
         }
-        if (['restart','recover','revoke'].includes(request.operation)) txn.delete(stateRef(uid)+'/historyTransfer/current');
+        if (['restart','recover','revoke','replace-with-backup'].includes(request.operation)) txn.delete(stateRef(uid)+'/historyTransfer/current');
         state.deliveryDevices = Object.keys(state.devices).filter(id=>!state.devices[id].revoked).sort();
         delete state.mlsOriginalDevice;
         state.revision++;
         txn.set(stateRef(uid), state);
         return { state, session: false };
       });
-      return { state: result.state, ...(result.roster!==undefined && {linked:true}), ...(result.session ? { token: await mintToken(uid, request.deviceId, result.roster) } : {}) };
+      return { state: result.state, ...(result.historyHeads && {historyHeads:result.historyHeads}), ...(result.roster!==undefined && {linked:true}), ...(result.session ? { token: await mintToken(uid, request.deviceId, result.roster) } : {}) };
     },
   };
 }

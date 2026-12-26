@@ -18,7 +18,31 @@
         { "fieldPath": "at", "order": "DESCENDING" },
         { "fieldPath": "__name__", "order": "DESCENDING" }
       ]
+    },
+    {
+      "collectionGroup": "readReceipts",
+      "queryScope": "COLLECTION",
+      "density": "DENSE",
+      "fields": [
+        { "fieldPath": "author", "order": "ASCENDING" },
+        { "fieldPath": "markedAt", "order": "DESCENDING" },
+        { "fieldPath": "__name__", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "readReceipts",
+      "queryScope": "COLLECTION_GROUP",
+      "density": "DENSE",
+      "fields": [
+        { "fieldPath": "author", "order": "ASCENDING" },
+        { "fieldPath": "__name__", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "readReceipts",
+      "queryScope": "COLLECTION_GROUP",
+      "density": "SPARSE_ANY",
+      "fields": [{ "fieldPath": "readers", "arrayConfig": "CONTAINS" }]
     }
-  ],
-  "fieldOverrides": []
+  ]
 }

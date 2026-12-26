@@ -3,8 +3,24 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { DmAttachment } from '../crypto/dmAttachment';
 import { AttachmentUnavailable } from '../services/dmAttachmentClient';
 import { attachmentPreviewType, readAttachmentText, type AttachmentPreview } from '../utils/attachmentPreview';
-import { automaticImageLimit, type AttachmentPreviewCache } from '../hooks/useAttachmentPreviewCache';
+import { type AttachmentPreviewCache } from '../hooks/useAttachmentPreviewCache';
 import { AttachmentZoomImage, closePhotoViewer } from './AttachmentZoomImage';
+
+async function thumbnailFor(source: Blob) {
+  if (source.size <= 256 * 1024 || (source.size<=2*1024*1024 && /gif|png|webp/.test(source.type)) || !globalThis.createImageBitmap) return source;
+  try {
+    const image = await createImageBitmap(source);
+    try {
+      const scale = Math.min(1, 768 / Math.max(image.width, image.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(image.width * scale));
+      canvas.height = Math.max(1, Math.round(image.height * scale));
+      canvas.getContext('2d')!.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const small = await new Promise<Blob|null>(resolve => canvas.toBlob(resolve, 'image/webp', .82));
+      return small && small.size < source.size ? small : source;
+    } finally { image.close(); }
+  } catch { return source; }
+}
 
 function saveFile(bytes: ArrayBuffer, name: string) {
   const address = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
@@ -125,24 +141,24 @@ export function DmAttachmentCard({ attachment, download, cache }: {
     if (preview && panel && !panel.open) panel.showModal();
   }, [preview]);
 
-  async function retrieve(action: 'preview' | 'save' | 'inline') {
+  async function retrieve(action: 'preview' | 'save' | 'inline' | 'warm') {
     if (flight.current || suspended.current || document.hidden) return;
     if (attachment.expiresAt && Date.now() >= attachment.expiresAt) {
       setExpired(true);
-      if (action !== 'inline') setError(expiredMessage);
+      if (action !== 'inline' && action!=='warm') setError(expiredMessage);
       return;
     }
-    const cached = cache?.get(attachment);
+    let cached = cache?.get(attachment);
     const controller = new AbortController();
     flight.current = controller;
-    setBusy(true);
-    setError('');
+    if(action!=='warm'){setBusy(true);setError('');}
     let finishAutomatic: (() => void) | undefined;
     try {
-      if (action === 'inline' && !cached) {
+      if ((action === 'inline'||action==='warm') && !cached) {
         finishAutomatic = await cache?.startAutomatic(attachment.bytes, controller.signal);
-        if (!finishAutomatic || controller.signal.aborted || document.hidden || suspended.current || !intersecting.current) return;
+        if (!finishAutomatic || controller.signal.aborted || document.hidden || suspended.current || (action!=='warm' && !intersecting.current)) return;
       }
+      cached ??= cache?.get(attachment);
       const data = cached ?? await download(attachment, controller.signal);
       if (controller.signal.aborted || document.hidden || suspended.current) return;
       if (attachment.expiresAt && Date.now() >= attachment.expiresAt) {
@@ -150,14 +166,21 @@ export function DmAttachmentCard({ attachment, download, cache }: {
         if (action !== 'inline') setError(expiredMessage);
         return;
       }
+      if(action==='warm' && !intersecting.current){
+        if(!cached)cache?.warm(attachment,data);
+        return;
+      }
       if (!cached) cache?.put(attachment, data);
-      if (inline && format?.kind === 'image' && !thumbnail && attachment.bytes <= automaticImageLimit) {
-        setThumbnail(new Blob([data], { type: format.mime }));
+      if (intersecting.current && inline && format?.kind === 'image' && !thumbnail) {
+        const small = await thumbnailFor(new Blob([data], { type: format.mime }));
+        if (controller.signal.aborted || document.hidden || suspended.current) return;
+        if (attachment.expiresAt && Date.now()>=attachment.expiresAt) {setExpired(true);return;}
+        if(intersecting.current)setThumbnail(small);
       }
       if (action === 'preview') setPreview(data);
       if (action === 'save') saveFile(data, attachment.name);
     } catch (reason) {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || (action==='warm'&&!intersecting.current)) return;
       setError(reason instanceof AttachmentUnavailable && reason.status === 404
         ? (attachment.expiresAt && Date.now() >= attachment.expiresAt ? expiredMessage
           : '添付を取得できません。保存期間は送信から3日です。送信直後の場合は、少し待ってから再試行してください。')
@@ -174,20 +197,34 @@ export function DmAttachmentCard({ attachment, download, cache }: {
   useEffect(() => {
     const element = tile.current;
     if (!inline || !element || expired || typeof IntersectionObserver === 'undefined') return;
+    const warm=(event:Event)=>{
+      if(intersecting.current||flight.current||hasThumbnail.current||!cache?.canWarm(attachment))return;
+      (event as CustomEvent).detail.work=retrieveCurrent.current('warm');
+    };
+    element.addEventListener('covo-warm',warm);
+    let release:number|undefined;
     let attempted = false;
     const observer = new IntersectionObserver(([entry]) => {
       intersecting.current = entry?.isIntersecting ?? false;
+      window.clearTimeout(release);
+      if (!intersecting.current) {
+        attempted = false;
+        release=window.setTimeout(()=>{
+          if(!intersecting.current){setThumbnail(undefined);setImageReady(false);}
+        },600);
+      }
       if (!intersecting.current || document.hidden || suspended.current || attempted || hasThumbnail.current || flight.current || !navigator.onLine) return;
       attempted = true;
       void retrieveCurrent.current('inline');
     }, { threshold: 0.25 });
     observer.observe(element);
-    return () => observer.disconnect();
+    return () => {observer.disconnect();window.clearTimeout(release);element.removeEventListener("covo-warm",warm);};
   }, [inline, expired, cache, visiblePass]);
 
   return (
     <div className="my-1 max-w-sm rounded-xl border border-[var(--dc-border-subtle)] bg-[var(--dc-bg-elevated)] p-2">
       {inline && !expired && <button ref={tile} type="button" className="covo-inline-image" data-ready={imageReady || undefined}
+        data-warm-bytes={attachment.bytes<=2*1024*1024?attachment.bytes:undefined}
         aria-label={attachment.name + ' をプレビュー'} aria-busy={busy} disabled={busy} onClick={() => void retrieve('preview')}>
         <span className="covo-inline-image-placeholder" aria-hidden="true" />
         {thumbnailUrl && <img src={thumbnailUrl} alt="" draggable={false} onLoad={() => setImageReady(true)}

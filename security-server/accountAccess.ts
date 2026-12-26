@@ -50,12 +50,31 @@ function restrictions(raw: Record<string, unknown> | undefined): AccountRestrict
   if (!raw) return empty();
   return {
     ...(raw.deleting === true && { deleting: true }),
+    ...(typeof raw.sessionsRevokedThrough === 'number' && { sessionsRevokedThrough: raw.sessionsRevokedThrough }),
     revision: Number.isSafeInteger(raw.revision) ? raw.revision as number : 0,
     mode: enumValue(raw.mode, accountModes) ? raw.mode : 'locked',
     until: typeof raw.until === 'number' ? raw.until : 0,
     warning: typeof raw.warning === 'string' ? raw.warning : '',
     limits: object(raw.limits, Object.keys(restrictedFeatures)) ? raw.limits as AccountRestrictions['limits'] : {},
   };
+}
+
+export function sessionIsCurrent(record: Record<string, unknown> | undefined, loginAt: unknown) {
+  const cutoff = restrictions(record).sessionsRevokedThrough ?? 0;
+  return !cutoff || (typeof loginAt === 'number' && Number.isSafeInteger(loginAt) && loginAt > cutoff);
+}
+
+export async function expireAccountSessions(db: SecurityStore, uid: string, loginAt: number, now = Date.now()) {
+  const cutoff = Math.floor(now / 1000);
+  requireAccess(platformIdPattern.test(uid) && Number.isSafeInteger(loginAt)
+    && loginAt >= cutoff - 300 && loginAt <= cutoff + 5, 403, 'reauthentication-required');
+  await db.transaction(async (txn) => {
+    const path = accountPath(uid);
+    const prior = await txn.read(path);
+    requireAccess(!isAccountUnavailable(restrictions(prior), now), 403, 'account-unavailable');
+    requireAccess(sessionIsCurrent(prior, loginAt), 401, 'session-revoked');
+    txn.set(path, { ...(prior ?? empty()), sessionsRevokedThrough: Math.max(cutoff, loginAt) });
+  });
 }
 
 export function matchesManualAdmission(record:Record<string,unknown>|undefined,email:unknown){
@@ -84,13 +103,14 @@ async function accessStatus(txn: SecurityTransaction, uid: string, settings: Rec
 // Start the policy reads alongside the operation's initial reads so REST can batch them.
 // Both must finish before the transaction is allowed to commit.
 export function accountGuard(db: SecurityStore, uid: string,
-  scope: { manualEmail?: string; restriction?: RestrictedFeature; feature?: RolloutKey; action?: MaintenanceKey; attachmentParent?: 'groups' } = {}): SecurityStore {
+  scope: { loginAt?: number; manualEmail?: string; restriction?: RestrictedFeature; feature?: RolloutKey; action?: MaintenanceKey; attachmentParent?: 'groups' } = {}): SecurityStore {
   return {
     transaction: (work) => db.transaction(async (txn) => {
       const at = Date.now();
       const guard = async () => {
         requireAccess(platformIdPattern.test(uid), 403, 'account-unavailable');
         const [settings, raw, admission] = await Promise.all([txn.read(settingsPath), txn.read(accountPath(uid)), txn.read(admissionPath(uid))]);
+        requireAccess(sessionIsCurrent(raw, scope.loginAt), 401, 'session-revoked');
         if(scope.manualEmail!==undefined)requireAccess(matchesManualAdmission(admission,scope.manualEmail),403,'verification-required');
         const current = restrictions(raw);
         requireAccess(!isAccountUnavailable(current, at), 403, 'account-unavailable');
@@ -145,8 +165,8 @@ async function activeInvitedContact(tx:SecurityTransaction,uid:string,scope:stri
 export function createAccountAccessService(db: SecurityStore, now = Date.now, anchors=contactSigners, registrationKey?:Promise<CryptoKey>,
   currentVerifiedEmail?:(uid:string)=>Promise<string|undefined>, presence?: PresenceAccess) {
   return {
-    async enter(uid: string, emailClaim: unknown, value: unknown, verified=true) {
-      requireAccess(platformIdPattern.test(uid) && object(value, ['op', 'code', 'invitation', 'keys'])
+    async enter(uid: string, emailClaim: unknown, value: unknown, verified=true, loginAt?: number) {
+      requireAccess(platformIdPattern.test(uid) && object(value, ['op', 'code', 'invitation', 'keys', 'sessionProtocol'])
         && ['status', 'admit', 'apply','prepareInvite','applyInvite','prepareRegistration','applyRegistrationDevice'].includes(String(value.op))
         && (value.code === undefined || (value.op === 'admit' && validCode(value.code))), 400, 'invalid-registration');
       const address = safeEmail(emailClaim);
@@ -154,6 +174,8 @@ export function createAccountAccessService(db: SecurityStore, now = Date.now, an
       let presenceOperation = '';
       const result = await db.transaction(async (txn) => {
         const [settings, limits, admission] = await Promise.all([txn.read(settingsPath), txn.read(accountPath(uid)), txn.read(admissionPath(uid))]);
+        requireAccess(sessionIsCurrent(limits, loginAt), 401, 'session-revoked');
+        requireAccess(!limits?.sessionsRevokedThrough || value.sessionProtocol === 1, 409, 'session-upgrade-required');
         presenceOperation = typeof limits?.presenceOperation === 'string' ? limits.presenceOperation : '';
         if(!verified){
           requireAccess(address && (!admission || matchesManualAdmission(admission,address)),403,'verification-required');

@@ -1,24 +1,26 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { serializeAttachments, type DmAttachment } from '../crypto/dmAttachment';
-import { CHAT_ATTACHMENT_BATCH, CHAT_ATTACHMENT_MAX_BYTES } from '../security/attachmentLimits';
-import { attachmentMediaKind, compressAttachmentMedia } from '../utils/attachmentMedia';
+import { useAttachmentSelection } from './useAttachmentSelection';
+import { attachmentMediaKind, attachmentOriginalNotice, prepareAttachmentMedia } from '../utils/attachmentMedia';
 import { attachmentPreviewType } from '../utils/attachmentPreview';
 import { encodeSecureMessageAction } from '../utils/secureMessageActions';
 
-export type AttachmentDraft = { id: string; file: File };
+export type { AttachmentDraft } from './useAttachmentSelection';
 type Post = { id: string; text: string };
 
 export function useAttachmentComposer(enabled: boolean, onError: (message: string) => void) {
-  const [files, setFiles] = useState<AttachmentDraft[]>([]);
-  const [original, setOriginal] = useState(false);
   const [processing, setProcessing] = useState('');
   const [notice, setNotice] = useState('');
   const inFlight = useRef<AbortController | null>(null);
   const uploaded = useRef(new Map<string, DmAttachment>());
   const compatibility = useRef(new Map<string, DmAttachment>());
   const prepared = useRef(new Map<string, { file: File; original: boolean; fallback: boolean }>());
-  const selection = useRef(files);
   const canUse = useRef(enabled);
+  const { files, original, setOriginal, selection, add, remove, clear: clearSelection } =
+    useAttachmentSelection(() => canUse.current && !inFlight.current, onError, () => setNotice(''), id => {
+      uploaded.current.delete(id);
+      prepared.current.delete(id);
+    });
   useLayoutEffect(() => {
     canUse.current = enabled;
     if (!enabled) inFlight.current?.abort();
@@ -27,32 +29,11 @@ export function useAttachmentComposer(enabled: boolean, onError: (message: strin
 
   function clear() {
     inFlight.current?.abort();
-    selection.current = [];
     uploaded.current.clear();
     compatibility.current.clear();
     prepared.current.clear();
-    setFiles([]);
-    setOriginal(false);
+    clearSelection();
     setNotice('');
-  }
-
-  function add(incoming: File[]) {
-    if (!canUse.current || inFlight.current) return;
-    setNotice('');
-    const eligible = incoming.filter(file => file.size > 0 && file.size <= CHAT_ATTACHMENT_MAX_BYTES);
-    const remaining = CHAT_ATTACHMENT_BATCH - selection.current.length;
-    onError(eligible.length !== incoming.length ? '空のファイルや48 MiBを超えるファイルは添付できません。'
-      : eligible.length > remaining ? '一度に添付できるファイルは5件までです。' : '');
-    selection.current = [...selection.current, ...eligible.slice(0, remaining).map(file => ({ id: crypto.randomUUID(), file }))];
-    setFiles(selection.current);
-  }
-
-  function remove(id: string) {
-    if (inFlight.current) return;
-    uploaded.current.delete(id);
-    prepared.current.delete(id);
-    selection.current = selection.current.filter(file => file.id !== id);
-    setFiles(selection.current);
   }
 
   async function send(text: string, upload: (file: File, signal: AbortSignal) => Promise<DmAttachment>,
@@ -72,12 +53,8 @@ export function useAttachmentComposer(enabled: boolean, onError: (message: strin
         if (!metadata) {
           let item = prepared.current.get(entry.id);
           if (!item || item.original !== original) {
-            item = {file: entry.file, original, fallback: false};
-            if (!original && kind) {
-              setProcessing(`圧縮中 ${index + 1}/${chosen.length}`);
-              try { item.file = await compressAttachmentMedia(entry.file, signal); }
-              catch { signal.throwIfAborted(); item.fallback = true; }
-            }
+            if (!original && kind) setProcessing(`圧縮中 ${index + 1}/${chosen.length}`);
+            item = await prepareAttachmentMedia(entry.file, original, signal);
             prepared.current.set(entry.id, item);
           }
           setProcessing(`ファイルを送信中 ${index + 1}/${chosen.length}`);
@@ -119,7 +96,7 @@ export function useAttachmentComposer(enabled: boolean, onError: (message: strin
       signal.throwIfAborted();
       await commit(posts);
       clear();
-      if (usedOriginal) setNotice('圧縮できなかったファイルはオリジナルで送信しました。');
+      if (usedOriginal) setNotice(attachmentOriginalNotice);
       return true;
     } finally {
       inFlight.current = null;

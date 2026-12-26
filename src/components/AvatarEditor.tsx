@@ -1,10 +1,19 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Camera, Minus, Plus } from 'lucide-react';
 
-export function AvatarEditor({ value, change }: { value?: string; change: (url: string) => void }) {
-  const [photo, setPhoto] = useState<HTMLImageElement>();
+export function ProfileImageButton({ label, children, open, banner }: { label: string; children: ReactNode; open: () => void; banner?: boolean }) {
+  return <button type="button" className={'covo-edit-avatar' + (banner ? ' covo-edit-banner' : '')} aria-label={label} onClick={open}>
+    {children}<span className="covo-edit-avatar-camera" aria-hidden="true"><Camera size={22}/></span>
+  </button>;
+}
+
+export function AvatarEditor({ value, change, avatar, kind = 'avatar', input }: { value?: string; change: (url: string) => void; avatar?: ReactNode; kind?: 'avatar' | 'banner' | 'server'; input?: RefObject<HTMLInputElement | null> }) {
+  const height = kind === 'banner' ? 112 : 320;
+  const label = kind === 'banner' ? '背景画像' : kind === 'server' ? 'サーバーアイコン' : 'プロフィール画像';
+  const [photo, setPhoto] = useState<HTMLCanvasElement>();
   const [error, setError] = useState('');
-  const file = useRef<HTMLInputElement>(null);
+  const ownInput = useRef<HTMLInputElement>(null);
+  const file = input ?? ownInput;
   const canvas = useRef<HTMLCanvasElement>(null);
   const drag = useRef<{ id: number; x: number; y: number } | null>(null);
   const [view, setView] = useState({ x: 0, y: 0, zoom: 1 });
@@ -12,19 +21,19 @@ export function AvatarEditor({ value, change }: { value?: string; change: (url: 
   function move(x: number, y: number, zoom: number) {
     if (!photo) return;
     zoom = Math.min(4, Math.max(1, zoom));
-    const scale = 320 * zoom / Math.min(photo.width, photo.height);
-    const clamp = (v: number, edge: number) => Math.sign(v) * Math.min(Math.abs(v), Math.max(0, (edge * scale - 320) / 2));
-    setView({ x: clamp(x, photo.width), y: clamp(y, photo.height), zoom });
+    const scale = Math.max(320 / photo.width, height / photo.height) * zoom;
+    const clamp = (v: number, edge: number, frame: number) => Math.sign(v) * Math.min(Math.abs(v), Math.max(0, (edge * scale - frame) / 2));
+    setView({ x: clamp(x, photo.width, 320), y: clamp(y, photo.height, height), zoom });
   }
   useEffect(() => {
     const context = canvas.current?.getContext('2d');
     if (!context || !photo) return;
-    const scale = 320 * view.zoom / Math.min(photo.width, photo.height);
+    const scale = Math.max(320 / photo.width, height / photo.height) * view.zoom;
     context.fillStyle = '#24354b';
-    context.fillRect(0, 0, 320, 320);
-    context.drawImage(photo, 160 + view.x - photo.width * scale / 2, 160 + view.y - photo.height * scale / 2,
+    context.fillRect(0, 0, 320, height);
+    context.drawImage(photo, 160 + view.x - photo.width * scale / 2, height / 2 + view.y - photo.height * scale / 2,
       photo.width * scale, photo.height * scale);
-  }, [photo, view]);
+  }, [photo, view, height]);
   useEffect(() => {
     if (photo) canvas.current?.parentElement?.scrollIntoView({ block: 'center' });
   }, [photo]);
@@ -32,51 +41,63 @@ export function AvatarEditor({ value, change }: { value?: string; change: (url: 
     const revision = ++request.current;
     setPhoto(undefined);
     setError('');
-    if (source.size > 25 * 1024 * 1024 || source.type.includes('svg')) return setError('25 MiB以内の写真を選択してください。');
+    if (source.size > 25 * 1024 * 1024 || !/^image\/(?:jpeg|png|webp|gif|avif|bmp)$/.test(source.type)) return setError('25 MiB以内の写真を選択してください。');
     const url = URL.createObjectURL(source);
     try {
-      const image = new Image();
-      image.src = url;
-      await image.decode();
+      const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const frame = new Image();
+        frame.onload = () => resolve(frame);
+        frame.onerror = () => reject(Error('image load'));
+        frame.src = url;
+      });
       if (revision !== request.current) return;
+      const { naturalWidth: width, naturalHeight: height } = image;
+      if (!width || !height || width * height > 40_000_000) throw Error('image dimensions');
       const still = document.createElement('canvas');
-      const scale = Math.min(1, 2048 / Math.max(image.width, image.height));
-      still.width = Math.max(1, Math.round(image.width * scale));
-      still.height = Math.max(1, Math.round(image.height * scale));
+      const scale = Math.min(1, 2048 / Math.max(width, height));
+      still.width = Math.max(1, Math.round(width * scale));
+      still.height = Math.max(1, Math.round(height * scale));
       still.getContext('2d')!.drawImage(image, 0, 0, still.width, still.height);
-      const frame = new Image();
-      frame.src = still.toDataURL();
-      await frame.decode();
-      if (revision === request.current) { setView({ x: 0, y: 0, zoom: 1 }); setPhoto(frame); }
+      setView({ x: 0, y: 0, zoom: 1 });
+      setPhoto(still);
     } catch { if (revision === request.current) setError('画像を開けませんでした。別の写真を選択してください。'); }
     finally { URL.revokeObjectURL(url); }
   }
   function apply() {
     const output = document.createElement('canvas');
-    for (const size of [144, 112, 88, 64]) {
-      output.width = output.height = size;
+    for (const size of kind === 'banner' ? [640, 480, 360, 256] : [144, 112, 88, 64]) {
+      output.width = size;
+      output.height = Math.round(size * height / 320);
       const ctx = output.getContext('2d')!;
       ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(canvas.current!, 0, 0, size, size);
+      ctx.drawImage(canvas.current!, 0, 0, size, output.height);
       for (const quality of [.86, .7, .52]) {
         let url = output.toDataURL('image/webp', quality);
         if (!url.startsWith('data:image/webp')) url = output.toDataURL('image/jpeg', quality);
-        if (url.length <= 8192) { change(url); setPhoto(undefined); return; }
+        if (url.length <= (kind === 'banner' ? 32_000 : 8192)) { change(url); setPhoto(undefined); return; }
       }
     }
     setError('画像を縮小できませんでした。');
   }
-  return <section className="avatar-editor">
+  return <section className="avatar-editor" data-image-kind={kind}>
     <input hidden type="file" accept="image/*" ref={file} onChange={e => {
       const image = e.target.files?.[0]; e.target.value = ''; if (image) void select(image);
     }} />
     <div className="flex items-center gap-3 flex-wrap">
-      <button className="covo-primary inline-flex items-center gap-2" type="button" onClick={() => file.current?.click()}><Camera size={17}/>画像を選択</button>
-      {value && <button type="button" onClick={() => { request.current++; change(''); setPhoto(undefined); }}>画像を削除</button>}
+      {!input && (avatar ? (
+        <ProfileImageButton label={label + 'を変更'} open={() => file.current?.click()}>{avatar}</ProfileImageButton>
+      ) : (
+        <button className="covo-primary inline-flex items-center gap-2" type="button" onClick={() => file.current?.click()}><Camera size={17}/>{label}を選択</button>
+      ))}
+      {value && <button type="button" className="covo-secondary covo-reset-image" onClick={() => { request.current++; change(''); setPhoto(undefined); setError(''); }}>{input ? label + 'を初期状態に戻す' : '初期画像に戻す'}</button>}
     </div>
     {photo && <div className="crop-panel">
-      <strong>画像の位置を調整</strong>
-      <canvas width={320} height={320} ref={canvas} aria-label="ドラッグして位置を調整"
+      <strong>{label}の位置を調整</strong>
+      <canvas width={320} height={height} ref={canvas} tabIndex={0} onKeyDown={event=>{
+          const offsets: Record<string, [number, number]> = {ArrowUp:[0,-4],ArrowDown:[0,4],ArrowLeft:[-4,0],ArrowRight:[4,0]};
+          const delta = offsets[event.key];
+          if (delta) { event.preventDefault(); move(view.x + delta[0], view.y + delta[1], view.zoom); }
+        }} aria-label="ドラッグして位置を調整"
         onPointerDown={e => {
           if (!e.isPrimary || e.button !== 0) return;
           e.currentTarget.setPointerCapture(e.pointerId);

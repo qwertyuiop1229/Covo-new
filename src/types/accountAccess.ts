@@ -9,6 +9,7 @@ export type AccountMode = keyof typeof accountModes;
 export type RestrictedFeature = keyof typeof restrictedFeatures;
 export type AccountRestrictions = {
   deleting?: true;
+  sessionsRevokedThrough?: number;
   revision: number; mode: AccountMode; until: number; warning: string;
   limits: Partial<Record<RestrictedFeature, number>>;
 };

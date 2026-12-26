@@ -17,15 +17,17 @@ let releaseSend: (() => void) | undefined;
 let loseReceipt = false;
 let changed = false;
 const accepted = new Set<string>();
+let deliveryAttempts = 0;
 
 export const dmUser = { uid: 'local', emailVerified: true, async getIdToken() { return 'dm-test-token'; } };
 export const auth = { currentUser: dmUser };
 export const db = {};
 export const firebaseConfig = { projectId: 'demo-covo-dm-fixture' };
+const ownBundle = { signature: ownSignature, device: { uid: dmUser.uid, accountSigningPublicKey: 'local-key' } };
 const store = {
   close() {},
   async update(fn: (state: unknown) => Promise<{ result: unknown }>) {
-    return (await fn({ bundle: { signature: ownSignature, device:{uid:dmUser.uid,accountSigningPublicKey:'local-key'} }, rooms: { [thread]: { peerSignature } } })).result;
+    return (await fn({ bundle: ownBundle, rooms: { [thread]: { peerSignature } } })).result;
   },
 };
 export const openDeviceVaultStore = () => ({ read: async () => ({ registered: true, publicKeys: { deviceId: 'mock-device' } }) });
@@ -37,6 +39,7 @@ export async function loadOlm() {}
 export async function verifyOlmBundle() {}
 export async function openOlmStore() { return store; }
 export async function createOlmIdentity() { throw new Error('Expected the existing mock identity'); }
+export async function ensureOlmIdentity() { return ownBundle; }
 export async function openActiveDmConnection() { return { database: db, epoch: 0 }; }
 export const DM_SEND_QUEUE_LIMIT = 20;
 
@@ -59,6 +62,7 @@ export const createOlmDmDirectory = () => ({
 async function deliver(item: DmLine) {
   lines = lines.map((line) => line.id === item.id ? { ...line, delivery: 'pending' } : line);
   if (changed) throw new OlmPeerChangedError({ signature: 'replacement', device: { uid: 'peer',accountSigningPublicKey:'replacement-key' } } as OlmBundle);
+  deliveryAttempts++;
   if (loseReceipt) {
     await new Promise<void>((resolve) => { releaseSend = resolve; });
     loseReceipt = false;
@@ -122,6 +126,7 @@ export const dmInboxQa = {
   subscribes: () => subscribes,
   historyReads: () => historyReads,
   writes: () => accepted.size,
+  deliveryAttempts: () => deliveryAttempts,
   loseNextReceipt(before: boolean) { loseReceipt = before; },
   sendStarted: () => Boolean(releaseSend),
   failReceipt() { releaseSend?.(); releaseSend = undefined; },

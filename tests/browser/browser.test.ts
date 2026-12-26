@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test, { after, before } from 'node:test';
 import type { AddressInfo } from 'node:net';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { chromium, firefox, webkit } from 'playwright';
+import { chromium, firefox, webkit, type Route } from 'playwright';
 import { createServer, type ViteDevServer } from 'vite';
 import tailwindcss from '@tailwindcss/vite';
 
@@ -20,6 +20,7 @@ before(async () => {
   cacheDir = await mkdtemp(join(tmpdir(), 'covo-browser-test-'));
   server = await createServer({
     configFile: false,
+    define: { __COVO_AUTH__: JSON.stringify({ projectId: 'browser-test', apiKey: 'fixture-only' }) },
     cacheDir,
     logLevel: 'error',
     plugins: [tailwindcss(), {
@@ -28,10 +29,11 @@ before(async () => {
       transform(code, id) {
         const path = id.replace(/\\/g, '/');
         if(path.endsWith('/src/components/LoginDeviceCheck.tsx')) {
-          return code.replace("import {createLifecycleClient,openSessionDeviceKeys}", "import {createLifecycleClient} from '/tests/browser/generatedLifecycleFixture.ts';import {openSessionDeviceKeys}").replace("from '../firebase';","from '/tests/browser/generatedLifecycleFixture.ts';");
+          return code.replace("import {openSessionDeviceKeys,readLoginDeviceRoster,rememberLoginDmRevision}", "import {readLoginDeviceRoster} from '/tests/browser/generatedLifecycleFixture.ts';import {openSessionDeviceKeys,rememberLoginDmRevision}").replace("from '../firebase';","from '/tests/browser/generatedLifecycleFixture.ts';");
         }
         if (path.endsWith('/src/components/ChatDeviceGate.tsx')) {
-          return code.replace(/from '(?:\.\.\/firebase|\.\.\/services\/firestoreDeviceDirectory)';/g, "from '/tests/browser/generatedLifecycleFixture.ts';");
+          return code.replace(/from '(?:\.\.\/firebase|\.\.\/services\/firestoreDeviceDirectory)';/g, "from '/tests/browser/generatedLifecycleFixture.ts';")
+            .replace("import { getFirestore as getLiteFirestore } from 'firebase/firestore/lite';", "const getLiteFirestore = () => undefined;");
         }
         if (path.endsWith('/src/security/chatLock.ts') || path.endsWith('/src/services/deviceLifecycleClient.ts')) {
           return code.replace(/from '\.\.\/firebase';/, "from '/tests/browser/generatedLifecycleFixture.ts';");
@@ -213,27 +215,107 @@ test('Olm inbox stores retention relations and cursor together', { timeout: 60_0
   } finally { await browser.close(); }
 });
 
-if (!selected || selected === 'chromium') test('QR pairing without a device passphrase confirms a committed registration when its response was lost', { timeout: 35_000 }, async () => {
-  const browser = await chromium.launch({ executablePath: process.env.COVO_CHROMIUM_PATH });
+if (!selected || selected === 'chromium' || selected === 'webkit') test('device approval by code uses one request per user action', {timeout:50_000}, async()=>{
+  const browser=selected==='webkit'?await webkit.launch():await chromium.launch({executablePath:process.env.COVO_CHROMIUM_PATH});
+  try {
+    const next=await browser.newPage({viewport:{width:390,height:780}});
+    const previous=await browser.newPage({viewport:{width:1000,height:820}});
+    await next.goto(browserTestUrl);
+    const fixture=await next.evaluate(async()=>{
+      const path='/tests/browser/generatedLifecycleFixture.ts';
+      const lifecycle=await import(/* @vite-ignore */ path);
+      await lifecycle.newRecoveryFixture();
+      return lifecycle.previousPairingFixture();
+    });
+    await previous.goto(browserTestUrl);
+    await previous.evaluate(async value=>{
+      const path='/tests/browser/generatedLifecycleFixture.ts';
+      await (await import(/* @vite-ignore */ path)).mountPreviousPairingFixture(value);
+    },fixture);
+    const calls:string[]=[];
+    let request:unknown;
+    let approval:unknown;
+    const relay=async (route:Route)=>{
+      const {pairing,data}=route.request().postDataJSON();
+      calls.push(pairing);
+      if(pairing==='start')request=data;
+      if(pairing==='approve')approval=data;
+      await route.fulfill({json:pairing==='lookup'?{request}:pairing==='finish' && approval?{approval,state:JSON.parse(fixture.state)}:{}});
+    };
+    await next.route('**/fixture-device-pair',relay);
+    await previous.route('**/fixture-device-pair',relay);
+    await next.goto(browserTestUrl+'?restore');
+    await previous.goto(browserTestUrl+'?restore');
+    await next.getByRole('button',{name:'以前の端末で開ける',exact:true}).click();
+    const code=(await next.getByLabel('端末確認コード',{exact:true}).innerText()).trim();
+    assert.match(code,/^[0-9A-F]{4}( [0-9A-F]{4}){2}$/);
+    assert.deepEqual(calls,['start']);
+    assert.equal(await next.locator('input[type=file]').count(),0);
+    assert.equal(await next.evaluate(()=>document.documentElement.scrollHeight>innerHeight),false);
+    await previous.getByRole('button',{name:'端末を承認',exact:true}).click();
+    await previous.getByLabel('端末確認コード',{exact:true}).fill(code);
+    await previous.getByRole('button',{name:'コードを確認する',exact:true}).click();
+    await previous.getByLabel('現在の端末用パスフレーズ').fill('a test passphrase for the previous device');
+    await previous.getByRole('button',{name:'この端末を承認する',exact:true}).click();
+    await previous.getByRole('status').filter({hasText:'承認しました'}).waitFor();
+    assert.deepEqual(calls,['start','lookup','approve']);
+    await next.getByRole('button',{name:'承認を確認する',exact:true}).click();
+    await next.getByText('この端末は登録済みです',{exact:true}).waitFor();
+    assert.deepEqual(calls,['start','lookup','approve','finish']);
+  }finally{await browser.close();}
+});
+
+if (!selected || selected === 'chromium' || selected === 'webkit') test('camera-free pairing exchanges files and recovers a lost registration response', { timeout: 65_000 }, async () => {
+  const browser = selected==='webkit' ? await webkit.launch() : await chromium.launch({ executablePath: process.env.COVO_CHROMIUM_PATH });
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     await page.goto(browserTestUrl);
-    await page.evaluate(async () => {
+    const fixture = await page.evaluate(async () => {
       const path = '/tests/browser/generatedLifecycleFixture.ts';
-      await (await import(/* @vite-ignore */ path)).newRecoveryFixture();
+      const lifecycle=await import(/* @vite-ignore */ path);
+      await lifecycle.newRecoveryFixture();
+      return lifecycle.previousPairingFixture();
     });
+    const previous=await browser.newPage({viewport:{width:1280,height:850}});
+    await previous.goto(browserTestUrl);
+    await previous.evaluate(async value=>{
+      const path='/tests/browser/generatedLifecycleFixture.ts';
+      await (await import(/* @vite-ignore */ path)).mountPreviousPairingFixture(value);
+    },fixture);
+    await previous.goto(browserTestUrl+'?restore');
     await page.goto(browserTestUrl + '?restore');
     await page.getByRole('button', { name: '以前の端末で開ける', exact: true }).click();
+    await page.getByRole('button',{name:'ファイル・QRで進む',exact:true}).click();
+    assert.equal(await page.getByAltText('端末追加の QR コード').count(),0);
+    await page.getByText('QRコード・テキストで渡す',{exact:true}).click();
+    await page.getByRole('button',{name:'QRコードを表示',exact:true}).click();
     await page.getByAltText('端末追加の QR コード').waitFor();
-    await page.getByText('QR の内容を表示', { exact: true }).click();
-    const request = await page.getByLabel('QR の内容', { exact: true }).inputValue();
-    const code = (await page.getByText(/^照合コード /).innerText()).slice('照合コード '.length);
-    const approved = await page.evaluate(async ({ request, code }) => {
-      const path = '/tests/browser/generatedLifecycleFixture.ts';
-      return JSON.stringify(await (await import(/* @vite-ignore */ path)).approveFixtureRequest(JSON.parse(request), code));
-    }, { request, code });
+    await page.getByText('QRコード・テキストで渡す',{exact:true}).click();
+    const requestDownload=page.waitForEvent('download');
+    await page.getByRole('link',{name:'依頼ファイルを保存'}).click();
+    const request=await requestDownload;
+    const code=(await page.getByText(/^照合コード /).innerText()).slice('照合コード '.length);
+    await previous.getByRole('button',{name:'端末を承認',exact:true}).click();
+    await previous.getByRole('button',{name:'ファイル・QRで進む',exact:true}).click();
+    await previous.getByLabel('依頼ファイルを選ぶ').setInputFiles({
+      name:'wrong.txt',mimeType:'text/plain',buffer:Buffer.from('{}'),
+    });
+    await previous.getByRole('alert').filter({hasText:'このファイルを読み込めません'}).waitFor();
+    await previous.getByLabel('依頼ファイルを選ぶ').setInputFiles({
+      name:request.suggestedFilename(),mimeType:'text/plain',buffer:await readFile(await request.path()),
+    });
+    await previous.getByLabel('新しい端末に表示された照合コード').fill(code);
+    await previous.getByLabel('現在の端末用パスフレーズ').fill('a test passphrase for the previous device');
+    await previous.getByRole('button',{name:'承認ファイルを作る'}).click();
+    const saveApproval=previous.getByRole('link',{name:'承認ファイルを保存'});
+    const approvalError=previous.getByRole('alert');
+    await saveApproval.or(approvalError).first().waitFor();
+    assert.equal(await approvalError.count(),0,(await approvalError.allTextContents()).join(' / '));
+    const [approved]=await Promise.all([previous.waitForEvent('download'),saveApproval.click()]);
     assert.equal(await page.getByLabel('この端末の新しいパスフレーズ', { exact: true }).count(), 0);
-    await page.getByLabel('QR の内容を貼り付け').fill(approved);
+    await page.getByLabel('承認ファイルを選ぶ').setInputFiles({
+      name:approved.suggestedFilename(),mimeType:'text/plain',buffer:await readFile(await approved.path()),
+    });
     await page.getByRole('button', { name: '承認を使って登録' }).click();
     await page.getByRole('status').getByText(/新しい端末を登録しました/).waitFor();
     await page.getByText('登録した端末を確認').click();
@@ -279,18 +361,21 @@ if (!selected || selected === 'chromium' || selected === 'webkit') test('recover
       return (await import(/* @vite-ignore */ module)).newRecoveryFixture() as Promise<string>;
     });
     await page.goto(browserTestUrl + '?restore');
-    await page.getByRole('button', { name: '以前の端末が使えない', exact: true }).click();
+    await page.getByText('以前の端末がどれも使えない',{exact:true}).click();
+    await page.getByRole('button', { name: 'すべての端末を使えなくなった', exact: true }).click();
     assert.equal(await page.getByLabel('この端末の新しいパスフレーズ', { exact: true }).count(), 0);
-    const manual = page.getByRole('checkbox', { name: 'この端末用のパスフレーズを自分で設定する' });
-    await manual.check();
-    await page.getByLabel('この端末の新しいパスフレーズ', { exact: true }).waitFor();
-    await manual.uncheck();
     const secret = page.getByLabel('回復コード', { exact: true });
     await secret.fill('discard when changing methods');
     await page.getByLabel('復旧方法').selectOption('passphrase');
     assert.equal(await page.getByLabel('以前の復旧用パスフレーズ').inputValue(), '');
     await page.getByLabel('復旧方法').selectOption('code');
     await secret.fill(previousCode);
+    await page.getByRole('button',{name:'次へ',exact:true}).click();
+    assert.equal(await secret.count(),0);
+    const manual = page.getByRole('checkbox', { name: 'この端末用のパスフレーズを自分で設定する' });
+    await manual.check();
+    await page.getByLabel('この端末の新しいパスフレーズ', { exact: true }).waitFor();
+    await manual.uncheck();
     await page.getByLabel('新しい復旧用パスフレーズ', { exact: true }).fill('a new phrase for subsequent recovery');
     await page.getByLabel('新しい復旧用パスフレーズ（確認）', { exact: true }).fill('a new phrase for subsequent recovery');
     await page.getByRole('button', { name: '鍵を復旧して以前の端末を失効' }).click();
@@ -300,7 +385,7 @@ if (!selected || selected === 'chromium' || selected === 'webkit') test('recover
     const reveal = page.getByRole('button', { name: '本人確認して回復コードを表示' });
     await reveal.waitFor();
     assert.equal(await page.getByLabel('紛失端末を選択').count(), 0);
-    assert.equal(await page.getByRole('button', { name: '以前の端末が使えない' }).count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'すべての端末を使えなくなった' }).count(), 0);
     assert.equal(await page.getByLabel('復旧方法').count(), 0);
     await page.getByText('この端末でチャットできます').waitFor();
     assert.equal(await newCode.count(), 0);
@@ -543,22 +628,27 @@ if (!selected || selected === 'chromium' || selected === 'webkit') test('missing
     });
     await page.goto(browserTestUrl+'?restore');
     await page.addStyleTag({url:new URL('/src/internal.css',browserTestUrl).href});
-    const lost=page.getByRole('button',{name:'以前の端末が使えない'});
-    await lost.waitFor();
+    const lost=page.getByRole('button',{name:'すべての端末を使えなくなった'});
+    const other=page.getByText('以前の端末がどれも使えない',{exact:true});
+    await other.waitFor();
     const requests:string[]=[];
     page.on('request', r=>requests.push(r.method()));
     for (const width of [320,390,1200]){
       await page.setViewportSize({width,height:690});
+      await other.tap();
       await lost.tap();
       await page.getByText(/このアカウントにはバックアップがありません/).waitFor();
       assert.equal(await page.locator('input,textarea').count(),0);
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
       await page.getByRole('button',{name:'戻る'}).tap();
     }
-    await page.getByRole('button',{name:'以前の端末で開ける'}).tap();
-    await page.getByAltText('端末追加の QR コード').waitFor();
     assert.deepEqual(requests,[]);
+    await page.getByRole('button',{name:'以前の端末で開ける'}).tap();
+    await page.getByRole('button',{name:'ファイル・QRで進む',exact:true}).tap();
+    await page.getByRole('link',{name:'依頼ファイルを保存'}).waitFor();
+    assert.deepEqual(requests,['POST']);
     await page.getByRole('button',{name:'戻る'}).tap();
+    await other.tap();
     await lost.tap();
     const start=page.getByRole('button',{name:'Googleで本人確認して新しく始める'});
     await start.tap();
@@ -587,7 +677,8 @@ if (!selected || selected==='chromium') test('password-only user can restart aft
       sessionStorage.setItem(key,JSON.stringify({...JSON.parse(sessionStorage.getItem(key)!),backup:null}));
     });
     await page.goto(browserTestUrl+'?restore&password');
-    await page.getByRole('button',{name:'以前の端末が使えない'}).click();
+    await page.getByText('以前の端末がどれも使えない',{exact:true}).click();
+    await page.getByRole('button',{name:'すべての端末を使えなくなった'}).click();
     const password=page.getByLabel('本人確認用のログインパスワード');
     const submit=page.getByRole('button',{name:'本人確認して新しく始める',exact:true});
     await password.fill('wrong');
@@ -611,6 +702,7 @@ if(!selected || selected==='chromium' || selected==='webkit') test('offline main
       return (await import(path)).newRecoveryFixture();
     });
     await page.goto(browserTestUrl+'?login&password');
+    await page.getByRole('button',{name:'使わなくなった端末を引き継ぐ',exact:true}).waitFor();
     await page.getByText('回復コード・パスフレーズで追加').click();
     await page.getByLabel('本人確認用のログインパスワード').fill('example test only');
     if(selected==='webkit'){
@@ -634,5 +726,45 @@ if(!selected || selected==='chromium' || selected==='webkit') test('offline main
     await page.reload();
     await page.getByRole('alert').filter({hasText:'登録は無効'}).waitFor();
     assert.equal(await page.getByText('確認完了').count(),0);
+    await page.getByText('回復コード・パスフレーズで追加').click();
+    await page.getByLabel('本人確認用のログインパスワード').fill('example test only');
+    if(selected==='webkit'){
+      await page.getByLabel('復旧方法').selectOption('passphrase');
+      await page.getByLabel('以前の復旧用パスフレーズ').fill('a separate fixture recovery passphrase');
+    } else await page.getByLabel('回復コード',{exact:true}).fill(code);
+    await page.getByText('本人確認して追加').click();
+    await page.getByText('確認完了').waitFor();
+    await page.reload();
+    await page.getByText('確認完了').waitFor();
+    assert.deepEqual(await page.evaluate(()=>{
+      const state=JSON.parse(sessionStorage.getItem('test-only-remote-recovery-state')!);
+      return [state.revision, Object.values(state.devices).filter((entry)=>!(entry as {revoked:boolean}).revoked).length];
+    }),[2,2]);
+    if (selected === 'webkit') return;
+    const prior = await page.evaluate(async()=>{
+      const state=JSON.parse(sessionStorage.getItem('test-only-remote-recovery-state')!);
+      const fixturePath='/tests/browser/generatedLifecycleFixture.ts';
+      const storePath='/src/crypto/deviceStore.ts';
+      const {managedUser,vaultNamespace}=await import(/* @vite-ignore */ fixturePath);
+      const store=(await import(/* @vite-ignore */ storePath)).openDeviceVaultStore(vaultNamespace);
+      const local=await store.read(managedUser.uid);
+      await store.remove(managedUser.uid);
+      return {primary:state.activeDeviceId,removed:local.publicKeys.deviceId,backup:state.backup.id};
+    });
+    await page.reload();
+    await page.getByRole('button',{name:'使わなくなった端末を引き継ぐ'}).click();
+    assert.equal(await page.getByRole('radio').count(),2);
+    assert.equal(await page.getByRole('radio',{checked:true}).count(),0);
+    await page.getByRole('radio',{name:new RegExp(prior.removed)}).check();
+    await page.getByRole('button',{name:'次へ',exact:true}).click();
+    await page.getByLabel('本人確認用のログインパスワード').fill('example test only');
+    await page.getByLabel('回復コード',{exact:true}).fill(code);
+    await page.getByRole('button',{name:'本人確認して引き継ぐ'}).click();
+    await page.getByText('確認完了').waitFor();
+    assert.deepEqual(await page.evaluate(({removed})=>{
+      const state=JSON.parse(sessionStorage.getItem('test-only-remote-recovery-state')!);
+      return [state.revision, state.activeDeviceId, state.devices[state.activeDeviceId].revoked,
+        state.devices[removed].revoked, state.backup.id];
+    },prior),[3,prior.primary,false,true,prior.backup]);
   } finally {await browser.close();}
 });

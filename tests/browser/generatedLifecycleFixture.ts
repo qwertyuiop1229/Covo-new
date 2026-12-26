@@ -1,7 +1,7 @@
 import type { User } from 'firebase/auth';
-import { approvePairing, verifyAction, type DeviceLifecycle, type PairApproval, type PairRequest, type SignedAction } from '../../src/crypto/deviceLifecycle';
+import { verifyAction, type DeviceLifecycle, type PairApproval, type PairRequest, type SignedAction } from '../../src/crypto/deviceLifecycle';
 import { openDeviceVaultStore } from '../../src/crypto/deviceStore';
-import { createDeviceVault, exportAccountMaterial, unlockDeviceVault, type DevicePublicKeys } from '../../src/crypto/deviceKeys';
+import { createDeviceVault, decode, encode, exportAccountMaterial, type DevicePublicKeys } from '../../src/crypto/deviceKeys';
 import { createRecoveryBackup, type RecoveryBackup } from '../../src/crypto/deviceLifecycle';
 
 export const firebaseConfig = { projectId: 'browser-test', firestoreDatabaseId: '(default)' };
@@ -54,11 +54,28 @@ export async function newRecoveryFixture() {
   return recovery.recoveryCode;
 }
 
-export async function approveFixtureRequest(request: PairRequest, code: string) {
+export async function previousPairingFixture() {
   const vault = (await oldVaults.read(managedUser.uid))!;
-  const keys = await unlockDeviceVault(vault, oldPassphrase);
-  const material = await exportAccountMaterial(vault, oldPassphrase);
-  return approvePairing(request, managedUser.uid, vault.publicKeys.deviceId, 0, keys.deviceSigningKey, material, code);
+  const serialized=JSON.stringify({ ...vault, registered: true },(_key,value:unknown)=>{
+    if(value instanceof Uint8Array)return { bytes:encode(value.buffer as ArrayBuffer) };
+    if(value instanceof ArrayBuffer)return { buffer:encode(value) };
+    return value;
+  });
+  return { serialized, state: sessionStorage.getItem(remoteRecoveryState)! };
+}
+
+export async function mountPreviousPairingFixture({serialized,state}:Awaited<ReturnType<typeof previousPairingFixture>>) {
+  const vault=JSON.parse(serialized,(_key,value)=>{
+    if(value?.bytes)return decode(value.bytes);
+    if(value?.buffer)return decode(value.buffer).buffer;
+    return value;
+  });
+  await openDeviceVaultStore(vaultNamespace).add(vault);
+  sessionStorage.setItem(remoteRecoveryState,state);
+}
+
+export function readLoginDeviceRoster(user: User) {
+  return createLifecycleClient(user).read();
 }
 
 export function createLifecycleClient(user: User) {
@@ -74,12 +91,21 @@ export function createLifecycleClient(user: User) {
   }
   return {
     read,
+    async pair(pairing: string, data: unknown) {
+      const response=await fetch('/fixture-device-pair',{method:'POST',body:JSON.stringify({pairing,data})});
+      if(!response.ok) throw new Error('Fixture pairing unavailable');
+      return response.json();
+    },
     async execute(action: SignedAction) {
       const state = await read();
-      if(action.operation==='add-with-backup') {
-        const {device,claim}=action.payload as {device:DevicePublicKeys;claim:SignedAction};
+      if(action.operation==='add-with-backup' || action.operation==='replace-with-backup') {
+        const {device,claim,target}=action.payload as {device:DevicePublicKeys;claim:SignedAction;target?:string};
         if (!state.backup || !await verifyAction(action,state.backup.proofPublicKey)
           || !await verifyAction(claim,device.deviceSigningPublicKey)) throw new Error('Invalid proof');
+        if (target) {
+          if (!state.devices[target] || state.devices[target].revoked || state.activeDeviceId === target) throw new Error('Expected a live secondary device');
+          state.devices[target].revoked = true;
+        }
         state.devices[device.deviceId]={keys:device,revoked:false};
         state.revision++;
         sessionStorage.setItem(remoteRecoveryState,JSON.stringify(state));

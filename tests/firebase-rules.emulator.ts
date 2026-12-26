@@ -16,7 +16,7 @@ import { firestoreSecurityStore } from '../security-server/store';
 import type { Firestore as AdminFirestore } from 'firebase-admin/firestore';
 import { createDeviceVault } from '../src/crypto/deviceKeys';
 import { createFirestoreDeviceDirectory } from '../src/services/firestoreDeviceDirectory';
-import { Bytes, arrayRemove, arrayUnion, collection, deleteDoc, doc, getDoc, getDocs, increment, limit, query, serverTimestamp, setDoc, Timestamp, updateDoc, writeBatch, type Firestore } from 'firebase/firestore';
+import { orderBy, documentId, where, Bytes, arrayRemove, arrayUnion, collection, deleteDoc, doc, getDoc, getDocs, increment, limit, query, serverTimestamp, setDoc, Timestamp, updateDoc, writeBatch, type Firestore } from 'firebase/firestore';
 
 const projectId = 'demo-covo-rules';
 function securityStore(db: AdminFirestore) {
@@ -40,6 +40,151 @@ function legacyMessage(channelId: string) {
 function verified(uid: string) {
   return env.authenticatedContext(uid, { email_verified: true }).firestore();
 }
+
+test('read receipts accept only a participant marking their own read and hide the list from other accounts', { timeout: 20000 }, async () => {
+  const message = '00000000-0000-0000-0000-000000000036';
+  const channel = 'servers/' + serverId + '/channels/read-receipt-thread';
+  const dm = 'dmThreads/' + threadId;
+  const group = channel + '/mls/state';
+  const roster = (uid: string) => ({
+    revision: 0, activeEpoch: 0, activeDeviceId: uid + '-device', mlsOriginalDevice: true,
+    devices: { [uid + '-device']: { revoked: false } },
+  });
+  await env.withSecurityRulesDisabled(async context => {
+    const db = context.firestore();
+    await Promise.all([
+      setDoc(doc(db, dm, 'encryptedMessages', message), { sender: 'Alice', recipient: 'Bob' }),
+      setDoc(doc(db, channel), { type: 'text', parentId: 'read-receipt-main' }),
+      setDoc(doc(db, 'servers', serverId, 'channels', 'read-receipt-main'), { type: 'text', accessRoleId: 'readers' }),
+      setDoc(doc(db, 'servers', serverId, 'members', 'Bob'), { roleIds: ['readers'], joinedAt: Timestamp.fromMillis(2000) }),
+      setDoc(doc(db, group), { bans: [] }),
+      setDoc(doc(db, channel, 'mls', 'receiptAccess'), {delivery:{'Alice:Alice-device':1000,'Bob:Bob-device':2000}}),
+      setDoc(doc(db, group, 'events', message), { author: 'Alice', kind: 'message' }),
+      ...['Alice', 'Bob', 'Carol'].map(uid => setDoc(doc(db, 'deviceLifecycle', uid), roster(uid))),
+    ]);
+  });
+  const receipt = (db: ReturnType<typeof verified>, root: string, id = message) => doc(db, root, 'readReceipts', id);
+  const groupDb = (uid: string) => env.authenticatedContext(uid, { email_verified: true, covoDevice: uid + '-device' }).firestore();
+  for (const [root, client] of [[dm, verified], [group, groupDb]] as const) {
+    const mark = receipt(client('Bob'), root);
+    const author = receipt(client('Alice'), root);
+    await assertFails(setDoc(mark, { readers: arrayUnion('Carol') }, { merge: true }));
+    await assertFails(setDoc(author, { readers: arrayUnion('Alice') }, { merge: true }));
+    await assertFails(setDoc(receipt(client('Bob'), root, '00000000-0000-0000-0000-000000000037'), { readers: ['Bob'] }));
+    await assertSucceeds(setDoc(mark, { readers: arrayUnion('Bob') }, { merge: true }));
+    await assertSucceeds(setDoc(mark, { readers: arrayUnion('Bob') }, { merge: true }));
+    assert.deepEqual((await assertSucceeds(getDoc(author))).data()?.readers, ['Bob']);
+    const feed=(db:ReturnType<typeof verified>, owner:string)=>query(collection(db, root, 'readReceipts'),where('author','==',owner),orderBy('markedAt','desc'),limit(1));
+    await assertFails(setDoc(mark,{readers:['Bob'],author:'Carol',markedAt:serverTimestamp()}));
+    await assertFails(setDoc(mark,{readers:['Bob'],author:'Alice',markedAt:Timestamp.fromMillis(1)}));
+    await assertSucceeds(setDoc(mark,{readers:arrayUnion('Bob'),author:'Alice',markedAt:serverTimestamp()},{merge:true}));
+    await assertSucceeds(setDoc(mark,{readers:arrayUnion('Bob')},{merge:true}));
+    assert.equal((await assertSucceeds(getDocs(feed(client('Alice'),'Alice')))).docs[0].id,message);
+    await assertFails(getDocs(feed(client('Bob'),'Alice')));
+    if (root === group) {
+      await env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(),channel,'mls','receiptAccess'),{delivery:{}}));
+      await assertFails(getDocs(feed(client('Alice'),'Alice')));
+      await assertFails(getDoc(author));
+      await assertFails(setDoc(mark, { readers: arrayUnion('Bob') }, { merge: true }));
+      await env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(),channel,'mls','receiptAccess'),
+        {delivery:{'Alice:Alice-device':1000,'Bob:Bob-device':2000}}));
+    }
+    await assertFails(getDocs(query(collection(client('Alice'),root,'readReceipts'),limit(1))));
+    await assertFails(setDoc(mark,{readers:['Bob']}));
+    await assertFails(getDocs(query(collection(client('Alice'),root,'readReceipts'),where('author','==','Alice'),limit(2))));
+    await assertFails(getDoc(mark));
+    await assertFails(getDoc(receipt(client('Carol'), root)));
+  }
+  await env.withSecurityRulesDisabled(async context =>
+    updateDoc(doc(context.firestore(), 'servers', serverId, 'members', 'Bob'), { roleIds: [] }));
+  await assertFails(getDocs(query(collection(groupDb('Bob'),group,'readReceipts'),where('author','==','Bob'),limit(1))));
+  await assertFails(setDoc(receipt(groupDb('Bob'), group), { readers: arrayUnion('Bob') }, { merge: true }));
+  await env.withSecurityRulesDisabled(async context => {
+    const db = context.firestore();
+    await Promise.all([
+      deleteDoc(doc(db, 'deviceLifecycle', 'Alice')),
+      deleteDoc(doc(db, 'deviceLifecycle', 'Bob')),
+      deleteDoc(doc(db, 'deviceLifecycle', 'Carol')),
+      deleteDoc(doc(db, 'servers', serverId, 'members', 'Bob')),
+      deleteDoc(doc(db, 'servers', serverId, 'channels', 'read-receipt-main')),
+      deleteDoc(doc(db, channel)),
+      deleteDoc(doc(db, channel, 'mls', 'receiptAccess')),
+      deleteDoc(doc(db, group)),
+      deleteDoc(doc(db, group, 'events', message)),
+      deleteDoc(doc(db, group, 'readReceipts', message)),
+      deleteDoc(doc(db, dm, 'encryptedMessages', message)),
+      deleteDoc(doc(db, dm, 'readReceipts', message)),
+    ]);
+  });
+});
+
+test('session cutoff prevents further encrypted DM delivery and accepts a new login', { timeout: 20000 }, async (t) => {
+  const uid = 'SessionCutoffAlice', peer = 'SessionCutoffBob', id = 'test-device';
+  const root = 'dmThreads/' + uid + '__' + peer;
+  const row = '00000000-0000-0000-0000-000000000003';
+  await env.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await Promise.all([
+      setDoc(doc(db, 'registrationAdmissions', uid), { at: 1 }),
+      setDoc(doc(db, 'registrationAdmissions', peer), { at: 1 }),
+      setDoc(doc(db, root), { participantIds: [uid, peer] }),
+      setDoc(doc(db, 'deviceLifecycle', uid), {
+        revision: 0, activeEpoch: 0, activeDeviceId: id, mlsOriginalDevice: true,
+        deliveryDevices: [id], devices: { [id]: { revoked: false } },
+      }),
+      setDoc(doc(db, root, 'encryptedMessages', row), { id: row }),
+      setDoc(doc(db, root, 'linkedMessages', row), { id: row }),
+      setDoc(doc(db, root, 'messages', 'legacy'), { ...legacyMessage(root.split('/')[1]), authorId: uid }),
+    ]);
+  });
+  const { onSnapshot } = await import('firebase/firestore');
+  function watch(kind: string, max: number, claims: object) {
+    const client = env.authenticatedContext(uid, { email_verified: true, ...claims }).firestore();
+    const inbox = query(collection(client, root, kind), limit(max));
+    let ready!: () => void;
+    let openFailed!: (reason: Error) => void;
+    let failed!: (code: string) => void;
+    const opened = new Promise<void>((resolve, reject) => { ready = resolve; openFailed = reject; });
+    const denied = new Promise<string>(resolve => { failed = resolve; });
+    let leakedEvent = false;
+    t.after(onSnapshot(inbox, { includeMetadataChanges: true }, (snapshot) => {
+      if (snapshot.metadata.fromCache) return;
+      if (snapshot.docs.some(doc => doc.data().afterCutoff)) leakedEvent = true;
+      if (snapshot.docs.some(doc => doc.id === row)) ready();
+    }, error => { openFailed(error); failed(error.code); }));
+    return { client, opened, denied, leaked: () => leakedEvent };
+  }
+  const legacy = watch('encryptedMessages', 100, { auth_time: 11 });
+  const linked = watch('linkedMessages', 40, { auth_time: 12, covoDevice: id, covoRoster: 0 });
+  async function within<T>(step: Promise<T>, label: string): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([step, new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(Error(label)), 5000);
+      })]);
+    } finally { clearTimeout(timer); }
+  }
+  await Promise.all([within(legacy.opened, 'Legacy inbox before cutoff'), within(linked.opened, 'Linked inbox before cutoff')]);
+  await env.withSecurityRulesDisabled(async (context) =>
+    setDoc(doc(context.firestore(), 'accountRestrictions', uid), { mode: 'active', sessionsRevokedThrough: 11 }));
+  await assertFails(deleteDoc(doc(legacy.client, root, 'messages', 'legacy')));
+  await assertFails(getDoc(doc(legacy.client, root, 'encryptedMessages', row)));
+  await assertFails(getDoc(doc(linked.client, root, 'linkedMessages', row)));
+  // The emulator reevaluates watches when a result changes or the client
+  // reconnects. Production also reevaluates when a Rules dependency changes.
+  await env.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await Promise.all(['encryptedMessages', 'linkedMessages'].map(kind =>
+      updateDoc(doc(db, root, kind, row), { afterCutoff: true })));
+  });
+  assert.deepEqual(await Promise.all([within(legacy.denied, 'Legacy listener after cutoff'),
+    within(linked.denied, 'Linked listener after cutoff')]), ['permission-denied', 'permission-denied']);
+  assert.equal(legacy.leaked() || linked.leaked(), false);
+  const fresh = env.authenticatedContext(uid, { email_verified: true, auth_time: 12 }).firestore();
+  await assertSucceeds(getDoc(doc(fresh, root, 'encryptedMessages', row)));
+  const freshLinked = env.authenticatedContext(uid, { email_verified: true, auth_time: 13, covoLoginAt: 12, covoDevice: id, covoRoster: 0 }).firestore();
+  await assertSucceeds(getDoc(doc(freshLinked, root, 'linkedMessages', row)));
+});
 
 before(async () => {
   // The RTDB Node WebSocket client ignores NO_PROXY. This test only uses loopback.
@@ -121,6 +266,46 @@ test('Firestore accepts a verified member joining atomically with a valid invite
   await assertSucceeds(batch.commit());
   await assertSucceeds(getDoc(doc(db, serverMessagePath)));
   await assertFails(getDoc(doc(verified('Carol'), join.path)));
+});
+
+test('bundle watches require specific IDs and reject enumeration',async()=>{
+  const bundles=collection(verified('Alice'),'olmBundles');
+  await assertFails(getDocs(bundles));
+  await assertFails(getDocs(query(bundles,limit(29))));
+  await assertFails(getDocs(query(bundles,where(documentId(),'>','A'),limit(5))));
+  await assertFails(getDocs(query(bundles,where(documentId(),'in',['Bob','bad.id']),limit(2))));
+  await assertSucceeds(getDocs(query(bundles,where(documentId(),'in',Array.from({length:29},(_,i)=>'Peer'+i)),limit(29))));
+});
+
+test('30 members includes owner and simultaneous invites consume one last slot', async () => {
+  const root='servers/thirty', code='final-slot';
+  await env.withSecurityRulesDisabled(async context=>{
+    const db=context.firestore(), batch=writeBatch(db);
+    batch.set(doc(db,root),{...(await getDoc(doc(db,'servers',serverId))).data(),id:'thirty',memberCount:29});
+    batch.set(doc(db,'invites',code),{code,serverId:'thirty',serverName:'Test',serverShortName:'T',
+      serverAccentColor:'#006655',createdBy:'Alice',usedCount:28,maxUses:29,createdAt:Timestamp.now()});
+    for(let i=0;i<29;i++){
+      const uid=i?'person'+i:'Alice';
+      batch.set(doc(db,root,'members',uid),{uid,role:i?'member':'owner',joinedAt:Timestamp.now()});
+    }
+    await batch.commit();
+  });
+  function join(uid:string){
+    const db=verified(uid),batch=writeBatch(db);
+    batch.set(doc(db,root,'members',uid),{uid,role:'member',mlsMembershipVersion:1,joinedAt:serverTimestamp()});
+    batch.set(doc(db,'users_private',uid,'joinedServers','thirty'),{serverId:'thirty',role:'member',inviteCode:code,joinedAt:serverTimestamp()});
+    batch.update(doc(db,root),{memberCount:increment(1),updatedAt:serverTimestamp()});
+    batch.update(doc(db,'invites',code),{usedCount:increment(1)});
+    return batch.commit();
+  }
+  const results=await Promise.allSettled(['Bob','Dana'].map(join));
+  assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+  await assertFails(join('Carol'));
+  await env.withSecurityRulesDisabled(async context=>{
+    const db=context.firestore();
+    assert.equal((await getDoc(doc(db,root))).data()?.memberCount,30);
+    assert.equal((await getDoc(doc(db,'invites',code))).data()?.usedCount,29);
+  });
 });
 
 test('invites reject expired links and links that have reached their use cap', async () => {
@@ -1079,7 +1264,26 @@ test('Phase 3 enrolls a QR device once, denies a lost device and consumes the re
       for(const [device,signer] of [[id,key],[firstId,unlocked.deviceSigningKey]] as const) {
         assert.ok((await service.execute(uid,await signAction(uid,device,linked.revision,'linked-session',null,signer))).token);
       }
-      saved = (await service.execute(uid,await signAction(uid,firstId,linked.revision,'revoke',{target:id},unlocked.deviceSigningKey))).state;
+      const replacementPayload = {device:third.publicKeys,backupId,claim:thirdClaim,target:id};
+      const replacement = await signAction(uid,thirdId,linked.revision,'replace-with-backup',replacementPayload,opened.proof);
+      await assert.rejects(service.execute(uid,replacement,now-130));
+      await assert.rejects(service.execute(uid,await signAction(uid,thirdId,linked.revision,'replace-with-backup',
+        replacementPayload,thirdKey),now));
+      await assert.rejects(service.execute(uid,await signAction(uid,thirdId,linked.revision,'replace-with-backup',
+        {...replacementPayload,target:firstId},opened.proof),now)); // Primary replacement must stage new DM keys.
+      const replacements = await Promise.allSettled([service.execute(uid,replacement,now),service.execute(uid,replacement,now)]);
+      assert.equal(replacements.filter(result=>result.status==='fulfilled').length,1);
+      const replaced = await service.read(uid);
+      assert.equal(replaced.accountPublicKey,linked.accountPublicKey);
+      assert.equal(replaced.activeDeviceId,firstId);
+      assert.equal(replaced.activeEpoch,linked.activeEpoch);
+      assert.deepEqual(replaced.deliveryDevices,[firstId,thirdId].sort());
+      assert.deepEqual(replaced.backup,linked.backup);
+      await assert.rejects(service.execute(uid,await signAction(uid,id,replaced.revision,'linked-session',null,key)));
+      for(const [device,signer] of [[thirdId,thirdKey],[firstId,unlocked.deviceSigningKey]] as const) {
+        assert.ok((await service.execute(uid,await signAction(uid,device,replaced.revision,'linked-session',null,signer))).token);
+      }
+      saved = (await service.execute(uid,await signAction(uid,firstId,replaced.revision,'revoke',{target:thirdId},unlocked.deviceSigningKey))).state;
     }
     const pending = await newPairRequest(uid);
     const approval = await approvePairing(pending.request, uid, firstId, saved.revision,
@@ -1261,6 +1465,46 @@ test('Phase 3 enrolls a QR device once, denies a lost device and consumes the re
     const oldDirectory = createOlmDmDirectory(oldToken as unknown as Firestore, uid, () => true);
     await assert.rejects(oldDirectory.conversation(thread, peerBundle).send(restoredEnvelope), /document access denied/);
     await assertSucceeds(restoredDirectory.conversation(thread, peerBundle, recovered.activeEpoch).send(restoredEnvelope));
+
+    const current = await service.read(uid);
+    const previousBackup = await openRecoveryBackup(uid,current.accountPublicKey,rotation.backup,'code',rotation.recoveryCode);
+    const reinstalled = await createDeviceVault(uid,testPassphrase,previousBackup.material);
+    const reinstalledKeys = await unlockDeviceVault(reinstalled,testPassphrase);
+    const reinstalledId = reinstalled.publicKeys.deviceId;
+    const replacementOlm = await createOlmIdentity(reinstalled.publicKeys,reinstalledKeys.deviceSigningKey);
+    const replacementClaim = await signAction(uid,reinstalledId,current.revision,'claim-backup',rotation.backup.id,reinstalledKeys.deviceSigningKey);
+    const reinstall = await signAction(uid,reinstalledId,current.revision,'replace-with-backup',{
+      device:reinstalled.publicKeys,backupId:rotation.backup.id,claim:replacementClaim,
+      target:restored.publicKeys.deviceId,bundle:replacementOlm.bundle,
+    },previousBackup.proof);
+    const reinstalledRoster = (await service.execute(uid,reinstall,Math.floor(Date.now()/1000))).state;
+    assert.equal(reinstalledRoster.activeDeviceId,reinstalledId);
+    assert.equal(reinstalledRoster.activeEpoch,current.revision+1);
+    assert.equal(reinstalledRoster.accountPublicKey,current.accountPublicKey);
+    assert.deepEqual(reinstalledRoster.deliveryDevices,[reinstalledId]);
+    assert.equal(reinstalledRoster.devices[restored.publicKeys.deviceId].revoked,true);
+    await assertFails(getDocsFromServer(collection(restoredDb,'dmThreads',thread,'encryptedMessages')));
+    assert.equal((await peerDirectory.read(uid))?.identity,replacementOlm.bundle.identity);
+
+    const historyAction = (historyDevice:string, signer:CryptoKey, peerKey=peerVault.publicKeys.accountSigningPublicKey, linked=false) =>
+      signAction(uid,historyDevice,reinstalledRoster.revision,'history-access',{peer,peerKey,linked},signer);
+    const signedHistory = await historyAction(reinstalledId,reinstalledKeys.deviceSigningKey);
+    assert.deepEqual((await service.execute(uid,signedHistory)).historyHeads,{head:restoredId,legacy:null});
+    assert.equal((await service.read(uid)).revision,reinstalledRoster.revision);
+    await assert.rejects(service.execute(uid,await historyAction(restored.publicKeys.deviceId,newKeys.deviceSigningKey)));
+    await assert.rejects(service.execute(uid,await historyAction(reinstalledId,reinstalledKeys.deviceSigningKey,material.publicKey)));
+    await assert.rejects(service.execute(uid,await historyAction(reinstalledId,reinstalledKeys.deviceSigningKey,undefined,true)));
+    const laterId=crypto.randomUUID();
+    const adminDb=getFirestore(admin);
+    const incomingPath='dmThreads/'+thread+'/encryptedMessages/'+laterId;
+    await adminDb.doc(incomingPath).set({createdAt:new Date(Date.now()+1000),id:laterId});
+    assert.deepEqual((await service.execute(uid,signedHistory)).historyHeads,{head:laterId,legacy:null});
+    const block=adminDb.doc('users_private/'+peer+'/blocked/'+uid);
+    await block.set({uid});
+    await assert.rejects(service.execute(uid,signedHistory));
+    await block.delete();
+    await adminDb.doc('dmThreads/'+thread).delete();
+    await assert.rejects(service.execute(uid,signedHistory));
   } finally { await deleteApp(admin); }
 });
 
@@ -1295,7 +1539,7 @@ test('MLS linked device revocation, account-wide leave and ban', async () => {
     await db.doc(root+'/channels/general').set({type:'text'});
     async function register(...devices:typeof people){
       const uid=devices[0].actor.uid;
-      await db.doc(root+'/members/'+uid).set({uid});
+      await db.doc(root+'/members/'+uid).set({uid,joinedAt:new Date(10_000)});
       await db.doc('deviceLifecycle/'+uid).set({activeDeviceId:devices[0].actor.device,
         deliveryDevices:devices.map(p=>p.actor.device),
         devices:Object.fromEntries(devices.map(p=>[p.actor.device,{keys:p.keys,revoked:false}]))});
@@ -1334,13 +1578,20 @@ test('MLS linked device revocation, account-wide leave and ban', async () => {
       ownerState = result.state;
       const entry = (await service.read(owner.actor, server, channel, room.seq)).events[0];
       assert.equal(entry.id, id);
-      assert.deepEqual((await assertSucceeds(getDoc(signal(owner)))).data(), { seq: entry.seq, revision: room.revision });
+      const grant = (await db.doc(root+'/channels/general/mls/receiptAccess').get()).data()!.grant;
+      assert.equal(typeof grant,'string');
+      assert.deepEqual((await assertSucceeds(getDoc(signal(owner)))).data(), {
+        seq: entry.seq, revision: room.revision, event: entry, moderationSeq: 0, grant,
+      });
       assert.equal(JSON.stringify(entry).includes(text), false);
       return entry;
     }
 
     await request(pc,'join');await rekey();
     await request(phone,'join');await rekey();
+    const reads = (p: typeof owner) => getDocs(query(collection(signal(p).firestore,
+      root + '/channels/general/mls/state/readReceipts'), where('author', '==', p.actor.uid), orderBy('markedAt','desc'), limit(1)));
+    await assertSucceeds(reads(phone));
     await assertSucceeds(getDoc(signal(phone)));
     const from=(p:typeof owner)=>service.read(p.actor,server,channel,0);
     assert.equal((await from(pc)).events[1].welcome,undefined);
@@ -1349,14 +1600,45 @@ test('MLS linked device revocation, account-wide leave and ban', async () => {
     const roster=(await from(pc)).room!.roster;
     await db.doc('deviceLifecycle/'+phone.actor.uid).update({['devices.'+phone.actor.device+'.revoked']:true,deliveryDevices:[pc.actor.device]});
     await assertFails(getDoc(signal(phone)));
+    await assertFails(reads(phone));
+    await assertSucceeds(reads(pc));
     await assertSucceeds(getDoc(signal(pc)));
     await assert.rejects(from(phone));
     assert.deepEqual((await rekey()).removals,[phone.actor.uid+':'+phone.actor.device]);
     const post=await send('only pc');
+    const permission = db.doc(root+'/channels/general/mls/receiptAccess');
+    const savedAccess = (await permission.get()).data()!;
+    await permission.update({grant:randomUUID()});
+    await assertFails(getDoc(signal(pc)));
+    await permission.set(savedAccess);
+    await assertFails(setDoc(doc(signal(pc).firestore,permission.path),savedAccess));
+    const checkpoint={seq:post.seq,moderation:0,member:10_000};
     await assert.rejects(mls.receiveMlsEvent(group,phoneState,roster,post));
     assert.equal((await from(pc)).events.at(-1)?.id,post.id);
-    await register(pc,replacement);await request(replacement,'join');await rekey();
+    assert.equal((await assertSucceeds(getDoc(signal(pc)))).data()?.event.id, post.id);
+    await assertFails(getDoc(signal(phone)));
+    await register(pc,replacement);
+    await assertFails(reads(replacement));
+    await assertFails(getDoc(signal(replacement)));
+    await db.doc(root+'/members/'+pc.actor.uid).update({ joinedAt: new Date(11_000) });
+    await assertFails(reads(pc));
+    await assertFails(getDoc(signal(pc)));
+    await db.doc(root+'/members/'+pc.actor.uid).update({ joinedAt: new Date(10_000) });
+    await request(replacement,'join');await rekey();
+    const verifiedBackup = await service.checkHistory(replacement.actor,server,channel,checkpoint);
+    assert.deepEqual(verifiedBackup.events,[]);
+    assert.ok(verifiedBackup.room!.seq>checkpoint.seq);
+    await assert.rejects(service.checkHistory(phone.actor,server,channel,checkpoint));
+    await assert.rejects(service.checkHistory(replacement.actor,server,channel,{...checkpoint,seq:checkpoint.seq-1}));
+    await assert.rejects(service.checkHistory(replacement.actor,server,channel,{...checkpoint,moderation:1}));
+    const member=db.doc(root+'/members/'+pc.actor.uid);
+    await member.update({joinedAt:new Date(11_000)});
+    await assert.rejects(service.checkHistory(replacement.actor,server,channel,checkpoint));
+    await member.update({joinedAt:new Date(10_000)});
+    await assertSucceeds(reads(replacement));
     await service.execute(replacement.actor,server,channel,{op:'leave'});
+    for(const p of [pc,replacement]) await assertFails(reads(p));
+    await assert.rejects(service.checkHistory(replacement.actor,server,channel,checkpoint));
     for(const p of [pc,replacement]) assert.deepEqual((await from(p)).events,[]);
     await rekey();assert.equal((await from(owner)).room!.roster.length,1);
     for(const p of [pc,replacement]){
@@ -1366,6 +1648,8 @@ test('MLS linked device revocation, account-wide leave and ban', async () => {
       await request({...p,prepared,proof},'join');await rekey();
     }
     await service.execute(owner.actor,server,channel,{op:'ban',target:pc.actor.uid});
+    for(const p of [pc,replacement]) await assertFails(reads(p));
+    await assertSucceeds(reads(owner));
     for(const p of [pc,replacement]) {await assert.rejects(from(p));await assert.rejects(request(p,'join'));}
     await rekey();assert.equal((await from(owner)).room!.roster.length,1);
   } finally {await deleteApp(admin);}
@@ -2918,4 +3202,75 @@ test('profile image bounds and concurrent handle changes are enforced together',
   }
 });
 
+
+test('server expressions validate uploads, permissions, slot replacement and removal', { timeout: 30_000 }, async () => {
+  const root = 'servers/expression-test';
+  const uid = 'ExpressionMaker';
+  const reader = 'ExpressionReader';
+  const manager = 'ExpressionManager';
+  const outsider = 'ExpressionOutsider';
+  await env.withSecurityRulesDisabled(async context => {
+    const db = context.firestore();
+    await setDoc(doc(db, root), { ownerId: 'ExpressionOwner' });
+    for (const [member, extras] of [
+      [uid, { createExpressions: true }], [reader, {}], [manager, { manageExpressions: true }],
+    ] as const) {
+      await setDoc(doc(db, 'users_public', member), { uid: member });
+      await setDoc(doc(db, root, 'members', member), { permissions: { ...DEFAULT_MEMBER_PERMISSIONS, ...extras } });
+    }
+  });
+  const id = 'a'.repeat(32);
+  const data = { id, name: 'test_smile', author: uid, emoji: '', description: '' };
+  const image = Bytes.fromUint8Array(Buffer.from('RIFFabcdWEBPVP8Lframe-data'));
+  const upload = (db: ReturnType<typeof verified>, slot: string, author: string, artwork = image) => {
+    const batch = writeBatch(db);
+    batch.set(doc(db, root, 'expressions', slot), { ...data, author });
+    batch.set(doc(db, root, 'expressionImages', slot), { id, image: artwork });
+    return batch.commit();
+  };
+  const maker = verified(uid);
+  const read = verified(reader);
+  const admin = verified(manager);
+  await assertFails(upload(read, 'e0', reader));
+  await assertFails(upload(admin, 'e0', manager));
+  await assertFails(upload(maker, 'e50', uid));
+  const dual = writeBatch(maker);
+  for (const slot of ['e49','s49']) {
+    dual.set(doc(maker,root,'expressions',slot),{...data,emoji:slot==='s49'?'🎉':''});
+    dual.set(doc(maker,root,'expressionImages',slot),{id,image});
+  }
+  await assertSucceeds(dual.commit());
+  await assertFails(upload(maker, 's50', uid));
+  await assertFails(upload(maker, 'e0', uid, Bytes.fromUint8Array(Buffer.alloc(30))));
+  await assertFails(upload(maker, 'e0', uid, Bytes.fromUint8Array(Buffer.alloc(26000))));
+  await assertSucceeds(upload(maker, 'e0', uid));
+  await assertSucceeds(getDocs(collection(read, root, 'expressions')));
+  await assertSucceeds(getDoc(doc(read, root, 'expressionImages', 'e0')));
+  await assertFails(getDoc(doc(verified(outsider), root, 'expressionImages', 'e0')));
+  await assertFails(getDocs(collection(read, root, 'expressionImages')));
+  await assertFails(updateDoc(doc(read, root, 'expressions', 'e0'), { name: 'changed' }));
+  await assertFails(updateDoc(doc(admin, root, 'expressions', 'e0'), { author: manager }));
+  await assertSucceeds(updateDoc(doc(admin, root, 'expressions', 'e0'), { name: 'changed' }));
+  await assertFails(deleteDoc(doc(admin, root, 'expressions', 'e0')));
+  await assertFails(upload(maker, 'e0', uid));
+  const batch = writeBatch(admin);
+  batch.delete(doc(admin, root, 'expressions', 'e0'));
+  batch.delete(doc(admin, root, 'expressionImages', 'e0'));
+  await assertSucceeds(batch.commit());
+  assert.equal((await getDoc(doc(read, root, 'expressionImages', 'e0'))).exists(), false);
+  const firstTab = verified(uid);
+  const secondTab = verified(uid);
+  const raced = await Promise.allSettled([upload(firstTab, 'e1', uid), upload(secondTab, 'e1', uid)]);
+  assert.equal(raced.filter(result => result.status === 'fulfilled').length, 1);
+  assert.equal((await getDoc(doc(read, root, 'expressionImages', 'e1'))).data()?.id, id);
+  await env.withSecurityRulesDisabled(context =>
+    updateDoc(doc(context.firestore(), root, 'members', uid), { 'permissions.createExpressions': false }));
+  await assertFails(upload(firstTab, 'e2', uid));
+  await assertFails(updateDoc(doc(secondTab, root, 'expressions', 'e1'), { name: 'late_edit' }));
+  const lateDelete = writeBatch(secondTab);
+  lateDelete.delete(doc(secondTab, root, 'expressions', 'e1'));
+  lateDelete.delete(doc(secondTab, root, 'expressionImages', 'e1'));
+  await assertFails(lateDelete.commit());
+  assert.equal((await getDoc(doc(firstTab, root, 'expressionImages', 'e1'))).exists(), true);
+});
 

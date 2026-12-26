@@ -1,5 +1,5 @@
 import { recoverySupportPermission } from './recoverySupport';
-import { storageReadPermission } from './platformStorage';
+import { storageReadPermission, storageFilePermission, storageDeletePermission } from './platformStorage';
 import { operationsPermission } from './serviceOperations';
 import { accessPermissions } from './accountAccess';
 import { reportPermissions } from './reports';
@@ -8,6 +8,8 @@ import { diagnosticPermissions } from './platformDiagnostics';
 export const platformPermissions = {
   [recoverySupportPermission]: '復旧支援の状態確認',
   [storageReadPermission]: 'ストレージ使用状況の閲覧',
+  [storageFilePermission]: 'ストレージの画像を開く・保存する',
+  [storageDeletePermission]: 'ストレージのファイルを削除する',
   [operationsPermission]: 'サービス運用の管理',
   [accessPermissions.registration]: '登録申請の承認・却下',
   [accessPermissions.accounts]: 'アカウントの利用制限',
@@ -36,6 +38,7 @@ export type PlatformCapabilities = { canList: boolean; canManageGrants: boolean;
 export type PlatformGrantSnapshot = { active: boolean; owner: boolean; permissions: string[]; revision: number };
 export type PlatformGrantView = PlatformGrantSnapshot & {
   uid: string; displayName: string; hasGrant: boolean; canChangeOwner: boolean;
+  readOnly?: boolean;
   assignablePermissions: PlatformPermission[];
 };
 export type PlatformGrantChange = {
@@ -49,10 +52,11 @@ export type PlatformServerChange = {
   requestId: string; reason: string; expected: PlatformServerState;
   change: { type: 'overview'; overview: PlatformServerOverview } | { type: 'suspension'; suspended: boolean };
 };
-export type AuditAction = 'platformGrantChanged' | 'messageRemoved' | 'platformServerChanged' | 'platformServerAdministration' | 'accountAccessChanged' | 'registrationChanged' | 'serviceOperationsChanged' | 'recoverySupportViewed';
+export type AuditAction = 'platformStorageDeleted' | 'platformGrantChanged' | 'messageRemoved' | 'platformServerChanged' | 'platformServerAdministration' | 'accountAccessChanged' | 'registrationChanged' | 'serviceOperationsChanged' | 'recoverySupportViewed';
 type AuditCommon = { id: string; at: number; actorId: string | null; targetId: string | null; reason: string | null };
 export type AuditEntry = AuditCommon & (
-  { action: 'messageRemoved'; serverId: string | null; channelId: string | null }
+  | { action: 'platformStorageDeleted'; kind: string; file?: string }
+  | { action: 'messageRemoved'; serverId: string | null; channelId: string | null }
   | { action: 'platformGrantChanged'; before: PlatformGrantSnapshot | null; after: PlatformGrantSnapshot | null }
   | { action: 'platformServerChanged'; serverId: string | null; fields: string[]; suspended: boolean | null }
   | { action: 'accountAccessChanged'; operation: string | null; mode: string | null; feature: string | null; hours: number | null }

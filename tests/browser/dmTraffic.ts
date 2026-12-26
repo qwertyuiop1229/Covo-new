@@ -2,7 +2,7 @@ import type { Page, Request } from 'playwright';
 
 type ListenCommand = { addTarget?: {
   documents?: { documents?: string[] };
-  query?: { structuredQuery?: { startAt?: { values?: unknown[] } } };
+  query?: { structuredQuery?: { from?: Array<{collectionId: string}>; startAt?: { values?: unknown[] } } };
   resumeToken?: string;
 } };
 type RequestBody = {
@@ -18,6 +18,7 @@ function counters() {
 
 export function observeDmTraffic(page: Page, firestorePort: string) {
   let measured = counters();
+  let readerFeeds = 0;
 
   function collect(request: Request) {
     const url = new URL(request.url());
@@ -30,7 +31,9 @@ export function observeDmTraffic(page: Page, firestorePort: string) {
       for (const [key, value] of new URLSearchParams(data)) {
         if (!key.endsWith('__data__')) continue;
         const { addTarget } = JSON.parse(value) as ListenCommand;
-        if (addTarget?.query) {
+        if (addTarget?.query?.structuredQuery?.from?.[0]?.collectionId === 'readReceipts') {
+          readerFeeds++;
+        } else if (addTarget?.query) {
           measured.inboxTargets++;
           if (addTarget.query.structuredQuery?.startAt?.values?.length) measured.inboxCursorTargets++;
           if (addTarget.resumeToken) measured.inboxResumeTargets++;
@@ -67,6 +70,7 @@ export function observeDmTraffic(page: Page, firestorePort: string) {
   page.on('request', collect);
   return {
     reset() { measured = counters(); },
+    readerFeeds() { return readerFeeds; },
     totals() { return { ...measured }; },
     stop() { page.off('request', collect); },
   };

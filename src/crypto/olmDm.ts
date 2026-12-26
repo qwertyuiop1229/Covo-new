@@ -8,6 +8,7 @@ import { openEncryptedStore } from './encryptedStore';
 import { verifyDevicePublicKeys, type DevicePublicKeys } from './deviceKeys';
 import { advanceDmInboxCursor, type DmInboxCursor, type DmInboxStart } from './dmInboxCursor';
 import { recordDiagnostic } from '../security/diagnostics';
+import { mergeTransferred, transferable, type HistoryLine } from './historyTransfer';
 
 const encoder = new TextEncoder();
 const signing = { name: 'ECDSA', hash: 'SHA-256' };
@@ -41,7 +42,7 @@ export interface DmEnvelope {
   senderIdentity?: string;
   recipientIdentity?: string;
 }
-export type DmLine = Pick<DmEnvelope, 'id' | 'sender'> & { text: string; confirmedAt?: number; delivery?: 'queued' | 'pending' | 'stopped' };
+export type DmLine = Pick<DmEnvelope, 'id' | 'sender'> & { text: string; confirmedAt?: number; backupSource?: 'linked'; delivery?: 'queued' | 'pending' | 'stopped' };
 export const DM_SEND_QUEUE_LIMIT = 20;
 export interface DmInboxRecord { cursor: DmInboxCursor; envelope?: DmEnvelope; legacyAnchor?: true }
 type Room = HistoryQueue & { peerSignature: string; trust?:PeerTrust; sessions: Record<string, string>; preferred?: string; lines: DmLine[]; outbox?: DmEnvelope; waiting?: DmLine[]; hiddenIds?: string[];
@@ -279,6 +280,22 @@ export function createOlmConversation(store: Pick<OlmStore, 'update'>, transport
       return store.update(async (state) => {
         const data = useRoom(state);
         return { state: data.state, result: visibleLines(data.room) };
+      });
+    },
+    backupHistory(input?: { head:string|null; lines: HistoryLine[]; current: () => boolean }) {
+      return store.update<{head:string|null;lines:HistoryLine[];added:number}>(async (value) => {
+        if (input && !input.current()) throw Error('history-changed');
+        const {state,room} = useRoom(value);
+        if (room.outbox || room.waiting?.length) throw Error('history-changed');
+        const local = room.lines.map(line => ({ ...line, author: line.sender }));
+        const head = room.inboxCursor?.id ?? null;
+        if (!input) return {state, result: {head, lines: transferable(local, room.hiddenIds), added: 0}};
+        if (input.head !== head) throw Error('history-changed');
+        const merged = mergeTransferred(local, input.lines, room.hiddenIds, room.historyCandidates?.map(([id]) => id));
+        const existing = new Map(room.lines.map(line => [line.id,line]));
+        const added = merged.filter(line => !existing.has(line.id)).length;
+        if (added) room.lines = merged.map(({author, id, text, confirmedAt}) => existing.get(id) ?? ({sender: author, id, text, confirmedAt}));
+        return {state: added ? {...state} : state, result: {head, lines: merged, added}};
       });
     },
     async inboxStart(): Promise<DmInboxStart> {

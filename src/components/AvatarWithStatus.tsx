@@ -6,73 +6,17 @@ export const StatusIndicator: React.FC<{
   size?: 'sm' | 'md' | 'lg';
   ringColor?: string;
 }> = ({ status, size = 'sm', ringColor = 'var(--dc-bg-sidebar)' }) => {
-  const dim = size === 'lg' ? 16 : size === 'md' ? 11 : 9;
-  const borderW = size === 'lg' ? 3 : 2;
-
+  const dim = size === 'lg' ? 22 : size === 'md' ? 15 : 13;
+  const fill = { online: 'var(--dc-green)', idle: 'var(--dc-yellow)', dnd: 'var(--dc-red)', offline: 'var(--dc-offline)' }[status];
   return (
-    <span
-      className="absolute bottom-0 right-0 rounded-full flex items-center justify-center shrink-0 transition-colors"
-      style={{
-        width: dim + borderW * 2,
-        height: dim + borderW * 2,
-        backgroundColor: ringColor,
-      }}
-      aria-hidden="true"
-    >
-      {status === 'online' && (
-        <span
-          className="rounded-full"
-          style={{ width: dim, height: dim, backgroundColor: 'var(--dc-green)' }}
-        />
-      )}
-      {status === 'idle' && (
-        <span
-          className="rounded-full relative overflow-hidden"
-          style={{ width: dim, height: dim, backgroundColor: 'var(--dc-yellow)' }}
-        >
-          <span
-            className="absolute rounded-full"
-            style={{
-              width: dim * 0.72,
-              height: dim * 0.72,
-              top: -dim * 0.12,
-              left: -dim * 0.12,
-              backgroundColor: ringColor,
-            }}
-          />
-        </span>
-      )}
-      {status === 'dnd' && (
-        <span
-          className="rounded-full flex items-center justify-center"
-          style={{ width: dim, height: dim, backgroundColor: 'var(--dc-red)' }}
-        >
-          <span
-            className="rounded-full"
-            style={{
-              width: dim * 0.62,
-              height: Math.max(2, dim * 0.22),
-              backgroundColor: ringColor,
-            }}
-          />
-        </span>
-      )}
-      {status === 'offline' && (
-        <span
-          className="rounded-full flex items-center justify-center"
-          style={{ width: dim, height: dim, backgroundColor: 'var(--dc-offline)' }}
-        >
-          <span
-            className="rounded-full"
-            style={{
-              width: dim * 0.48,
-              height: dim * 0.48,
-              backgroundColor: ringColor,
-            }}
-          />
-        </span>
-      )}
-    </span>
+    <svg className="covo-status-dot absolute bottom-0 right-0" width={dim} height={dim} viewBox="0 0 16 16"
+      aria-hidden="true" focusable="false" data-status={status}>
+      <circle cx="8" cy="8" r="8" fill={ringColor} />
+      {status === "idle" ? <path d="M7 3a4.6 4.6 0 0 0 6 6A5 5 0 1 1 7 3Z" fill={fill} />
+        : <circle cx="8" cy="8" r="5.25" fill={fill} />}
+      {status === "offline" && <circle cx="8" cy="8" r="2.65" fill={ringColor} />}
+      {status === "dnd" && <rect x="4.6" y="7" width="6.8" height="2" rx="1" fill={ringColor} />}
+    </svg>
   );
 };
 
@@ -86,6 +30,11 @@ function getDecorationClass(deco?: AvatarDecorationId): string {
       return 'dc-deco-aurora';
     case 'gold':
       return 'dc-deco-gold';
+    case 'frost':
+    case 'orbit':
+    case 'tide':
+    case 'prism':
+      return 'dc-deco-' + deco;
     default:
       return '';
   }

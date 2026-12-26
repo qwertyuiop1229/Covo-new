@@ -1,4 +1,4 @@
-import type { DeviceVault } from './deviceKeys';
+import { deviceKeysEqual, type DeviceVault } from './deviceKeys';
 
 const storeName = 'vaults';
 
@@ -6,6 +6,7 @@ export interface DeviceVaultStore {
   read(uid: string): Promise<DeviceVault | undefined>;
   add(vault: DeviceVault): Promise<void>;
   replacePendingFirst?(previous: DeviceVault, next: DeviceVault): Promise<void>;
+  replaceRevoked?(previous: DeviceVault, next: DeviceVault): Promise<void>;
   markRegistered(uid: string, deviceId: string): Promise<void>;
   remove?(uid:string):Promise<void>;
 }
@@ -48,7 +49,10 @@ export function openDeviceVaultStore(namespace: string): DeviceVaultStore {
       const request = store.get(uid);
       request.onsuccess = () => result(request.result);
     }),
-    remove: uid => transact<void>('readwrite',store=>{store.delete(uid);}),
+    remove: uid => transact<void>('readwrite', store => {
+      store.delete(uid);
+      store.delete(IDBKeyRange.bound([uid], [uid, []]));
+    }),
     add: (vault) => transact<void>('readwrite', (store) => { store.add(vault); }),
     // Only a losing automatic first registration may be replaced, after verified transfer.
     replacePendingFirst: (previous, next) => transact<void>('readwrite', store => {
@@ -63,6 +67,21 @@ export function openDeviceVaultStore(namespace: string): DeviceVaultStore {
           store.transaction.abort();
           return;
         }
+        store.put(next);
+      };
+    }),
+    // Preserve the encrypted vault in the same transaction that installs the new vault.
+    replaceRevoked: (previous, next) => transact<void>('readwrite', store => {
+      const request = store.get(previous.uid);
+      request.onsuccess = () => {
+        const current = request.result as DeviceVault | undefined;
+        if (!current?.registered || current.uid !== next.uid || next.registered || next.firstRegistrationPending
+          || !deviceKeysEqual(current.publicKeys, previous.publicKeys)
+          || current.publicKeys.deviceId === next.publicKeys.deviceId) {
+          store.transaction.abort();
+          return;
+        }
+        store.add({ ...current, uid: [current.uid, current.publicKeys.deviceId] });
         store.put(next);
       };
     }),

@@ -7,8 +7,9 @@ import type { DeviceVault } from '../../src/crypto/deviceKeys';
 import { dmUser } from './dmInboxFixture';
 
 const device = 'test-device';
-const sameChatAccount = typeof location !== 'undefined' && new URLSearchParams(location.search).has('sameChatAccount');
-const actor = { uid: sameChatAccount ? dmUser.uid : 'test-user', device, packageId: 'own-package', signatureKey: '', since: 0 };
+const fixtureMode = new URLSearchParams(typeof location === 'undefined' ? '' : location.search);
+const sameChatAccount = fixtureMode.has('sameChatAccount');
+const actor = { uid: sameChatAccount ? dmUser.uid : fixtureMode.has('lock') ? 'me' : 'test-user', device, packageId: 'own-package', signatureKey: '', since: 0 };
 const peer = { ...actor, uid: 'test-peer', device: 'test-peer-device', packageId: 'peer-package' };
 export const groupUser = sameChatAccount ? dmUser : { uid: actor.uid, async getIdToken() { return 'account-test-token'; } };
 export const fixtureGroupAuth = { currentUser: groupUser };
@@ -169,10 +170,17 @@ export async function openMlsRoom() {
 
 export async function getDocFromServer(key:string){ if(key!=='device')throw Error('unexpected lookup');return {data:()=>lifecycle}; }
 export function doc(_: unknown, ...segments: string[]) { return segments.at(-1) === 'signal' ? 'signal' : segments[0] === 'deviceLifecycle' ? 'device' : segments[0]; }
+export const collection = (_: unknown, path: string) => path;
+export const documentId = () => '__name__';
+export const where = (_: string, __: string, ids: string[]) => ids;
+export const limit = (n: number) => n;
+export const query = (path: string, ids: string[], count: number) => ({path, ids: ids.slice(0, count)});
 function signal() { return { seq: room.seq, revision: room.revision }; }
-export function onSnapshot(key: string, _: unknown, then: (snapshot: unknown) => void) {
+export function onSnapshot(source: string | ReturnType<typeof query>, _: unknown, then: (snapshot: unknown) => void) {
+  const key = typeof source === 'string' ? source : source.path;
   function listener(value: unknown, cached: boolean) {
-    then({ metadata: { fromCache: cached }, data: () => value });
+    then({ metadata: { fromCache: cached }, data: () => value,
+      docs: typeof source === 'string' || value === undefined ? [] : source.ids.map(id => ({id, data: () => value})) });
   }
   if (key === 'signal') signalStarts++;
   const group = listeners.get(key) ?? new Set();

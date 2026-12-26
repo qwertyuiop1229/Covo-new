@@ -4,21 +4,26 @@ import { canOpenServerChannel } from '../utils/covoModel';
 import { readChatLocation, saveChatLocation, type ChatLocation } from '../utils/localChatState';
 
 export function useLastChat(namespace: string, uid: string | undefined, state: CovoState, dispatch: Dispatch<CovoAction>,
-  { dm, groups, blocksReady }: { dm: boolean; groups: boolean; blocksReady: boolean }) {
+  { dm, groups, blocksReady }: { dm: boolean; groups: boolean; blocksReady: boolean },
+  checkingUid?: string) {
   const [pending, setPending] = useState<{ uid: string; target: ChatLocation }>();
   const [restoredFor, setRestoredFor] = useState<string>();
   const cancelled = useRef(false);
   const previous = useRef('');
 
+  // Snapshot only the saved destination while the device gate is visible.
+  // A faster tab can change localStorage during verification. Its next room
+  // must not become a transient history subscription in this tab.
+  const restoreUid = uid ?? checkingUid;
   useLayoutEffect(() => {
     cancelled.current = false;
     previous.current = '';
     setRestoredFor(undefined);
-    const target = uid && readChatLocation(namespace, uid);
-    setPending(uid && target ? { uid, target } : undefined);
-  }, [namespace, uid]);
+    const target = restoreUid && readChatLocation(namespace, restoreUid);
+    setPending(restoreUid && target ? { uid: restoreUid, target } : undefined);
+  }, [namespace, restoreUid]);
 
-  const target = pending?.uid === uid ? pending?.target : undefined;
+  const target = uid && pending?.uid === uid ? pending.target : undefined;
   const candidate = target?.kind === 'server' ? state.servers.find(server => server.id === target.server) : undefined;
   const channel = target?.kind === 'server' ? candidate?.channels.find(room => room.id === target.channel) : undefined;
   const waitingForRoles = uid && groups && candidate?.ownerId && channel && !candidate.suspended && !candidate.deletionJob

@@ -3,22 +3,24 @@ import {sealProof,verifyProof} from '../crypto/peerProof';
 import {legacySignature,peerTrust,checkRoster,matchesTrust,migrateTrust,rosterStamp,type LegacyPin} from '../crypto/peerTrust';
 import {notifyForMessage} from '../utils/secureMessageActions';
 import {historyTransfer} from './historyTransfer';
-import {transferable,mergeTransferred} from '../crypto/historyTransfer';
+import {transferable,mergeTransferred,type HistoryLine} from '../crypto/historyTransfer';
 import {expireLocalPosts} from '../utils/secureHistory';
 import {historySender,rememberHistory,type HistorySubmit} from '../utils/historyConsent';
 import type { User } from 'firebase/auth';
 import type { Firestore } from 'firebase/firestore';
 import { deviceKeysEqual,type DevicePublicKeys } from '../crypto/deviceKeys';
 import { createOlmIdentity,refreshOlmKeys,verifyOlmBundle,type OlmBundle } from '../crypto/olmDm';
-import { linkedConversation,type Directory,type openLinkedStore } from '../crypto/linkedDm';
+import { linkedConversation,type Directory,type LinkedRosterUpdateRequired,type openLinkedStore } from '../crypto/linkedDm';
 import { securityEndpoint } from './deviceLifecycleClient';
 import { fetchWithWorkerDiagnostics } from '../security/diagnostics';
 import { withRequestDeadline } from './requestDeadline';
 import { deliverLinkedPost,subscribeLinked } from './linkedDmTransport';
+import { OlmDmAccessError } from './firestoreOlmDm';
 
 export async function connectLinkedDm(user:User,db:Firestore,current:()=>boolean,signal:AbortSignal,
     device:DevicePublicKeys,signer:CryptoKey,store:Awaited<ReturnType<typeof openLinkedStore>>,
-    peer:string,notify:(id:string)=>void,submit:HistorySubmit,agreementKey?:CryptoKey) {
+    peer:string,notify:(id:string)=>void,submit:HistorySubmit,agreementKey?:CryptoKey,minimum?:LinkedRosterUpdateRequired) {
+  const directoryRequest={op:'directory',peer};
   const active=()=>!signal.aborted && current() && user.uid===device.uid;
   function check(){if(!active()) throw new Error('Linked session ended');}
   async function call<T>(body:object){
@@ -32,7 +34,12 @@ export async function connectLinkedDm(user:User,db:Firestore,current:()=>boolean
         headers:{Authorization:'Bearer '+bearer,'Content-Type':'application/json'}
       });
       check();
-      if(!result.ok) throw new Error('Device directory unavailable');
+      if(!result.ok) {
+        if(minimum && body===directoryRequest && (result.status===401 || result.status===403)) {
+          throw new OlmDmAccessError(result.status);
+        }
+        throw new Error('Device directory unavailable');
+      }
       return result.json() as Promise<T>;
     });
   }
@@ -53,9 +60,12 @@ export async function connectLinkedDm(user:User,db:Firestore,current:()=>boolean
     });
   }
   if(!local.published) await publish();
-  const dir=await call<{refill?:boolean;waiting?:string;own:Directory;peer:Directory}>({op:'directory',peer});
+  const dir=await call<{refill?:boolean;waiting?:string;own:Directory;peer:Directory}>(directoryRequest);
   if(dir.waiting) throw new Error(dir.waiting==='own'?'Awaiting sibling':'Awaiting peer');
   if(dir.peer.uid!==peer || dir.own.uid!==device.uid) throw new Error('Unexpected DM participants');
+  if(minimum && (dir.own.revision<minimum.ownRevision || dir.peer.revision<minimum.peerRevision)) {
+    throw new Error('Device directory did not catch up');
+  }
   if(dir.refill){
     const next=await store.update(async state=>{
       check();
@@ -193,6 +203,32 @@ export async function connectLinkedDm(user:User,db:Firestore,current:()=>boolean
         return count;
       })(send);
   }:undefined;
+  async function backupHistory(input?: { head:string|null; lines: HistoryLine[]; current: () => boolean }) {
+    requireConfirmation();
+    const current = await room.snapshot();
+    const queued = current.lines.some(line => line.delivery === 'pending' || line.delivery === 'queued');
+    if (queued) throw Error('history-changed');
+    if (!input) {
+      // Imported legacy text may predate the final legacy inbox snapshot.
+      const native = new Set(current.lines.filter(line=>line.backupSource==='linked').map(line=>line.id));
+      const lines = transferable(current.lines.map(line=>({...line,author:line.sender})))
+        .filter(line=>native.has(line.id));
+      return {head:current.cursor?.id??null,lines,added:0};
+    }
+    let added = 0;
+    await room.edit(latest => {
+      requireConfirmation();
+      if (!input.current()) throw Error('history-changed');
+      if (latest.pending || latest.waiting?.length || input.head !== (latest.cursor?.id ?? null)) throw Error('history-changed');
+      const local = latest.lines.map(line => ({...line, author: line.sender}));
+      const merged = mergeTransferred(local,input.lines,latest.hidden,latest.historyCandidates?.map(([id])=>id));
+      const existing = new Map(latest.lines.map(line => [line.id,line]));
+      added = merged.filter(line => !existing.has(line.id)).length;
+      if (!added) return latest;
+      return {...latest,lines:merged.map(({author,id,text,confirmedAt})=>existing.get(id) ?? ({sender:author,id,text,confirmedAt}))};
+    });
+    return {head:input.head, lines:[], added};
+  }
   const pair=sibling && agreementKey ? {local:device,remote:sibling,key:agreementKey,revision:dir.own.revision}:undefined;
   const proofRef=doc(db,'deviceLifecycle',device.uid,'peerProofs',thread);
   const scope=JSON.stringify([location.origin,db.app.options.projectId,peer,candidate,stamp.revision,stamp.devices]);
@@ -254,6 +290,7 @@ export async function connectLinkedDm(user:User,db:Firestore,current:()=>boolean
       room.enforceTrust();
     },
     async hide(id:string){await room.edit(r=>({...r,hidden:[...(r.hidden??[]),id]}));},
+    backupHistory,
     enqueue:(text:string,id:string)=>{requireConfirmation();return room.enqueue(text,id);},deliverNext,
     enqueueMany:(posts:{text:string;id:string}[])=>{requireConfirmation();return room.enqueueMany(posts);},
     subscribe(update:(data:Awaited<ReturnType<typeof lines>>,ready:boolean)=>void,failed:(error:unknown)=>void){
@@ -273,7 +310,7 @@ export async function connectLinkedDm(user:User,db:Firestore,current:()=>boolean
             const line=r.lines.find(l=>l.id===post.id);
             if(!line && post.device!==device.deviceId && !Object.hasOwn(post.copies,device.deviceId)) return {...r,cursor:latest};
             if(!line) throw new Error('Missing local delivery');
-            const saved={...line,confirmedAt:cursor.seconds*1000+Math.floor(cursor.nanoseconds/1000000)};
+            const saved={...line,confirmedAt:cursor.seconds*1000+Math.floor(cursor.nanoseconds/1000000),backupSource:'linked' as const};
             const pos=ordered.findIndex(l=>l.confirmedAt===undefined || l.confirmedAt>saved.confirmedAt);
             ordered.splice(pos<0?ordered.length:pos,0,saved);
             return {...r,lines:ordered,cursor:latest};

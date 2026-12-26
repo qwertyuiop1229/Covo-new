@@ -7,7 +7,7 @@ import {auth,db,firebaseConfig} from '../firebase';
 import {openDeviceVaultStore} from '../crypto/deviceStore';
 import {deviceKeysEqual} from '../crypto/deviceKeys';
 import {rememberedDeviceStore} from '../crypto/rememberedDevice';
-import {createLifecycleClient,openSessionDeviceKeys} from '../services/deviceLifecycleClient';
+import {openSessionDeviceKeys,readLoginDeviceRoster,rememberLoginDmRevision} from '../services/deviceLifecycleClient';
 import {prepareFirstOlmIdentity} from '../services/firestoreOlmDm';
 import {ChatDeviceGate} from './ChatDeviceGate';
 import {DeviceLifecyclePanel} from './DeviceLifecyclePanel';
@@ -19,6 +19,7 @@ const noop = () => {};
 export function LoginDeviceCheck({user,onReady,onInteractionRequired}:{user:User;onReady:(user:User)=>void;onInteractionRequired?:()=>void}) {
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
+  const [transferRequired,setTransferRequired]=useState(false);
   useLayoutEffect(()=>{if(error)onInteractionRequired?.();},[error,onInteractionRequired]);
   const [attempt,retry]=useState(0);
   const added=useRef<DeviceLifecycle | undefined>(undefined);
@@ -30,6 +31,7 @@ export function LoginDeviceCheck({user,onReady,onInteractionRequired}:{user:User
     if(running.current) return;
     running.current=true;
     setBusy(true);
+    performance.mark('covo:device-check');
     try {
       const vault=await openDeviceVaultStore(namespace).read(user.uid);
       if(!vault?.registered) throw new Error();
@@ -40,11 +42,12 @@ export function LoginDeviceCheck({user,onReady,onInteractionRequired}:{user:User
       request.current=controller;
       const committed=added.current;
       added.current=undefined;
-      const roster=committed ?? await withRequestDeadline(controller.signal,signal=>createLifecycleClient(user).read(signal));
+      const roster=committed ?? await readLoginDeviceRoster(user,id,controller.signal);
       if(!live.current || auth.currentUser!==user || readChatLock(user.uid)) return;
       const entry=roster.devices[id];
       if(!entry || entry.revoked || !deviceKeysEqual(entry.keys,vault.publicKeys)){
-        setError('この端末の登録は無効です。別のブラウザーでログインして端末を追加してください。');
+        setError(entry?.revoked ? 'この端末の以前の登録は無効になっています。ここからチャットを使うための手続きを続けられます。' : 'このブラウザーの鍵と登録情報が一致しません。端末の状態を確認してください。');
+        setTransferRequired(true);
         return;
       }
       if(remember && !vault.localUnlock) await rememberedDeviceStore(namespace,user.uid,id).save(secret);
@@ -57,6 +60,8 @@ export function LoginDeviceCheck({user,onReady,onInteractionRequired}:{user:User
             () => !controller.signal.aborted && auth.currentUser===user && !readChatLock(user.uid)), 2500).catch(()=>undefined);
       }
       if(live.current && auth.currentUser===user && !readChatLock(user.uid)) {
+        performance.mark('covo:device-ready');
+        rememberLoginDmRevision(user,id,roster.revision);
         if(!vault.localUnlock) keepUnlock(user,id,secret);
         if(roster.backup || roster.deliveryDevices?.length===2) {
           void import('../services/prepareLinked').then(({prepareLinked})=>
@@ -73,9 +78,15 @@ export function LoginDeviceCheck({user,onReady,onInteractionRequired}:{user:User
       <h1 className="text-xl font-bold">端末の確認</h1>
       <p className="break-all text-sm text-[var(--dc-text-secondary)]">{user.email}</p>
       {error ? <div className="covo-section space-y-3"><p role="alert">{error}</p>
-        <button className="covo-primary" onClick={()=>{setError('');retry(attempt+1);}}>もう一度確認</button></div> :
+        <button className="covo-secondary min-h-11" onClick={()=>{setError('');setTransferRequired(false);retry(attempt+1);}}>もう一度確認</button></div> :
         <ChatDeviceGate login key={attempt} user={user} namespace={namespace} opened={false} busy={busy} unlock={verify} onInteractionRequired={onInteractionRequired}
           transfer={<DeviceLifecyclePanel login onAdded={state=>{added.current=state;}} user={user} onManaged={noop} />} />}
+      {transferRequired && <DeviceLifecyclePanel login user={user} onManaged={noop} onAdded={state=>{
+        added.current=state;
+        setError('');
+        setTransferRequired(false);
+        retry(value=>value+1);
+      }} />}
       <button className="covo-secondary min-h-11" disabled={busy} onClick={()=>void signOut(auth)}>ログアウト</button>
     </div>
   </main>;

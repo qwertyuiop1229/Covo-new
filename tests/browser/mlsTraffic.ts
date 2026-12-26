@@ -20,7 +20,9 @@ export function observeMlsTraffic(server: Server, firestoreOrigin: string, inclu
   const handle = server.listeners('request')[0] as RequestListener;
   const observe: RequestListener = (request, response) => {
     const registration=includeRegistration && (request.url==='/security/v1/registration' || request.url==='/security/v1/platform/access');
-    if (!registration && !request.url?.startsWith('/security/v1/mls/')) return handle.call(server, request, response);
+    const lifecycle=process.env.COVO_HISTORY_BENCH && request.url==='/security/v1/lifecycle';
+    const linked=process.env.COVO_LINKED_BENCH?.startsWith('replace') && request.url==='/security/v1/linked-dm';
+    if (!registration && !lifecycle && !linked && !request.url?.startsWith('/security/v1/mls/')) return handle.call(server, request, response);
     const record: RequestTrace = { method: request.method ?? '', firestore: {}, documents: 0, readBatchSizes: [], writes: 0, requestBodyBytes: 0 };
     response.once('finish', () => { record.status = response.statusCode; });
     records.push(record);

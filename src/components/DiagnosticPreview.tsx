@@ -70,7 +70,7 @@ export function DiagnosticPreview({ compact = false, account, onSubmit }: {
         else setSend({state:'failed',message:'このブラウザーでは設定を保存できません。'});
       }}/>
       <span><strong>エラーが起きたら診断を自動送信する</strong>
-        <span className="mt-1 block text-[var(--dc-text-secondary)]">この端末で検出した直近30分のエラーの種類・件数・時刻と動作環境、アカウントIDを運営に共有します。同じ種類はまとめて送信します。自動送信はここでオフにできます。手動送信は別に1日1回使えます。本文やパスワードは送りません。閲覧期限は最大3日です。</span>
+        <span className="mt-1 block text-[var(--dc-text-secondary)]">この端末で検出した直近30分のエラーの種類・件数・時刻と動作環境、アカウントIDを運営に共有します。同じ種類はまとめて送信します。自動送信はここでオフにできます。手動送信に1日の回数制限はありません。本文やパスワードは送りません。閲覧期限は最大3日です。</span>
       </span>
     </label>}
     <p className="text-sm text-[var(--dc-text-secondary)]">このタブの最近のエラーと、端末の動作環境を端末内で確認できます。</p>

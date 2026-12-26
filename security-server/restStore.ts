@@ -72,6 +72,18 @@ export function restSecurityStore({ project, database = '(default)', token, emul
   const url = origin + '/v1/' + collection;
 
   return {
+    async read(path) {
+      const parts = path.split('/');
+      if (parts.length % 2 !== 0 || parts.some(part => !part || part === '.' || part === '..')) {
+        throw new Error('Invalid Firestore document path');
+      }
+      const response = await fetch(url + '/' + parts.map(encodeURIComponent).join('/'), {
+        headers: { Authorization: 'Bearer ' + await token() }, redirect: 'manual', signal: AbortSignal.timeout(8000),
+      });
+      if (response.status === 404) return undefined;
+      if (!response.ok) throw new FirestoreRequestError(String(response.status));
+      return decodeFields((await response.json() as Document).fields);
+    },
     async transaction(work) {
       const headers = { Authorization: 'Bearer ' + await token(), 'Content-Type': 'application/json' };
         async function request<T>(route: string, body?: object): Promise<T> {
@@ -169,6 +181,18 @@ export function restSecurityStore({ project, database = '(default)', token, emul
               });
             return rows.some(row => Number(row.result?.aggregateFields?.total?.integerValue) >= 100);
           },
+          async latestDmMessageId(path) {
+            const slash = path.lastIndexOf('/');
+            const rows = await post<Array<{document?: Document & {name: string}}>>('/' + path.slice(0, slash) + ':runQuery', {
+              transaction: await ensureTransaction(),
+              structuredQuery: {
+                from: [{ collectionId: path.slice(slash + 1) }], limit: 1,
+                select: { fields: [{ fieldPath: '__name__' }] },
+                orderBy: ['createdAt','__name__'].map(fieldPath => ({ field: { fieldPath }, direction: 'DESCENDING' })),
+              },
+            });
+            return rows.find(row => row.document)?.document?.name.split('/').at(-1) ?? null;
+          },
           async readEvents(path, after) {
             const slash = path.lastIndexOf('/');
             const rows = await post<Array<{ document?: Document }>>('/' + path.slice(0, slash) + ':runQuery', {
@@ -213,6 +237,20 @@ export function restSecurityStore({ project, database = '(default)', token, emul
                 where: { fieldFilter: { field: { fieldPath: 'serverId' }, op: 'EQUAL', value: encode(server) } } },
             });
             return list.flatMap(({ document }) => document ? [document.name.slice(collection.length + 1)] : []);
+          },
+          async listReadReceipts(uid, limit, authored) {
+            const rows = await post<Array<{ document?: Document & { name: string } }>>(':runQuery', {
+              transaction: await ensureTransaction(),
+              structuredQuery: {
+                from: [{ collectionId: 'readReceipts', allDescendants: true }], limit,
+                select: { fields: [{ fieldPath: 'readers' }] },
+                where: { fieldFilter: { field: { fieldPath: authored ? 'author' : 'readers' }, op: authored ? 'EQUAL' : 'ARRAY_CONTAINS', value: encode(uid) } },
+              },
+            });
+            return rows.flatMap(({ document }) => document ? [{
+              path: document.name.slice(collection.length + 1),
+              readers: decodeFields(document.fields).readers as string[],
+            }] : []);
           },
           set: addWrite,
           create: (path, value) => addWrite(path, value, true),

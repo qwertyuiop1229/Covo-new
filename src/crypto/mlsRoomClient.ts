@@ -1,11 +1,12 @@
 import {notifyForMessage} from '../utils/secureMessageActions';
 import {transferable,mergeTransferred,type HistoryLine} from './historyTransfer';
+import {backupRows,openHistoryBackup,sealHistoryBackup,type BackupKey,type GroupCheckpoint} from './historyBackup';
 import { historySender, rememberHistory, type HistoryQueue } from '../utils/historyConsent';
 import { expireLocalPosts, trimSecureHistory } from '../utils/secureHistory';
 import { signAction } from './deviceLifecycle';
 import { openEncryptedStore } from './encryptedStore';
 import { removed, acceptMlsWelcome, commitMlsChange, encryptMlsMessage, newMlsGroup, newMlsPackage,
-  receiveMlsEvent, type MlsCommand, type MlsLine, type MlsMember, type MlsRoom, type MlsSendReceipt, type MlsView,
+  receiveMlsEvent, type MlsCommand, type MlsEvent, type MlsLine, type MlsMember, type MlsRoom, type MlsSendReceipt, type MlsView,
   type PreparedMlsJoin } from './mlsGroup';
 import type { MlsTransport } from '../services/mlsTransport';
 
@@ -22,6 +23,7 @@ interface LocalRoom extends HistoryQueue {
   waiting?: MlsLine[];
   pending?: { command: Extract<MlsCommand, { op: 'commit' | 'send' }>; state?: string; line?: MlsLine };
 }
+export type LiveSignal = { seq: number; revision: number; moderationSeq?: number; event?: MlsEvent };
 export const MLS_SEND_QUEUE_LIMIT = 20;
 const emptyRoom = (): LocalRoom => ({ cursor: 0, roster: [], lines: [] });
 const isConflict = (error: unknown) => typeof error === 'object' && error !== null && 'status' in error && error.status === 409;
@@ -50,12 +52,18 @@ export async function openMlsRoom(namespace: string, key: string, uid: string, d
   async function apply(local: LocalRoom, view: MlsView) {
     const room = view.room;
     const member = me(room);
+    const previous = local.roster.find(entry=>entry.uid===uid && entry.device===device);
+    if (local.state && (!member || previous?.packageId!==member.packageId || previous.membershipStarted!==member.membershipStarted)) {
+      // Plaintext display history is authorized for the membership that read it.
+      local = {...emptyRoom(),joining:local.joining,initial:local.initial,requested:local.requested,
+        removedIds:local.removedIds,moderationCursor:local.moderationCursor};
+    }
     if (!member) {
       const joinedQueue = room?.joins.some((entry) => entry.uid === uid && entry.packageId === local.joining?.join.packageId);
       if (joinedQueue && !local.requested) return { ...local, requested: true };
-      if (local.requested && !joinedQueue) return { ...emptyRoom(), lines: local.lines, removedIds: local.removedIds, moderationCursor: local.moderationCursor };
-      return local.state || local.cursor || local.pending || local.waiting?.length
-        ? { ...local, state: undefined, roster: [], cursor: 0, pending: undefined, waiting: undefined }
+      if (local.requested && !joinedQueue) return { ...emptyRoom(), removedIds: local.removedIds, moderationCursor: local.moderationCursor };
+      return local.lines.length || local.cursor || local.pending || local.waiting?.length
+        ? { ...local, lines:[], roster: [], cursor: 0, pending: undefined, waiting: undefined, historyCandidates:undefined }
         : local;
     }
     if (local.state && !view.events.some((entry) => entry.seq > local.cursor)) return local;
@@ -108,12 +116,21 @@ export async function openMlsRoom(namespace: string, key: string, uid: string, d
     return working;
   }
 
-  async function sync() {
+  async function sync(signal?: LiveSignal) {
     const cursor = await group.update(async (value) => {
       const state = value ?? emptyRoom();
       return { state, result: { after: state.cursor, moderationAfter: state.moderationCursor ?? 0 } };
     }, () => ({ after: 0, moderationAfter: 0 }));
     if (disposed) throw new Error('MLS session closed');
+    const room = lastView?.room;
+    const event = signal?.event;
+    if (lastView && room && !room.closed && me(room) && !room.joins.length && !room.removals.length
+      && signal && event?.kind === 'message' && event.epoch === room.epoch
+      && event.seq === signal.seq && event.seq === cursor.after + 1 && room.seq === cursor.after
+      && signal.revision === room.revision && signal.moderationSeq === (room.moderationSeq ?? 0)
+      && signal.moderationSeq === cursor.moderationAfter) {
+      return applyView({ ...lastView, room: { ...room, seq: event.seq }, events: [event], moderated: [] });
+    }
     return applyView(await transport.read(cursor.after, cursor.moderationAfter));
   }
 
@@ -227,6 +244,56 @@ export async function openMlsRoom(namespace: string, key: string, uid: string, d
   }
 
   return {
+    backup(keyForFile: BackupKey, scope: string, current: () => boolean, changed: (lines: MlsLine[]) => void) {
+      function check() { if (disposed || !current()) throw Error('history-changed'); }
+      function localMatches(local: LocalRoom | undefined, room: MlsRoom) {
+        return local?.state && !local.pending && !local.waiting?.length && local.cursor === room.seq
+          && (local.moderationCursor ?? 0) === (room.moderationSeq ?? 0)
+          && local.roster.some(entry => entry.packageId === (me(room) || undefined)?.packageId);
+      }
+      return {
+        save: () => network(async () => {
+          check();
+          const {view, local} = await sync();
+          check();
+          const room = view.room;
+          const currentMember = room && me(room);
+          if (!room || !currentMember || !currentMember.membershipStarted || room.joins.length || room.removals.length
+            || !localMatches(local, room)) throw Error('history-changed');
+          const checkpoint: GroupCheckpoint = {seq:room.seq, moderation:room.moderationSeq??0, member:currentMember.membershipStarted};
+          const sealed = await sealHistoryBackup(keyForFile,scope,checkpoint,
+            backupRows(transferable(local.lines,local.removedIds), Date.now(), checkpoint.member));
+          check();
+          return sealed;
+        }),
+        restore: (file: File) => network(async () => {
+          check();
+          const {checkpoint, lines} = await openHistoryBackup(keyForFile,scope,file);
+          const candidate = checkpoint as Partial<GroupCheckpoint> | null;
+          if (!candidate || !Number.isSafeInteger(candidate.seq) || candidate.seq! < 0
+            || !Number.isSafeInteger(candidate.moderation) || candidate.moderation! < 0
+            || !Number.isSafeInteger(candidate.member) || candidate.member! <= 0) throw Error('history-file');
+          if (!transport.checkHistory) throw Error('history-changed');
+          const view = await transport.checkHistory(candidate as GroupCheckpoint);
+          check();
+          const currentMember = view.room && me(view.room);
+          if (!view.room || !currentMember || currentMember.membershipStarted !== candidate.member) throw Error('history-changed');
+          const room = view.room;
+          const {merged, added} = await group.update(async local => {
+            check();
+            if (!local || !localMatches(local,room)) throw Error('history-changed');
+            const visible = backupRows(lines,Date.now(),candidate.member);
+            const merged = mergeTransferred(local.lines,visible,local.removedIds,local.historyCandidates?.map(([id])=>id));
+            const ids = new Set(local.lines.map(line => line.id));
+            const added = merged.filter(line => !ids.has(line.id)).length;
+            return {state: added ? {...local,lines:merged} : local,result:{merged,added}};
+          });
+          check();
+          changed(merged);
+          return added;
+        }),
+      };
+    },
     history(room:MlsRoom,incoming?:HistoryLine[]){
       return network(()=>group.update<MlsLine[]>(async stored=>{
         if(!stored?.state || stored.pending || stored.waiting?.length || stored.cursor!==room.seq ||
@@ -239,8 +306,8 @@ export async function openMlsRoom(namespace: string, key: string, uid: string, d
       }));
     },
     close() { disposed = true; group.close(); },
-    sync(commitAutomatically = true) { return network(async () => {
-      const current = await sync();
+    sync(commitAutomatically = true, signal?: LiveSignal) { return network(async () => {
+      const current = await sync(signal);
       const { view, local } = current;
       if (local.pending?.command.op === 'commit') return transmit(local.pending.command);
       if (commitAutomatically && !local.pending && view.room && me(view.room) && local.state && local.cursor === view.room.seq

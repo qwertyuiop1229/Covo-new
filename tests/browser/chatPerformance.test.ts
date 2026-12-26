@@ -103,15 +103,30 @@ test('measure list and legacy chat subscriptions during navigation and reconnect
         });
       },
       transform(_code, id) {
+        if (id.replace(/\\/g, '/').endsWith('/src/hooks/useCovoSession.ts')) {
+          return _code.replace(/\bonSnapshot\(/g,'traceSnapshot(')+`
+            function traceSnapshot(target,...rest) {
+              const name=target._query?.path?.lastSegment();
+              if(name==='messages')console.info('39G:history',target._query.path.firstSegment(),target._query.limit);
+              if(name==='dmThreads'||name==='joinedServers'){
+                (window.listCalls??=[]).push(name);
+              }
+              return onSnapshot(target,...rest);
+            }`;
+        }
         if (!id.replace(/\\/g, '/').endsWith('/src/firebase.ts')) return;
         return `
           import { initializeApp } from 'firebase/app';
           import { connectFirestoreEmulator, getFirestore } from 'firebase/firestore';
+          import { connectFirestoreEmulator as connectLite, getFirestore as getLite } from 'firebase/firestore/lite';
           export const firebaseConfig = { projectId: '${project}', firestoreDatabaseId: '(default)' };
-          export const db = getFirestore(initializeApp(firebaseConfig));
+          const app = initializeApp(firebaseConfig);
+          export const db = getFirestore(app);
           const currentUser = { uid: '${uid}', emailVerified: true };
-          connectFirestoreEmulator(db, '127.0.0.1', ${firestorePort}, { mockUserToken: { sub: currentUser.uid, email_verified: true } });
-          export const auth = { currentUser, onAuthStateChanged(callback) { void callback(currentUser); return () => {}; } };
+          const options = { mockUserToken: { sub: currentUser.uid, email_verified: true } };
+          connectFirestoreEmulator(db, '127.0.0.1', ${firestorePort}, options);
+          connectLite(getLite(app), '127.0.0.1', ${firestorePort}, options);
+          export const auth = { app, currentUser, onAuthStateChanged(callback) { void callback(currentUser); return () => {}; } };
           export const rtdb = null, isRtdbEnabled = false;
           export const OperationType = {};
           export function handleFirestoreError(error) { throw error; }
@@ -128,8 +143,21 @@ test('measure list and legacy chat subscriptions during navigation and reconnect
   await context.route(/^(?:https?):\/\/(?!127\.0\.0\.1:)/, (route) => route.abort());
   const tabs = await Promise.all([context.newPage(), context.newPage()]);
   const traces = tabs.map((page) => {
+    const events:string[]=[];
+    const failed = new WeakSet<object>();
+    const requests = new Map<object,object>();
+    page.on('requestfailed', req=>failed.add(req));
+    page.on('response', res=>{if(res.status()>=400)failed.add(res.request())});
+    page.on('console',msg=>{if(msg.text().startsWith('39G:'))events.push(msg.text())});
+    page.on('requestfailed',req=>{if(req.url().includes('/Listen/channel'))events.push('failed '+req.failure()?.errorText)});
+    page.on('response',res=>{if(res.url().includes('/Listen/channel')&&res.status()>=400)events.push('status '+res.status())});
     const queries: string[] = [];
     const channelParents: string[] = [];
+    const restrictionTargets = new Set<number>();
+    const history:{id:number,channel:boolean,resume:boolean}[]=[];
+    const streams=new Map<string,number>();
+    const commands:{stream:number,collection:string,id:number,rid:string|null,offset:string|null,slot:string,resume:boolean}[]=[];
+    const initialLists:Record<string,number[]>={dmThreads:[],joinedServers:[]};
     let queryBytes = 0;
     page.on('request', (request) => {
       const url = new URL(request.url());
@@ -138,10 +166,22 @@ test('measure list and legacy chat subscriptions during navigation and reconnect
         if (!key.endsWith('__data__')) continue;
         const target = JSON.parse(value).addTarget;
         if (target?.documents?.documents?.some((path: string) => path.includes('/handles/'))) queries.push('handles');
+        // A WebChannel reconnect can transmit the same logical target again.
+        if (target?.documents?.documents?.some((path: string) => path.includes('/accountRestrictions/'))) {
+          restrictionTargets.add(target.targetId);
+        }
         const query = target?.query;
         const collection = query?.structuredQuery?.from?.[0]?.collectionId;
         if (!collection) continue;
         queries.push(collection);
+        if(collection==='messages')history.push({id:target.targetId,channel:query.parent.includes('/channels/'),resume:!!target.resumeToken});
+        if(Object.hasOwn(initialLists,collection)){
+          initialLists[collection].push(target.targetId);
+          const sid=url.searchParams.get('SID');
+          if(sid && !streams.has(sid))streams.set(sid,streams.size+1);
+          commands.push({stream:sid?streams.get(sid)!:0,collection,id:target.targetId,rid:url.searchParams.get('RID'),offset:new URLSearchParams(request.postData()??'').get('ofs'),slot:key,resume:!!target.resumeToken});
+          requests.set(commands.at(-1)!,request);
+        }
         if (collection === 'channels') channelParents.push(query.parent);
         if (collection === 'events' || collection === 'reactions') queryBytes += Buffer.byteLength(value);
       }
@@ -150,11 +190,17 @@ test('measure list and legacy chat subscriptions during navigation and reconnect
       counts: () => Object.fromEntries(['dmThreads', 'joinedServers', 'channels', 'members', 'roles', 'messages', 'reactions', 'events']
         .map((name) => [name, queries.filter((entry) => entry === name).length])),
       inactiveChannelTargets: () => channelParents.filter((parent) => parent.endsWith('/' + other)).length,
+      accepted:()=>commands.filter(command=>!failed.has(requests.get(command)!)),
+      events,commands, history, listIds:()=>structuredClone(initialLists),
       searches: () => queries.filter((name) => name === 'handles').length,
       directoryLists: () => queries.filter((name) => name === 'users_public').length,
+      restrictions: () => restrictionTargets.size,
       bytes: () => queryBytes,
     };
   });
+  let ready=0;
+  let release!:()=>void;
+  const bothReady=new Promise<void>(resolve=>{release=resolve;});
   await Promise.all(tabs.map(async (page, index) => {
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
@@ -165,21 +211,42 @@ test('measure list and legacy chat subscriptions during navigation and reconnect
     await approve.waitFor();
     assert.equal(traces[index].counts().dmThreads,0);
     assert.equal(traces[index].counts().joinedServers,0);
-    await approve.click();
+    if (++ready===tabs.length)release();
+    await bothReady;
+    if (index===1 && process.env.COVO_STAGGER) {
+      await tabs[0].getByText('旧サーバー履歴',{exact:true}).waitFor();
+    }
+    if (process.env.COVO_RECONNECT && index===0) {
+      let interrupted=false;
+      await page.route(/127\.0\.0\.1:\d+\/.*Listen\/channel/, route=>{
+        if (!interrupted && route.request().postData()?.includes('joinedServers')) {
+          interrupted=true;
+          if(process.env.COVO_RECONNECT==='sid')return route.fulfill({status:400,body:'Unknown SID',headers:{'access-control-allow-origin':origin,'access-control-allow-credentials':'true'}});
+          return route.abort('connectionreset');
+        }
+        return route.continue();
+      });
+    }
+    traces[index].events.push('approve');await approve.click();
     await page.getByRole('button', { name: '作業DM' }).waitFor().catch((cause) => {
       throw new Error('Session could not load its DM list: ' + errors.join(' / '), { cause });
     });
     await page.getByRole('button', { name: '作業サーバー', exact: true }).waitFor();
-    await page.getByRole('button', { name: '作業DM' }).click();
+    traces[index].events.push('dm');await page.getByRole('button', { name: '作業DM' }).click();
     await page.getByText('旧DM履歴', { exact: true }).waitFor();
-    await page.getByRole('button', { name: '作業サーバー', exact: true }).click();
+    traces[index].events.push('channel');await page.getByRole('button', { name: '作業サーバー', exact: true }).click();
     await page.getByText('作業チャンネル', { exact: true }).waitFor();
     await page.getByText('旧サーバー履歴', { exact: true }).waitFor();
     await page.getByText('メンバー 2人', { exact: true }).waitFor();
     await page.getByText('自分のロール reader', { exact: true }).waitFor();
   }));
+  for(const trace of traces) {
+    assert.deepEqual(trace.events.filter(e=>e.startsWith('39G:history')),['39G:history dmThreads 1','39G:history servers 1']);
+  }
+  t.diagnostic(JSON.stringify({startup:traces.map(t=>t.events),initialHistory:traces.map(t=>t.history)}));
   const [primary, secondary] = tabs;
   const beforeRoundTrip = traces[0].counts();
+  assert.deepEqual(traces.map(trace => trace.restrictions()), [1, 1]);
   await primary.getByRole('button', { name: '作業DM', exact: true }).click();
   await primary.getByText('旧DM履歴', { exact: true }).waitFor();
   await database.transaction(async txn => {
@@ -191,8 +258,29 @@ test('measure list and legacy chat subscriptions during navigation and reconnect
   assert.equal(afterRoundTrip.members, beforeRoundTrip.members);
   assert.equal(afterRoundTrip.roles, beforeRoundTrip.roles);
   assert.equal(afterRoundTrip.channels, beforeRoundTrip.channels);
+  assert.equal(traces[0].restrictions(), 1);
   t.diagnostic(JSON.stringify({ roundTripTargets: { members: afterRoundTrip.members - beforeRoundTrip.members,
     roles: afterRoundTrip.roles - beforeRoundTrip.roles, channels: afterRoundTrip.channels - beforeRoundTrip.channels } }));
+  const lists=traces.map(trace=>trace.listIds());
+  const calls=await Promise.all(tabs.map(p=>p.evaluate(()=>(window as Window & {listCalls?:string[]}).listCalls?.slice().sort())));
+  t.diagnostic(JSON.stringify({initialTargetIds:lists,calls,history:traces.map(t=>t.history),wire:traces.map(t=>t.commands)}));
+  for (const registered of calls) assert.deepEqual(registered,['dmThreads','joinedServers']);
+  for(const pair of lists)for(const ids of Object.values(pair)) assert.equal(new Set(ids).size,1);
+  // A new Firestore stream must reattach its existing targets. Reject duplicate
+  // application listeners, target IDs or commands within a single stream.
+  for (const trace of traces) {
+    const commands=trace.accepted();
+    assert.ok(commands.length>=2);
+    if(process.env.COVO_RECONNECT && trace===traces[0])assert.ok(trace.commands.length>commands.length);
+    const streams = new Set(commands.map(c=>c.stream));
+    if(streams.size>1) {
+      assert.ok(!streams.has(0));
+      t.diagnostic('Startup Listen streams including reconnects: '+streams.size);
+    }
+    for(const stream of streams) {
+      assert.deepEqual(commands.filter(c=>c.stream===stream).map(c=>c.collection).sort(),['dmThreads','joinedServers']);
+    }
+  }
   const beforeModal = traces.map((trace) => trace.counts());
   const inactiveBefore = traces.map((trace) => trace.inactiveChannelTargets());
   assert.deepEqual(inactiveBefore, [1, 1]);
@@ -226,9 +314,7 @@ test('measure list and legacy chat subscriptions during navigation and reconnect
   const final = traces.map((trace) => trace.counts());
   t.diagnostic(JSON.stringify({ beforeModal, afterReconnect, final,
     inactiveBefore, inactiveAfterReconnect, eventAndReactionCommandBytes: traces.map((trace) => trace.bytes()) }));
-  assert.deepEqual(beforeModal.map((trace) => [trace.dmThreads, trace.joinedServers, trace.channels, trace.members]), [
-    [1, 1, 2, 1], [1, 1, 2, 1],
-  ]);
+  assert.deepEqual(beforeModal.map(trace => [trace.channels, trace.members]), [[2, 1], [2, 1]]);
   // The history streams can resume an SDK target or open a new one independently.
   assert.equal(beforeModal[1].messages, 2);
   assert.ok(afterRoundTrip.messages - beforeRoundTrip.messages <= 2);
@@ -236,7 +322,7 @@ test('measure list and legacy chat subscriptions during navigation and reconnect
   assert.deepEqual(afterReconnect.map((trace) => trace.events), [1, 0]);
   assert.deepEqual(final.map((trace) => trace.events), [1, 1]);
   assert.deepEqual(final.map((trace) => trace.reactions), [0, 0]);
-  assert.ok(afterReconnect[1].dmThreads >= 2 && afterReconnect[1].channels >= 4 && afterReconnect[1].members >= 2);
+  assert.ok(afterReconnect[1].dmThreads > beforeModal[1].dmThreads && afterReconnect[1].channels >= 4 && afterReconnect[1].members >= 2);
   assert.ok(inactiveAfterReconnect[1] >= 2);
   await primary.getByRole('button', { name: 'イベントを開く' }).click();
   await primary.getByText('再接続後の定例会', { exact: true }).waitFor();
@@ -419,6 +505,29 @@ test('measure list and legacy chat subscriptions during navigation and reconnect
   assert.equal(traces[0].counts().members, beforeHiddenTrip.members + 1);
   assert.equal(traces[0].counts().roles, beforeHiddenTrip.roles + 1);
   t.diagnostic('Inactive server membership and role subscriptions were recreated once after hiding the tab.');
+  const beforeReturn = traces[0].counts().messages;
+  await primary.getByRole('button', { name: '作業DM 更新' }).click();
+  await primary.getByText('更新中のDM履歴', { exact: true }).waitFor();
+  await primary.getByRole('button', { name: '招待で参加したサーバー' }).click();
+  await primary.getByText('自分のロール after-hidden', { exact: true }).waitFor();
+  await delay(300);
+  assert.equal(traces[0].counts().messages - beforeReturn, 1,
+    'Recheck the populated DM archive, skip the already confirmed empty channel archive');
+
+  // A reload must still restore the existing destination after device approval.
+  const reopen = async (text: string) => {
+    const before=traces[0].history.length;
+    await primary.reload();
+    const gate=primary.getByText('端末確認を完了');
+    await gate.waitFor();
+    assert.equal(traces[0].history.length,before);
+    await gate.click();
+    await primary.getByText(text,{exact:true}).waitFor();
+  };
+  await reopen('招待で開くチャンネル');
+  await primary.getByRole('button',{name:'作業DM 更新'}).click();
+  await primary.getByText('更新中のDM履歴',{exact:true}).waitFor();
+  await reopen('更新中のDM履歴');
 });
 
 async function openMessageMenu(row: Locator) {
@@ -508,7 +617,8 @@ test('measure both chat screens with real encryption, local services and indepen
         }
         if (['SecureDm', 'SecureGroupChat'].some((name) => path.endsWith('/src/components/' + name + '.tsx'))) {
           return code.replace(/enqueue\(payload, [^\n]+?\)\.then\(\(next\) => \{/, '$&\n      window.benchmarkQueueSaved();')
-            .replace('const signal = snapshot.data();', '$&\n        if (signal && !snapshot.metadata.fromCache) window.mlsSignals.push(signal.seq);');
+            .replace('const signal = snapshot.data();', '$&\n        if (signal && !snapshot.metadata.fromCache) window.mlsSignals.push(signal.seq);'
+              + '\n        if (signal && window.benchmarkCountersOnly) delete signal.event;');
         }
         // This local server has no push binding. Keep the same DM-only benchmark scope.
         if(!process.env.COVO_TEST_PUSH_FAILURE && path.endsWith('/src/services/pushService.ts'))return code.replaceAll('import.meta.env.VITE_COVO_SECURITY_API_URL','undefined');
@@ -543,7 +653,7 @@ test('measure both chat screens with real encryption, local services and indepen
   t.after(async () => { await vite.close(); await rm(cacheDir, { recursive: true, force: true }); });
   await vite.listen();
   const origin = `http://127.0.0.1:${(vite.httpServer!.address() as AddressInfo).port}`;
-  const claims = new Map<string, { uid: string; email_verified: true; covoDevice: string }>();
+  const claims = new Map<string, { uid: string; email_verified: true; covoDevice?: string; auth_time?: number }>();
   const accountEmails=new Map<string,string>();
   const auth = {
     async getUser(uid:string){return {email:accountEmails.get(uid),emailVerified:accountEmails.has(uid),disabled:false};},
@@ -551,7 +661,7 @@ test('measure both chat screens with real encryption, local services and indepen
     async verifyIdToken(token: string) {
       const identity = claims.get(token);
       if (!identity) throw new Error('Unknown benchmark credential');
-      mlsTraffic.identify(identity.uid[0]);
+      mlsTraffic.identify(process.env.COVO_LINKED_BENCH?.startsWith('replace') && identity.covoDevice ? identity.covoDevice : identity.uid[0]);
       return identity;
     },
   } as unknown as Auth;
@@ -596,14 +706,16 @@ test('measure both chat screens with real encryption, local services and indepen
         docs:log.reduce((n,r)=>n+r.documents,0),queries:log.reduce((n,r)=>n+(r.firestore.runQuery??0),0),
         writes:log.reduce((n,r)=>n+r.writes,0)}));
     }
-    for(let i=0;i<10;i++){
-      const run=randomBytes(8).toString('hex'),ids=['a'+run,'b'+run],root='servers/benchmark-'+run;
-      const group=i>=5;
+    const crowd=process.env.COVO_TWENTY==='crowd';
+    const large=process.env.COVO_ROOM==='20';
+    for(let i=0;i<(crowd?(large?1:2):10);i++){
+      const run=randomBytes(8).toString('hex'),ids=Array.from(crowd?(large?'abcdefghijklmnopqrst':'abcdefghij'):'ab',letter=>letter+run),root='servers/benchmark-'+run;
+      const group=crowd||i>=5;
       await database.transaction(async tx=>{
         for(const id of ids)tx.set('registrationAdmissions/'+id,{at:1});
-        tx.set('dmThreads/'+ids.join('__'),{id:ids.join('__'),participantIds:ids,lastMessageText:'',lastMessageSenderId:'',createdAt:new Date(),updatedAt:new Date()});
+        if(!crowd)tx.set('dmThreads/'+ids.join('__'),{id:ids.join('__'),participantIds:ids,lastMessageText:'',lastMessageSenderId:'',createdAt:new Date(),updatedAt:new Date()});
         tx.set(root,{ownerId:ids[0]});tx.set(root+'/channels/general',{type:'text'});
-        for(const uid of ids)tx.set(root+'/members/'+uid,{uid});
+        for(const uid of ids)tx.set(root+'/members/'+uid,crowd ? {uid,joinedAt:new Date()} : {uid});
       });
       const pair=await Promise.all(ids.map(async(uid,j)=>{
         const p=await browser.newPage({viewport:{width:j?390:1240,height:900}});
@@ -634,9 +746,10 @@ test('measure both chat screens with real encryption, local services and indepen
         });
         cdp.on('Network.dataReceived',e=>{if(observed.has(e.requestId))traffic.down+=e.dataLength;});
         const credential=randomBytes(20).toString('hex');
-        await p.goto(origin+'/tests/browser/chatPerformance.html?'+new URLSearchParams({role:uid[0],run,mode:group?'mls':'dm',api,credential,firestore:emulator![1]}));
+        await p.goto(origin+'/tests/browser/chatPerformance.html?'+new URLSearchParams({role:uid[0],run,...(crowd?{crowd:large?'20':'10'}:{}),mode:group?'mls':'dm',api,credential,firestore:emulator![1]}));
         await p.waitForFunction(()=>!!window.benchmarkDevice);
         const device=await p.evaluate(()=>window.benchmarkDevice);
+        claims.set('login-' + credential, { uid, email_verified: true, auth_time: Math.floor(Date.now() / 1000) });
         claims.set(credential,{uid,email_verified:true,covoDevice:device});
         return p;
       }));
@@ -646,11 +759,63 @@ test('measure both chat screens with real encryption, local services and indepen
       }));
       if(group){
         await pair[0].getByRole('button',{name:'暗号化チャンネルを開始'}).click();
-        await pair[1].getByRole('button',{name:'暗号化チャンネルに参加'}).click();
+        for(const p of pair.slice(1)){
+          await p.getByRole('button',{name:'暗号化チャンネルに参加'}).click();
+          if(crowd){await p.getByRole('button',{name:'ピン留め一覧'}).waitFor();await delay(Number(process.env.COVO_JOIN_DELAY ?? 1300));}
+        }
       }else await Promise.all(pair.map(p=>p.getByRole('button',{name:'照合した鍵を使用'}).click()));
       await Promise.all(pair.map(p=>p.getByRole('button',{name:'ピン留め一覧'}).waitFor()));
       pairs.push(pair);
-      console.log('ready',pairs.length*2);
+      console.log('ready',pairs.length*ids.length);
+      if(crowd){
+        await Promise.all(pair.map(p=>p.locator('textarea:enabled').waitFor()));
+        await delay(1800);
+        sample('join-'+pairs.length);
+        if(large && process.env.COVO_STAY){
+          await delay(19000);
+          sample('watch');
+        }
+        const sendToAll=async(pages:Page[],text:string,readers:number)=>{
+          const sender=pages[0];
+          await sender.locator('textarea').fill(text);
+          await sender.getByRole('button',{name:'グループメッセージを送信'}).click();
+          await delay(1200);
+          await Promise.all(pages.slice(0,readers+1).map(p=>p.locator('article').getByText(text,{exact:true}).waitFor()));
+          const row=sender.locator('article').filter({hasText:text});
+          await row.getByRole('button',{name:'既読 '+readers,exact:true}).waitFor();
+        };
+        if(large){
+          await pair[19].evaluate(()=>window.setBenchmarkVisibility(true));
+          await sendToAll(pair,'partial',18);
+          sample('20-partial');
+          await delay(3000);sample('20-unread-idle');
+          await pair[19].evaluate(()=>window.setBenchmarkVisibility(false));
+          await pair[0].locator('article').filter({hasText:'partial'}).getByRole('button',{name:'既読 19',exact:true}).waitFor();
+          await delay(1000);sample('20-back');
+          await sendToAll(pair,'twenty',19);
+          sample('20');
+          return;
+        }
+        if(!i){
+          await sendToAll(pair,'ten members',9);
+          await delay(900);sample('10');
+        }else{
+          await Promise.all(pairs.map(ps=>ps[9].evaluate(()=>window.setBenchmarkVisibility(true))));
+          await Promise.all(pairs.map((ps,n)=>sendToAll(ps,'partial '+n,8)));
+          await delay(1500);sample('20-partial');
+          await delay(3000);sample('20-unread-idle');
+          await Promise.all(pairs.map(async(ps,n)=>{
+            await ps[9].evaluate(()=>window.setBenchmarkVisibility(false));
+            await ps[0].locator('article').filter({hasText:'partial '+n}).getByRole('button',{name:'既読 9',exact:true}).waitFor();
+          }));
+          sample('20-back');
+          await Promise.all(pairs.map((ps,n)=>sendToAll(ps,'all '+n,9)));
+          await delay(900);sample('20');
+          await sendToAll(pair,'長文'.repeat(900),9);
+          await delay(900);sample('long');
+          return;
+        }
+      }
     }
     const start=Date.now(),minute=process.env.COVO_TWENTY==='full'?60000:3000;
     const until=async(n:number)=>delay(Math.max(0,start+minute*n-Date.now()));
@@ -676,24 +841,31 @@ test('measure both chat screens with real encryption, local services and indepen
     return;
   }
   const groupTest=!!process.env.COVO_MLS_LINKED;
+  const verifyRosterReplacement=process.env.COVO_LINKED_BENCH?.startsWith('replace');
+  const archivedReceiver=Boolean(archive && process.env.COVO_LINKED_BENCH==='replace-archived-receiver');
   const liveQr=!!process.env.COVO_QR_CHAIN && !groupTest;
   const inviteChat=liveQr && (process.env.COVO_QR_CHAIN==='invite' || regularRegistration);
   const ownerChat=liveQr && process.env.COVO_QR_CHAIN==='owner';
   if(process.env.COVO_LINKED_BENCH || groupTest){
-    for(const size of groupTest?[4]:liveQr?[3]:[3,4]){
+    for(const size of groupTest||verifyRosterReplacement?[4]:liveQr?[3]:[3,4]){
       const run=randomBytes(8).toString('hex');
       const ids=['a'+run,'b'+run];
       const pages:Page[]=[];
       let requests=0;
+      let sessionChecks=0;
       for(let i=0;i<size;i++){
         const uid=ids[i%2];
         const page=await browser.newPage({viewport:i>=2?{width:390,height:844}:{width:1280,height:960}});
         page.setDefaultTimeout(14000);await page.addInitScript(()=>{window.mlsSignals=[]});
         page.on('pageerror',e=>console.log('fixture error',e.message));
-        page.on('response',r=>{if(r.url().endsWith('/security/v1/push')){console.log('push failure fixture',r.status());return;}if(r.url().includes('/security/v1/')){requests++;console.log(i,r.url().includes('/attachments/')?'file':r.request().postDataJSON()?.op,r.status());}});
+        page.on('response',r=>{
+          if(r.url().endsWith('/security/v1/session')){sessionChecks++;return;}
+          if(r.url().endsWith('/security/v1/push')){console.log('push failure fixture',r.status());return;}
+          if(r.url().includes('/security/v1/')){requests++;console.log(i,r.url().includes('/attachments/')?'file':r.request().postDataJSON()?.op,r.status());}
+        });
         if(i>=2) await page.addInitScript(value=>Reflect.set(window,'fixtureMaterial',value),await pages[i-2].evaluate(()=>Reflect.get(window,'fixtureMaterial')));
         const credential=randomBytes(20).toString('hex');
-        await page.goto(origin+'/tests/browser/chatPerformance.html?'+new URLSearchParams({role:uid[0],run,linked:'1',...(!groupTest && i===2 && size===4?{archiveFixture:'1'}:{}),mode:groupTest?'mls':'dm',firestore:emulator[1],api,credential}));
+        await page.goto(origin+'/tests/browser/chatPerformance.html?'+new URLSearchParams({role:uid[0],run,linked:'1',...(archivedReceiver && i===0 ?{archive:'1'}:{}),...(!groupTest && i===2 && size===4?{archiveFixture:'1'}:{}),mode:groupTest?'mls':'dm',firestore:emulator[1],api,credential}));
         await page.waitForFunction(()=>Boolean(window.benchmarkDevice));
         const device=await page.evaluate(()=>window.benchmarkDevice);
         claims.set('login-'+credential,{uid,email_verified:true} as any);
@@ -736,7 +908,7 @@ test('measure both chat screens with real encryption, local services and indepen
           const root='servers/benchmark-'+run;
           tx.set(root,{ownerId:ids[0]});
           tx.set(root+'/channels/general',{type:'text'});
-          for(const uid of ids) tx.set(root+'/members/'+uid,{uid});
+          for(const uid of ids) tx.set(root+'/members/'+uid,{uid, joinedAt: new Date(Date.now()-60_000)});
         }
         if(!inviteChat)for(const id of ids)tx.set('registrationAdmissions/'+id,{at:1});
         tx.set('dmThreads/'+ids.join('__'),{participantIds:ids});
@@ -927,8 +1099,29 @@ test('measure both chat screens with real encryption, local services and indepen
           await Promise.all(pages.map(page=>check(page,value)));
           const traffic=mlsTraffic.since(mark).filter(r=>r.method!=='OPTIONS');
           assert.equal(traffic.filter(r=>r.method==='POST').length,1);
-          assert.ok(traffic.filter(r=>r.method==='GET').every(r=>r.documents<=8));
+          assert.equal(traffic.filter(r=>r.method==='GET').length, 0, 'Live recipients should use encrypted signals');
           t.diagnostic(JSON.stringify(traffic));
+        }
+        for(const reader of [pages[1], pages[3]]) {
+          await reader.bringToFront();
+          await reader.locator('article').filter({ hasText: 'multi-0' }).scrollIntoViewIfNeeded();
+          await reader.evaluate(() => window.dispatchEvent(new Event('focus')));
+        }
+        for(const author of [pages[0], pages[2]]) {
+          await author.bringToFront();
+          const row = author.locator('article').filter({ hasText: 'multi-0' });
+          await row.getByRole('button', { name: '既読 1', exact: true }).click();
+          const receipt = author.getByRole('dialog', { name: /読んだ人/ });
+          assert.equal(await receipt.getByRole('listitem').count(), 1);
+          const viewport = author.viewportSize()!;
+          await author.waitForFunction(() => {
+            const dialog = document.querySelector<HTMLDialogElement>('dialog.covo-read-dialog[open]');
+            const bounds = dialog?.getBoundingClientRect();
+            return !!bounds && bounds.left >= 0 && bounds.right <= innerWidth
+              && (innerWidth >= 480 || Math.abs(bounds.bottom - innerHeight) < 2);
+          });
+          assert.ok((await receipt.boundingBox())!.width <= viewport.width);
+          await receipt.getByRole('button', { name: '閉じる', exact: true }).click();
         }
         const credential=new URL(pages[0].url()).searchParams.get('credential');
         const legacy=await fetch('http://127.0.0.1:'+api+'/security/v1/mls/benchmark-'+run+'/general?after=0',{
@@ -1010,6 +1203,96 @@ test('measure both chat screens with real encryption, local services and indepen
         console.log('parallel failure',pages.indexOf(p),i,await p.evaluate(()=>[Reflect.get(window,'linkedFixtureHistory'),document.body.innerText.slice(-500)]));
         throw e;
       }
+      if(verifyRosterReplacement){
+        const viewing=pages[0], revoked=pages[3];
+        const replacement=await browser.newPage({viewport:{width:390,height:844}});
+        replacement.setDefaultTimeout(14000);
+        replacement.on('pageerror',error=>console.log('38F replacement fixture error',error.message));
+        await replacement.addInitScript(value=>Reflect.set(window,'fixtureMaterial',value),
+          await pages[1].evaluate(()=>Reflect.get(window,'fixtureMaterial')));
+        const credential=randomBytes(20).toString('hex');
+        await replacement.goto(origin+'/tests/browser/chatPerformance.html?'+new URLSearchParams({
+          role:'b',run,linked:'1',mode:'dm',firestore:emulator[1],api,credential,fixtureRevision:'3',...(archive && !archivedReceiver ? {archive:'1'} : {}),
+        }));
+        await replacement.waitForFunction(()=>Boolean(window.benchmarkDevice));
+        const key=await replacement.evaluate(()=>Reflect.get(window,'fixturePublic'));
+        claims.set('login-'+credential,{uid:ids[1],email_verified:true} as any);
+        claims.set(credential,{uid:ids[1],email_verified:true,covoDevice:key.deviceId,covoRoster:3} as any);
+        await database.transaction(async tx=>{
+          const path='deviceLifecycle/'+ids[1];
+          const state=(await tx.read(path))!;
+          state.devices[keys[3].deviceId].revoked=true;
+          state.devices[key.deviceId]={keys:key,revoked:false};
+          tx.set(path,{...state,deliveryDevices:[keys[1].deviceId,key.deviceId],revision:3});
+        });
+        let refreshes=0;
+        let directoryBytes=0;
+        viewing.on('request',req=>{
+          if(req.url().endsWith('/linked-dm') && req.postDataJSON()?.op==='directory'){
+            refreshes++;
+            directoryBytes+=req.postDataBuffer()?.length??0;
+          }
+        });
+        const oldCredential=new URL(revoked.url()).searchParams.get('credential');
+        const denied=await fetch('http://127.0.0.1:'+api+'/security/v1/linked-dm',{method:'POST',
+          headers:{Origin:origin,Authorization:'Bearer '+oldCredential,'Content-Type':'application/json'},
+          body:JSON.stringify({op:'directory',peer:ids[0]})});
+        assert.equal(denied.status,403);
+        assert.equal(await revoked.evaluate(()=>Reflect.get(window,'fixtureLinkedInbox')()),'permission-denied');
+        await replacement.bringToFront();
+        await unlock(replacement);
+        await replacement.getByRole('button',{name:'照合した鍵を使用',exact:true}).click();
+        await replacement.getByText('暗号化履歴を同期しています…',{exact:true}).waitFor({state:'hidden'});
+        const rosterRequests=mlsTraffic.mark();
+        await send(replacement,'from-replacement');
+        await once(replacement,'from-replacement');
+        const root='dmThreads/'+ids.join('__')+'/linkedMessages';
+        for(let i=0;i<25;i++){
+          const committed=await database.transaction(tx=>tx.list(root,20,{field:'device',value:key.deviceId,operator:'equal'}));
+          if(committed.length)break;
+          if(i===24)assert.fail('Replacement did not commit: '+(await replacement.getByRole('alert').allTextContents()).join(' / '));
+          await delay(150);
+        }
+        await viewing.bringToFront();
+        if(archivedReceiver){
+          await viewing.getByText(/暗号化履歴の同期が中断されました/).waitFor();
+          assert.equal(await viewing.getByText('from-replacement',{exact:true}).count(),0);
+          assert.equal(refreshes,0);
+          console.log('38F archived receiver reproduces interrupted inbox after replacement');
+          await Promise.all([...pages,replacement].map(p=>p.close()));
+          continue;
+        }
+        try { await once(viewing,'from-replacement'); }
+        catch(error) {
+          console.log('38F DM view states',await viewing.getByRole('alert').allTextContents(),await replacement.getByRole('alert').allTextContents());
+          throw error;
+        }
+        const rosterReads=mlsTraffic.since(rosterRequests).filter(r=>r.role===keys[0].deviceId);
+        assert.equal(rosterReads.length,1);
+        assert.equal(rosterReads[0].writes,0);
+        assert.equal(rosterReads[0].status,200);
+        await send(viewing,'from-open-tab');
+        await replacement.bringToFront();
+        await once(replacement,'from-open-tab');
+        assert.equal(await revoked.getByText('from-open-tab',{exact:true}).count(),0);
+        assert.equal(await viewing.getByRole('button',{name:'照合した新しい鍵に切り替える'}).count(),0);
+        assert.equal(refreshes,1);
+        console.log('38F replacement round trip, directory refreshes',refreshes,'JSON bytes',directoryBytes,'server document lookups',rosterReads[0].documents,'revoked directory',denied.status,'archived sender',Boolean(archive));
+        await Promise.all([...pages,replacement].map(p=>p.close()));
+        continue;
+      }
+      await pages[1].bringToFront();
+      await pages[1].locator('article').filter({ hasText: 'parallel-0' }).scrollIntoViewIfNeeded();
+      await pages[1].evaluate(() => window.dispatchEvent(new Event('focus')));
+      await pages[0].bringToFront();
+      const firstPost = pages[0].locator('article').filter({ hasText: 'parallel-0' });
+      const read = firstPost.getByRole('button', { name: '既読', exact: true });
+      await read.click();
+      const receipt = pages[0].getByRole('dialog', { name: /読んだ人/ });
+      await receipt.waitFor();
+      assert.equal(await receipt.getByRole('listitem').count(), 1);
+      await receipt.getByText('Benchmark DM', { exact: true }).waitFor();
+      await receipt.getByRole('button', { name: '閉じる', exact: true }).click();
       const phone=pages[2];
       await phone.context().setOffline(true);
       await send(phone,'queued');
@@ -1021,7 +1304,7 @@ test('measure both chat screens with real encryption, local services and indepen
       await phone.locator('textarea').waitFor({state:'detached'});
       if(size===4) await phone.evaluate(key=>Reflect.get(window,'fixtureOldLinkedPin')(key),keys[1].accountSigningPublicKey);
       if(size===3){
-        for(let i=0;i<41;i++){
+        for(let i=0;i<82;i++){
           await send(pages[0],'catchup-'+i);
           await once(pages[1],'catchup-'+i);
         }
@@ -1033,9 +1316,9 @@ test('measure both chat screens with real encryption, local services and indepen
       await once(phone,'closed');
       if(size===3){
         const ids=await phone.evaluate(()=>Reflect.get(window,'linkedFixtureHistory') as string[]);
-        assert.equal(ids.length,47);
-        assert.equal(new Set(ids).size,47);
-        for(let i=0;i<41;i++) assert.ok(ids.includes('catchup-'+i));
+        assert.equal(ids.length,88);
+        assert.equal(new Set(ids).size,88);
+        assert.deepEqual(ids.filter(id=>id.startsWith('catchup-')),Array.from({length:82},(_,i)=>'catchup-'+i));
       }else for(const text of ['parallel-0','queued','missed']) await once(phone,text);
       if(size===4){
         await once(phone,'legacy-received');
@@ -1077,7 +1360,7 @@ test('measure both chat screens with real encryption, local services and indepen
       assert.deepEqual(stats[2],[size===4?1:0,1]);
       if(size===3) assert.deepEqual(stats[1],[0,0]);
       if(size===4) assert.deepEqual(stats[3],[1,0]);
-      const before=requests;
+      const before=requests, checksBefore=sessionChecks;
       await phone.evaluate(()=>window.setBenchmarkVisibility(true));
       await send(pages[1],'hidden-message');
       await once(pages[0],'hidden-message');
@@ -1087,7 +1370,33 @@ test('measure both chat screens with real encryption, local services and indepen
       await once(phone,'hidden-message');
       await delay(1500);
       assert.equal(requests,before);
+      assert.equal(sessionChecks-checksBefore,1);
       console.log('Linked UI devices',size,'API calls',requests,'idle',requests-before);
+      await phone.context().setOffline(true);
+      await send(phone,'held-after-reopen');
+      // The composer also renders the draft text. Wait for the persisted queue row.
+      await phone.locator('article').getByText('held-after-reopen',{exact:true}).waitFor();
+      await phone.evaluate(()=>window.setBenchmarkChatOpen(false));
+      await phone.locator('textarea').waitFor({state:'detached'});
+      await phone.context().setOffline(false);
+      await phone.evaluate(()=>window.setBenchmarkChatOpen(true));
+      await unlock(phone);
+      await phone.getByRole('button',{name:'ピン留め一覧'}).waitFor();
+      await phone.locator('article').getByText('held-after-reopen',{exact:true}).waitFor();
+      await delay(500);
+      assert.equal(await pages[1].getByText('held-after-reopen',{exact:true}).count(),0);
+      await phone.getByRole('button',{name:'送信を再確認'}).click();
+      await Promise.all(pages.map(p=>once(p,'held-after-reopen')));
+      const imageReads=downloads;
+      await phone.locator('input[type=file]').setInputFiles({name:'upload.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')});
+      await phone.getByRole('button',{name:'暗号化して送信',exact:true}).click();
+      await Promise.all(pages.map(async p=>{
+        const img=p.locator('article .covo-inline-image').last();
+        await img.scrollIntoViewIfNeeded();
+        await p.locator('article .covo-inline-image[data-ready=true]').last().waitFor();
+      }));
+      assert.equal(downloads-imageReads,size-1);
+      console.log('Linked image downloads',size,downloads-imageReads);
       const initialWrites=writes, initialReads=downloads;
       await phone.locator('input[type=file]').setInputFiles({name:'sample.txt',mimeType:'text/plain',buffer:Buffer.from('private text example')});
       await phone.getByRole('button',{name:'暗号化して送信',exact:true}).click();
@@ -1116,8 +1425,9 @@ test('measure both chat screens with real encryption, local services and indepen
         lastMessageText: '', lastMessageSenderId: '', createdAt: new Date(), updatedAt: new Date() });
       txn.set(server, { ownerId: uid });
       txn.set(server + '/channels/general', { type: 'text' });
-      txn.set(server + '/members/' + uid, { uid });
-      txn.set(server + '/members/' + peer, { uid: peer });
+      const joinedAt = new Date(Date.now() - 60_000);
+      txn.set(server + '/members/' + uid, { uid, joinedAt });
+      txn.set(server + '/members/' + peer, { uid: peer, joinedAt });
     });
     const pages = await Promise.all([uid, peer].map(async (identity) => {
       const context = await browser.newContext({ viewport: { width: 900, height: 1440 }, reducedMotion: 'reduce' });
@@ -1132,6 +1442,7 @@ test('measure both chat screens with real encryption, local services and indepen
       await page.waitForFunction(() => Boolean(window.benchmarkDevice));
       const device = await page.evaluate(async () => window.benchmarkDevice);
       assert.ok(device);
+      claims.set('login-' + credential, { uid: identity, email_verified: true, auth_time: Math.floor(Date.now() / 1000) });
       claims.set(credential, { uid: identity, email_verified: true, covoDevice: device });
       return page;
     }));
@@ -1298,6 +1609,54 @@ test('measure both chat screens with real encryption, local services and indepen
         initialTraffic = traffic.totals();
         traffic.stop();
       }
+      if (process.env.COVO_HISTORY_BENCH) {
+        await confirmed(firstMarker);
+        const dialog=sender.getByRole('dialog',{name:'履歴を引き継ぐ'});
+        const open=()=>sender.getByRole('button',{name:'履歴を引き継ぐ'}).click();
+        const done=()=>dialog.getByRole('button',{name:'完了',exact:true}).click();
+        await open();
+        const backupTraffic=mlsTraffic.mark();
+        await dialog.getByRole('button',{name:'暗号化ファイルを作る'}).click();
+        const download=sender.waitForEvent('download');
+        await dialog.getByRole('link',{name:'ファイルを保存'}).click();
+        const file=(await (await download).path())!;
+        const saved=mlsTraffic.since(backupTraffic).filter(trace=>trace.role==='a');
+        const restoreTraffic=mlsTraffic.mark();
+        await done();
+        await open();
+        await dialog.getByLabel('履歴バックアップを開く').setInputFiles(file);
+        await dialog.getByText('追加できる履歴はありませんでした。').waitFor();
+        const restored=mlsTraffic.since(restoreTraffic).filter(trace=>trace.role==='a');
+        assert.ok(saved.length <= (dm ? 2 : 1) && saved.length > 0);
+        assert.ok(restored.length <= (dm ? 2 : 1) && restored.length > 0);
+        assert.ok([...saved,...restored].every(trace=>trace.writes===0));
+        t.diagnostic(JSON.stringify({protocol,backupTraffic:{saved,restored}}));
+        await done();
+        await openMessageMenu(row(sender,firstMarker));
+        await sender.getByRole('button',{name:dm?'送信を取り消す':'メッセージを削除',exact:true}).click();
+        await sender.getByRole('dialog').getByRole('button',{name:dm?'送信を取り消す':'削除する',exact:true}).click();
+        await row(recipient,firstMarker).waitFor({state:'detached'});
+        await open();
+        await dialog.getByLabel('履歴バックアップを開く').setInputFiles(file);
+        await dialog.getByRole('alert').getByText(/保存後に会話が更新/).waitFor();
+        assert.equal(await row(sender,firstMarker).count(),0);
+        t.diagnostic(JSON.stringify({protocol,exported:true,duplicateImportRejected:true,retractionStayedRemoved:true}));
+        if (!dm) {
+          await dialog.getByRole('button',{name:'閉じる',exact:true}).click();
+          const prior='benchmark-before-leave';
+          await postWithoutRecipient(prior);
+          await row(recipient,prior).waitFor();
+          await recipient.getByRole('button',{name:'参加者一覧'}).click();
+          await recipient.getByRole('button',{name:'チャンネルから退出'}).click();
+          await recipient.getByRole('button',{name:'確定',exact:true}).click();
+          const rejoin=recipient.getByRole('button',{name:'暗号化チャンネルに参加',exact:true});
+          await rejoin.click();
+          await recipient.waitForFunction(selector=>document.querySelector<HTMLTextAreaElement>(selector)?.disabled===false,composer);
+          assert.equal(await row(recipient,prior).count(),0);
+          t.diagnostic('A new MLS membership does not show text stored before leaving.');
+        }
+        continue;
+      }
       if (!dm) {
         await confirmed(firstMarker);
         await pace();
@@ -1310,9 +1669,10 @@ test('measure both chat screens with real encryption, local services and indepen
         const signals = await recipient.evaluate((offset) => window.mlsSignals.slice(offset), signalOffset);
         const warm = mlsTraffic.since(mark);
         assert.deepEqual(warm.filter(({ role }) => role === 'a').map(({ method, status }) => [method, status]), [['POST', 200]]);
-        assert.deepEqual(warm.filter(({ role }) => role === 'b').map(({ method, status }) => [method, status]), [['GET', 200]]);
+        assert.deepEqual(warm.filter(({ role }) => role === 'b'), []);
         assert.ok(warm.every(({ firestore }) => !firestore.beginTransaction));
-        assert.equal(warm.find(({ role }) => role === 'b')?.firestore.runQuery, 1);
+        const freshSend=warm.find(({ role, method }) => role === 'a' && method === 'POST')!;
+        assert.ok(mlsTraffic.paths(freshSend).every(path=>!path.includes('/events/')));
         assert.ok(signals.length > 0, 'The recipient must observe a server signal');
         t.diagnostic(JSON.stringify({ mlsWarm: warm, recipientSignals: new Set(signals).size }));
 
@@ -1357,14 +1717,42 @@ test('measure both chat screens with real encryption, local services and indepen
           await page.setViewportSize(viewport);
         }
       }
+      if (!dm) {
+        // Same registered accounts, room and payload with a counter-only notification.
+        await recipient.evaluate(() => Reflect.set(window, 'benchmarkCountersOnly', true));
+        const mark = mlsTraffic.mark();
+        await sendMessage('benchmark-control');
+        await confirmed('benchmark-control');
+        const control = mlsTraffic.since(mark).filter(request => request.method !== 'OPTIONS');
+        t.diagnostic(JSON.stringify({ registeredControl: control }));
+        assert.ok(control.some(request => request.role === 'b' && request.method === 'GET'
+          && mlsTraffic.paths(request).some(path => path.includes('/events/'))));
+        await recipient.evaluate(() => Reflect.deleteProperty(window, 'benchmarkCountersOnly'));
+      }
+      const liveMark = mlsTraffic.mark();
       const messages: Result[] = [], reactions: Result[] = [], deletions: Result[] = [];
       for (let index = 0; index < sampleCount; index++) messages.push(await sendMessage('benchmark-' + index));
       await row(sender, 'benchmark-' + (sampleCount - 1)).locator('[data-message-menu-anchor]').waitFor({ state: 'attached' });
+      if (!dm) {
+        const traffic = mlsTraffic.since(liveMark).filter(request => request.method !== 'OPTIONS');
+        const posts = traffic.filter(request => request.method === 'POST');
+        assert.equal(posts.length, sampleCount);
+        assert.ok(posts.every(request => request.status === 200 && request.documents <= 10));
+        const reads = traffic.filter(request => request.method === 'GET');
+        t.diagnostic(JSON.stringify({ registeredLive: { posts: posts.length,
+          lookups: posts.reduce((sum, request) => sum + request.documents, 0), reads } }));
+        assert.equal(reads.filter(request => request.firestore.runQuery).length, 0);
+      }
       assert.ok(messages.every(({ senderBodies, recipientBodies }) => senderBodies > 0 && recipientBodies > 0),
         'Message body render probe did not run');
+      async function showSample(marker: string) {
+        await Promise.all([sender, recipient].map(page =>
+          row(page, marker).evaluate(element => element.scrollIntoView({ block: 'center' }))));
+      }
       for (let index = 0; index < sampleCount; index++) {
         const marker = 'benchmark-' + index;
         await pace();
+        await showSample(marker);
         await openMessageMenu(row(sender, marker));
         reactions.push(await measure(sender, recipient, sender.getByRole('button', { name: '👍 でリアクション' }), 'reaction', marker));
       }
@@ -1373,6 +1761,7 @@ test('measure both chat screens with real encryption, local services and indepen
       for (let index = 0; index < 4; index++) {
         const marker = 'benchmark-' + index;
         await pace();
+        await showSample(marker);
         await openMessageMenu(row(sender, marker));
         await sender.getByRole('button', { name: dm ? '送信を取り消す' : 'メッセージを削除', exact: true }).click();
         const button = sender.getByRole('dialog').getByRole('button', { name: dm ? '送信を取り消す' : '削除する', exact: true });
@@ -1386,6 +1775,8 @@ test('measure both chat screens with real encryption, local services and indepen
       await recipient.waitForFunction(() => !navigator.onLine);
       const offlineMarker = 'benchmark-offline';
       await postWithoutRecipient(offlineMarker);
+      const secondOfflineMarker = 'benchmark-offline-second';
+      if (!dm) await postWithoutRecipient(secondOfflineMarker);
       assert.equal(await row(recipient, offlineMarker).count(), 0, 'The disconnected page received the new message');
       await arm(recipient, 'message', offlineMarker);
       const onlineStart = await recipient.evaluate(() => performance.timeOrigin + performance.now());
@@ -1393,6 +1784,11 @@ test('measure both chat screens with real encryption, local services and indepen
       await recipient.context().setOffline(false);
       const reconnectMs = Math.round((await result(recipient, 'reconnect')).shown! - onlineStart);
       const mlsReconnect = mlsTraffic.since(reconnectMark).filter(({ role }) => role === 'b');
+      if (!dm) {
+        await row(recipient, secondOfflineMarker).waitFor({ state: 'attached' });
+        assert.equal(await row(recipient, secondOfflineMarker).count(), 1);
+        assert.ok(mlsReconnect.some(request=>request.method === 'GET' && request.firestore.runQuery === 1));
+      }
       const reconnectTraffic = recipientReconnectTrace?.totals();
       recipientReconnectTrace?.stop();
 
@@ -1479,7 +1875,8 @@ test('measure both chat screens with real encryption, local services and indepen
           await recipient.getByRole('button', { name: 'グループメッセージを送信' }).click();
           await recipient.waitForFunction(() => Boolean(window.releaseMlsPost));
           await database.transaction(async (txn) => {
-            txn.set(server + '/members/' + peer, { uid: peer, permissions: { sendMessages: false } });
+            const path = server + '/members/' + peer;
+            txn.set(path, { ...await txn.read(path), permissions: { sendMessages: false } });
           });
         } finally {
           await recipient.evaluate(() => {
@@ -1518,7 +1915,8 @@ test('measure both chat screens with real encryption, local services and indepen
 
         await recipient.evaluate(() => window.setBenchmarkVisibility(true));
         await database.transaction(async (txn) => {
-          txn.set(server + '/members/' + peer, { uid: peer, permissions: { sendMessages: true } });
+          const path = server + '/members/' + peer;
+          txn.set(path, { ...await txn.read(path), permissions: { sendMessages: true } });
         });
         const grantedMark = mlsTraffic.mark();
         await recipient.evaluate(() => window.setBenchmarkVisibility(false));
@@ -1628,6 +2026,8 @@ test('measure both chat screens with real encryption, local services and indepen
           await sender.getByRole('button', { name: '送信を再確認' }).click();
           await confirmed(lost);
           const retry = trace.totals();
+          t.diagnostic('Read receipt feeds before reconnect ' + trace.readerFeeds());
+          assert.ok(trace.readerFeeds() <= 1, 'Reuse the receipt query while the DM is open');
           const counts = ({ payloadBytes: _bytes, ...rest }: typeof retry) => rest;
           assert.deepEqual(counts(initialTraffic), { bundleLookups: 0, inboxTargets: 0, inboxCursorTargets: 0, inboxResumeTargets: 0,
             receiptLookups: 0, batchGets: 1, reservationReads: 1,
@@ -1726,7 +2126,8 @@ test('measure both chat screens with real encryption, local services and indepen
             await recipient.getByRole('alert').getByText(/DM の鍵を開けません/).waitFor();
             assert.equal(await row(recipient, firstMarker).count(), 0);
             const changedOwn = changedOwnTrace.totals();
-            assert.equal(changedOwn.bundleLookups, 1);
+            // The two identity reads start together; a failed own identity must stop all history and writes.
+            assert.equal(changedOwn.bundleLookups, 2);
             assert.equal(changedOwn.inboxTargets, 0);
             assert.equal(changedOwn.commits, 0);
             t.diagnostic(JSON.stringify({ changedOwn }));

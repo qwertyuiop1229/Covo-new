@@ -48,7 +48,14 @@ service cloud.firestore {
     function currentAccountAllows(feature) {
       let path = /databases/$(database)/documents/accountRestrictions/$(request.auth.uid);
       let record = get(path);
-      return record == null || accountStateAllows(record.data, feature);
+      return record == null || (accountStateAllows(record.data, feature)
+        && sessionAllows(record.data.get('sessionsRevokedThrough', 0)));
+    }
+
+    function sessionAllows(cutoff) {
+      return cutoff == 0 || (request.auth.token.get('covoDevice', '') == ''
+        ? request.auth.token.get('auth_time', 0)
+        : request.auth.token.get('covoLoginAt', 0)) > cutoff;
     }
 
     function accountStateAllows(state, feature) {
@@ -325,7 +332,7 @@ service cloud.firestore {
 
     function canUseInvite(data) {
       return data.createdAt is timestamp && request.time < data.createdAt + duration.value(7, 'd')
-        && data.usedCount < 25;
+        && data.usedCount < data.get('maxUses',25);
     }
 
     function canRedeemServerInvite(serverId, code) {
@@ -411,8 +418,9 @@ service cloud.firestore {
         ])
         && perms.keys().hasOnly([
           'administrator', 'manageServer', 'manageRoles', 'manageChannels',
-          'manageMessages', 'kickMembers', 'createInvites', 'sendMessages'
+          'manageMessages', 'kickMembers', 'createInvites', 'sendMessages', 'createExpressions', 'manageExpressions'
         ])
+        && perms.get('createExpressions', false) is bool && perms.get('manageExpressions', false) is bool
         && perms.administrator is bool
         && perms.manageServer is bool
         && perms.manageRoles is bool
@@ -497,8 +505,9 @@ service cloud.firestore {
           'code', 'serverId', 'serverName', 'serverShortName', 'serverAccentColor', 'createdBy', 'usedCount', 'createdAt'
         ])
         && data.keys().hasOnly([
-          'code', 'serverId', 'serverName', 'serverShortName', 'serverAccentColor', 'createdBy', 'usedCount', 'createdAt'
+          'code', 'serverId', 'serverName', 'serverShortName', 'serverAccentColor', 'createdBy', 'usedCount', 'createdAt', 'maxUses'
         ])
+        && data.get('maxUses',25) in [25,29]
         && data.code == code
         && code is string && code.size() >= 4 && code.size() <= 32 && code.matches('^[a-zA-Z0-9_\\-]+$')
         && isValidId(data.serverId)
@@ -737,6 +746,81 @@ service cloud.firestore {
 
     // Servers
     match /servers/{serverId} {
+      function expressionsAvailable() {
+        return isServerMember(serverId) && !serverSuspended(serverId) && !serverDeleting(serverId) && !serverDeletionJob(serverId);
+      }
+
+      function expressionPermission(permission) {
+        let guild = get(/databases/$(database)/documents/servers/$(serverId)).data;
+        let permissions = memberData(serverId, request.auth.uid).get('permissions', {});
+        return guild.ownerId == request.auth.uid || permissions.get('administrator', false) || permissions.get(permission, false);
+      }
+
+      function canWriteExpressions() {
+        return expressionsAvailable() && currentAccountAllows('send') && inviteJoinAllowed(serverId, request.auth.uid);
+      }
+
+      function expressionSlot(slot) {
+        return slot.matches('^[es]([0-9]|[1-4][0-9])$');
+      }
+
+      function expressionId(id) {
+        return id is string && id.matches('^[a-f0-9]{32}$');
+      }
+
+      function expressionPath(slot) {
+        return /databases/$(database)/documents/servers/$(serverId)/expressions/$(slot);
+      }
+
+      function imagePath(slot) {
+        return /databases/$(database)/documents/servers/$(serverId)/expressionImages/$(slot);
+      }
+
+      function isValidExpression(data, slot) {
+        return data.keys().hasOnly(['id','author','name','emoji','description'])
+          && expressionSlot(slot) && expressionId(data.id) && isValidId(data.author)
+          && data.name is string && data.emoji is string && data.description is string
+          && (slot.matches('^e.*') ? data.name.matches('^[a-zA-Z0-9_]{2,32}$') && data.emoji == '' && data.description == ''
+            : data.name.size() >= 2 && data.name.size() <= 30
+              && data.emoji.size() >= 1 && data.emoji.size() <= 32 && data.description.size() <= 100);
+      }
+
+      function canEditExpression(author) {
+        return canWriteExpressions()
+          && (expressionPermission('manageExpressions')
+            || (author == request.auth.uid && expressionPermission('createExpressions')));
+      }
+
+      function canDeleteExpression(author) {
+        let guild = get(/databases/$(database)/documents/servers/$(serverId)).data;
+        return guild.get('deleting', false)
+          ? !guild.get('deletionJob', false) && isSignedIn() && guild.ownerId == request.auth.uid
+          : canEditExpression(author);
+      }
+
+      match /expressions/{slot} {
+        allow get, list: if expressionsAvailable() || isServerOwner(serverId) && serverDeleting(serverId) && !serverDeletionJob(serverId);
+        allow create: if canWriteExpressions()
+          && expressionPermission('createExpressions') && incoming().author == request.auth.uid
+          && isValidExpression(incoming(), slot) && getAfter(imagePath(slot)).data.id == incoming().id;
+        allow update: if canEditExpression(existing().author) && isValidExpression(incoming(), slot)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name','emoji','description']);
+        allow delete: if canDeleteExpression(existing().author) && !existsAfter(imagePath(slot));
+      }
+
+      match /expressionImages/{slot} {
+        allow get: if expressionsAvailable() && expressionSlot(slot);
+        allow list: if isServerOwner(serverId) && serverDeleting(serverId) && !serverDeletionJob(serverId);
+        allow create: if canWriteExpressions()
+          && expressionPermission('createExpressions') && expressionSlot(slot) && expressionId(incoming().id)
+          && incoming().keys().hasOnly(['id','image']) && incoming().image is bytes && incoming().image.size() > 20
+          && incoming().image.size() <= (slot.matches('^e.*') ? 24576 : 65536)
+          && (incoming().image.toBase64().matches('^UklG.{7}XRUJQ.*')
+            || slot.matches('^s.*') && incoming().image.toBase64().matches('^iVBORw0KGgo.*'))
+          && getAfter(expressionPath(slot)).data.id == incoming().id && getAfter(expressionPath(slot)).data.author == request.auth.uid;
+        allow delete: if canDeleteExpression(get(expressionPath(slot)).data.author) && !existsAfter(expressionPath(slot));
+      }
+
       allow get: if isValidId(serverId) && isServerMember(serverId);
       allow list: if false;
       allow create: if isVerifiedFor('base', 'serverCreate')
@@ -768,6 +852,7 @@ service cloud.firestore {
           (!exists(/databases/$(database)/documents/servers/$(serverId)/members/$(request.auth.uid))
             && !serverSuspended(serverId)
             && incoming().diff(existing()).affectedKeys().hasOnly(['memberCount', 'updatedAt'])
+            && incoming().memberCount <= 30
             && incoming().memberCount == existing().memberCount + 1
             && existsAfter(/databases/$(database)/documents/servers/$(serverId)/members/$(request.auth.uid)))
           ||
@@ -937,12 +1022,66 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'topic']);
         allow delete: if isVerifiedUser() && isValidId(channelId) && isServerOwner(serverId) && serverDeleting(serverId) && !serverDeletionJob(serverId);
 
-        // The signal only contains counters. Room state, key packages and events remain server-only.
+        // Only current roster devices may read a signal carrying an encrypted message.
         match /mls/signal {
           allow get: if isVerifiedFor('groups', 'read')
             && canReadForAccount(serverId, channelId)
             && activeMlsDevice()
-            && canReadMlsSignal(serverId, channelId);
+            && (resource != null && 'event' in resource.data && 'grant' in resource.data
+              ? grantedDelivery()
+              : canReadMlsSignal(serverId, channelId)
+                && (resource == null || !('event' in resource.data) || currentDelivery()));
+
+          // Worker-only documents. Membership changes rotate the grant and
+          // clear the inline event atomically. Never fall back on a mismatch.
+          function grantedDelivery() {
+            let uid = request.auth.uid;
+            let channel = get(/databases/$(database)/documents/servers/$(serverId)/channels/$(channelId));
+            let access = get(/databases/$(database)/documents/servers/$(serverId)/channels/$(channelId)/mls/receiptAccess).data;
+            let event = resource.data.event;
+            return channel.data.type in ['text','announcement'] && event.kind == 'message'
+              && event.seq == resource.data.seq && event.epoch == access.epoch
+              && resource.data.grant == access.grant
+              && access.delivery[uid + ':' + request.auth.token.covoDevice] == memberData(serverId, uid).joinedAt.toMillis();
+          }
+
+          function currentDelivery() {
+            let uid = request.auth.uid;
+            let device = request.auth.token.covoDevice;
+            let room = get(/databases/$(database)/documents/servers/$(serverId)/channels/$(channelId)/mls/state).data;
+            return !room.get('closed', false) && room.removals.size() == 0 && room.joins.size() == 0
+              && room.seq == resource.data.seq && room.revision == resource.data.revision
+              && room.latestEventId == resource.data.event.id && resource.data.event.kind == 'message'
+              && room.delivery[uid + ':' + device] == memberData(serverId, uid).joinedAt.toMillis();
+          }
+        }
+
+        match /mls/state/readReceipts/{messageId} {
+          function canUseReceipt() {
+            return isVerifiedFor('groups', 'read') && canReadForAccount(serverId, channelId)
+              && activeMlsDevice() && currentReceiptDevice(true);
+          }
+          function source() {
+            return get(/databases/$(database)/documents/servers/$(serverId)/channels/$(channelId)/mls/state/events/$(messageId)).data;
+          }
+          function matchingMembership(joined, member) {
+            return joined == -1 ? member.get('mlsMembershipVersion', 0) != 1 : joined == member.joinedAt.toMillis();
+          }
+          function currentReceiptDevice(allowLegacy) {
+            let uid = request.auth.uid;
+            let channel = get(/databases/$(database)/documents/servers/$(serverId)/channels/$(channelId));
+            let access = get(/databases/$(database)/documents/servers/$(serverId)/channels/$(channelId)/mls/receiptAccess);
+            return channel.data.type in ['text', 'announcement']
+              && (access == null
+                ? allowLegacy && canReadMlsSignal(serverId, channelId)
+                : matchingMembership(access.data.delivery[uid + ':' + request.auth.token.covoDevice], memberData(serverId, uid)));
+          }
+          allow list: if request.query.limit == 1 && resource.data.author == request.auth.uid
+            && isVerifiedFor('groups', 'read') && canReadForAccount(serverId, channelId)
+            && activeMlsDevice() && currentReceiptDevice(false);
+          allow get: if receiptId(messageId) && canUseReceipt() && source().author == request.auth.uid && source().kind == 'message';
+          allow create, update: if receiptId(messageId) && canUseReceipt() && source().kind == 'message'
+            && source().author != request.auth.uid && validReceiptWrite(source().author);
         }
 
         // Channel Messages (Fallback when RTDB is not configured)
@@ -1190,6 +1329,8 @@ service cloud.firestore {
 
     // Immutable, exact-get public bundles. Reservations claim each slot once.
     match /olmBundles/{userId} {
+      // An explicit document-ID query must prove the same ID predicate as each get.
+      allow list: if request.query.limit <= 29 && isValidId(userId) && isVerifiedFor('dm', 'read');
       allow get: if isVerifiedFor('dm', 'read') && isValidId(userId);
       allow create: if activeDmDevice('service') && request.auth.uid == userId && validOlmBundle(incoming(), userId);
       match /claims/{slot} {
@@ -1209,6 +1350,27 @@ service cloud.firestore {
 
     function liveDmRoster(uid) {
       return get(/databases/$(database)/documents/deviceLifecycle/$(uid)).data;
+    }
+
+    function receiptId(id) {
+      return id.matches('^[a-f0-9-]{36}$');
+    }
+
+    function validReceiptWrite(author) {
+      let uid = request.auth.uid;
+      let readers = incoming().get('readers', []);
+      let prior = resource == null ? [] : existing().get('readers', []);
+      // Legacy clients merge just readers. Never allow metadata to be forged or removed.
+      return incoming().keys().hasOnly(['readers','author','markedAt'])
+        && (('author' in incoming() && incoming().author == author
+            && (incoming().markedAt == request.time ||
+              (resource != null && existing().get('markedAt', null) == incoming().markedAt)))
+          || (!('author' in incoming()) && !('markedAt' in incoming())
+            && (resource == null || !('author' in existing()))))
+        && readers is list
+        && readers.size() <= 128 && readers.toSet().size() == readers.size()
+        && uid in readers && readers.hasAll(prior)
+        && readers.toSet().difference(prior.toSet()).hasOnly([uid]);
     }
     function linkedDmReader(threadId) {
       let uid = request.auth.uid;
@@ -1273,6 +1435,24 @@ service cloud.firestore {
         && dmRecipientNotDeleting(incoming().participantIds[0] == request.auth.uid ? incoming().participantIds[1] : incoming().participantIds[0])
         && incoming().createdAt == request.time;
       allow update: if false;
+
+      match /readReceipts/{messageId} {
+        function source() {
+          let linked = get(/databases/$(database)/documents/dmThreads/$(threadId)/linkedMessages/$(messageId));
+          return linked == null
+            ? get(/databases/$(database)/documents/dmThreads/$(threadId)/encryptedMessages/$(messageId)).data
+            : linked.data;
+        }
+        function canUseReceipt() {
+          return isDmParticipant(threadId)
+            && (activeDmDevice('service') || linkedDmReader(threadId));
+        }
+        allow list: if request.query.limit == 1 && canUseReceipt() && resource.data.author == request.auth.uid;
+        allow get: if receiptId(messageId) && canUseReceipt() && source().sender == request.auth.uid;
+        allow create, update: if receiptId(messageId) && canUseReceipt() && source().recipient == request.auth.uid
+          && source().sender != request.auth.uid && dmPairAllowsSend(request.auth.uid, source().sender)
+          && validReceiptWrite(source().sender);
+      }
 
       match /olmReservations/{reservationId} {
         allow get: if activeDmDevice('service') && dmContainsUser(threadId);

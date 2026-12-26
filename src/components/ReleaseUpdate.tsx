@@ -16,7 +16,31 @@ export function ReleaseUpdate() {
   useEffect(() => {
     if (DEMO_ONLY || !import.meta.env.PROD || !('serviceWorker' in navigator)) return;
     const workers = navigator.serviceWorker;
+    const subscriptions = new AbortController();
+    let registration: ServiceWorkerRegistration | undefined;
+    let installation: ServiceWorker | null = null;
     let previouslyControlled = Boolean(workers.controller);
+    const offerUpdate = () => {
+      if (!subscriptions.signal.aborted) setStatus((current) => current === 'idle' ? 'waiting' : current);
+    };
+    const inspectWaiting = () => {
+      const next = registration?.installing ?? null;
+      if (next !== installation) {
+        installation?.removeEventListener('statechange', inspectWaiting);
+        installation = next;
+        installation?.addEventListener('statechange', inspectWaiting, { signal: subscriptions.signal });
+      }
+      if (workers.controller && registration?.waiting?.state === 'installed') offerUpdate();
+    };
+    const observeRegistration = (candidate?: ServiceWorkerRegistration) => {
+      if (!candidate || subscriptions.signal.aborted) return;
+      if (candidate !== registration) {
+        registration?.removeEventListener('updatefound', inspectWaiting);
+        registration = candidate;
+        registration.addEventListener('updatefound', inspectWaiting, { signal: subscriptions.signal });
+      }
+      inspectWaiting();
+    };
     const onControllerChange = () => {
       if (!workers.controller) return;
       if (previouslyControlled) {
@@ -34,15 +58,19 @@ export function ReleaseUpdate() {
       }
       previouslyControlled = true;
     };
-    workers.addEventListener('controllerchange', onControllerChange);
+    workers.addEventListener('controllerchange', onControllerChange, { signal: subscriptions.signal });
+    window.addEventListener('online', inspectWaiting, { signal: subscriptions.signal });
+    document.addEventListener('visibilitychange', inspectWaiting, { signal: subscriptions.signal });
+    void workers.ready.then(observeRegistration).catch(() => {});
     registerSW({
       immediate: true,
-      onNeedRefresh: () => setStatus((current) => current === 'idle' ? 'waiting' : current),
+      onNeedRefresh: offerUpdate,
+      onRegisteredSW: (_url, candidate) => observeRegistration(candidate),
       onNeedReload,
       onRegisterError: () => recordDiagnostic('pwa', 'registration-failed'),
     });
     return () => {
-      workers.removeEventListener('controllerchange', onControllerChange);
+      subscriptions.abort();
       attempt.current?.abort();
       attempt.current = null;
     };

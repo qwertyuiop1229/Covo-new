@@ -96,6 +96,7 @@ async function compressVideo(file: File, signal: AbortSignal, audioOnly = false)
   let stream: MediaStream | undefined;
   let recorder: MediaRecorder | undefined;
   let timeout: number | undefined;
+  let onAbort: (() => void) | undefined;
   try {
     return await new Promise<File>((resolve, reject) => {
       function failure(message: string) { reject(new Error(message)); }
@@ -103,7 +104,8 @@ async function compressVideo(file: File, signal: AbortSignal, audioOnly = false)
         if (recorder?.state === 'recording') recorder.stop();
       }
       timeout = window.setTimeout(() => failure('動画の圧縮がタイムアウトしました。'), 30_000);
-      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      onAbort = () => reject(signal.reason);
+      signal.addEventListener('abort', onAbort, { once: true });
       video.addEventListener('error', () => failure('このブラウザーでは動画の形式を読み込めません。'), { once: true });
       video.addEventListener('ended', stopRecording, { once: true });
       video.addEventListener('canplay', async () => {
@@ -140,6 +142,7 @@ async function compressVideo(file: File, signal: AbortSignal, audioOnly = false)
     });
   } finally {
     window.clearTimeout(timeout);
+    if (onAbort) signal.removeEventListener('abort', onAbort);
     video.pause();
     if (recorder?.state === 'recording') recorder.stop();
     stream?.getTracks().forEach((track) => track.stop());
@@ -154,4 +157,17 @@ export async function compressAttachmentMedia(file: File, signal: AbortSignal) {
   if (file.size > MEDIA_COMPRESSION_INPUT_LIMIT) throw new Error('端末内で圧縮できる元ファイルは48 MiBまでです。');
   const kind = attachmentMediaKind(file);
   return kind === 'audio' || kind === 'video' ? compressVideo(file, signal, kind === 'audio') : compressImage(file, signal);
+}
+
+export const attachmentOriginalNotice = '圧縮できなかったファイルはオリジナルで送信しました。';
+
+export async function prepareAttachmentMedia(file: File, original: boolean, signal: AbortSignal) {
+  signal.throwIfAborted();
+  if (original || !attachmentMediaKind(file)) return { file, original, fallback: false };
+  try {
+    return { file: await compressAttachmentMedia(file, signal), original, fallback: false };
+  } catch {
+    signal.throwIfAborted();
+    return { file, original, fallback: true };
+  }
 }

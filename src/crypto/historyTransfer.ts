@@ -62,8 +62,8 @@ export async function material(pair:TransferPeer,sending:boolean,scope:string,sa
 // Only compress the display snapshot, before encryption. Bound expansion
 // before allocating the decoded JSON, even for authenticated input.
 const maxPlainBytes=8*1024*1024;
-async function pack(lines:HistoryLine[]){
-  const plain=utf.encode(JSON.stringify(lines));
+export async function packHistory(value: unknown){
+  const plain=utf.encode(JSON.stringify(value));
   if(plain.length>maxPlainBytes) throw Error('history-size');
   let payload=plain;
   if(plain.length>=1024 && typeof CompressionStream!=='undefined'){
@@ -77,8 +77,11 @@ async function pack(lines:HistoryLine[]){
   return body;
 }
 
-async function unpack(buffer:ArrayBuffer){
-  if(new Uint8Array(buffer)[0]===0)return buffer.slice(1);
+export async function unpackHistory(buffer:ArrayBuffer){
+  if(new Uint8Array(buffer)[0]===0){
+    if(buffer.byteLength-1>maxPlainBytes)throw Error('history-size');
+    return buffer.slice(1);
+  }
   if(new Uint8Array(buffer)[0]!==1)throw Error('Invalid history encoding');
   let total=0;
   const bounded=new TransformStream<Uint8Array,Uint8Array>({
@@ -92,7 +95,7 @@ async function unpack(buffer:ArrayBuffer){
   return new Response(stream).arrayBuffer();
 }
 export async function sealHistory(pair:TransferPeer,scope:string,lines:HistoryLine[]){
-  const body=await pack(lines);
+  const body=await packHistory(lines);
   if(body.length+60>maxHistoryBytes) throw Error('history-size');
   const salt=crypto.getRandomValues(new Uint8Array(32)),iv=crypto.getRandomValues(new Uint8Array(12));
   const key=await material(pair,true,scope,salt);
@@ -105,7 +108,10 @@ export async function openHistory(pair:TransferPeer,scope:string,bytes:Uint8Arra
   if(bytes.length<62 || bytes.length>maxHistoryBytes) throw Error('Invalid history');
   const key=await material(pair,false,scope,bytes.slice(0,32));
   const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(32,44)},key,bytes.slice(44));
-  const rows:HistoryLine[]=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await unpack(plain)));
+  const rows: unknown=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await unpackHistory(plain)));
+  return validateHistoryRows(rows);
+}
+export function validateHistoryRows(rows: unknown): HistoryLine[] {
   if(!Array.isArray(rows) || rows.some(l=>!l || typeof l.id!=='string'||!l.id || typeof l.text!=='string' ||
     typeof l.author!=='string' || !l.author || l.delivery || (l.confirmedAt!==undefined && !Number.isSafeInteger(l.confirmedAt))) ||
     new Set(rows.map(l=>l.id)).size!==rows.length) throw Error('Invalid history');

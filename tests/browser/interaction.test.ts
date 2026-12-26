@@ -29,6 +29,13 @@ before(async () => {
     optimizeDeps: { entries: ['tests/browser/groupFixture.html'] },
     plugins: [tailwindcss(), {
       name: 'controlled-group-network',
+      configureServer(server) {
+        server.middlewares.use((request, response, next) => {
+          if (request.url !== '/test-platform/session' && request.url !== '/test-platform/session/resume') return next();
+          response.statusCode = request.headers.authorization === 'Bearer dm-test-token' ? 204 : 401;
+          response.end();
+        });
+      },
       enforce: 'pre',
       transform(code, id) {
         if(id.endsWith('/src/components/LoginMethods.tsx'))return code.replace("from 'firebase/auth'","from '"+fixture+"'");
@@ -64,7 +71,13 @@ before(async () => {
           return code.replace(/from '(?:firebase\/auth|\.\.\/(?:firebase|services\/(?:deviceLifecycleClient|serverAdminClient)))';/g,
             "from '" + fixture + "';");
         }
-        if (id.replace(/\\/g, '/').match(/\/src\/services\/(?:platformControlClient|diagnosticsClient|securityApiClient)\.ts$/)) {
+        if (id.replace(/\\/g, '/').endsWith('/src/services/securityApiClient.ts')) {
+          return code.replace("import { auth } from '../firebase';",
+            "import { auth as platformAuth } from '" + fixture + "'; import { auth as dmAuth } from '/tests/browser/dmInboxFixture.ts'; "
+            + "const auth = new URLSearchParams(location.search).has('dmSync') ? dmAuth : platformAuth;")
+            .replace("from './deviceLifecycleClient';", "from '" + fixture + "';");
+        }
+        if (id.replace(/\\/g, '/').match(/\/src\/services\/(?:platformControlClient|diagnosticsClient)\.ts$/)) {
           return code.replace(/from '(?:firebase\/auth|\.\.\/firebase|\.\/deviceLifecycleClient)';/g, "from '" + fixture + "';");
         }
         if (id.replace(/\\/g, '/').endsWith('/src/components/ServerSettingsModal.tsx')) {
@@ -72,6 +85,12 @@ before(async () => {
         }
         if (id.replace(/\\/g, '/').endsWith('/src/hooks/useRememberedDeviceUnlock.ts')) {
           return code.replace("'../crypto/deviceStore'", "'" + fixture + "'");
+        }
+        if (id.replace(/\\/g, '/').endsWith('/src/hooks/useReadReceipts.ts')) {
+          return 'export function useReadReceipts() { return { observe() {}, readers: undefined }; }';
+        }
+        if (id.replace(/\\/g, '/').endsWith('/src/services/groupSignal.ts')) {
+          return code.replace("'firebase/firestore'", "'" + fixture + "'");
         }
         if (!id.replace(/\\/g, '/').endsWith('/src/components/SecureGroupChat.tsx')) return;
         return code.replace('import { auth, firebaseConfig }', 'import { fixtureGroupAuth as auth, firebaseConfig }').replace(
@@ -828,7 +847,7 @@ test('quiet group returning to foreground bridges delayed peer subscription once
     await open(page);
     await page.evaluate(() => window.groupQA.addPeer());
     await page.clock.runFor(500);
-    await page.waitForFunction(() => window.groupQA.signalStarts() >= 2);
+    await page.waitForFunction(() => window.groupQA.signalStarts() >= 1);
     await page.evaluate(() => {
       window.groupQA.hide(true);
       window.groupQA.peerDelay = 600;
@@ -847,7 +866,7 @@ test('quiet group sleeps for 30 minutes, handles restriction expiry and falls ba
     await open(page);
     await page.evaluate(() => window.groupQA.addPeer());
     await page.clock.runFor(500);
-    await page.waitForFunction(() => window.groupQA.signalStarts() >= 2, undefined, { timeout: 3000 });
+    await page.waitForFunction(() => window.groupQA.signalStarts() >= 1, undefined, { timeout: 3000 });
     await page.clock.runFor(16_000);
     const before = await page.evaluate(() => window.groupQA.counts());
     assert.equal(await page.evaluate(() => window.groupQA.observerCount()), 3);
@@ -903,7 +922,7 @@ test('multiple members verify once while denied sends preserve the queued text',
     await open(page);
     await page.evaluate(() => window.groupQA.addPeer());
     await page.clock.runFor(500);
-    await page.waitForFunction(() => window.groupQA.signalStarts() >= 2, undefined, { timeout: 3000 });
+    await page.waitForFunction(() => window.groupQA.signalStarts() >= 1, undefined, { timeout: 3000 });
     const before = await page.evaluate(() => window.groupQA.counts());
     await page.clock.runFor(16_000);
     assert.ok((await page.evaluate(() => window.groupQA.counts())).reads > before.reads);
@@ -1007,6 +1026,10 @@ test('sending while a sync is in flight keeps the click and closing the channel 
     await page.clock.runFor(20);
     await page.getByRole('button', { name: '会話を閉じる' }).click();
     await page.clock.runFor(1000);
+    const retained = await page.evaluate(() => window.groupQA.counts());
+    assert.equal(retained.signal, 1);
+    assert.equal(retained.device, 0);
+    await page.clock.runFor(1500);
     const closed = await page.evaluate(() => window.groupQA.counts());
     assert.equal(closed.signal + closed.device, 0);
     assert.equal(closed.closes, 1);
@@ -1213,7 +1236,7 @@ test('emoji insertion and encrypted stamp send preserve a mobile draft and suppo
     await page.clock.runFor(150);
     const stamp = page.getByRole('img', { name: '🎉', exact: true });
     await stamp.waitFor();
-    assert.equal(await stamp.getAttribute('width'), '48');
+    assert.equal(await stamp.getAttribute('width'), '100');
     assert.equal(await page.locator('textarea.covo-emoji-editor').inputValue(), '前🐱後');
     assert.equal((await page.evaluate(() => window.groupQA.counts())).sends, 1);
 
@@ -1221,7 +1244,7 @@ test('emoji insertion and encrypted stamp send preserve a mobile draft and suppo
     await picker.getByRole('button', { name: '最近使った項目', exact: true }).click();
     await picker.getByRole('button', { name: 'ねこ', exact: true }).waitFor();
     await picker.getByRole('button', { name: 'すべて', exact: true }).click();
-    await picker.getByRole('button', { name: '笑顔', exact: true }).focus();
+    await picker.locator('[data-emoji-choice="1f600"]').focus();
     await page.keyboard.press('ArrowRight');
     assert.equal(await page.locator(':focus').getAttribute('aria-label'), '笑い泣き');
     await page.keyboard.press('Escape');
@@ -1243,8 +1266,27 @@ test('emoji insertion and encrypted stamp send preserve a mobile draft and suppo
     await composer.fill('日本 🇯🇵');
     await composer.press('Enter');
     await page.clock.runFor(150);
-    const flag = page.getByRole('img', { name: '🇯🇵', exact: true });
+    const flag = page.locator('.covo-message-body').filter({ hasText: '日本' }).getByRole('img', { name: '🇯🇵', exact: true });
     await flag.waitFor();
+    await toggle.click();
+    await picker.getByRole('button', { name: '旗', exact: true }).click();
+    await picker.getByRole('button', { name: 'さらに表示', exact: true }).waitFor();
+    const initialChoiceCount = await picker.locator('[data-emoji-choice]').count();
+    await picker.getByRole('button', { name: 'さらに表示', exact: true }).click();
+    assert.ok(await picker.locator('[data-emoji-choice]').count() > initialChoiceCount);
+    await search.fill('日本');
+    const japan = picker.getByRole('button', { name: '旗: 日本', exact: true });
+    await japan.waitFor();
+    await japan.click();
+    assert.equal(await page.locator('textarea.covo-emoji-editor').inputValue(), '🇯🇵');
+    await toggle.click();
+    await picker.getByRole('button', { name: 'スタンプ', exact: true }).click();
+    await search.fill('日本');
+    await japan.click();
+    await picker.getByRole('button', { name: '送信', exact: true }).click();
+    await page.clock.runFor(150);
+    await page.locator('.covo-sticker-art[aria-label="🇯🇵"]').waitFor();
+    assert.equal(await page.locator('textarea.covo-emoji-editor').inputValue(), '🇯🇵');
     await flag.locator('use').evaluate(async (element) => {
       const graphic = element as SVGUseElement;
       for (let i = 0; i < 40 && graphic.getBBox().width === 0; i++) {
@@ -1731,6 +1773,9 @@ test('service operations previews changes and confirms them on demand in the mob
     assert.equal(changes[1].settings?.rollout.dm, 'test');
     assert.deepEqual(changes[1].settings?.testers, ['LocalTester']);
     assert.ok(await page.locator('main').evaluate((main) => main.scrollWidth <= main.clientWidth));
+    await page.getByRole('region',{name:'施行中の制限'}).getByText('メッセージ送信を停止中').waitFor();
+    assert.equal(await page.getByRole('checkbox', { name: 'メッセージ送信を停止' }).count(),0);
+    await page.getByRole('button',{name:'施行内容を変更'}).click();
     await page.getByRole('checkbox', { name: 'メッセージ送信を停止' }).uncheck();
     await page.getByRole('button', { name: '変更内容を確認' }).click();
     await page.getByRole('textbox', { name: '変更理由（監査ログに記録）' }).fill('検証終了');
@@ -2543,6 +2588,38 @@ test('a trusted browser can reopen the group and falls back to manual unlock aft
   } finally { await page.close(); }
 });
 
+test('encrypted history download and restore reports duplicates and refuses a stale file', async () => {
+  const page = await browser.newPage({ viewport:{width:390,height:844} });
+  try {
+    await page.goto(url + '?historyFile');
+    const openHistory = () => page.getByRole('button',{name:'履歴を引き継ぐ'}).click();
+    await openHistory();
+    await page.getByRole('button',{name:'暗号化ファイルを作る'}).click();
+    const download = page.waitForEvent('download');
+    await page.getByRole('link',{name:'ファイルを保存'}).click();
+    const saved = await download;
+    assert.equal(saved.suggestedFilename(),'covo-history.covohistory');
+    const file = (await saved.path())!;
+    const pick = page.getByLabel('履歴バックアップを開く');
+    const done = () => page.getByRole('button',{name:'完了'}).click();
+    await done();
+    await openHistory();
+    await pick.setInputFiles(file);
+    await page.getByRole('status').getByText('履歴を復元しました。').waitFor();
+    await done();
+    await page.getByText('復元する本文',{exact:true}).waitFor();
+    await openHistory();
+    await pick.setInputFiles(file);
+    await page.getByText('追加できる履歴はありませんでした。').waitFor();
+    await done();
+    await page.getByRole('button',{name:'保存後に取り消す'}).click();
+    await openHistory();
+    await pick.setInputFiles(file);
+    await page.getByRole('alert').getByText(/保存後に会話が更新/).waitFor();
+    assert.equal(await page.getByText('復元する本文',{exact:true}).count(),0);
+  } finally { await page.close(); }
+});
+
 test('locking the browser closes the decrypted chat in another tab and survives reload until account confirmation', async () => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
   try {
@@ -2551,11 +2628,14 @@ test('locking the browser closes the decrypted chat in another tab and survives 
     await open(first, '?lock');
     await open(second, '?lock');
     await first.evaluate(() => window.groupQA.trustBrowser());
+    await first.getByRole('button', { name: '会話を閉じる' }).click();
+    assert.equal((await first.evaluate(() => window.groupQA.counts())).signal, 1);
     await first.getByRole('button', { name: '今すぐロック' }).click();
     for (const page of [first, second]) {
       await page.getByRole('heading', { name: '暗号化チャットをロック中' }).waitFor();
       assert.equal(await page.getByText('同期テストの最初の投稿', { exact: true }).count(), 0);
-      assert.equal((await page.evaluate(() => window.groupQA.counts())).signal, 0);
+      const counts = await page.evaluate(() => window.groupQA.counts());
+      assert.deepEqual([counts.signal, counts.device], [0, 0]);
     }
     await second.reload();
     const authorize = second.getByRole('button', { name: 'Googleで本人確認して開く' });
@@ -2814,7 +2894,8 @@ for (const early of [false, true]) test('DM accepts the next draft during a pend
     assert.equal(await message.count(), 1);
     assert.equal(await message.getByRole('status').count(), 0);
     assert.equal(await composer.inputValue(), 'まだ送らない下書き');
-    assert.equal(await page.evaluate(() => window.dmInboxQa.writes()), 2);
+    // One interrupted send, one receipt check for its ID, and one following send.
+    assert.deepEqual(await page.evaluate(() => [window.dmInboxQa.writes(), window.dmInboxQa.deliveryAttempts()]), [2, 3]);
   } finally { await page.close(); }
 });
 

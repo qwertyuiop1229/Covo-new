@@ -1,6 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import type { User } from 'firebase/auth';
-import { connectFirestoreEmulator, getFirestore } from 'firebase/firestore';
+import { collection, connectFirestoreEmulator, getDocsFromServer, getFirestore, limit, query } from 'firebase/firestore';
 import { createDeviceVault, unlockDeviceVault, type DeviceVault } from '../../src/crypto/deviceKeys';
 import { openDeviceVaultStore } from '../../src/crypto/deviceStore';
 import { createFirestoreDeviceDirectory } from '../../src/services/firestoreDeviceDirectory';
@@ -10,10 +10,11 @@ import { createOlmDmDirectory } from '../../src/services/firestoreOlmDm';
 const params = new URLSearchParams(location.search);
 const run = params.get('run');
 const role = params.get('role');
+const fixtureRevision = Number(params.get('fixtureRevision') ?? '2');
 const firestorePort = Number(params.get('firestore'));
 const apiPort = Number(params.get('api'));
 if (location.hostname !== '127.0.0.1' || !run || !/^[0-9a-f]{16}$/.test(run)
-  || (role !== 'a' && role !== 'b') || !firestorePort || !apiPort) throw new Error('Use the isolated benchmark runner');
+  || (!role || !(params.has('crowd') ? /^[a-t]$/ : /^[ab]$/).test(role)) || !firestorePort || !apiPort) throw new Error('Use the isolated benchmark runner');
 
 export const mode = params.get('mode') === 'mls' ? 'mls' : 'dm';
 export const uid = role + run;
@@ -28,7 +29,18 @@ connectFirestoreEmulator(db, '127.0.0.1', firestorePort, { mockUserToken: { sub:
 export const user = { uid, emailVerified: true, getIdToken:async()=>'login-'+params.get('credential') } as User;
 export const auth = { currentUser: user };
 export const lifecycleConfigured = true;
-export const securityEndpoint = (path: string) => `http://127.0.0.1:${apiPort}/security/v1/${path}`;
+export const securityEndpoint = (path = 'lifecycle') => `http://127.0.0.1:${apiPort}/security/v1/${path}`;
+export function createLifecycleClient(actor: User) {
+  async function call(action?: object, signal?:AbortSignal) {
+    const token = await actor.getIdToken();
+    const response = await fetch(securityEndpoint(), {signal, method:action?'POST':'GET',
+      headers:{Authorization:'Bearer '+token,...(action && {'Content-Type':'application/json'})},
+      ...(action && {body:JSON.stringify(action)})});
+    if (!response.ok) throw Error('History authorization denied');
+    return response.json();
+  }
+  return {call,read: async (signal?:AbortSignal)=>(await call(undefined,signal)).state};
+}
 const namespace = firebaseConfig.projectId + '-' + firebaseConfig.firestoreDatabaseId;
 let activeDatabase = db;
 let deviceUser: User | undefined;
@@ -95,7 +107,15 @@ export async function provisionBenchmarkDevice() {
     Object.assign(window,{fixtureMaterial:await exportAccountMaterial(vault,passphrase),fixturePublic:vault.publicKeys});
     activeDatabase=getFirestore(initializeApp(firebaseConfig,'fixture-linked'));
     connectFirestoreEmulator(activeDatabase,'127.0.0.1',firestorePort,{mockUserToken:{
-      sub:uid,email_verified:true,covoRoster:2,covoDevice:vault.publicKeys.deviceId}});
+      sub:uid,email_verified:true,covoRoster:fixtureRevision,covoDevice:vault.publicKeys.deviceId}});
+    if(params.has('linked')) Reflect.set(window,'fixtureLinkedInbox',async()=>{
+      try {
+        await getDocsFromServer(query(collection(activeDatabase,'dmThreads',thread,'linkedMessages'),limit(40)));
+        return 'ok';
+      } catch (error) {
+        return (error as { code?: string }).code;
+      }
+    });
     deviceUser={...user,getIdToken:async()=>params.get('credential')!} as User;
     return vault.publicKeys.deviceId;
   }
@@ -122,10 +142,10 @@ export async function provisionBenchmarkDevice() {
 export async function openActiveDmConnection(_user:User,deviceId:string,signer:CryptoKey) {
   if(params.has('linked')){
     const {signAction}=await import('../../src/crypto/deviceLifecycle');
-    const route=await signAction(uid,deviceId,2,mode==='mls'?'mls-session':'dm-route',mode==='mls'?null:peer,signer);
+    const route=await signAction(uid,deviceId,fixtureRevision,mode==='mls'?'mls-session':'dm-route',mode==='mls'?null:peer,signer);
     const result=await fetch(securityEndpoint('lifecycle'),{method:'POST',headers:{Authorization:'Bearer '+params.get('credential'),'Content-Type':'application/json'},body:JSON.stringify(route)});
     const payload=await result.json();
-    if(mode==='mls' ? !payload.token : !payload.linked || payload.token!==deviceId+'-2') throw new Error('Linked route failed');
+    if(mode==='mls' ? !payload.token : !payload.linked || payload.token!==deviceId+'-'+fixtureRevision) throw new Error('Linked route failed');
   }
   return { database: activeDatabase, epoch: 0, deviceUser,
   ...(params.has('linked') && {linked:{current:()=>true,close:async()=>{}}}) }; }

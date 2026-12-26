@@ -130,7 +130,7 @@ export function mapPublicDocToUser(id: string, data: Record<string, unknown>): U
   };
 }
 
-export function readProfileStartupDocument(collection: string, id: string) {
+export function readStartupDocument(collection: string, id: string) {
   const database = getLiteFirestore(auth.app, firebaseConfig.firestoreDatabaseId);
   return withRequestDeadline(new AbortController().signal, () => getLiteDoc(liteDoc(database, collection, id)));
 }
@@ -146,8 +146,8 @@ export async function ensureUserInitialized(
   const privRef = doc(db, 'users_private', uid);
 
   const [pubSnap, privSnap] = await Promise.all([
-    readProfileStartupDocument('users_public', uid).catch(err => handleFirestoreError(err, OperationType.GET, pubRef.path)),
-    readProfileStartupDocument('users_private', uid).catch(err => handleFirestoreError(err, OperationType.GET, privRef.path)),
+    readStartupDocument('users_public', uid).catch(err => handleFirestoreError(err, OperationType.GET, pubRef.path)),
+    readStartupDocument('users_private', uid).catch(err => handleFirestoreError(err, OperationType.GET, privRef.path)),
   ]);
 
   const defaultPrefs: PrivatePreferences = {
@@ -194,8 +194,8 @@ export async function ensureUserInitialized(
   if (!pubSnap.exists()) {
     const ownershipRef = doc(db, 'serverOwnership', uid);
     const [existingHandle, ownership] = await Promise.all([
-      readProfileStartupDocument('handles', chosenHandle).catch(err => handleFirestoreError(err, OperationType.GET, 'handles/' + chosenHandle)),
-      readProfileStartupDocument('serverOwnership', uid).catch(err => handleFirestoreError(err, OperationType.GET, ownershipRef.path)),
+      readStartupDocument('handles', chosenHandle).catch(err => handleFirestoreError(err, OperationType.GET, 'handles/' + chosenHandle)),
+      readStartupDocument('serverOwnership', uid).catch(err => handleFirestoreError(err, OperationType.GET, ownershipRef.path)),
     ]);
     if (existingHandle.exists() && existingHandle.data()?.uid !== uid) {
       const suffix = uid.slice(0, 4).toLowerCase().replace(/[^a-z0-9]/g, 'x');
@@ -246,7 +246,7 @@ export async function ensureUserInitialized(
     handleFirestoreError(err, OperationType.WRITE, 'users_public/'+uid);
   }
 
-  const freshPub = pubSnap.exists() ? pubSnap : await readProfileStartupDocument('users_public', uid);
+  const freshPub = pubSnap.exists() ? pubSnap : await readStartupDocument('users_public', uid);
   return {
     publicUser: freshPub.exists()
       ? mapPublicDocToUser(uid, freshPub.data())
@@ -791,7 +791,7 @@ export async function createInviteInFirestore(
       serverShortName: server.shortName.slice(0, 4),
       serverAccentColor: server.accentColor,
       createdBy: uid,
-      usedCount: 0,
+      usedCount: 0, maxUses: 29,
       createdAt: serverTimestamp(),
     });
   } catch (err) {
@@ -806,7 +806,7 @@ export async function fetchInvitePreview(code: string): Promise<InvitePreview | 
     if (!snap.exists()) return null;
     const data = snap.data();
     if (!(data.createdAt instanceof Timestamp) || data.createdAt.toMillis() + 7 * 86400000 <= Date.now()
-      || Number(data.usedCount ?? 0) >= 25) return null;
+      || Number(data.usedCount ?? 0) >= (data.maxUses === 29 ? 29 : 25)) return null;
     return {
       code: snap.id,
       serverId: String(data.serverId),
@@ -931,7 +931,7 @@ export async function deleteServerInFirestore(uid: string, serverId: string): Pr
     const currentServer = await getDoc(serverRef);
     if (!currentServer.exists() || currentServer.data().ownerId !== uid) throw new Error('SERVER_OWNER_REQUIRED');
     if (currentServer.data().deleting !== true) await updateDoc(serverRef, { deleting: true, updatedAt: serverTimestamp() });
-    const [channelsSnap, rolesSnap, eventsSnap, membersSnap, auditSnap, bansSnap, timeoutsSnap] = await Promise.all([
+    const [channelsSnap, rolesSnap, eventsSnap, membersSnap, auditSnap, bansSnap, timeoutsSnap, expressionsSnap, expressionImagesSnap] = await Promise.all([
       getDocs(collection(db, 'servers', serverId, 'channels')),
       getDocs(collection(db, 'servers', serverId, 'roles')),
       getDocs(collection(db, 'servers', serverId, 'events')),
@@ -939,6 +939,8 @@ export async function deleteServerInFirestore(uid: string, serverId: string): Pr
       getDocs(collection(db, 'servers', serverId, 'audit')),
       getDocs(collection(db, 'servers', serverId, 'bans')),
       getDocs(collection(db, 'servers', serverId, 'timeouts')),
+      getDocs(collection(db, 'servers', serverId, 'expressions')),
+      getDocs(collection(db, 'servers', serverId, 'expressionImages')),
     ]);
 
     const refsToDelete = [];
@@ -963,6 +965,16 @@ export async function deleteServerInFirestore(uid: string, serverId: string): Pr
       const chunkBatch = writeBatch(db);
       refsToDelete.slice(i, i + 380).forEach((ref) => chunkBatch.delete(ref));
       await chunkBatch.commit();
+    }
+
+    const expressionSlots = [...new Set([...expressionsSnap.docs, ...expressionImagesSnap.docs].map(entry => entry.id))];
+    for (let offset = 0; offset < expressionSlots.length; offset += 6) {
+      const batch = writeBatch(db);
+      for (const slot of expressionSlots.slice(offset, offset + 6)) {
+        batch.delete(doc(db, 'servers', serverId, 'expressions', slot));
+        batch.delete(doc(db, 'servers', serverId, 'expressionImages', slot));
+      }
+      await batch.commit();
     }
 
     const finalBatch = writeBatch(db);

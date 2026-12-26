@@ -2,8 +2,8 @@ import { PlatformGrantError, platformIdPattern, requireRecentPlatformAuth } from
 import type { SecurityStore, SecurityTransaction } from './store';
 
 const batchSize = 40;
-const rootCollections = ['roles', 'events', 'audit', 'bans', 'timeouts', 'retiredRoles', 'retiredChannels'];
-const childCollections = ['messages', 'reactions', 'mls/state/events', 'mls/state/packages', 'mls/state/moderation'];
+const rootCollections = ['roles', 'events', 'audit', 'bans', 'timeouts', 'retiredRoles', 'retiredChannels', 'expressions', 'expressionImages'];
+const childCollections = ['messages', 'reactions', 'mls/state/events', 'mls/state/packages', 'mls/state/moderation', 'mls/state/readReceipts'];
 type Stage = 'channels' | 'associated' | 'legacy' | 'final';
 type Job = { ownerId: string; name: string; startedBy: string; reason: string; stage: Stage; revision: number; complete?: boolean };
 
@@ -26,6 +26,7 @@ async function deleteChannelBatch(txn: SecurityTransaction, root: string) {
     return true;
   }
   txn.delete(base + '/mls/state/retention/v1');
+  txn.delete(base + '/mls/receiptAccess');
   txn.delete(base + '/mls/signal');
   txn.delete(base + '/mls/state');
   txn.delete(base);

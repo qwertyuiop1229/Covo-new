@@ -12,7 +12,7 @@ import { decode as unbase, encode as base } from './deviceKeys';
 
 const text = new TextEncoder();
 const strings = new TextDecoder('utf-8', { fatal: true });
-export const MLS_LIMIT = 12;
+export const MLS_LIMIT = 30;
 export const MLS_DEVICE_LIMIT = 2;
 export function removed(room:MlsRoom,member:Pick<MlsMember,'uid'|'device'>){
   return room.removals.includes(member.uid) || room.removals.includes(member.uid+':'+member.device);
@@ -90,7 +90,7 @@ async function context(roster: MlsMember[]): Promise<MlsContext> {
   return {
     cipherSuite: await getMlsCiphersuite(),
     authService: {
-      batchSize: MLS_LIMIT,
+      batchSize: 12,
       async validateCredentialBatch(batches) {
         return batches.flat().every(({ credential, signaturePublicKey }) => {
           const member = memberFor(credential, roster);

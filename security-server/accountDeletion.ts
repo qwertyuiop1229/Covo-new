@@ -55,6 +55,7 @@ export function createAccountDeletion(db: SecurityStore, removeAuth: (uid: strin
         { path: 'deviceLifecycle/' + uid + '/previousBundles' },
         { path: 'deviceLifecycle/' + uid + '/exchange' },
         { path: 'deviceLifecycle/' + uid + '/historyTransfer' },
+        { path: 'deviceLifecycle/' + uid + '/pairing' },
         { path: 'deviceLifecycle/' + uid + '/linkedKeys' },
         { path: 'olmBundles/' + uid + '/claims' },
         { path: 'friendships', filter: { field: 'users', value: uid, operator: 'contains' as const } },
@@ -87,7 +88,7 @@ export function createAccountDeletion(db: SecurityStore, removeAuth: (uid: strin
             delete next.attachmentsDone;
           }
           const path='dmThreads/'+room.id;
-          const children=['messages','reactions','linkedMessages','encryptedMessages','olmReservations','retention'];
+          const children=['messages','reactions','linkedMessages','encryptedMessages','olmReservations','retention','readReceipts'];
           const pages=await Promise.all(children.map(field=>txn.list(path+'/'+field,batchSize,undefined,'',true)));
           const other=participants.find(participant=>participant!==uid)!;
           const otherClaims='olmBundles/'+other+'/claims';
@@ -118,7 +119,17 @@ export function createAccountDeletion(db: SecurityStore, removeAuth: (uid: strin
           }
         }
       }
-      if (next.index === collections.length && next.directMessagesDone) {
+      const receipts = next.index === collections.length && next.directMessagesDone
+        ? await txn.listReadReceipts?.(uid, batchSize) : undefined;
+      const authored = receipts && !receipts.length
+        ? await txn.listReadReceipts?.(uid, batchSize, true) : undefined;
+      for (const receipt of authored ?? []) txn.delete(receipt.path);
+      for (const receipt of receipts ?? []) {
+        const readers = receipt.readers.filter(reader => reader !== uid);
+        if (readers.length) txn.set(receipt.path, { readers });
+        else txn.delete(receipt.path);
+      }
+      if (next.index === collections.length && next.directMessagesDone && !receipts?.length && !authored?.length) {
         for (const collection of ['users_public', 'users_private', 'deviceLifecycle', 'cryptoIdentities', 'olmBundles',
           'serverOwnership', 'contactProofs', 'registrationAdmissions', 'registrationApplications', 'registrationRejections', 'reportQuotas']) txn.delete(collection + '/' + uid);
         // Retain the access lock after Auth removal. Already issued tokens may still be in use.

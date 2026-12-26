@@ -1,6 +1,7 @@
 import React from 'react';
 import { AlertTriangle, RotateCcw } from 'lucide-react';
 import { recordDiagnostic } from '../security/diagnostics';
+import { startupRecoveryUrl } from '../utils/startupRecovery';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -62,7 +63,7 @@ export class ErrorBoundary extends React.Component<
             <p className="text-xs leading-relaxed text-[var(--dc-text-secondary)]">{friendly}</p>
             <button
               type="button"
-              onClick={() => window.location.reload()}
+              onClick={() => navigator.onLine ? window.location.replace(startupRecoveryUrl()) : window.location.reload()}
               className="w-full py-2.5 px-4 rounded-lg text-xs font-semibold bg-[var(--dc-brand)] hover:bg-[var(--dc-brand-hover)] text-white flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
               <RotateCcw className="w-4 h-4" />

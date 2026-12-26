@@ -97,6 +97,7 @@ function start(env: Env) {
   const presence = env.COVO_PRESENCE_RTDB_URL ? createPresenceAccess(env.COVO_PRESENCE_RTDB_URL,
     presenceToken ?? token, local, fetch, Date.now, Boolean(presenceToken)) : undefined;
   return createSecurityHandler(auth, {
+    read: store.read,
     async transaction(work) {
       try { return await store.transaction(work); }
       catch (error) {

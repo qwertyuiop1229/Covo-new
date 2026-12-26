@@ -9,6 +9,11 @@ export type LinkedPost={
   senderRevision:number; recipientRevision:number; copies:Record<string,Copy>;
 };
 export type Directory={uid:string; revision:number; bundles:OlmBundle[]};
+export class LinkedRosterUpdateRequired extends Error {
+  constructor(readonly ownRevision: number, readonly peerRevision: number) {
+    super('Linked DM device list needs refresh');
+  }
+}
 type Line=DmLine;
 export type LinkedCursor={seconds:number;nanoseconds:number;id:string};
 type Room=import('../utils/historyConsent').HistoryQueue & {imported?:boolean;lines:Line[];pending?:LinkedPost;waiting?:Line[];hidden?:string[];pin?:string;trust?:PeerTrust;shared?:string;review?:boolean;trustChecked?:boolean;cursor?:LinkedCursor};
@@ -54,6 +59,10 @@ export async function linkedConversation(thread:string, store:Store, local:OlmBu
       const r=s.conversations[thread];
       if(!r?.trust || r.review || r.pin!==pins.peer || !matchesTrust(r.trust,local.device,peer.bundles[0].device))
         throw new Error('Peer confirmation changed');
+      const savedRevision=r.trust.roster?.revision;
+      if(savedRevision!==undefined && savedRevision>peer.revision) {
+        throw new LinkedRosterUpdateRequired(own.revision,savedRevision);
+      }
       checkRoster(r.trust,stamp);
     }
   }
@@ -161,9 +170,13 @@ export async function linkedConversation(thread:string, store:Store, local:OlmBu
       if(!matches(post)){
         const from=post.sender===own.uid?own:peer;
         const to=from===own?peer:own;
-        if(!committed || post.sender!==from.uid || post.recipient!==to.uid ||
-          post.senderRevision>from.revision || post.recipientRevision>to.revision)
+        if(!committed || post.sender!==from.uid || post.recipient!==to.uid)
           throw new Error('Roster changed');
+        if(post.senderRevision>from.revision || post.recipientRevision>to.revision) {
+          throw new LinkedRosterUpdateRequired(
+            from===own ? post.senderRevision : post.recipientRevision,
+            from===peer ? post.senderRevision : post.recipientRevision);
+        }
         if(!Object.hasOwn(post.copies,me)) return;
       }else if(Object.keys(post.copies).length!==targets.length ||
           [...all.keys()].some(id=>id!==post.device && !Object.hasOwn(post.copies,id))){

@@ -250,6 +250,16 @@ export async function exportAccountMaterial(vault: DeviceVault, passphrase: stri
   } finally { new Uint8Array(rootBytes).fill(0); new Uint8Array(signerBytes).fill(0); }
 }
 
+export async function deriveHistoryBackupKey(vault: DeviceVault, passphrase: string,
+  salt: Uint8Array<ArrayBuffer>, context: Uint8Array<ArrayBuffer>) {
+  const wrappingKey = await deriveVaultKey(passphrase, vault.salt);
+  const root = await crypto.subtle.unwrapKey('raw', vault.accountRootKey.ciphertext, wrappingKey,
+    { name: 'AES-GCM', iv: vault.accountRootKey.iv, additionalData: additionalData(vault.publicKeys, 'accountRootKey') },
+    'HKDF', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt, info: context },
+    root, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+
 export async function unlockDeviceVault(vault: DeviceVault, passphrase: string): Promise<UnlockedDeviceKeys> {
   assertWebCrypto();
   validateDevicePassphrase(passphrase);

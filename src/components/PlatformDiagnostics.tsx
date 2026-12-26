@@ -1,4 +1,4 @@
-import { LoadingStatus } from './LoadingStatus';
+import {LoadingRows} from './LoadingSkeleton';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { User } from 'firebase/auth';
 import { DIAGNOSTIC_RETENTION_MS } from '../security/diagnosticSchema';
@@ -130,8 +130,11 @@ export function PlatformDiagnostics({ user, canExport, canManage }: { user: User
         const link = document.createElement('a');
         link.href = file;
         link.download = 'covo-diagnostics.json';
+        link.hidden = true;
+        document.body.append(link);
         link.click();
-        window.setTimeout(() => URL.revokeObjectURL(file), 1000);
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(file), 30_000);
         setNotice('診断レポートを出力しました。');
       } else {
         await withDiagnosticDeadline(controller.signal, (signal) =>
@@ -204,7 +207,7 @@ export function PlatformDiagnostics({ user, canExport, canManage }: { user: User
     {dirty && <p role="status" className="text-sm">条件を変更しました。「絞り込む」で一覧に反映してください。</p>}
     {failure && <p role="alert" className="text-sm">{failure}</p>}
     {notice && <p role="status" className="text-sm">{notice}</p>}
-    {!snapshot && !failure && <LoadingStatus>診断情報を確認中…</LoadingStatus>}
+    {!snapshot && !failure && <LoadingRows label="診断情報を確認中…" count={3}/>}
     {snapshot && <>
       {!fullPage && stale && <p className="text-sm">期限切れを含むバージョンの集計は「更新」で再計算できます。</p>}
       {versions.length > 0 && <details className="rounded-xl border border-[var(--dc-border-subtle)] p-3">
@@ -238,7 +241,7 @@ export function PlatformDiagnostics({ user, canExport, canManage }: { user: User
             </ul> : <p className="mt-1 text-sm">エラー記録がありません。</p>}
           </details>
         </li>)}
-      </ul> : <p className="text-sm">このページに閲覧できる診断はありません。</p>}
+      </ul> : <p className="next-control-empty text-sm">このページに閲覧できる診断はありません。</p>}
       <div className="flex flex-wrap gap-2">
         {query.after && <button type="button" className="covo-secondary min-h-11" disabled={busy || dirty}
           onClick={() => navigate({ filters: query.filters })}>最初のページ</button>}

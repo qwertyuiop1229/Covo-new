@@ -1,5 +1,4 @@
 import type {
-  AppSettings,
   DirectMessageThread,
   FriendRelation,
   Message,
@@ -16,17 +15,7 @@ import {
 
 export const CURRENT_USER_ID = 'me';
 
-export const INITIAL_APP_SETTINGS: AppSettings = {
-  compactMessageMode: false,
-  messageGroupSpacing: 16,
-  zoomLevel: 100,
-  reduceMotion: false,
-  showEmbeds: true,
-  enterToSend: true,
-  desktopNotif: true,
-  unreadBadge: true,
-  soundNotif: true,
-};
+export { INITIAL_APP_SETTINGS } from './defaultAppSettings';
 
 export const INITIAL_USERS: Record<string, User> = {
   me: {

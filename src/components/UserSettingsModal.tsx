@@ -1,7 +1,8 @@
+import {NotificationHistory} from './AppNotifications';
 import {PublicContactCard} from './PublicContactCard';
 import {LoginMethods} from './LoginMethods';
 import {hasLoginProof} from '../sessionAdmission';
-import { AvatarEditor } from './AvatarEditor';
+import { AvatarEditor, ProfileImageButton } from './AvatarEditor';
 import { renameUser } from '../services/covoService';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
@@ -45,6 +46,7 @@ import { version } from '../../package.json';
 import { requestPlatform } from '../services/platformControlClient';
 import { DeviceSecurityPanel } from './DeviceSecurityPanel';
 import { TrustedDevicePanel } from './TrustedDevicePanel';
+import { SessionRevocationPanel } from './SessionRevocationPanel';
 import { AccountDeletionPanel } from './AccountDeletionPanel';
 import { ChatLockPanel } from './ChatLockPanel';
 import { DiagnosticPreview } from './DiagnosticPreview';
@@ -155,21 +157,39 @@ const DENSITIES: Array<{ id: UiDensity; label: string; desc: string }> = [
   { id: 'spacious', label: 'ゆったり', desc: '余白を広くとって見やすく' },
 ];
 
-const BANNER_SWATCHES = ['#3B429F', '#5865F2', '#2E6F6D', '#43A25A', '#7A2859', '#8B6216', '#1F2329'];
+const BANNER_SWATCHES = [
+  '#3B429F', '#5865F2', '#365A91', '#5485CE', '#317C99', '#6AA6BE',
+  '#2E6F6D', '#438579', '#43A25A', '#659B87', '#66489B', '#A481D2',
+  '#7A2859', '#BF6495', '#AB6075', '#B25157', '#4D566C', '#1F2329',
+];
 const PROFILE_THEME_PRESETS: Array<{ label: string; colors: [string, string] }> = [
   { label: 'トワイライト', colors: ['#292E49', '#536976'] },
   { label: 'インディゴ', colors: ['#3B429F', '#7289DA'] },
   { label: 'サクラ', colors: ['#7A2859', '#EB459E'] },
   { label: 'フォレスト', colors: ['#1D4E3B', '#43A25A'] },
   { label: 'サンセット', colors: ['#8E3B2E', '#F0B232'] },
+  { label: 'ミッドナイト', colors: ['#25364F', '#6287C7'] },
+  { label: 'ミスト', colors: ['#37566D', '#83AFBA'] },
+  { label: 'ラベンダー', colors: ['#473765', '#A68BDD'] },
+  { label: 'ローズ', colors: ['#58344C', '#BA7798'] },
+  { label: 'ティール', colors: ['#215250', '#59AB98'] },
+  { label: 'スレート', colors: ['#353C52', '#8798B8'] },
 ];
 
+declare const __COVO_NEXT_PROFILE__: boolean;
+const extendedProfile = typeof __COVO_NEXT_PROFILE__ !== 'undefined' && __COVO_NEXT_PROFILE__;
 const AVATAR_DECORATIONS: Array<{ id: AvatarDecorationId; label: string; color: string }> = [
   { id: 'none', label: 'なし', color: 'transparent' },
   { id: 'neon', label: 'ネオン', color: '#00A8FC' },
   { id: 'sakura', label: '桜', color: '#F47FFF' },
   { id: 'aurora', label: 'オーロラ', color: '#43A25A' },
   { id: 'gold', label: 'ゴールド', color: '#F0B232' },
+  ...(extendedProfile ? ([
+    { id: 'frost', label: 'フロスト', color: '#B8ECFF' },
+    { id: 'orbit', label: 'オービット', color: '#B7CBFD' },
+    { id: 'tide', label: 'タイド', color: '#85E1CC' },
+    { id: 'prism', label: 'プリズム', color: '#D0ACFF' },
+  ] as const) : []),
 ];
 
 const ToggleSwitch: React.FC<{
@@ -279,11 +299,15 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
 
   // Profile editor draft states
   const [profileScope, setProfileScope] = useState<'user' | 'server'>('user');
-  const [selectedServerId, setSelectedServerId] = useState(state.servers[0]?.id ?? '');
+  const [selectedServerId, setSelectedServerId] = useState(state.activeServerId ?? state.servers[0]?.id ?? '');
   const [displayName, setDisplayName] = useState(me?.displayName ?? '');
   const [pronouns, setPronouns] = useState(me?.pronouns ?? '');
   const [bio, setBio] = useState(me?.bio ?? '');
   const [bannerColor, setBannerColor] = useState(me?.bannerColor ?? '#3B429F');
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [bannerUrl, setBannerUrl] = useState(me?.bannerUrl ?? '');
+  const avatarInput = useRef<HTMLInputElement>(null);
+  const bannerInput = useRef<HTMLInputElement>(null);
   const [avatarUrl, setAvatarUrl] = useState(me?.avatarUrl ?? '');
   const [handleError, setHandleError] = useState('');
   const [renaming, setRenaming] = useState(false);
@@ -312,9 +336,8 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
   }, [firebaseUser]);
 
   const [customStatus, setCustomStatus] = useState(me?.customStatus ?? '');
-  const [serverNickname, setServerNickname] = useState(
-    selectedServerId ? me?.serverNicknames?.[selectedServerId] ?? '' : '',
-  );
+  const savedServerNickname = me?.serverNicknames?.[selectedServerId] ?? '';
+  const [serverNickname, setServerNickname] = useState(savedServerNickname);
 
   // Web Push status
   const [choices,setChoices] = useState({dm:true,group:true});
@@ -333,8 +356,8 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
   }, [state.servers, selectedServerId]);
 
   useEffect(() => {
-    setServerNickname(selectedServerId ? me?.serverNicknames?.[selectedServerId] ?? '' : '');
-  }, [selectedServerId, me?.serverNicknames]);
+    setServerNickname(savedServerNickname);
+  }, [selectedServerId, savedServerNickname]);
 
   useEffect(() => {
     if (tab !== 'notifications' || !firebaseUser || !isPushSupported()) return;
@@ -365,7 +388,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
       if(action==='update') await updatePush(firebaseUser,prefs);
       setChoices(next);
       setPushSubscribed(action!=='disable');
-      setPushStatusNote(action==='test'?'テスト通知を送信しました。':action==='disable'?'通知を解除しました。':'この端末の通知設定を保存しました。');
+      dispatch({type:'SHOW_TOAST',message:action==='test'?'テスト通知を送信しました。':action==='disable'?'通知を解除しました。':'この端末の通知設定を保存しました。'});
     } catch {
       setPushStatusNote(Notification.permission==='denied'?'ブラウザーのサイト設定から通知を許可してください。':'通知の設定や送信ができませんでした。接続を確認し、少し待ってから再試行してください。');
     } finally { setPushBusy(false); }
@@ -413,25 +436,31 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
 
   const blockedUsers = state.friends.filter((relation) => relation.type === 'blocked');
   const savedThemeColors = me.profileThemeColors ?? ['#292E49', '#536976'];
-  const savedServerNick = me.serverNicknames?.[selectedServerId] ?? '';
-  const hasProfileChanges =
+  const hasProfileChanges = profileScope === 'server'
+    ? Boolean(selectedServerId && serverNickname.trim() !== savedServerNickname)
+    : (
     displayName !== me.displayName ||
     pronouns !== (me.pronouns ?? '') ||
     bio !== me.bio ||
     bannerColor !== me.bannerColor ||
+    bannerUrl !== (me.bannerUrl ?? '') ||
     avatarUrl !== (me.avatarUrl ?? '') ||
     avatarColor !== me.avatarColor ||
     avatarDecoration !== (me.avatarDecoration ?? 'none') ||
     profileThemeColors[0] !== savedThemeColors[0] ||
     profileThemeColors[1] !== savedThemeColors[1] ||
-    customStatus !== (me.customStatus ?? '') ||
-    serverNickname !== savedServerNick;
+    customStatus !== (me.customStatus ?? ''));
 
   const resetProfileDraft = () => {
+    if (profileScope === 'server') {
+      setServerNickname(savedServerNickname);
+      return;
+    }
     setDisplayName(me.displayName);
     setPronouns(me.pronouns ?? '');
     setBio(me.bio);
     setBannerColor(me.bannerColor);
+    setBannerUrl(me.bannerUrl ?? '');
     setAvatarUrl(me.avatarUrl ?? '');
     setAvatarColor(me.avatarColor);
     setAvatarDecoration(me.avatarDecoration ?? 'none');
@@ -441,20 +470,26 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
   };
 
   const saveProfileDraft = () => {
+    if (profileSaving) return;
+    if (profileScope === 'server') {
+      if (selectedServerId) dispatch({ type: 'SET_SERVER_NICKNAME', serverId: selectedServerId, nickname: serverNickname.trim() });
+      return;
+    }
+    if (extendedProfile) setProfileSaving(true);
     dispatch({
       type: 'UPDATE_MY_PROFILE_FULL',
+      ...(extendedProfile ? { done: () => setProfileSaving(false) } : {}),
       payload: {
         displayName,
         pronouns,
         bio,
         bannerColor,
         avatarUrl,
+        ...(extendedProfile ? { bannerUrl } : {}),
         avatarColor,
         avatarDecoration,
         profileThemeColors,
         customStatus,
-        serverId: profileScope === 'server' ? selectedServerId : undefined,
-        serverNickname: profileScope === 'server' ? serverNickname : undefined,
       },
     });
     if (!isFirebaseMode) dispatch({ type: 'SHOW_TOAST', message: 'プロフィールの変更を保存しました' });
@@ -481,21 +516,23 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
   const currentSection = NAV_ITEMS.find((item) => item.id === tab);
 
   const activeServerForPreview = state.servers.find((s) => s.id === selectedServerId);
-  const previewUser = {
+  const previewUser = profileScope === 'server' ? {
+    ...me, displayName: serverNickname.trim() || me.displayName,
+  } : {
     ...me,
-    displayName:
-      profileScope === 'server' && serverNickname.trim()
-        ? serverNickname.trim()
-        : displayName.trim() || me.displayName,
+    displayName: displayName.trim() || me.displayName,
     pronouns: pronouns.trim(),
     bio,
     bannerColor,
+    bannerUrl,
     avatarUrl,
     avatarColor,
     avatarDecoration,
     profileThemeColors,
     customStatus: customStatus.trim() || undefined,
   };
+
+  const previewColors = profileScope === 'server' ? savedThemeColors : profileThemeColors;
 
   return (
     <div className="settings-shade">
@@ -505,11 +542,11 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
       aria-label="ユーザー設定"
       className={`${
         isExiting ? 'animate-dc-settings-out' : 'animate-dc-settings'
-      } covo-overlay-pane dc-theme-surface fixed inset-0 z-50 flex flex-col`}
+      } covo-overlay-pane covo-settings-dialog dc-theme-surface fixed inset-0 z-50 flex flex-col`}
       style={{ backgroundColor: 'var(--dc-bg-canvas)' }}
     >
       <header className="shrink-0 border-b border-[var(--dc-border-subtle)] bg-[var(--dc-bg-sidebar)]">
-        <div className="mx-auto flex min-h-14 max-w-[76rem] items-center gap-3 px-4 sm:min-h-16 sm:px-6">
+        <div className="covo-settings-heading flex min-h-14 items-center gap-3 px-4">
           {mobileSection && (
             <div className="shrink-0 md:hidden">
               <button ref={mobileBack} type="button" onClick={showSettingsList} aria-label="設定一覧に戻る"
@@ -525,10 +562,10 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
         </div>
       </header>
 
-      <div className="mx-auto flex min-h-0 w-full max-w-[76rem] flex-1">
+      <div className="covo-settings-body flex min-h-0 w-full flex-1">
         <nav ref={settingsNavigation} aria-label="設定項目"
-          className={`${mobileSection ? 'hidden md:block' : 'block'} covo-settings-pane dc-scroll w-full shrink-0 overflow-y-auto overscroll-contain px-4 pt-5 pb-8 sm:px-6 md:w-[clamp(13rem,23vw,17rem)] md:border-r md:border-[var(--dc-border-subtle)] md:pt-7`}>
-          <div className="mx-auto max-w-xl space-y-6">
+          className={`${mobileSection ? 'hidden md:block' : 'block'} covo-settings-nav dc-scroll w-full shrink-0 overflow-y-auto overscroll-contain`}>
+          <div className="covo-settings-nav-inner mx-auto max-w-xl">
             <button type="button" className="profile-shortcut" onClick={() => openSection('profile')}>
               <AvatarWithStatus user={me} size={42} showStatus={false}/>
               <span className="min-w-0"><strong className="block truncate">{me.displayName}</strong><span className="text-xs text-[var(--dc-text-secondary)]">プロフィールを編集</span></span>
@@ -573,8 +610,8 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
         </nav>
 
         <div ref={settingsContent}
-          className={`${mobileSection ? 'block' : 'hidden md:block'} covo-settings-pane dc-scroll relative min-w-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-5 pb-24 sm:px-6 md:px-9 md:pt-8 lg:px-12`}>
-        <div className="mx-auto max-w-3xl space-y-7">
+          className={`${mobileSection ? 'block' : 'hidden md:block'} covo-settings-content dc-scroll relative min-w-0 flex-1 overflow-y-auto overscroll-contain`}>
+        <div className="covo-settings-content-inner mx-auto max-w-3xl space-y-7">
           {/* 1. MY ACCOUNT */}
           {tab === 'account' && (
             <>
@@ -586,17 +623,17 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                   borderColor: 'var(--dc-border-subtle)',
                 }}
               >
-                <div className="h-24" style={{ backgroundColor: me.bannerColor }} />
+                <div className="h-24 covo-profile-banner" style={{ backgroundColor: me.bannerColor }}>{me.bannerUrl&&<img src={me.bannerUrl} alt="" />}</div>
                 <div className="px-5 pb-5">
-                  <div className="flex items-end justify-between -mt-10 mb-4">
-                    <div className="flex items-end gap-3.5">
+                  <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2 -mt-10 mb-4">
+                    <div className="flex min-w-0 max-w-full items-end gap-3.5">
                       <AvatarWithStatus
                         user={me}
                         size={80}
                         statusSize="lg"
                         ringColor="var(--dc-bg-elevated)"
                       />
-                      <div className="pb-1">
+                      <div className="min-w-0 break-words pb-1">
                         <div className="text-lg font-bold text-[var(--dc-text-primary)] leading-tight">
                           {me.displayName}
                         </div>
@@ -605,7 +642,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                     </div>
                     <button
                       type="button"
-                      onClick={() => setTab('profile')}
+                      onClick={() => openSection('profile')}
                       className="px-4 py-1.5 rounded-md text-xs font-semibold bg-[var(--dc-brand)] hover:bg-[var(--dc-brand-hover)] text-white transition-colors cursor-pointer"
                     >
                       ユーザープロフィールを編集
@@ -766,28 +803,21 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                 <a href="/control" className="covo-secondary inline-flex min-h-11 items-center">運営コンソール</a>
               )}
 
-              {/* Account Removal */}
-              <div className="space-y-2.5 pt-4 border-t" style={{ borderColor: 'var(--dc-border-subtle)' }}>
-                <h3 className="text-xs font-bold text-[var(--dc-text-muted)]">アカウントの削除</h3>
-                <p className="text-xs text-[var(--dc-text-secondary)]">
-                  アカウントを削除すると元に戻せません。
-                </p>
-                <div className="flex items-center gap-3 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setAccountActionConfirm('delete')}
-                    className="px-4 py-2 rounded-md text-xs font-semibold border border-[#F23F42] text-[#F23F42] hover:bg-[#F23F42] hover:text-white transition-colors cursor-pointer"
-                  >
-                    アカウントを削除
-                  </button>
+              <section className="covo-account-danger" aria-labelledby="covo-account-removal-heading">
+                <div>
+                  <h3 id="covo-account-removal-heading">アカウントの削除</h3>
+                  <p>削除すると元に戻せません。</p>
                 </div>
-              </div>
+                <button type="button" className="covo-account-delete" onClick={() => setAccountActionConfirm('delete')}>
+                  アカウントを削除
+                </button>
+              </section>
             </>
           )}
 
           {/* 2. PROFILE EDITOR (2-Column with Live Card + Unsaved Bar) */}
           {tab === 'profile' && (
-            <>
+            <fieldset disabled={profileSaving} className="min-w-0 space-y-5">
               <div>
                 <h2 className="text-xl font-bold text-[var(--dc-text-primary)]">プロフィール</h2>
                 <div
@@ -819,9 +849,9 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+              <div className="covo-profile-layout grid gap-6 items-start">
                 {/* Left Editor Form (Covo-faithful hairline-separated sections) */}
-                <div className="lg:col-span-7 divide-y divide-[var(--dc-border-subtle)]">
+                <div className="min-w-0 divide-y divide-[var(--dc-border-subtle)]">
                   {profileScope === 'server' ? (
                     state.servers.length === 0 ? (
                       <div
@@ -836,10 +866,11 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                     ) : (
                       <div className="space-y-4 pb-2">
                         <div>
-                          <label className="block text-xs font-bold text-[var(--dc-text-secondary)] mb-1.5">
+                          <label htmlFor="covo-profile-server" className="block text-sm font-semibold mb-1.5">
                             サーバーを選択
                           </label>
                           <select
+                            id="covo-profile-server"
                             value={selectedServerId}
                             onChange={(e) => setSelectedServerId(e.target.value)}
                             className="w-full px-3 py-2 rounded-lg text-sm border outline-none focus:border-[var(--dc-brand)]"
@@ -858,11 +889,12 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                         </div>
 
                         <div>
-                          <label className="block text-xs font-bold text-[var(--dc-text-secondary)] mb-1.5">
+                          <label htmlFor="covo-server-profile-name" className="block text-sm font-semibold mb-1.5">
                             サーバーニックネーム ({activeServerForPreview?.name ?? 'サーバー'})
                           </label>
                           <input
                             type="text"
+                            id="covo-server-profile-name"
                             value={serverNickname}
                             onChange={(e) => setServerNickname(e.target.value)}
                             placeholder={me.displayName}
@@ -875,7 +907,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                             }}
                           />
                           <p className="text-[11px] text-[var(--dc-text-muted)] mt-1">
-                            このサーバー内のメンバーリスト・チャット・通話で優先表示されます。
+                            このサーバーだけで使う名前です。空欄で保存すると、通常の表示名に戻ります。
                           </p>
                         </div>
                       </div>
@@ -939,9 +971,6 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                         />
                       </div>
 
-                      <div className="py-5 flex items-center gap-4 flex-wrap"><AvatarWithStatus user={previewUser} size={64} showStatus={false}/>
-                        <AvatarEditor value={avatarUrl} change={setAvatarUrl}/>
-                      </div>
                       {/* Avatar Decoration */}
                       <div className="py-5 space-y-2.5">
                         <label className="block text-xs font-bold text-[var(--dc-text-secondary)]">
@@ -953,18 +982,21 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                               key={d.id}
                               type="button"
                               onClick={() => setAvatarDecoration(d.id)}
-                              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border flex items-center gap-2 transition-colors cursor-pointer ${
+                              aria-pressed={avatarDecoration === d.id}
+                              className={`min-w-[76px] px-2 py-3 rounded-xl text-xs font-semibold border flex flex-col items-center gap-2 transition-colors cursor-pointer ${
                                 avatarDecoration === d.id
                                   ? 'border-[var(--dc-brand)] bg-[var(--dc-brand)]/15 text-[var(--dc-text-primary)]'
-                                  : 'border-[var(--dc-border-subtle)] text-[var(--dc-text-secondary)] hover:bg-[var(--dc-bg-modifier-hover)]'
+                                  : 'border-[var(--dc-border-strong)] bg-[var(--dc-bg-elevated)] text-[var(--dc-text-secondary)] hover:bg-[var(--dc-bg-modifier-hover)]'
                               }`}
                             >
-                              {d.id !== 'none' && (
-                                <span
-                                  className="w-3 h-3 rounded-full border-2"
-                                  style={{ borderColor: d.color }}
+                              <span aria-hidden="true">
+                                <AvatarWithStatus
+                                  user={{ ...previewUser, avatarUrl: undefined }}
+                                  size={34}
+                                  showStatus={false}
+                                  decorationOverride={d.id}
                                 />
-                              )}
+                              </span>
                               <span>{d.label}</span>
                             </button>
                           ))}
@@ -983,9 +1015,10 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                               type="button"
                               onClick={() => setBannerColor(c)}
                               aria-label={`バナーカラー ${c}`}
-                              className={`w-8 h-8 rounded-lg transition-transform cursor-pointer ${
-                                bannerColor === c
-                                  ? 'ring-2 ring-white scale-110'
+                              aria-pressed={bannerColor.toUpperCase() === c}
+                              className={`w-8 h-8 rounded-lg border border-[var(--dc-border-strong)] transition-transform cursor-pointer ${
+                                bannerColor.toUpperCase() === c
+                                  ? 'ring-2 ring-[var(--dc-text-primary)] ring-offset-2 ring-offset-[var(--dc-bg-canvas)]'
                                   : 'opacity-85 hover:opacity-100'
                               }`}
                               style={{ backgroundColor: c }}
@@ -1019,6 +1052,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                                 key={preset.label}
                                 type="button"
                                 onClick={() => setProfileThemeColors(preset.colors)}
+                                aria-pressed={selected}
                                 className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-2 cursor-pointer transition-colors ${
                                   selected
                                     ? 'border-[var(--dc-brand)] text-[var(--dc-text-primary)]'
@@ -1066,15 +1100,18 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                       {/* Bio with 190-char counter */}
                       <div className="pt-5">
                         <div className="flex items-center justify-between mb-1.5">
-                          <label className="text-xs font-bold text-[var(--dc-text-secondary)]">
+                          <label htmlFor="covo-profile-bio" className="text-sm font-semibold text-[var(--dc-text-primary)]">
                             自己紹介
                           </label>
-                          <span className="text-[11px] font-mono-tabular text-[var(--dc-text-muted)]">
+                          <span id="covo-profile-bio-count" className="text-[11px] tabular-nums text-[var(--dc-text-muted)]">
                             {bio.length} / 190
                           </span>
                         </div>
                         <textarea
+                          id="covo-profile-bio"
                           rows={4}
+                          placeholder="好きなことや、ひとこと"
+                          aria-describedby="covo-profile-bio-count"
                           maxLength={190}
                           value={bio}
                           onChange={(e) => setBio(e.target.value)}
@@ -1090,32 +1127,30 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                   )}
                 </div>
 
-                {/* Right Live Profile Card Preview (Covo-faithful sticky card) */}
-                <div className="lg:col-span-5 lg:sticky lg:top-6 space-y-2.5">
-                  <div className="text-[11px] font-bold text-[var(--dc-text-muted)]">
-                    プレビュー
-                  </div>
-                  <div
-                    className="rounded-2xl p-[3px] overflow-hidden"
-                    style={{
-                      background: `linear-gradient(160deg, ${profileThemeColors[0]} 0%, ${profileThemeColors[1]} 100%)`,
-                      boxShadow: 'var(--dc-shadow-floating)',
-                    }}
-                  >
+                <div className="covo-profile-preview order-first min-w-0">
+                  <div className="rounded-2xl overflow-hidden">
                     <div
                       className="rounded-[13px] overflow-hidden"
-                      style={{ backgroundColor: 'var(--dc-bg-floating)' }}
+                      style={{ background: `linear-gradient(160deg, color-mix(in srgb, var(--dc-bg-floating) 85%, ${previewColors[0]}), color-mix(in srgb, var(--dc-bg-floating) 85%, ${previewColors[1]}))` }}
                     >
-                      <div className="h-[84px]" style={{ backgroundColor: bannerColor }} />
+                      {extendedProfile && profileScope !== 'server' ? (
+                        <ProfileImageButton banner label="背景画像を変更" open={() => bannerInput.current?.click()}>
+                          <span className="block h-[84px] covo-profile-banner" style={{ backgroundColor: previewUser.bannerColor }}>
+                            {previewUser.bannerUrl && <img src={previewUser.bannerUrl} alt="" />}
+                          </span>
+                        </ProfileImageButton>
+                      ) : <div className="h-[84px] covo-profile-banner" style={{ backgroundColor: previewUser.bannerColor }}>
+                        {previewUser.bannerUrl && <img src={previewUser.bannerUrl} alt="" />}
+                      </div>}
                       <div className="px-4 pb-4">
-                        <div className="flex items-end justify-between -mt-9 mb-2.5">
-                          <AvatarWithStatus
-                            user={previewUser}
-                            size={72}
-                            statusSize="lg"
-                            ringColor="var(--dc-bg-floating)"
-                            decorationOverride={avatarDecoration}
-                          />
+                        <div className="covo-profile-preview-avatar flex items-end justify-between -mt-9 mb-2.5">
+                          {profileScope === 'server' ? (
+                            <AvatarWithStatus user={previewUser} size={72} showStatus={false} />
+                          ) : (
+                            <ProfileImageButton label="プロフィール画像を変更" open={() => avatarInput.current?.click()}>
+                              <AvatarWithStatus user={previewUser} size={72} showStatus={false} decorationOverride={avatarDecoration} />
+                            </ProfileImageButton>
+                          )}
                           {previewUser.badges && previewUser.badges.length > 0 && (
                             <div className="flex items-center gap-1 pt-2">
                               {previewUser.badges.map((b) => (
@@ -1166,7 +1201,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                               自己紹介
                             </div>
                             <p className="text-[var(--dc-text-secondary)] leading-relaxed whitespace-pre-wrap break-words">
-                              {bio || '自己紹介がここに表示されます'}
+                              {previewUser.bio || '自己紹介がここに表示されます'}
                             </p>
                           </div>
                           <div>
@@ -1180,14 +1215,21 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                       </div>
                     </div>
                   </div>
+                  {profileScope !== 'server' && <div className="covo-profile-image-controls">
+                    <AvatarEditor input={avatarInput} value={avatarUrl} change={setAvatarUrl} />
+                    {extendedProfile && <AvatarEditor input={bannerInput} kind="banner" value={bannerUrl} change={setBannerUrl} />}
+                  </div>}
                 </div>
               </div>
-            </>
+            </fieldset>
           )}
 
           {tab === 'security' && (
             <section className="space-y-5" aria-labelledby="security-center-heading">
-              <h2 id="security-center-heading" className="text-xl font-bold">セキュリティセンター</h2>
+              <div>
+                <h2 id="security-center-heading" className="text-xl font-bold">セキュリティセンター</h2>
+                <p className="mt-1 text-sm text-[var(--dc-text-secondary)]">使える端末、機種変更に備える回復コード、このブラウザーのチャットロックを管理できます。</p>
+              </div>
 
               {!chatLock && (isFirebaseMode && firebaseUser && deviceEnrollment ? (!managedDevice && (
                 <DeviceSecurityPanel key={'vault-' + firebaseUser.uid} enrollment={deviceEnrollment}
@@ -1200,10 +1242,11 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
               {!chatLock && isFirebaseMode && firebaseUser && lifecycleConfigured && directoryOwner === firebaseUser.uid && <DeviceLifecyclePanel key={'lifecycle-' + firebaseUser.uid} user={firebaseUser} onManaged={setManagedDevice} onSwitchAccount={()=>setLogoutConfirmOpen(true)} />}
               {!chatLock && isFirebaseMode && hasLoginProof(firebaseUser) && <PublicContactCard key={firebaseUser.uid} user={firebaseUser}/>}
               {!chatLock && isFirebaseMode && hasLoginProof(firebaseUser) && <TrustedDevicePanel key={'trusted-' + firebaseUser.uid + '-' + directoryOwner + '-' + managedDevice} user={firebaseUser} />}
+              {isFirebaseMode && lifecycleConfigured && hasLoginProof(firebaseUser) && <SessionRevocationPanel user={firebaseUser} />}
               {isFirebaseMode && hasLoginProof(firebaseUser) && (chatLock
                 ? <ChatLockPanel key={firebaseUser.uid + ':' + chatLock} user={firebaseUser} marker={chatLock} />
                 : <details className="covo-section">
-                    <summary className="cursor-pointer py-2 font-semibold">チャットのロックと暗証番号</summary>
+                    <summary className="covo-safety-summary">チャットのロックと暗証番号</summary>
                     <ChatLockPanel key={firebaseUser.uid} user={firebaseUser} marker={chatLock} />
                   </details>)}
               {state.appMode === 'demo' && (
@@ -1218,10 +1261,18 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
             <div className="flex items-center gap-4"><img src="/pwa-192x192.png" alt="" className="size-12 rounded-xl"/>
               <div><h2 className="font-semibold">Covo</h2><p className="text-sm text-[var(--dc-text-secondary)]">バージョン {version}</p></div>
             </div>
-            <p className="text-xs text-[var(--dc-text-secondary)]">絵文字イラスト <a className="underline" href="https://github.com/jdecked/twemoji" target="_blank" rel="noopener noreferrer">Twemoji</a> · <a className="underline" href="/twemoji-17/LICENSE.txt" target="_blank" rel="noopener">CC BY 4.0</a></p>
+            <details className="rounded-xl border border-[var(--dc-border-subtle)] p-3">
+              <summary className="covo-safety-summary">素材とライセンス</summary>
+              <ul className="mt-3 space-y-3 text-sm text-[var(--dc-text-secondary)]">
+                <li><strong>Covoのロゴ</strong><br/>Covoのオリジナル素材</li>
+                <li><strong>絵文字イラスト</strong><br/><a className="underline" href="https://github.com/jdecked/twemoji" target="_blank" rel="noopener noreferrer">Twemoji</a> · <a className="underline" href={extendedProfile ? '/twemoji-LICENSE.txt' : '/twemoji-17/LICENSE.txt'} target="_blank" rel="noopener">CC BY 4.0</a></li>
+                <li><strong>絵文字の名称と分類</strong><br/><a className="underline" href={extendedProfile ? '/twemoji-UNICODE-LICENSE.txt' : '/twemoji-17/UNICODE-LICENSE.txt'} target="_blank" rel="noopener">Unicode / CLDR</a></li>
+                <li><strong>操作アイコン</strong><br/><a className="underline" href={extendedProfile ? '/lucide-LICENSE.txt' : 'https://lucide.dev/license'} target="_blank" rel="noopener">Lucideのライセンス</a></li>
+              </ul>
+            </details>
             {isFirebaseMode && <div className="space-y-2 border-t border-[var(--dc-border-subtle)] pt-4">
               <p className="text-sm text-[var(--dc-text-secondary)]">サンプルの会話で表示や操作を試せます。</p>
-              <a href="/?preview=ui" target="_blank" rel="noopener" className="covo-secondary min-h-11">テストUIを開く</a>
+              <a href={extendedProfile ? '/test-ui.html' : '/?preview=ui'} target="_blank" rel="noopener" className="covo-secondary min-h-11">テストUIを開く</a>
             </div>}
           </section>}
           {tab === 'diagnostics' && <DiagnosticPreview account={firebaseUser?.uid} key={firebaseUser?.uid ?? state.currentUserId} onSubmit={isFirebaseMode && lifecycleConfigured && hasLoginProof(firebaseUser)
@@ -1264,7 +1315,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
           {tab === 'appearance' && (
             <>
               <div>
-                <h2 className="text-xl font-bold text-[var(--dc-text-primary)]">外観</h2>
+                <h2 className="covo-settings-appearance-title text-xl font-bold text-[var(--dc-text-primary)]">外観</h2>
                 <p className="text-xs text-[var(--dc-text-muted)] mt-1">
                   テーマや画面の密度・メッセージ表示をリアルタイムに切り替えられます。
                 </p>
@@ -1272,7 +1323,9 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
 
               {/* Live Chat Preview */}
               <div
-                className="rounded-xl border p-4 space-y-3"
+                className="covo-settings-chat-preview rounded-xl border p-4"
+                aria-label="メッセージ表示のプレビュー"
+                data-layout={state.appSettings.bubbleMessageMode ? 'bubbles' : state.appSettings.compactMessageMode ? 'compact' : 'standard'}
                 style={{
                   backgroundColor: 'var(--dc-bg-canvas)',
                   borderColor: 'var(--dc-border-strong)',
@@ -1290,15 +1343,15 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                       <span className="text-[11px] text-[var(--dc-text-muted)]">今日 04:15</span>
                     </div>
                     <p
-                      className="text-[var(--dc-text-primary)] mt-0.5"
+                      className="covo-settings-preview-body text-[var(--dc-text-primary)] mt-0.5"
                       style={{ fontSize: `${state.fontSize}px` }}
                     >
-                      このアッシュテーマと丸角の繋がり、すごく見やすくなりましたね！
+                      今日の予定、確認しました！
                     </p>
                   </div>
                 </div>
                 <div
-                  className="flex items-start gap-3"
+                  className="flex items-start gap-3 covo-settings-preview-own"
                   style={{ marginTop: `${state.appSettings.messageGroupSpacing}px` }}
                 >
                   <AvatarWithStatus user={me} size={38} showStatus={false} />
@@ -1310,7 +1363,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                       <span className="text-[11px] text-[var(--dc-text-muted)]">今日 04:16</span>
                     </div>
                     <p
-                      className="text-[var(--dc-text-primary)] mt-0.5"
+                      className="covo-settings-preview-body text-[var(--dc-text-primary)] mt-0.5"
                       style={{ fontSize: `${state.fontSize}px` }}
                     >
                       テーマやフォントサイズの変更がここにリアルタイム反映されます ✨
@@ -1322,13 +1375,14 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
               {/* Miniature Visual Theme Selector */}
               <div className="space-y-3">
                 <h3 className="text-xs font-bold text-[var(--dc-text-secondary)]">テーマ</h3>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="covo-settings-themes grid grid-cols-2 gap-3">
                   {THEMES.map((t) => {
                     const active = state.theme === t.id;
                     return (
                       <button
                         key={t.id}
                         type="button"
+                        aria-pressed={active}
                         onClick={() => dispatch({ type: 'SET_THEME', theme: t.id })}
                         className={`p-3 rounded-xl border-2 text-left transition-all cursor-pointer ${
                           active
@@ -1395,13 +1449,14 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
               {/* UI Density Selector */}
               <div className="space-y-3 pt-4 border-t" style={{ borderColor: 'var(--dc-border-subtle)' }}>
                 <h3 className="text-xs font-bold text-[var(--dc-text-secondary)]">UIの密度</h3>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="covo-settings-density grid gap-3">
                   {DENSITIES.map((d) => {
                     const active = state.density === d.id;
                     return (
                       <button
                         key={d.id}
                         type="button"
+                        aria-pressed={active}
                         onClick={() => dispatch({ type: 'SET_DENSITY', density: d.id })}
                         className={`p-3 rounded-xl border-2 text-left transition-colors cursor-pointer ${
                           active
@@ -1442,7 +1497,9 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                       dispatch({ type: 'SET_FONT_SIZE', size: Number(e.target.value) })
                     }
                     aria-label="チャットフォントサイズ"
-                    className="w-full accent-[var(--dc-brand)] cursor-pointer"
+                    aria-valuetext={state.fontSize + 'ピクセル'}
+                    className="covo-settings-range"
+                    style={{ '--covo-range-progress': `${Math.max(0, Math.min(100, (state.fontSize - 12) * 100 / 8))}%` } as React.CSSProperties}
                   />
                 </div>
 
@@ -1468,7 +1525,9 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                       })
                     }
                     aria-label="メッセージグループ間のスペース"
-                    className="w-full accent-[var(--dc-brand)] cursor-pointer"
+                    aria-valuetext={state.appSettings.messageGroupSpacing + 'ピクセル'}
+                    className="covo-settings-range"
+                    style={{ '--covo-range-progress': `${Math.max(0, Math.min(100, (state.appSettings.messageGroupSpacing - 8) * 100 / 16))}%` } as React.CSSProperties}
                   />
                 </div>
 
@@ -1494,7 +1553,9 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                       })
                     }
                     aria-label="ズームレベル"
-                    className="w-full accent-[var(--dc-brand)] cursor-pointer"
+                    aria-valuetext={state.appSettings.zoomLevel + 'パーセント'}
+                    className="covo-settings-range"
+                    style={{ '--covo-range-progress': `${Math.max(0, Math.min(100, (state.appSettings.zoomLevel - 85) * 100 / 30))}%` } as React.CSSProperties}
                   />
                 </div>
               </div>
@@ -1550,6 +1611,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
           {tab === 'notifications' && (
             <>
               <h2 className="text-xl font-bold text-[var(--dc-text-primary)]">通知</h2>
+              <NotificationHistory uid={state.currentUserId} />
 
               <SettingsSwitchRow label="未読バッジを表示" description="サーバー一覧やトーク一覧、通知ボタンに未読の印を表示します。受信ボックスでは引き続き未読を確認できます。"
                 checked={state.appSettings.unreadBadge} onChange={(unreadBadge) => dispatch({ type: 'UPDATE_APP_SETTINGS', patch: { unreadBadge } })} />
@@ -1595,7 +1657,8 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                   { action: 'モーダル / 設定を閉じる', keys: 'Esc' },
                   { action: state.appSettings.enterToSend ? 'メッセージを送信' : 'メッセージ内で改行', keys: 'Enter' },
                   ...(state.appSettings.enterToSend ? [{ action: 'メッセージ内で改行', keys: 'Shift + Enter' }] : []),
-                  { action: 'サイドバー幅をリセット', keys: '境界線をダブルクリック' },
+                  { action: 'サイドバー幅を調整', keys: '境界線で ← / →' },
+                  { action: 'サイドバー幅をリセット', keys: '境界線で Enter またはダブルクリック' },
                 ].map((kb) => (
                   <div key={kb.action} className="px-4 py-3 flex items-center justify-between text-xs">
                     <span className="font-medium text-[var(--dc-text-primary)]">{kb.action}</span>
@@ -1625,6 +1688,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                 <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
+                    disabled={profileSaving}
                     onClick={resetProfileDraft}
                     className="px-3 py-1.5 rounded text-xs font-semibold text-[var(--dc-text-secondary)] hover:underline cursor-pointer"
                   >
@@ -1632,10 +1696,11 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                   </button>
                   <button
                     type="button"
+                    disabled={profileSaving}
                     onClick={saveProfileDraft}
                     className="px-4 py-1.5 rounded-md text-xs font-semibold bg-[#314969] hover:bg-[#415d85] text-white transition-colors cursor-pointer"
                   >
-                    変更を保存
+                    {profileSaving ? '保存中…' : '変更を保存'}
                   </button>
                 </div>
               </div>

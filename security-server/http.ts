@@ -7,7 +7,7 @@ import { createRecoverySupportReader } from './recoverySupport';
 import { AccountDeletionError, createAccountDeletion } from './accountDeletion';
 import { createPlatformStorageReader, StorageListError } from './platformStorage';
 import { createServiceOperations, ServiceOperationError } from './serviceOperations';
-import { matchesManualAdmission, accountGuard, AccountAccessError, createAccountAccessService } from './accountAccess';
+import { matchesManualAdmission, accountGuard, AccountAccessError, createAccountAccessService, expireAccountSessions, sessionIsCurrent } from './accountAccess';
 import { createReportService, ReportError } from './reports';
 import { createServerAdminService, ServerAdminError } from './serverAdmin';
 import { createPlatformAdminReader, createPlatformGrantReader, createPlatformGrantWriter, PlatformGrantError } from './platformAdmin';
@@ -112,6 +112,9 @@ export function createSecurityHandler(auth: Auth, db: SecurityStore, origin: str
     const storageRoute = pathname === '/security/v1/platform/storage';
     const pushRoute = pathname === '/security/v1/push';
     const linkedRoute = pathname === '/security/v1/linked-dm';
+    const sessionResume = pathname === '/security/v1/session/resume';
+    const sessionCheck = pathname === '/security/v1/session' || sessionResume;
+    const sessionRevoke = pathname === '/security/v1/session/revoke';
     const scope = linkedRoute ? 'lifecycle' : pushRoute ? 'push' : accountDeletion ? 'accountDeletion' : operationsStatus ? 'operationsStatus' : registrationRoute ? 'registration' : reportIntake ? 'reports' : diagnosticRoute ? 'diagnostics' : recoveryRoute || storageRoute || operationsAdmin || accessAdministration || reportManagement || diagnosticManagement || platformRoute || auditRoute || grantRoute || platformServerRoute || platformAdminRoute || deletionRoute ? 'platform' : adminRoute ? 'serverAdmin' : attachment || groupAttachment ? 'attachments' : match || retention ? 'mls' : /^\/security\/v1\/lifecycle\/?$/i.test(pathname) ? 'lifecycle' : null;
     const requestOrigin = request.headers.get('Origin');
     const headers = new Headers({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', Vary: 'Origin' });
@@ -123,11 +126,14 @@ export function createSecurityHandler(auth: Auth, db: SecurityStore, origin: str
       headers.set('Access-Control-Allow-Origin', origin);
       headers.set('Access-Control-Allow-Headers', 'Authorization, Content-Type');
       headers.set('Access-Control-Allow-Methods', attachment || groupAttachment ? 'GET, POST, DELETE, OPTIONS' : 'GET, POST, OPTIONS');
+      if (sessionCheck && request.method === 'OPTIONS') headers.set('Access-Control-Max-Age', '600');
     }
     if (request.method === 'OPTIONS' && pathname.startsWith('/security/v1')) {
       return status(requestOrigin === origin ? 204 : 403);
     }
-    if (!scope) return status(404);
+    if (!scope && !sessionCheck && !sessionRevoke) return status(404);
+    if (sessionCheck && request.method !== 'GET') return status(405);
+    if (sessionRevoke && (request.method !== 'POST' || requestOrigin !== origin || url.search)) return status(403);
     if (operationsStatus && request.method !== 'GET') return status(405);
     if ((pushRoute || accountDeletion || recoveryRoute || storageRoute || operationsAdmin || registrationRoute || accessAdministration || reportIntake || reportManagement || diagnosticRoute || diagnosticManagement) && request.method !== 'POST') return status(405);
     if ((linkedRoute || adminRoute || retention) && request.method !== 'POST') return status(405);
@@ -139,9 +145,46 @@ export function createSecurityHandler(auth: Auth, db: SecurityStore, origin: str
     }
     const credential = request.headers.get('Authorization');
     if (!credential?.startsWith('Bearer ')) return status(401);
-    const claims = await auth.verifyIdToken(credential.slice(7), true).catch(() => null);
+    let unavailable = false;
+    const claims = await auth.verifyIdToken(credential.slice(7), true).catch((error: { code?: string } | undefined) => {
+      unavailable = !['auth/id-token-revoked', 'auth/id-token-expired', 'auth/user-disabled', 'auth/user-not-found',
+        'auth/argument-error', 'auth/invalid-id-token'].includes(error?.code ?? '');
+      return null;
+    });
+    if ((sessionCheck || sessionRevoke) && unavailable) return status(503);
     if (!claims) return status(401);
     if (claims.uid === 'covo-presence-writer' || claims.covoPresenceWriter === true) return status(403);
+    if (sessionCheck) {
+      if (typeof claims.covoDevice === 'string') return status(403);
+      if (sessionResume) {
+        try {
+          const path = 'accountRestrictions/' + claims.uid;
+          const restriction = await (db.read ? db.read(path) : db.transaction((tx) => tx.read(path)));
+          if (!sessionIsCurrent(restriction, claims.auth_time)) return status(401);
+        } catch { return status(503); }
+      }
+      return status(204);
+    }
+    if (sessionRevoke) {
+      const provider = claims.firebase?.sign_in_provider;
+      if (claims.covoDevice !== undefined || !['password', 'google.com'].includes(provider ?? '')) return status(403);
+      try {
+        await expireAccountSessions(db, claims.uid, claims.auth_time);
+      } catch (error) {
+        return error instanceof AccountAccessError ? json({ error: error.code }, error.status) : status(503);
+      }
+      try {
+        await auth.revokeRefreshTokens(claims.uid);
+      } catch (error) {
+        // The committed Firestore cutoff is authoritative for Covo, including
+        // stored Firebase credentials that can still refresh externally.
+        const code = (error as { code?: unknown } | null)?.code;
+        console.warn('Firebase refresh-token revocation unavailable', typeof code === 'string' && /^auth\/[a-z-]+$/.test(code)
+          ? code : 'transport');
+      }
+      return status(204);
+    }
+    if (!scope) return status(404);
     if((scope==='mls' || groupAttachment) && typeof claims.covoDevice!=='string')return status(403);
     const unverified=claims.email_verified!==true;
     // These routes always read admission inside accountGuard. Reuse the transactional read.
@@ -184,7 +227,8 @@ export function createSecurityHandler(auth: Auth, db: SecurityStore, origin: str
         if(!allowed)return status(403);
       } catch {return status(503);}
     }
-    const proof=inlineAdmission?{manualEmail:claims.email!}:{};
+    const loginAt = typeof claims.covoDevice === 'string' ? claims.covoLoginAt : claims.auth_time;
+    const proof={loginAt,...(inlineAdmission && {manualEmail:claims.email!})};
     if (operationsStatus) {
       if (url.search) return status(400);
       try { return json(await operations.status(claims.uid)); }
@@ -202,7 +246,7 @@ export function createSecurityHandler(auth: Auth, db: SecurityStore, origin: str
     }
     if (attachment) {
       const upload = request.method === 'POST';
-      const attachmentDb = accountGuard(db, claims.uid, { feature: 'attachments',
+      const attachmentDb = accountGuard(db, claims.uid, { loginAt, feature: 'attachments',
         ...(upload && { restriction: 'attachment', action: 'attachment' }) });
       return createAttachmentHandler(attachmentDb, attachmentStorage)(request, headers, claims.uid, claims.covoDevice, attachment[1], attachment[2], claims.covoRoster);
     }
@@ -316,9 +360,9 @@ export function createSecurityHandler(auth: Auth, db: SecurityStore, origin: str
     if (operationsAdmin || registrationRoute || accessAdministration) {
       if (url.search) return status(400);
       try {
-        const result = registrationRoute ? await accountAccess.enter(claims.uid, claims.email, body,!unverified)
+        const result = registrationRoute ? await accountAccess.enter(claims.uid, claims.email, body,!unverified,loginAt)
           : operationsAdmin ? await operations.manage(claims.uid, claims.auth_time, body)
-            : await accountAccess.manage(claims.uid, claims.auth_time, body);
+        : await accountAccess.manage(claims.uid, claims.auth_time, body);
         return result ? json(result) : status(204);
       } catch (error) {
         return error instanceof ServiceOperationError || error instanceof AccountAccessError || error instanceof PlatformGrantError ? json({ error: error.code }, error.status) : status(503);
@@ -359,10 +403,6 @@ export function createSecurityHandler(auth: Auth, db: SecurityStore, origin: str
       if (!submitDiagnostic) return status(503);
       try {
         const result = await submitDiagnostic(claims.uid, submission);
-        if (result.status === 429) {
-          headers.set('Retry-After', String(result.retryAfter));
-          return json({ error: 'diagnostic-daily-limit' }, 429);
-        }
         if (result.status === 409) return status(409);
         return json({ expiresAt: result.expiresAt }, result.status);
       } catch {
@@ -422,16 +462,20 @@ export function createSecurityHandler(auth: Auth, db: SecurityStore, origin: str
     }
     if (!match) {
       const lifecycle = createLifecycleService(guarded, (uid, deviceId, roster) => auth.createCustomToken(uid, {
-        covoDevice: deviceId, ...(roster !== undefined && { covoRoster: roster }),
+        covoDevice: deviceId, covoLoginAt: loginAt ?? 0, ...(roster !== undefined && { covoRoster: roster }),
       }), persistOriginalMlsDevice);
       try {
         if (request.method === 'GET') return json({state:await lifecycle.read(claims.uid)});
         const login = claims.firebase?.sign_in_provider;
         const freshLogin = claims.covoDevice === undefined && (login === 'google.com' || login === 'password')
           ? claims.auth_time : undefined;
+        if (body && typeof body === 'object' && 'pairing' in body) {
+          if (claims.covoDevice !== undefined) return status(403);
+          return json(await lifecycle.pair(claims.uid, body));
+        }
         const result = await lifecycle.execute(claims.uid, body, freshLogin);
         const operation = (body as {operation:string}).operation;
-        if (push && schedule && (operation==='recover'||operation==='restart'||operation==='revoke')) {
+        if (push && schedule && (operation==='recover'||operation==='restart'||operation==='revoke'||operation==='replace-with-backup')) {
           schedule(push({op:'purge',uid:claims.uid}).catch(()=>undefined));
         }
         return json(result);
@@ -457,6 +501,13 @@ export function createSecurityHandler(auth: Auth, db: SecurityStore, origin: str
       const moderation = url.searchParams.getAll('moderationAfter');
       const moderationAfter = moderation.length === 0 ? undefined : moderation.length === 1 && /^\d+$/.test(moderation[0]) ? Number(moderation[0]) : NaN;
       if (!Number.isSafeInteger(cursor) || (moderationAfter !== undefined && !Number.isSafeInteger(moderationAfter))) return status(400);
+      const history = url.searchParams.getAll('historyMembership');
+      if (history.length) {
+        const member = history.length === 1 && /^[1-9]\d*$/.test(history[0]) ? Number(history[0]) : NaN;
+        if (!Number.isSafeInteger(member) || after.length !== 1 || moderationAfter === undefined) return status(400);
+        const checked = await groups.checkHistory(actor,server,channel,{seq:cursor,moderation:moderationAfter,member});
+        return json({ ...checked, historyVerified:true });
+      }
       return json(await groups.read(actor, server, channel, cursor, moderationAfter));
     } catch (error) {
       if (error instanceof ServiceOperationError || error instanceof AccountAccessError) return json({ error: error.code }, error.status);

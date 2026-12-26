@@ -1,3 +1,4 @@
+import {AppNotifications} from './components/AppNotifications';
 import { LoginDeviceCheck } from './components/LoginDeviceCheck';
 import {hasLoginProof} from './sessionAdmission';
 import { watchReports } from './security/autoDiagnostics';
@@ -61,7 +62,7 @@ function ControlUnavailable() {
 const PlatformConsole = lazy(() => import('./components/PlatformConsole')
   .then(({ PlatformConsole }) => ({ default: PlatformConsole }), () => ({ default: ControlUnavailable })));
 
-export default function App({ preview }: { preview?: boolean } = {}) {
+export default function App({ preview, serverDirectory }: { preview?: boolean; serverDirectory?: boolean } = {}) {
   useEffect(attachTouchMenus, []);
   const {
     state,
@@ -72,6 +73,7 @@ export default function App({ preview }: { preview?: boolean } = {}) {
     pendingVerificationUser,
     accountGate,
     accountRestrictions,
+    observedAccountRestrictions,
     serviceStatus,
     updateRegistration,
     demoMode,
@@ -150,8 +152,8 @@ export default function App({ preview }: { preview?: boolean } = {}) {
 
   const [mobileSection, setMobileSection] = useState<MobileSection | null>('talks');
   useLayoutEffect(() => {
-    if (restoredChat) setMobileSection(null);
-  }, [restoredChat]);
+    if (restoredChat || serverDirectory) setMobileSection(null);
+  }, [restoredChat, serverDirectory]);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
   const openMobile = () => setMobileSection(state.activeNav === 'server' ? 'servers' : 'talks');
   const closeMobile = () => setMobileSection(null);
@@ -159,12 +161,13 @@ export default function App({ preview }: { preview?: boolean } = {}) {
     selectServerWhenReady(server);
     closeMobile();
   };
-  const showMobileWorkspace = compact && mobileSection !== null;
+  const showMobileWorkspace = compact && mobileSection !== null && !serverDirectory;
   const dispatchFromOverlay: typeof dispatch = (action) => {
     dispatch(action);
     if (action.type === 'OPEN_DM_WITH_USER' || action.type === 'SELECT_CHANNEL' ||
         action.type === 'SELECT_SERVER' || action.type === 'SELECT_DISCOVER' ||
-        (action.type === 'SELECT_HOME' && action.subView)) closeMobile();
+        (action.type === 'SELECT_HOME' && action.subView) ||
+        (action.type === 'SET_MODAL' && (action.modal?.type === 'server_settings' || action.modal?.type === 'invite'))) closeMobile();
   };
   const [profilePopout, setProfilePopout] = useState<{
     userId: string;
@@ -185,10 +188,6 @@ export default function App({ preview }: { preview?: boolean } = {}) {
   }, [dispatch, modalSuspended]);
   const { rendered: renderedPopout, isExiting: popoutExiting } = useAnimatedValue(
     profilePopout,
-    130,
-  );
-  const { rendered: renderedToast, isExiting: toastExiting } = useAnimatedValue(
-    state.toastMessage,
     130,
   );
 
@@ -216,6 +215,7 @@ export default function App({ preview }: { preview?: boolean } = {}) {
   // Ctrl+K / Cmd+K Quick Switcher & Escape modal close shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.repeat) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         dispatch({
@@ -244,14 +244,6 @@ export default function App({ preview }: { preview?: boolean } = {}) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [state.activeModal, profilePopout, dispatch]);
 
-  // Auto-dismiss transient toast feedback
-  useEffect(() => {
-    if (!state.toastMessage) return;
-    const timer = setTimeout(() => {
-      dispatch({ type: 'SHOW_TOAST', message: null });
-    }, 2600);
-    return () => clearTimeout(timer);
-  }, [state.toastMessage, dispatch]);
 
   const handleOpenProfilePopout = (userId: string, rect: DOMRect) => {
     setProfilePopout({ userId, rect });
@@ -299,6 +291,7 @@ export default function App({ preview }: { preview?: boolean } = {}) {
 
   const openDeviceSecurity = () => dispatch({ type: 'SET_MODAL', modal: { type: 'settings', tab: 'security' } });
   const renderMainViewport = () => {
+    if (serverDirectory) return <slot name="thread" />;
 
     if (state.activeNav === 'discover') {
       return (
@@ -359,7 +352,7 @@ export default function App({ preview }: { preview?: boolean } = {}) {
     if (firebaseUser && !demoMode && server && channel && (channel.type === 'text' || channel.type === 'announcement')) {
       if (!isFeatureReleased(serviceStatus, 'groups')) return <ServiceStatusPanel title="サーバーのチャットは現在利用できません" onBack={openMobile} />;
       if (chatLock) return renderChatLock(firebaseUser, chatLock);
-      return <SecureGroupChat enterToSend={state.appSettings.enterToSend} key={state.currentUserId + ':' + server.id + ':' + channel.id}
+      return <SecureGroupChat sessionRestrictions={{ current: observedAccountRestrictions }} enterToSend={state.appSettings.enterToSend} key={state.currentUserId + ':' + server.id + ':' + channel.id}
         sendingPaused={serviceStatus?.maintenance.send || activeLimits.some(([feature]) => feature === 'send')} reportingAllowed={isFeatureReleased(serviceStatus, 'reports')}
         attachmentRestricted={serviceStatus?.maintenance.attachment || !isFeatureReleased(serviceStatus, 'attachments') || activeLimits.some(([feature]) => feature === 'attachment')}
         server={server.id} channel={channel.id} serverName={server.name} name={channel.name}
@@ -398,6 +391,7 @@ export default function App({ preview }: { preview?: boolean } = {}) {
       data-bubbles={state.appSettings.bubbleMessageMode || undefined}
       data-compact-messages={state.appSettings.compactMessageMode || undefined}
       data-directory={showMobileWorkspace || undefined}
+      data-toast-above-composer={!renderedModal && !showMobileWorkspace && (state.activeNav === 'server' && !!state.activeChannelId || state.activeNav === 'dm' && typeof state.dmSubView === 'object') || undefined}
     >
       {!compact && <TitleBar state={state} dispatch={dispatch} />}
       {!demoMode && serviceStatus?.notice && <ServiceAnnouncement key={firebaseUser?.uid + ':' + serviceStatus.revision} status={serviceStatus} />}
@@ -439,7 +433,7 @@ export default function App({ preview }: { preview?: boolean } = {}) {
             <div className="covo-mobile-layer" data-open={showMobileWorkspace}
               inert={!showMobileWorkspace || undefined}>
               <MobileWorkspace section={mobileSection ?? (state.activeNav === 'server' ? 'servers' : 'talks')}
-                state={state} dispatch={dispatch} onSection={setMobileSection}
+                state={state} dispatch={dispatchFromOverlay} onSection={setMobileSection}
                 canReturn={state.activeNav !== 'dm' || state.dmSubView !== 'friends'}
                 onClose={closeMobile} onProfile={handleOpenProfilePopout} onLeaveServer={leaveServer} />
             </div>
@@ -472,6 +466,7 @@ export default function App({ preview }: { preview?: boolean } = {}) {
           </div>
         </div>
         : <CreateServerModal
+          allowIcon={preview}
           state={state}
           dispatch={dispatch}
           onServerJoined={showJoinedServer}
@@ -727,20 +722,7 @@ export default function App({ preview }: { preview?: boolean } = {}) {
       <ContextMenu state={state} dispatch={dispatchFromOverlay} />
       <OfflineIndicator />
 
-      {/* Transient Toast */}
-      {renderedToast && (
-        <div
-          role="status"
-          className={`${
-            toastExiting ? 'animate-dc-pop-out' : 'animate-dc-pop'
-          } covo-safe-toast dc-floating-surface fixed z-50 px-4 py-2.5 rounded-lg border text-xs font-semibold`}
-          style={{
-            color: 'var(--dc-text-primary)',
-          }}
-        >
-          {renderedToast}
-        </div>
-      )}
+      <AppNotifications key={state.currentUserId} state={state} dispatch={dispatchFromOverlay} />
     </div>
   );
 }

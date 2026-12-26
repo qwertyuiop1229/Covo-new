@@ -68,6 +68,7 @@ export function createPlatformAuditReader(store: SecurityStore) {
         }
         if (data.action === 'serviceOperationsChanged') return [{ ...common, action: data.action,
           fields: Array.isArray(data.fields) ? data.fields.filter((field) => ['maintenance', 'rollout', 'notice', 'testers'].includes(field)) : [] }];
+        if (data.action === 'platformStorageDeleted') return [{ ...common, action: data.action, kind: safeId(data.kind) ?? 'unknown', file: safeId(data.file) ?? undefined }];
         if (data.action === 'recoverySupportViewed') return [{ ...common, action: data.action }];
         const serverId = safeId(data.serverId);
         if (data.action === 'platformServerAdministration') return [{ ...common, action: data.action, serverId, operation: safeId(data.operation) }];

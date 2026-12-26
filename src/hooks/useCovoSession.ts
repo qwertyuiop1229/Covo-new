@@ -2,13 +2,14 @@ import {hasLoginProof} from '../sessionAdmission';
 import { savedPush, unsubscribeFromWebPush } from '../services/pushService';
 import { pendingSignup, clearSignup } from '../signup';
 import { loadServiceStatus } from '../services/serviceStatusClient';
+import { preloadLoginDeviceRoster } from '../services/deviceLifecycleClient';
 import { isFeatureReleased, type EffectiveServiceStatus } from '../types/serviceOperations';
 import { securityConfigured, requestSecurity } from '../services/securityApiClient';
 import { isAccountUnavailable, type AccessStatus, type AccountRestrictions } from '../types/accountAccess';
 import { updateServerAdministration } from '../services/serverAdminClient';
 import { clearDiagnostics, recordFirestoreDiagnostic } from '../security/diagnostics';
 import { loadDeviceDisplayPreferences, saveDeviceDisplayPreferences } from '../utils/deviceDisplayPreferences';
-import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut, type User as FirebaseUser } from 'firebase/auth';
 import {
   collection,
@@ -35,7 +36,6 @@ import {
   deleteServerEventInFirestore,
   deleteServerInFirestore,
   ensureUserInitialized,
-  readProfileStartupDocument,
   fetchPublicUser,
   leaveServerInFirestore,
   mapChannelDoc,
@@ -98,6 +98,7 @@ import {
   buildReactionSummary,
   extractInviteCode,
   canOpenServerChannel,
+  getDmThreadId,
   getOtherParticipantId,
   normalizePermissionsMap,
   type RawReactionRecord,
@@ -114,6 +115,7 @@ export function useCovoSession(preview = DEMO_ONLY) {
   }));
   useEffect(() => { if (!preview || DEMO_ONLY) saveDeviceDisplayPreferences(state.appSettings); }, [preview, state.appSettings]);
   const [authReady, setAuthReady] = useState(false);
+  const cancelStartupRoster = useRef<() => void>(undefined);
   const [admittedUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [checkedUser, setCheckedUser] = useState<FirebaseUser | null>(null);
   const devicePending = admittedUser !== checkedUser ? admittedUser : null;
@@ -123,6 +125,8 @@ export function useCovoSession(preview = DEMO_ONLY) {
   const [accountGate, setAccountGate] = useState<{ user: FirebaseUser; status?: AccessStatus }>();
   const [serviceStatus, setServiceStatus] = useState<EffectiveServiceStatus>();
   const [accountRestrictions, setAccountRestrictions] = useState<AccountRestrictions>();
+  const [accountRestrictionSnapshot, setAccountRestrictionSnapshot] = useState<{ user: FirebaseUser; value: AccountRestrictions | null }>();
+  const observedAccountRestrictions = accountRestrictionSnapshot?.user === admittedUser ? accountRestrictionSnapshot?.value : undefined;
   const [demoMode, setDemoMode] = useState(preview);
   const [blocksReadyFor, setBlocksReadyFor] = useState<FirebaseUser>();
   const dmReleased = isFeatureReleased(serviceStatus, 'dm');
@@ -132,6 +136,7 @@ export function useCovoSession(preview = DEMO_ONLY) {
     !demoMode && state.appMode === 'firebase' && state.currentUserId === firebaseUser?.uid
       && !/^\/control\/?$/.test(location.pathname) ? firebaseUser.uid : undefined,
     state, rawDispatch, { dm: dmReleased, groups: groupsReleased, blocksReady: blocksReadyFor === firebaseUser },
+    !demoMode && !/^\/control\/?$/.test(location.pathname) ? devicePending?.uid : undefined,
   );
 
   const presencePeers = state.activeNav === 'server'
@@ -171,10 +176,11 @@ export function useCovoSession(preview = DEMO_ONLY) {
       refresh ? Date.now() - (reads.get(id) ?? 0) >= 60_000 : !cache[id] && !stateRef.current.users[id]
     ));
     if (missing.length === 0) return;
-    const fetchedEntries: Record<string, User> = {};
-    await Promise.all(
-      missing.slice(0, 25).map(async (id) => {
-        pending.add(id);
+    for (const id of missing) pending.add(id);
+    for (let offset=0; offset<missing.length && userCacheRef.current===cache; offset+=30) {
+      const fetchedEntries: Record<string, User> = {};
+      await Promise.all(
+        missing.slice(offset,offset+30).map(async (id) => {
         try {
           const u = await fetchPublicUser(id);
           if (u && userCacheRef.current === cache) {
@@ -200,6 +206,7 @@ export function useCovoSession(preview = DEMO_ONLY) {
     if (userCacheRef.current === cache && Object.keys(fetchedEntries).length > 0) {
       rawDispatch({ type: 'UPSERT_USERS', users: fetchedEntries });
     }
+    }
   }, []);
 
   const hydrateVerifiedUser = useCallback(async (user: FirebaseUser) => {
@@ -212,18 +219,22 @@ export function useCovoSession(preview = DEMO_ONLY) {
     const service = loadServiceStatus(user).catch(() => undefined);
     try {
       const signupMeta = pendingSignupRef.current ?? pendingSignup(user.uid);
-      const [{ publicUser, prefs }, limits, status] = await Promise.all([
+      const [{ publicUser, prefs }, status] = await Promise.all([
         ensureUserInitialized(user, signupMeta?.displayName, signupMeta?.handle),
-        readProfileStartupDocument('accountRestrictions', user.uid).catch(() => undefined), service,
+        service,
       ]);
       if (auth.currentUser !== user) return;
+      if (status?.maintenance.all) cancelStartupRoster.current?.();
       setServiceStatus(status);
       pendingSignupRef.current = null;
       clearSignup(user.uid);
-      setAccountRestrictions(limits?.data() as AccountRestrictions | undefined);
       setAccountGate(undefined);
       setFirebaseUser(user);
       userCacheRef.current[user.uid] = publicUser;
+      const cache = userCacheRef.current;
+      const reads = profileReads.current.get(cache) ?? new Map<string, number>();
+      reads.set(user.uid, Date.now());
+      profileReads.current.set(cache, reads);
       rawDispatch({
         type: 'HYDRATE_FIREBASE_SESSION',
         uid: user.uid,
@@ -245,9 +256,10 @@ export function useCovoSession(preview = DEMO_ONLY) {
       const msg = err instanceof Error ? err.message : 'Firebase接続エラー';
       const serviceState = await service;
       if (auth.currentUser !== user) return;
+      cancelStartupRoster.current?.();
       setServiceStatus(serviceState);
       if (msg === 'permission-denied' && securityConfigured) {
-        const status = await requestSecurity<AccessStatus>(user, 'registration', AbortSignal.timeout(12_000), { op: 'status' }).catch(() => undefined);
+        const status = await requestSecurity<AccessStatus>(user, 'registration', AbortSignal.timeout(12_000), { op: 'status', sessionProtocol: 1 }).catch(() => undefined);
         if (auth.currentUser !== user) return;
         setFirebaseUser(null);
         setAccountGate({ user, status });
@@ -262,7 +274,7 @@ export function useCovoSession(preview = DEMO_ONLY) {
     const user = accountGate?.user;
     if (!user || auth.currentUser !== user) return;
     if (!securityConfigured && op === 'status') { await hydrateVerifiedUser(user); return; }
-    const status = await requestSecurity<AccessStatus>(user, 'registration', AbortSignal.timeout(12_000), { op, ...(code && { code }) });
+    const status = await requestSecurity<AccessStatus>(user, 'registration', AbortSignal.timeout(12_000), { op, sessionProtocol: 1, ...(code && { code }) });
     if (auth.currentUser !== user) return;
     setAccountGate({ user, status });
     if (status.admitted && !isAccountUnavailable(status.restrictions, Date.now())) await hydrateVerifiedUser(user);
@@ -277,11 +289,14 @@ export function useCovoSession(preview = DEMO_ONLY) {
     let account: string | null | undefined;
     const unsub = onAuthStateChanged(auth, async (user) => {
       const nextAccount = user?.uid ?? null;
+      cancelStartupRoster.current?.();
+      cancelStartupRoster.current = undefined;
       if (account !== undefined && account !== nextAccount) {
         clearDiagnostics();
         setFirebaseUser(null);
         setAccountGate(undefined);
         setAccountRestrictions(undefined);
+        setAccountRestrictionSnapshot(undefined);
         setServiceStatus(undefined);
         userCacheRef.current = {};
         pendingProfiles.current = new Set();
@@ -293,6 +308,7 @@ export function useCovoSession(preview = DEMO_ONLY) {
         setPendingVerificationUser(null);
         setAccountGate(undefined);
         setAccountRestrictions(undefined);
+        setAccountRestrictionSnapshot(undefined);
         setServiceStatus(undefined);
         pendingSignupRef.current = null;
         userCacheRef.current = {};
@@ -309,11 +325,40 @@ export function useCovoSession(preview = DEMO_ONLY) {
         return;
       }
 
+      if (!/^\/control\/?$/.test(location.pathname)) {
+        const namespace = firebaseConfig.projectId + '-' + (firebaseConfig.firestoreDatabaseId ?? '(default)');
+        cancelStartupRoster.current = preloadLoginDeviceRoster(user, namespace);
+      }
       await hydrateVerifiedUser(user);
       if (auth.currentUser === user) setAuthReady(true);
     });
-    return () => unsub();
+    return () => { unsub(); cancelStartupRoster.current?.(); };
   }, [hydrateVerifiedUser, preview]);
+
+  useEffect(() => {
+    if (!admittedUser || preview) return;
+    const user = admittedUser;
+    let active = true;
+    const stop = onSnapshot(doc(db, 'accountRestrictions', user.uid), { includeMetadataChanges: true }, (snapshot) => {
+      if (!active || auth.currentUser !== user) return;
+      if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) {
+        setAccountRestrictionSnapshot(undefined);
+        return;
+      }
+      const restrictions = snapshot.data() as AccountRestrictions | undefined;
+      setAccountRestrictionSnapshot({ user, value: restrictions ?? null });
+      setAccountRestrictions(restrictions);
+      const cutoff = restrictions?.sessionsRevokedThrough;
+      if (!cutoff) return;
+      void user.getIdTokenResult().then(async (token) => {
+        if (active && auth.currentUser === user && Number(token.claims.auth_time ?? 0) <= cutoff) await signOut(auth);
+      }).catch(() => undefined);
+    }, error => {
+      if (active && auth.currentUser === user) setAccountRestrictionSnapshot(undefined);
+      recordFirestoreDiagnostic(error.code);
+    });
+    return () => { active = false; stop(); };
+  }, [admittedUser, preview]);
 
   // RTDB Presence + Read State listeners (when RTDB is configured)
   useEffect(() => {
@@ -780,6 +825,7 @@ export function useCovoSession(preview = DEMO_ONLY) {
     }
   }, [state.servers]);
 
+  const confirmedThreads = useRef(new Set<string>());
   // Listen to 1-on-1 DM threads
   useEffect(() => {
     if (!firebaseUser || demoMode || state.appMode !== 'firebase' || !dmReleased) return;
@@ -787,12 +833,17 @@ export function useCovoSession(preview = DEMO_ONLY) {
     const q = query(
       collection(db, 'dmThreads'),
       where('participantIds', 'array-contains', uid),
-      limit(30),
     );
 
+    let emitted = false;
     const unsub = onSnapshot(
       q,
+      { includeMetadataChanges: true },
       (snap) => {
+        confirmedThreads.current = snap.metadata.fromCache || snap.metadata.hasPendingWrites
+          ? new Set() : new Set(snap.docs.map(row => row.id));
+        if (emitted && !snap.docChanges().length) return;
+        emitted = true;
         const rawList = snap.docs
           .map((d) => {
             const data = d.data();
@@ -815,17 +866,23 @@ export function useCovoSession(preview = DEMO_ONLY) {
 
         const threads: DirectMessageThread[] = rawList.map(({ updatedAtMs: _u, ...rest }) => rest);
         if (isRtdbEnabled) {
-          threads.forEach((t) => void syncDmRoomAccessRtdb(t.id, uid));
+          for (const change of snap.docChanges()) {
+            if (change.type === 'added') void syncDmRoomAccessRtdb(change.doc.id, uid);
+          }
         }
         void ensureUsersCached(threads.map((t) => t.userId));
         rawDispatch({ type: 'SET_DM_THREADS', dmThreads: threads });
       },
       (err) => {
+        confirmedThreads.current.clear();
         rawDispatch({ type: 'SET_CONNECTION_ERROR', error: err.message });
       },
     );
 
-    return () => unsub();
+    return () => {
+      confirmedThreads.current.clear();
+      unsub();
+    };
   }, [firebaseUser, demoMode, state.appMode, ensureUsersCached, dmReleased]);
 
   // Listen to active channel or active DM messages + reactions + typing (RTDB primary, Firestore fallback)
@@ -843,6 +900,7 @@ export function useCovoSession(preview = DEMO_ONLY) {
   const historyServerId = activeChannelType ? state.activeServerId : '';
   const historyChannelId = activeChannelType ? state.activeChannelId : '';
   const historyDmId = dmReleased ? activeDmThreadId : '';
+  const emptyArchives = useMemo(() => new Map<string, number>(), [firebaseUser, state.appMode]);
 
   useEffect(() => {
     if (!firebaseUser || demoMode || state.appMode !== 'firebase') return;
@@ -930,9 +988,23 @@ export function useCovoSession(preview = DEMO_ONLY) {
       : collection(db, 'dmThreads', historyDmId, 'reactions');
 
     const secureHistory = isDmRoom || activeChannelType === 'text' || activeChannelType === 'announcement';
+    // Both legacy collections prohibit client creates. Remember only confirmed
+    // empty results for quick returns. Never cache an error or a message here.
+    if (secureHistory && (emptyArchives.get(msgsCol.path) ?? 0) > performance.now()) {
+      emitMerged();
+      return;
+    }
     const unsubMsgs = onSnapshot(
       query(msgsCol, orderBy('createdAt', 'desc'), limit(secureHistory ? 1 : 60)),
+      { includeMetadataChanges: secureHistory },
       (snap) => {
+        if (secureHistory && !snap.metadata.fromCache && !snap.metadata.hasPendingWrites) {
+          emptyArchives.delete(msgsCol.path);
+          if (snap.empty) {
+            emptyArchives.set(msgsCol.path, performance.now() + 300_000);
+            if (emptyArchives.size > 64) emptyArchives.delete(emptyArchives.keys().next().value!);
+          }
+        }
         latestMsgs = snap.docs.map((d) => mapMessageDoc(d.id, d.data())).reverse();
         if (!secureHistory) void ensureUsersCached([...new Set(latestMsgs.map((m) => m.authorId))]);
         emitMerged();
@@ -979,6 +1051,7 @@ export function useCovoSession(preview = DEMO_ONLY) {
     historyChannelId,
     historyDmId,
     activeChannelType,
+    emptyArchives,
     ensureUsersCached,
   ]);
 
@@ -1514,9 +1587,18 @@ export function useCovoSession(preview = DEMO_ONLY) {
             });
             return;
           }
+          const existingId = getDmThreadId(uid, action.userId);
           void ensureUsersCached([action.userId])
-            .then(() => openOrCreateDmThread(uid, action.userId))
+            .then(() => {
+              if (auth.currentUser !== firebaseUser) return;
+              if (confirmedThreads.current.has(existingId)
+                && stateRef.current.dmThreads.some(thread => thread.id === existingId && thread.userId === action.userId)) {
+                return existingId;
+              }
+              return openOrCreateDmThread(uid, action.userId);
+            })
             .then((threadId) => {
+              if (!threadId || auth.currentUser !== firebaseUser) return;
               if (isRtdbEnabled) {
                 void syncDmRoomAccessRtdb(threadId, uid);
               }
@@ -1598,18 +1680,21 @@ export function useCovoSession(preview = DEMO_ONLY) {
         }
 
         case 'SET_THEME': {
+          if (curState.theme === action.theme) return;
           rawDispatch(action);
           void updatePrivatePrefsInFirestore(uid, { theme: action.theme }).catch(() => undefined);
           return;
         }
 
         case 'SET_DENSITY': {
+          if (curState.density === action.density) return;
           rawDispatch(action);
           void updatePrivatePrefsInFirestore(uid, { density: action.density }).catch(() => undefined);
           return;
         }
 
         case 'SET_FONT_SIZE': {
+          if (curState.fontSize === action.size) return;
           rawDispatch(action);
           void updatePrivatePrefsInFirestore(uid, { fontSize: action.size }).catch(() => undefined);
           return;
@@ -1618,13 +1703,13 @@ export function useCovoSession(preview = DEMO_ONLY) {
         case 'UPDATE_APP_SETTINGS': {
           rawDispatch(action);
           const patch: Record<string, unknown> = {};
-          if (typeof action.patch.reduceMotion === 'boolean') {
+          if (typeof action.patch.reduceMotion === 'boolean' && action.patch.reduceMotion !== curState.appSettings.reduceMotion) {
             patch.reduceMotion = action.patch.reduceMotion;
           }
-          if (typeof action.patch.desktopNotif === 'boolean') {
+          if (typeof action.patch.desktopNotif === 'boolean' && action.patch.desktopNotif !== curState.appSettings.desktopNotif) {
             patch.desktopNotif = action.patch.desktopNotif;
           }
-          if (typeof action.patch.soundNotif === 'boolean') {
+          if (typeof action.patch.soundNotif === 'boolean' && action.patch.soundNotif !== curState.appSettings.soundNotif) {
             patch.soundNotif = action.patch.soundNotif;
           }
           if (Object.keys(patch).length > 0) {
@@ -1686,6 +1771,7 @@ export function useCovoSession(preview = DEMO_ONLY) {
     pendingVerificationUser,
     accountGate,
     accountRestrictions,
+    observedAccountRestrictions,
     serviceStatus,
     updateRegistration,
     demoMode,

@@ -1,4 +1,4 @@
-import { LoadingStatus } from './LoadingStatus';
+import {LoadingRows} from './LoadingSkeleton';
 import './platformConsole.css';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Activity, ArrowLeft, ChevronRight, ClipboardList, Database, Flag, KeyRound, LifeBuoy, Server, ShieldCheck, SlidersHorizontal, UsersRound } from 'lucide-react';
@@ -122,7 +122,7 @@ export function PlatformConsole({ user }: { user: User }) {
       {!page && failure && retryable && <button type="button" className="covo-secondary min-h-11"
         onClick={() => { navigate(cursor); setReload((count) => count + 1); }}>再試行</button>}
       {notice && <p role="status" className="covo-section text-sm">{notice}</p>}
-      {!page && !failure && <LoadingStatus>運営コンソールを読み込んでいます…</LoadingStatus>}
+      {!page && !failure && <LoadingRows label="運営コンソールを読み込んでいます…" count={3}/>}
       <div className="control-layout" data-navigation={available.length > 1}>
       {available.length > 1 && <nav className="control-nav" aria-label="運営コンソールの画面">
         {available.map((item) => {

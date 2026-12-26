@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useContext,useState } from 'react';
 import {
   ArrowLeft,
   Users,
@@ -15,6 +15,7 @@ import type { CovoAction, CovoState } from '../state/covoReducer';
 import type { FriendsTab } from '../types/covo';
 import { filterFriends, getStatusLabelJa } from '../utils/covoLogic';
 import { AvatarWithStatus } from './AvatarWithStatus';
+import { FriendsLoadingContext,LoadingRows,SkeletonBlock } from './LoadingSkeleton';
 import { Tooltip } from './Tooltip';
 
 interface FriendsViewProps {
@@ -31,6 +32,7 @@ const TABS: Array<{ id: FriendsTab; label: string }> = [
 ];
 
 export const FriendsView: React.FC<FriendsViewProps> = ({ state, dispatch, onOpenMobileMenu }) => {
+  const loading=useContext(FriendsLoadingContext);
   const [searchQuery, setSearchQuery] = useState('');
   const [addInput, setAddInput] = useState('');
 
@@ -43,7 +45,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({ state, dispatch, onOpe
 
   return (
     <div
-      className="dc-theme-surface flex-1 flex flex-col min-w-0 border-t"
+      className="covo-friends-view dc-theme-surface relative flex-1 flex flex-col min-w-0 border-t"
       style={{
         backgroundColor: 'var(--dc-bg-canvas)',
         borderColor: 'var(--dc-border-subtle)',
@@ -51,11 +53,11 @@ export const FriendsView: React.FC<FriendsViewProps> = ({ state, dispatch, onOpe
     >
       {/* Top Toolbar */}
       <div
-        className="covo-friends-header h-12 px-2 md:px-4 flex items-center gap-2 border-b shrink-0"
+        className="covo-friends-header min-h-12 py-1 px-2 md:px-4 flex items-center gap-2 border-b shrink-0"
         style={{ borderColor: 'var(--dc-border-subtle)' }}
       >
         {onOpenMobileMenu && <button type="button" aria-label="一覧に戻る" className="covo-mobile-back" onClick={onOpenMobileMenu}><ArrowLeft size={21} /></button>}
-        <div className="covo-friends-controls flex min-w-0 items-center gap-2.5 overflow-x-auto dc-rail-scroll md:gap-3">
+        <div className="covo-friends-controls flex min-w-0 flex-wrap items-center gap-2.5 md:gap-3">
           <div className="covo-friends-title hidden shrink-0 items-center gap-2 text-sm font-bold md:flex text-[var(--dc-text-primary)] whitespace-nowrap">
             <Users className="w-5 h-5 text-[var(--dc-text-muted)]" />
             <span>フレンド</span>
@@ -151,14 +153,14 @@ export const FriendsView: React.FC<FriendsViewProps> = ({ state, dispatch, onOpe
                   borderColor: 'var(--dc-border-subtle)',
                 }}
               >
-                <input
+                {loading?<div className="covo-chat-loading-rows flex-1"><SkeletonBlock width={72}/></div>:<input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="検索"
                   aria-label="フレンドを検索"
                   className="flex-1 bg-transparent text-sm text-[var(--dc-text-primary)] placeholder:text-[var(--dc-text-muted)] outline-none"
-                />
+                />}
                 <Search className="w-4 h-4 text-[var(--dc-text-muted)]" />
               </div>
 
@@ -166,11 +168,11 @@ export const FriendsView: React.FC<FriendsViewProps> = ({ state, dispatch, onOpe
                 className="text-[11px] font-bold text-[var(--dc-text-muted)] pb-2 border-b tabular-nums"
                 style={{ borderColor: 'var(--dc-border-subtle)' }}
               >
-                {TABS.find((t) => t.id === state.friendsTab)?.label} — {filtered.length}
+                {loading?<SkeletonBlock width={72} height={11}/>:<>{TABS.find((t) => t.id === state.friendsTab)?.label} — {filtered.length}</>}
               </div>
 
-              <div className="flex-1 overflow-y-auto dc-scroll divide-y divide-[var(--dc-border-subtle)]">
-                {filtered.length === 0 ? (
+              <div className="covo-friends-list flex-1 min-w-0 overflow-y-auto overflow-x-hidden dc-scroll">
+                {loading?<LoadingRows label="フレンドを読み込んでいます" avatar/>:filtered.length === 0 ? (
                   <div className="py-12 text-center space-y-3">
                     <UserPlus className="w-10 h-10 mx-auto text-[var(--dc-text-muted)] opacity-50" />
                     <div className="text-sm font-medium text-[var(--dc-text-muted)]">
@@ -189,7 +191,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({ state, dispatch, onOpe
                   filtered.map(({ relation, user }) => (
                     <div
                       key={user.id}
-                      className="group py-2.5 px-2 -mx-2 rounded-lg hover:bg-[var(--dc-bg-modifier-hover)] flex items-center justify-between gap-3 transition-colors"
+                      className="covo-friend-row group min-w-0 py-2.5 px-2 rounded-xl flex items-center justify-between gap-2 transition-colors"
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <AvatarWithStatus
@@ -203,7 +205,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({ state, dispatch, onOpe
                             <span className="text-sm font-semibold text-[var(--dc-text-primary)] truncate">
                               {user.displayName}
                             </span>
-                            <span className="text-xs text-[var(--dc-text-muted)] opacity-0 group-hover:opacity-100 transition-opacity">
+                            <span className="min-w-0 truncate text-xs text-[var(--dc-text-muted)] opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
                               @{user.username}
                             </span>
                           </div>
@@ -328,13 +330,13 @@ export const FriendsView: React.FC<FriendsViewProps> = ({ state, dispatch, onOpe
 
         {/* Active Now Panel */}
         <aside
-          className="w-[340px] shrink-0 border-l p-4 hidden xl:block overflow-y-auto dc-scroll"
+          className="covo-active-friends w-[340px] shrink-0 p-4 hidden xl:block overflow-y-auto overflow-x-hidden dc-scroll"
           style={{ borderColor: 'var(--dc-border-subtle)' }}
         >
           <h3 className="text-base font-bold text-[var(--dc-text-primary)] mb-4">
             アクティブなフレンド
           </h3>
-          {activeFriends.length === 0 ? (
+          {loading?<LoadingRows label="アクティブなフレンドを読み込んでいます" count={2}/>:activeFriends.length === 0 ? (
             <div
               className="p-4 rounded-xl text-center border"
               style={{ borderColor: 'var(--dc-border-subtle)' }}

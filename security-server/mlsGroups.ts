@@ -1,17 +1,19 @@
 import { agree, validBatch } from './historyRetention';
+import { canRestoreGroupBackup, type GroupCheckpoint } from '../src/crypto/historyBackup';
 import { canSendAccountMessages } from './accountAccess';
 import { canAccessServerChannel, serverRoleLimit } from './serverAdmin';
 import type { SecurityStore, SecurityTransaction } from './store';
+import { FirestoreRequestError } from './restStore';
 import { verifyAction, type SignedAction } from '../src/crypto/deviceLifecycle';
 import { isDeviceId } from '../src/crypto/deviceKeys';
-import { removed, canAddMlsDevice, nextMlsRoster, readMlsPackage, validateMlsWelcome, validateMlsWire,
+import { MLS_LIMIT, removed, canAddMlsDevice, nextMlsRoster, readMlsPackage, validateMlsWelcome, validateMlsWire,
   type MlsEvent, type MlsRoom, type MlsSendReceipt, type MlsView } from '../src/crypto/mlsGroup';
 
 export class GroupAccessError extends Error {
   constructor(readonly status: number) { super('Group operation denied'); }
 }
 interface Actor { uid: string; device: string; multi?:boolean }
-type StoredRoom = MlsRoom & { recentPosts?: Record<string, number[]> };
+type StoredRoom = MlsRoom & { receiptRosterV1?: boolean; grant?: string; recentPosts?: Record<string, number[]>; latestEventId?: string; delivery?: Record<string, number> };
 const postWindowMs = 10_000;
 const maxPostsPerWindow = 8;
 
@@ -39,9 +41,41 @@ export function createMlsGroupService(db: SecurityStore) {
     const channelRef = root + '/channels/' + channel;
     return { root, channelRef, signalRef: channelRef + '/mls/signal', roomRef: channelRef + '/mls/state', group: server + '/' + channel };
   }
-  function saveRoom(txn: SecurityTransaction, references: ReturnType<typeof refs>, room: StoredRoom) {
+  async function readRoomEvents(txn: SecurityTransaction, roomRef: string, room: StoredRoom, after: number) {
+    if (after >= room.seq) return [];
+    const path = roomRef + '/events';
+    // The room and its head are written atomically. Larger gaps and older
+    // rooms still use the ordered cursor query.
+    if (after === room.seq - 1 && room.latestEventId && uuid.test(room.latestEventId)) {
+      const event = await txn.read(path + '/' + room.latestEventId);
+      if (event?.seq === room.seq && event.id === room.latestEventId) return [event];
+    }
+    return txn.readEvents(path, after);
+  }
+  function saveRoom(txn: SecurityTransaction, references: ReturnType<typeof refs>, room: StoredRoom, event?: MlsEvent) {
+    // Cover a full 2,000-character UTF-8 post or attachment metadata, never the file,
+    // a welcome or a commit. Oversized packets still use authenticated delta sync.
+    const inline = event?.kind === 'message' && event.wire.length <= 12_000
+      && room.roster.every(member => member.membershipStarted !== undefined);
+    delete room.delivery;
+    delete room.receiptRosterV1;
+    // Keep the author feed independent of the message counter. Every membership
+    // mutation (including a ban) updates this allowlist in the same transaction.
+    if (!room.grant || event?.kind !== 'message') {
+      room.grant = crypto.randomUUID();
+      const devices = room.closed ? [] : room.roster.filter(p =>
+        !removed(room, p) && !room.bans.includes(p.uid));
+      txn.set(references.channelRef + '/mls/receiptAccess', {
+        grant: room.grant,
+        epoch: room.epoch,
+        delivery: Object.fromEntries(devices.map(p => [p.uid + ':' + p.device, p.membershipStarted ?? -1])),
+      });
+    }
     txn.set(references.roomRef, room);
-    txn.set(references.signalRef, { seq: room.seq, revision: room.revision });
+    txn.set(references.signalRef, { seq: room.seq, revision: room.revision,
+      ...(!room.closed && (room.joins.length || event?.kind === 'commit') && !room.removals.length &&
+        new Set([...room.roster, ...room.joins].map(p=>p.uid)).size < MLS_LIMIT && { accepting: true }),
+      ...(inline && { grant: room.grant, event, moderationSeq: room.moderationSeq ?? 0 }) });
   }
   async function currentDevice(txn: SecurityTransaction, uid: string) {
     const lifecycle = await txn.read('deviceLifecycle/' + uid);
@@ -139,6 +173,19 @@ export function createMlsGroupService(db: SecurityStore) {
         if (upload) must(canSend && !room.joins.length && !room.removals.length);
       });
     },
+    async checkHistory(actor: Actor, server: string, channel: string, checkpoint: GroupCheckpoint): Promise<MlsView> {
+      return db.transaction(async txn => {
+        const ctx = await readContext(txn,actor,server,channel,undefined,true);
+        const room = ctx.room;
+        must(room && checkpoint.seq <= room.seq && room.seq - checkpoint.seq <= 40
+          && (room.moderationSeq ?? 0) === checkpoint.moderation,409);
+        const events = checkpoint.seq === room.seq ? [] : await txn.readEvents(ctx.roomRef+'/events',checkpoint.seq) as MlsEvent[];
+        const {recentPosts: _recentPosts, latestEventId: _latestEventId, delivery: _delivery, receiptRosterV1: _receiptRoster, grant: _grant, ...publicRoom} = room;
+        const view = {room:publicRoom,events,canBan:ctx.canBan,canSend:ctx.canSend,canModerate:ctx.canModerate};
+        must(canRestoreGroupBackup(checkpoint,view,actor.uid,actor.device),409);
+        return {...view,events:[]};
+      });
+    },
     async read(actor: Actor, server: string, channel: string, cursor: number, moderationAfter?: number): Promise<MlsView> {
       return db.transaction(async (txn) => {
         const ctx = await readContext(txn, actor, server, channel,cursor);
@@ -150,7 +197,7 @@ export function createMlsGroupService(db: SecurityStore) {
         if (room && !room.closed && member && !removed(room,member)) {
           const after = Math.max(cursor, member.since - 1);
           const [eventRows, moderationRows] = await Promise.all([
-            after < room.seq ? txn.readEvents(ctx.roomRef + '/events', after) : [],
+            readRoomEvents(txn, ctx.roomRef, room, after),
             moderationAfter !== undefined && moderationAfter < (room.moderationSeq ?? 0)
               ? txn.readEvents(ctx.roomRef + '/moderation', moderationAfter) : undefined,
           ]);
@@ -162,7 +209,7 @@ export function createMlsGroupService(db: SecurityStore) {
           moderated = moderationRows?.map(({ id, seq }) => ({ id, seq }));
         }
         if (ctx.reconciled && room) saveRoom(txn, ctx, room);
-        const { recentPosts: _recentPosts, ...publicRoom } = room ?? {};
+        const { recentPosts: _recentPosts, latestEventId: _latestEventId, delivery: _delivery, receiptRosterV1: _receiptRoster, grant: _grant, ...publicRoom } = room ?? {};
         return { room: room ? publicRoom as MlsRoom : null, events, canBan: ctx.canBan, canSend: ctx.canSend,
           canModerate: ctx.canModerate, ...(moderated && { moderated }) };
       });
@@ -171,7 +218,7 @@ export function createMlsGroupService(db: SecurityStore) {
       must(raw && typeof raw === 'object' && !Array.isArray(raw), 400);
       const body = raw as Record<string, unknown>;
       let targets:string[] = [];
-      const receipt = await db.transaction(async (txn) => {
+      const write = (checkExisting: boolean) => db.transaction(async (txn) => {
         const ctx = await readContext(txn, actor, server, channel);
         const { roomRef, group, canBan } = ctx;
         const room = ctx.room;
@@ -250,12 +297,17 @@ export function createMlsGroupService(db: SecurityStore) {
         must(member && !removed(room,member));
         must((body.op === 'send' || body.op === 'commit') && typeof body.id === 'string' && uuid.test(body.id) && wire(body.wire), 400);
         const eventRef = roomRef + '/events/' + body.id;
-        const previous = await txn.read(eventRef);
-        if (previous) {
-          must(previous.author === actor.uid && (!previous.authorDevice || previous.authorDevice===actor.device) && previous.wire === body.wire, 409);
-          return;
+        const current = body.epoch === room.epoch && body.seq === room.seq;
+        // Fresh posts use the atomic create precondition. Looking up an event
+        // first is needed for a replay, a commit, or an ID collision.
+        if (checkExisting || !current || body.op === 'commit') {
+          const previous = await txn.read(eventRef);
+          if (previous) {
+            must(previous.author === actor.uid && (!previous.authorDevice || previous.authorDevice===actor.device) && previous.wire === body.wire, 409);
+            return;
+          }
         }
-        must(body.epoch === room.epoch && body.seq === room.seq, 409);
+        must(current, 409);
         const kind = body.op === 'send' ? 'message' : 'commit';
         must(validateMlsWire(group, room.epoch, kind, body.wire), 400);
         const event: MlsEvent = { id: body.id, kind, seq: room.seq + 1, epoch: room.epoch, author: actor.uid, authorDevice:actor.device, wire: body.wire };
@@ -278,7 +330,7 @@ export function createMlsGroupService(db: SecurityStore) {
           must(body.revision === room.revision && (add || room.removals.length > 0), 409);
           const roster = nextMlsRoster(room);
           if (add) {
-            must(wire(body.welcome) && validateMlsWelcome(body.welcome), 400);
+            must(wire(body.welcome, 64_000) && validateMlsWelcome(body.welcome), 400);
             event.welcome = body.welcome;
             event.joins = [room.joins[0].uid];
             room.joins = room.joins.slice(1);
@@ -289,11 +341,18 @@ export function createMlsGroupService(db: SecurityStore) {
           room.revision++;
         }
         room.seq = event.seq;
-        saveRoom(txn, ctx, room);
+        room.latestEventId = event.id;
+        saveRoom(txn, ctx, room, event);
         txn.create(eventRef, event);
         if (kind === 'message' && !body.silent) targets = [...new Set(room.roster.map(m=>m.uid))].filter(uid=>uid!==actor.uid);
         if (kind === 'message') return { event, revision: room.revision, moderationSeq: room.moderationSeq ?? 0,
           canBan: ctx.canBan, canModerate: ctx.canModerate };
+      });
+      const receipt = await write(false).catch(error => {
+        const duplicate = error instanceof FirestoreRequestError ? error.status === 'ALREADY_EXISTS'
+          : (error as { code?: unknown } | null)?.code === 6;
+        if (body.op !== 'send' || !duplicate) throw error;
+        return write(true);
       });
       if (receipt) notify?.(targets, receipt.event.id);
       return receipt;

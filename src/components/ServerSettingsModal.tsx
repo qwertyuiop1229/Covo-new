@@ -1,3 +1,6 @@
+import { AvatarEditor } from './AvatarEditor';
+import { ServerExpressionsSettings } from './ServerExpressions';
+import { Smile, Sticker } from 'lucide-react';
 import { fetchServerAudit, fetchServerBans } from '../services/covoService';
 import { updateServerAdministration } from '../services/serverAdminClient';
 import { auth } from '../firebase';
@@ -37,12 +40,16 @@ import { AnimatedPresence } from './AnimatedPresence';
 interface ServerSettingsModalProps {
   state: CovoState;
   server: Server;
-  initialTab?: 'overview' | 'roles' | 'members';
+  confirmDelete?: boolean;
+  onReturn?: () => void;
+  initialTab?: 'overview' | 'roles' | 'members' | 'emoji' | 'sticker';
   dispatch: React.Dispatch<CovoAction>;
   isExiting?: boolean;
+  embedded?: boolean;
 }
 
 const auditNames: Record<string, string> = {
+  inviteCreated: '共有招待リンクを作成', inviteRevoked: '共有招待リンクを無効化', serverUpdated: 'サーバー概要を変更',
   channelBan: 'チャンネルBAN', serverBan: 'サーバーBAN', serverUnban: 'サーバーBAN解除',
   timeout: 'タイムアウト', timeoutCleared: 'タイムアウト解除', kick: 'キック',
   roleCreated: 'ロール作成', roleUpdated: 'ロール変更', roleDeleted: 'ロール削除', rolesAssigned: 'ロール割り当て',
@@ -94,8 +101,11 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
   initialTab = 'overview',
   dispatch,
   isExiting = false,
+  embedded = false,
+  confirmDelete = false,
+  onReturn,
 }) => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'roles' | 'members'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'overview' | 'roles' | 'members' | 'emoji' | 'sticker'>(initialTab);
   const myUid = state.currentUserId;
   const isOwner = server.ownerId === myUid;
   const canManageServer = hasServerPermission(server, myUid, 'manageServer');
@@ -104,8 +114,10 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
   // Overview state
   const [srvName, setSrvName] = useState(server.name);
   const [srvDesc, setSrvDesc] = useState(server.description);
+  const [srvIcon, setSrvIcon] = useState(server.iconUrl ?? '');
+  const [overviewSaving, setOverviewSaving] = useState(false);
   const [srvColor, setSrvColor] = useState(server.accentColor);
-  const [deleteServerConfirm, setDeleteServerConfirm] = useState(false);
+  const [deleteServerConfirm, setDeleteServerConfirm] = useState(confirmDelete && isOwner);
   const [audit, setAudit] = useState<Awaited<ReturnType<typeof fetchServerAudit>>>();
   const [auditStatus, setAuditStatus] = useState<'idle' | 'loading' | 'error'>('idle');
   useEffect(() => { setAudit(undefined); setAuditStatus('idle'); }, [server.id]);
@@ -144,6 +156,8 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
   const actorRank = serverRoleRank(server, myUid);
   const canKick = hasServerPermission(server, myUid, 'kickMembers');
   const firebaseMode = state.appMode === 'firebase';
+  const canCreateExpressions = hasServerPermission(server, myUid, 'createExpressions');
+  const canManageExpressions = hasServerPermission(server, myUid, 'manageExpressions');
   const canManageChannels = hasServerPermission(server, myUid, 'manageChannels');
 
   async function perform(action: Parameters<typeof updateServerAdministration>[2]) {
@@ -163,6 +177,8 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
     catch { setAdminError('BANの一覧を取得できませんでした。'); }
     finally { setAdminBusy(false); }
   }
+
+  useEffect(() => { setSrvIcon(server.iconUrl ?? ''); }, [server.id, server.iconUrl]);
 
   // Sync overview inputs when switching servers
   useEffect(() => {
@@ -246,7 +262,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
   };
 
   const navItems: Array<{
-    id: 'overview' | 'roles' | 'members';
+    id: 'overview' | 'roles' | 'members' | 'emoji' | 'sticker';
     label: string;
     icon: React.ReactNode;
     badge?: number;
@@ -265,6 +281,10 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
       badge: server.memberIds.length,
     },
   ];
+  if (firebaseMode && (canCreateExpressions || canManageExpressions)) navItems.push(
+    { id: 'emoji', label: '絵文字', icon: <Smile size={17} /> },
+    { id: 'sticker', label: 'スタンプ', icon: <Sticker size={17} /> },
+  );
 
   const memberList = server.memberIds
     .map((id) => state.users[id])
@@ -286,16 +306,25 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
 
   return (
     <div
-      role="dialog"
-      aria-modal="true"
+      role={embedded ? "region" : "dialog"}
+      aria-modal={embedded ? undefined : true}
       aria-label={`${server.name} のサーバー設定`}
       className={`${
         isExiting ? 'animate-dc-settings-out' : 'animate-dc-settings'
-      } covo-overlay-pane fixed inset-0 z-50 flex flex-col md:flex-row overflow-hidden`}
+      } ${embedded ? 'covo-inline-server-settings relative' : 'covo-overlay-pane fixed inset-0 z-50'} flex flex-col md:flex-row overflow-hidden`}
       style={{ backgroundColor: 'var(--dc-bg-canvas)' }}
     >
+      {embedded && <header className="covo-server-settings-heading">
+        <div className="min-w-0">
+          <h1 className="text-lg font-bold">サーバー設定</h1>
+          <p className="truncate text-sm text-[var(--dc-text-secondary)]">{server.name}</p>
+        </div>
+        <button type="button" className="covo-secondary shrink-0" onClick={onReturn ?? (() => dispatch({ type: 'SET_MODAL', modal: null }))}>
+          チャンネルに戻る
+        </button>
+      </header>}
       {/* Mobile Header Strip */}
-      <div
+      {!embedded && <div
         className="md:hidden px-4 py-3 border-b flex items-center justify-between gap-2 shrink-0"
         style={{
           backgroundColor: 'var(--dc-bg-sidebar)',
@@ -318,7 +347,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
         >
           <X className="w-4 h-4" />
         </button>
-      </div>
+      </div>}
 
       {/* Mobile Tab Strip */}
       <div
@@ -333,6 +362,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
             key={item.id}
             type="button"
             onClick={() => setActiveTab(item.id)}
+            aria-pressed={activeTab === item.id}
             className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors ${
               activeTab === item.id
                 ? 'bg-[var(--dc-bg-modifier-selected)] text-[var(--dc-text-primary)]'
@@ -347,14 +377,14 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
 
       {/* Desktop Left Sidebar */}
       <div
-        className="hidden md:flex w-64 lg:w-72 shrink-0 justify-end border-r overflow-y-auto dc-scroll py-12 px-4"
+        className={`hidden md:flex shrink-0 border-r overflow-y-auto dc-scroll px-4 ${embedded ? 'w-48 py-4' : 'w-64 lg:w-72 justify-end py-12'}`}
         style={{
           backgroundColor: 'var(--dc-bg-sidebar)',
           borderColor: 'var(--dc-border-subtle)',
         }}
       >
-        <div className="w-48 space-y-1">
-          <div className="px-2.5 pb-2">
+        <nav aria-label="設定項目" className="w-full max-w-48 space-y-1">
+          <div className={embedded ? "sr-only" : "px-2.5 pb-2"}>
             <div className="text-[11px] font-bold tracking-wider uppercase text-[var(--dc-text-muted)]">
               サーバー設定
             </div>
@@ -368,6 +398,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
               key={item.id}
               type="button"
               onClick={() => setActiveTab(item.id)}
+              aria-pressed={activeTab === item.id}
               className={`w-full px-2.5 py-2 rounded-lg text-[13px] font-medium flex items-center justify-between transition-colors cursor-pointer ${
                 activeTab === item.id
                   ? 'bg-[var(--dc-bg-modifier-selected)] text-[var(--dc-text-primary)]'
@@ -399,13 +430,13 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
               </button>
             </>
           )}
-        </div>
+        </nav>
       </div>
 
       {/* Right Content Area */}
       <div className="flex-1 min-w-0 overflow-y-auto dc-scroll relative">
         {/* Desktop Upper-Right ESC Close Button */}
-        <div className="hidden md:flex fixed top-5 right-6 z-30 flex-col items-center gap-1">
+        {!embedded && <div className="hidden md:flex fixed top-5 right-6 z-30 flex-col items-center gap-1">
           <button
             type="button"
             onClick={() => dispatch({ type: 'SET_MODAL', modal: null })}
@@ -417,9 +448,12 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
           <span className="text-[10px] font-bold tracking-wider text-[var(--dc-text-muted)]">
             ESC
           </span>
-        </div>
+        </div>}
 
-        <div className="max-w-4xl mx-auto px-5 py-7 md:py-12 md:pr-24 space-y-8">
+        <div className={`max-w-4xl mx-auto px-5 space-y-8 ${embedded ? 'py-5 lg:px-8' : 'py-7 md:py-12 md:pr-24'}`}>
+          {firebaseMode && (activeTab === 'emoji' || activeTab === 'sticker') && (canCreateExpressions || canManageExpressions) &&
+            <ServerExpressionsSettings key={server.id + activeTab} scope={{ server: server.id, uid: myUid }} kind={activeTab}
+              canCreate={canCreateExpressions} canManage={canManageExpressions} />}
           {/* OVERVIEW TAB */}
           {activeTab === 'overview' && (
             <div className="space-y-6">
@@ -430,6 +464,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
                 </p>
               </div>
 
+              <fieldset disabled={overviewSaving} className="min-w-0 space-y-5">
               {!canManageServer && (
                 <div className="p-3.5 rounded-xl border border-[#F0B232]/40 bg-[#F0B232]/10 text-xs text-[#F0B232] flex items-center gap-2.5">
                   <Lock className="w-4 h-4 shrink-0" />
@@ -446,13 +481,20 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
                   borderColor: 'var(--dc-border-subtle)',
                 }}
               >
-                <div className="flex items-center gap-4">
-                  <div
+                <div className="covo-server-icon-row flex flex-wrap items-start gap-4">
+                  {embedded && canManageServer
+                    ? <AvatarEditor kind="server" value={srvIcon} change={setSrvIcon} avatar={<div
                     className="w-16 h-16 rounded-2xl flex items-center justify-center text-xl font-bold text-white shrink-0 shadow-md"
                     style={{ backgroundColor: srvColor }}
                   >
-                    {srvName.trim().slice(0, 2).toUpperCase() || server.shortName}
-                  </div>
+                    {srvIcon ? <img src={srvIcon} alt="" className="w-full h-full rounded-2xl object-cover"/> : srvName.trim().slice(0, 2) || server.shortName}
+                  </div>} />
+                    : <div
+                    className="w-16 h-16 rounded-2xl flex items-center justify-center text-xl font-bold text-white shrink-0 shadow-md"
+                    style={{ backgroundColor: srvColor }}
+                  >
+                    {srvIcon ? <img src={srvIcon} alt="" className="w-full h-full rounded-2xl object-cover"/> : srvName.trim().slice(0, 2) || server.shortName}
+                  </div>}
                   <div className="min-w-0">
                     <div className="text-base font-bold text-[var(--dc-text-primary)] truncate">
                       {srvName || server.name}
@@ -531,15 +573,17 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
                     <button
                       type="button"
                       disabled={!srvName.trim()}
-                      onClick={() =>
+                      onClick={() => {
+                        if (embedded) setOverviewSaving(true);
                         dispatch({
                           type: 'UPDATE_SERVER_OVERVIEW',
                           serverId: server.id,
                           name: srvName,
                           description: srvDesc,
                           accentColor: srvColor,
-                        })
-                      }
+                          ...(embedded ? { iconUrl: srvIcon, done: (ok: boolean) => { setOverviewSaving(false);dispatch({type:'SHOW_TOAST',message:ok?'設定を保存しました。':'設定を保存できませんでした。'}); } } : {}),
+                        });
+                      }}
                       className="px-4 py-2 rounded-lg text-xs font-semibold bg-[var(--dc-brand)] hover:bg-[var(--dc-brand-hover)] disabled:opacity-45 text-white transition-colors cursor-pointer"
                     >
                       変更を保存
@@ -548,6 +592,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
                 )}
               </div>
 
+              </fieldset>
               {isOwner && (
                 <div className="rounded-xl border border-[#F23F42]/35 bg-[#F23F42]/5 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div>
@@ -884,19 +929,18 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
           )}
 
           {activeTab === 'overview' && canManageServer && state.appMode === 'firebase' && (
-            <section className="mt-5 grid gap-3 rounded-xl border border-[var(--dc-border-subtle)] bg-[var(--dc-bg-elevated)] p-4" aria-label="操作履歴">
+            <section className="covo-server-audit covo-section grid gap-3" aria-label="操作履歴">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="font-semibold">操作履歴</h2>
+                <div><h2 className="font-semibold">操作履歴</h2><p className="text-xs text-[var(--dc-text-secondary)]">{audit ? `最新${audit.length}件` : '最新30件まで'}</p></div>
                 <button type="button" className="covo-secondary min-h-11" disabled={auditStatus === 'loading'}
                   onClick={() => void loadAudit()}>{auditStatus === 'loading' ? '読み込み中…' : audit ? '更新' : '履歴を表示'}</button>
               </div>
-              <p className="text-sm text-[var(--dc-text-secondary)]">ロールとモデレーションの操作を最新30件まで表示します。</p>
               {auditStatus === 'error' && <p role="alert">履歴を取得できませんでした。</p>}
               {audit?.length === 0 && <p role="status">記録された操作はありません。</p>}
               <ul className="divide-y divide-[var(--dc-border-subtle)]">
-                {audit?.map((row) => <li key={row.id} className="grid gap-1 break-words py-2 text-sm">
-                  <span>{state.users[row.actorId]?.displayName ?? row.actorId} · {auditNames[row.action] ?? row.action} · {row.action === 'rolesAssigned' ? (state.users[row.targetId]?.displayName ?? row.targetId) + ' · ' + (row.label || 'ロールなし') : row.label ?? state.users[row.targetId]?.displayName ?? server.channels.find((item) => item.id === row.targetId)?.name ?? row.targetId}{row.minutes ? ' · ' + row.minutes + '分' : ''}</span>
-                  <span className="text-xs text-[var(--dc-text-secondary)]">{row.channelId && ('#' + (server.channels.find((channel) => channel.id === row.channelId)?.name ?? row.channelId) + ' · ')}{new Date(row.at).toLocaleString('ja-JP')}</span>
+                {audit?.map((row) => <li key={row.id} className="covo-server-audit-row break-words text-sm">
+                  <span><strong>{auditNames[row.action] ?? row.action}</strong> · {row.action === 'rolesAssigned' ? (state.users[row.targetId]?.displayName ?? row.targetId) + ' · ' + (row.label || 'ロールなし') : row.label ?? state.users[row.targetId]?.displayName ?? server.channels.find((item) => item.id === row.targetId)?.name ?? row.targetId}{row.minutes ? ' · ' + row.minutes + '分' : ''}</span>
+                  <span className="text-xs text-[var(--dc-text-secondary)]">{state.users[row.actorId]?.displayName ?? row.actorId}{row.channelId && (' · #' + (server.channels.find((channel) => channel.id === row.channelId)?.name ?? row.channelId))} · <time dateTime={new Date(row.at).toISOString()}>{new Date(row.at).toLocaleString('ja-JP')}</time></span>
                   {row.reason && <span className="text-xs text-[var(--dc-text-secondary)]">{row.reason}</span>}
                 </li>)}
               </ul>
@@ -905,10 +949,10 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
 
           {adminError && <p role="alert" className="covo-feedback mt-3">{adminError}</p>}
           {firebaseMode && moderationTarget && (
-            <form ref={moderationForm} className="covo-section mt-4 grid gap-3" aria-label="モデレーションの確認" onSubmit={(event) => {
+            <form ref={moderationForm} className="covo-section covo-server-confirm mt-4 grid gap-3" aria-label="モデレーションの確認" onSubmit={(event) => {
               event.preventDefault();
               void perform(operation === 'ban' ? { op: 'ban', target: moderationTarget } : { op: 'timeout', target: moderationTarget, minutes })
-                .then((ok) => { if (ok) { setModeration({ target: '', operation: 'timeout', minutes: 10 }); setBans(undefined); } });
+                .then((ok) => { if (ok) { setModeration({ target: '', operation: 'timeout', minutes: 10 }); setBans(undefined); dispatch({ type: 'SHOW_TOAST', message: operation === 'ban' ? 'メンバーをBANしました。' : 'タイムアウトを設定しました。' }); } });
             }}>
               <h2 className="font-semibold">{state.users[moderationTarget]?.displayName ?? moderationTarget} {operation === 'ban' ? 'をBANしますか？' : 'をタイムアウト'}</h2>
               {operation === 'ban' ? <p className="text-sm">サーバーから退出し、解除されるまで招待からの再参加もできません。</p> : (
@@ -933,29 +977,30 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
               {bans?.map((ban) => <div key={ban.uid} className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--dc-border-subtle)] pt-2">
                 <span className="min-w-0 break-all text-sm">{state.users[ban.uid]?.displayName ?? ban.uid}</span>
                 {(isOwner || (!ban.protected && ban.rank < actorRank)) && <button type="button" className="covo-secondary min-h-11" disabled={adminBusy}
-                  onClick={() => void perform({ op: 'unban', target: ban.uid }).then((ok) => { if (ok) setBans((old) => old?.filter((row) => row.uid !== ban.uid)); })}>BAN解除</button>}
+                  onClick={() => void perform({ op: 'unban', target: ban.uid }).then((ok) => { if (ok) { setBans((old) => old?.filter((row) => row.uid !== ban.uid)); dispatch({ type: 'SHOW_TOAST', message: 'BANを解除しました。' }); } })}>BAN解除</button>}
               </div>)}
             </section>
           )}
 
           {firebaseMode && activeTab === 'overview' && canManageChannels && (
-            <section className="covo-section mt-4 grid gap-3" aria-label="チャンネルの公開範囲とスレッド">
+            <section className="covo-section covo-server-access grid gap-3" aria-label="チャンネルの公開範囲とスレッド">
               <h2 className="font-semibold">チャンネルの公開範囲とスレッド</h2>
+              <p className="text-sm text-[var(--dc-text-secondary)]">チャンネルを選んで、閲覧範囲の変更やスレッドの作成ができます。</p>
               <label className="grid gap-1 text-sm">親チャンネル<select value={channelId} className="covo-field min-h-11" onChange={(event) => setChannelId(event.target.value)}>
                 <option value="">チャンネルを選択</option>
                 {server.channels.filter((item) => !item.parentId && item.type !== 'voice' && canOpenServerChannel(server, myUid, item)).map((item) =>
                   <option key={item.id} value={item.id}>#{item.name}</option>)}
               </select></label>
-              {channel && (isOwner || hasServerPermission(server, myUid, 'administrator')) && <label className="grid gap-1 text-sm">閲覧できるロール
+              {channel && (isOwner || hasServerPermission(server, myUid, 'administrator')) && <label className="covo-server-access-option grid gap-1 text-sm">閲覧できるロール
                 <select value={channel.accessRoleId ?? ''} className="covo-field min-h-11" disabled={adminBusy} onChange={(event) => {
-                  void perform({ op: 'channelAccess', channel: channel.id, roleId: event.target.value || null });
+                  void perform({ op: 'channelAccess', channel: channel.id, roleId: event.target.value || null }).then(ok => { if (ok) dispatch({type:'SHOW_TOAST',message:'閲覧範囲を変更しました。'}); });
                 }}><option value="">サーバーメンバー全員</option>
                   {channel.accessRoleId && !sortedRoles.some((role) => role.id === channel.accessRoleId) && <option value={channel.accessRoleId}>削除済みのロール</option>}
                   {sortedRoles.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}</select>
               </label>}
-              {channel && <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => {
+              {channel && <form className="covo-server-access-option flex flex-wrap items-end gap-2" onSubmit={(event) => {
                 event.preventDefault();
-                void perform({ op: 'createThread', parent: channel.id, name: threadName }).then((ok) => { if (ok) setThreadName(''); });
+                void perform({ op: 'createThread', parent: channel.id, name: threadName }).then((ok) => { if (ok) { setThreadName(''); dispatch({type:'SHOW_TOAST',message:'スレッドを作成しました。'}); } });
               }}><label className="grid min-w-0 flex-1 gap-1 text-sm">スレッド名
                 <input value={threadName} maxLength={40} className="covo-field min-h-11" onChange={(event) => setThreadName(event.target.value)} /></label>
                 <button className="covo-primary min-h-11" disabled={adminBusy || !threadName.trim()}>スレッドを作成</button>
@@ -1181,7 +1226,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
                 onMouseDown={(e) => e.stopPropagation()}
                 className={`${
                   confirmExiting ? 'animate-dc-modal-out' : 'animate-dc-modal'
-                } dc-floating-surface w-full max-w-sm rounded-xl border p-5 space-y-4`}
+                } covo-server-confirm dc-floating-surface rounded-xl border p-5 space-y-4`}
               >
                 <div className="flex items-start gap-3">
                   <div className="w-9 h-9 rounded-full bg-[#F23F42]/15 text-[#F23F42] flex items-center justify-center shrink-0">
@@ -1243,7 +1288,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
                 onMouseDown={(e) => e.stopPropagation()}
                 className={`${
                   confirmExiting ? 'animate-dc-modal-out' : 'animate-dc-modal'
-                } dc-floating-surface w-full max-w-sm rounded-xl border p-5 space-y-4`}
+                } covo-server-confirm dc-floating-surface rounded-xl border p-5 space-y-4`}
               >
                 <div className="flex items-start gap-3">
                   <div className="w-9 h-9 rounded-full bg-[#F23F42]/15 text-[#F23F42] flex items-center justify-center shrink-0">
@@ -1303,7 +1348,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
               onMouseDown={(e) => e.stopPropagation()}
               className={`${
                 confirmExiting ? 'animate-dc-modal-out' : 'animate-dc-modal'
-              } dc-floating-surface w-full max-w-sm rounded-xl border p-5 space-y-4`}
+              } covo-server-confirm dc-floating-surface rounded-xl border p-5 space-y-4`}
             >
               <div className="flex items-start gap-3">
                 <div className="w-9 h-9 rounded-full bg-[#F23F42]/15 text-[#F23F42] flex items-center justify-center shrink-0">

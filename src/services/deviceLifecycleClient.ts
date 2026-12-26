@@ -3,14 +3,20 @@ import { deleteApp, getApp, getApps, initializeApp } from 'firebase/app';
 import { initializeAuth, inMemoryPersistence, onAuthStateChanged, signInWithCustomToken, signOut, type User } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import { auth, db, firebaseConfig } from '../firebase';
-import { signAction, usesLegacyDmSession, type DeviceLifecycle, type SignedAction } from '../crypto/deviceLifecycle';
+import { signAction, usesLegacyDmSession, type DeviceLifecycle, type PairRequest, type PairApproval, type SignedAction } from '../crypto/deviceLifecycle';
 import { encode, unlockDeviceVault, type DeviceVault, type UnlockedDeviceKeys } from '../crypto/deviceKeys';
+import { openDeviceVaultStore } from '../crypto/deviceStore';
 import { readChatLock } from '../security/chatLock';
 import { fetchWithWorkerDiagnostics } from '../security/diagnostics';
 import { clearEncryptedStoreKeys } from '../crypto/encryptedStore';
+import { withRequestDeadline } from './requestDeadline';
 
 const configuredEndpoint = import.meta.env.VITE_COVO_SECURITY_API_URL;
 export const lifecycleConfigured = Boolean(configuredEndpoint);
+
+class DeviceOperationError extends Error {
+  constructor(readonly status: number) { super('Device operation denied'); }
+}
 
 export function securityEndpoint(route = 'lifecycle') {
   const url = new URL(configuredEndpoint || '/', window.location.origin);
@@ -22,7 +28,7 @@ export function securityEndpoint(route = 'lifecycle') {
 }
 
 export function createLifecycleClient(user: User) {
-  async function call(action?: SignedAction, signal?:AbortSignal): Promise<{ state: DeviceLifecycle; token?: string; linked?:boolean }> {
+  async function call(action?: SignedAction, signal?:AbortSignal): Promise<{ state: DeviceLifecycle; token?: string; linked?:boolean; historyHeads?: { head:string|null;legacy:string|null } }> {
     if (!lifecycleConfigured) throw new Error('Device security unavailable');
     assertChatSession(user);
     const bearer = await user.getIdToken();
@@ -33,15 +39,81 @@ export function createLifecycleClient(user: User) {
       body: action ? JSON.stringify(action) : undefined,
       cache: 'no-store', credentials: 'omit', redirect: 'error',
     });
-    if (!response.ok) throw new Error('Device operation denied');
+    if (!response.ok) throw new DeviceOperationError(response.status);
     return response.json();
   }
-  return { read: async (signal?:AbortSignal) => (await call(undefined,signal)).state, execute: async (action: SignedAction) => (await call(action)).state, call };
+  function pair(pairing: 'start' | 'lookup' | 'approve' | 'finish', data: PairRequest | PairApproval | string): Promise<{
+    request?: PairRequest; approval?: PairApproval; state?: DeviceLifecycle;
+  }> {
+    return withRequestDeadline(new AbortController().signal, async signal => {
+      if (!lifecycleConfigured) throw new Error('Device security unavailable');
+      assertChatSession(user);
+      const bearer = await user.getIdToken();
+      assertChatSession(user);
+      const response = await fetchWithWorkerDiagnostics(securityEndpoint(), {
+        method: 'POST', signal, cache: 'no-store', redirect: 'error', credentials: 'omit',
+        headers: { Authorization: 'Bearer ' + bearer, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pairing, data }),
+      });
+      assertChatSession(user);
+      if (!response.ok) throw new DeviceOperationError(response.status);
+      return response.json();
+    });
+  }
+  return { read: async (signal?:AbortSignal) => (await call(undefined,signal)).state, execute: async (action: SignedAction) => (await call(action)).state, call, pair };
 }
 
 let generatedKeys: { owner: User; device: string; verifier: string; ready: Promise<UnlockedDeviceKeys> } | undefined;
 let watchingKeyOwner = false;
 let lockGeneration = 0;
+const loginDmRevisions = new WeakMap<User, { deviceId: string; revision: number; generation: number }>();
+type CheckedRoster = { deviceId: string; state: DeviceLifecycle; checkedAt: number };
+const startupRosters = new WeakMap<User, { result: Promise<CheckedRoster | undefined>; cancel: () => void }>();
+
+export function preloadLoginDeviceRoster(user: User, namespace: string) {
+  startupRosters.get(user)?.cancel();
+  const controller = new AbortController();
+  const generation = lockGeneration;
+  const result = withRequestDeadline(controller.signal, async signal => {
+    if (!lifecycleConfigured || readChatLock(user.uid)) return;
+    const vault = await openDeviceVaultStore(namespace).read(user.uid);
+    if (!vault?.registered || !vault.localUnlock || vault.uid !== user.uid) return;
+    signal.throwIfAborted();
+    assertChatSession(user, generation);
+    const state = await createLifecycleClient(user).read(signal);
+    const checkedAt = performance.now();
+    assertChatSession(user, generation);
+    return { deviceId: vault.publicKeys.deviceId, state, checkedAt };
+  }).catch(() => undefined);
+  const cancel = () => {
+    controller.abort();
+    if (startupRosters.get(user)?.result === result) startupRosters.delete(user);
+  };
+  startupRosters.set(user, { result, cancel });
+  return cancel;
+}
+
+export async function readLoginDeviceRoster(user: User, deviceId: string, signal: AbortSignal) {
+  const generation = lockGeneration;
+  const prefetched = startupRosters.get(user);
+  startupRosters.delete(user);
+  try {
+    return await withRequestDeadline(signal, async child => {
+      const checked = await prefetched?.result;
+      child.throwIfAborted();
+      assertChatSession(user, generation);
+      if (checked?.deviceId === deviceId && performance.now() - checked.checkedAt <= 5000) return checked.state;
+      return createLifecycleClient(user).read(child);
+    });
+  } finally {
+    prefetched?.cancel();
+  }
+}
+
+export function rememberLoginDmRevision(user: User, deviceId: string, revision: number) {
+  assertChatSession(user);
+  loginDmRevisions.set(user, { deviceId, revision, generation: lockGeneration });
+}
 
 export function clearSessionDeviceKeys(user: User) {
   if (generatedKeys?.owner === user) generatedKeys = undefined;
@@ -108,6 +180,7 @@ function assertChatSession(user: User, generation = lockGeneration) {
 }
 
 export function closeChatDeviceSession(user: User) {
+  startupRosters.get(user)?.cancel();
   discardUnlock(user);
   lockGeneration++;
   if(groupLogin?.user===user)closeGroupLogin();
@@ -154,11 +227,35 @@ export async function openActiveDmConnection(user: User, deviceId: string, signi
     assertChatSession(user, generation);
     if (groupLogin === warm) return result;
   }
-  const snap = await getDocFromServer(doc(db, 'deviceLifecycle', user.uid));
-  assertChatSession(user, generation);
   if(peer && signingKey && lifecycleConfigured){
-    const action=await signAction(user.uid,deviceId,snap.data()?.revision??0,'dm-route',peer,signingKey);
-    const routed=await createLifecycleClient(user).call(action);
+    const client = createLifecycleClient(user);
+    const route = async (revision: number) => {
+      const action = await signAction(user.uid, deviceId, revision, 'dm-route', peer, signingKey);
+      assertChatSession(user, generation);
+      return client.call(action);
+    };
+    const hint = loginDmRevisions.get(user);
+    let routed: Awaited<ReturnType<typeof route>> | undefined;
+    let originalDevice: boolean;
+    if (hint?.deviceId === deviceId && hint.generation === generation) {
+      loginDmRevisions.delete(user);
+      // This only supplies the signed revision. The Worker still checks the
+      // current roster and both participants before opening the conversation.
+      try { routed = await route(hint.revision); }
+      catch (error) {
+        if (!(error instanceof DeviceOperationError) || error.status !== 403) throw error;
+      }
+    }
+    if (routed) {
+      const { state } = routed;
+      originalDevice = state.revision === 0 && state.activeEpoch === 0 && !state.deliveryDevices
+        && state.activeDeviceId === deviceId && state.devices[deviceId]?.revoked === false;
+    } else {
+      const snap = await getDocFromServer(doc(db, 'deviceLifecycle', user.uid));
+      assertChatSession(user, generation);
+      routed = await route(snap.data()?.revision ?? 0);
+      originalDevice = !snap.exists();
+    }
     assertChatSession(user,generation);
     if(routed.linked && routed.token){
       const app=initializeApp(firebaseConfig,'covo-dm-'+crypto.randomUUID());
@@ -174,10 +271,12 @@ export async function openActiveDmConnection(user: User, deviceId: string, signi
     if (usesLegacyDmSession(routed.state) && routed.state.activeDeviceId === deviceId) {
       return {database:db,epoch:0,deviceUser:undefined};
     }
-    if(!routed.token && !snap.exists()) return {database:db,epoch:0,deviceUser:undefined};
+    if(!routed.token && originalDevice) return {database:db,epoch:0,deviceUser:undefined};
     if(!routed.token) throw new Error('Device session unavailable');
     return activeLogin(user,generation,routed.token,routed.state);
   }
+  const snap = await getDocFromServer(doc(db, 'deviceLifecycle', user.uid));
+  assertChatSession(user, generation);
   if (!snap.exists() && !requireDeviceClaim) return { database: db, epoch: 0, deviceUser: undefined };
   const state = snap.exists() ? snap.data() as DeviceLifecycle : await createLifecycleClient(user).read();
   if (!signingKey || (state.activeDeviceId !== deviceId && !groupSession) || state.devices[deviceId]?.revoked !== false) {

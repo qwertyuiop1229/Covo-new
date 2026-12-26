@@ -20,8 +20,9 @@ function lastRead(key: string, lines: readonly Line[]) {
 }
 
 // Only ids are persisted. Row heights, decrypted content and search stay in memory.
-export function ChatTimeline<T extends Line>({ lines, own, onVisible, roomKey, handle, render, scroll, prefix }: {
+export function ChatTimeline<T extends Line>({ lines, own, onVisible, onReadReceipts, roomKey, handle, render, scroll, prefix }: {
   onVisible?:(lines:T[])=>void;
+  onReadReceipts?:(lines:T[])=>void;
   lines: readonly T[]; own(line: T): boolean; roomKey: string; prefix: string;
   handle: React.RefObject<TimelineHandle | null>; scroll: React.RefObject<HTMLDivElement | null>;
   render(line: T, index: number): ReactNode;
@@ -99,7 +100,33 @@ export function ChatTimeline<T extends Line>({ lines, own, onVisible, roomKey, h
         localStorage.setItem(key, JSON.stringify(lines.slice(Math.max(0, index - 4), index + 1).reverse().map((l) => l.id)));
       } catch { /* Session-only position. */ }
     }
+    let warmTimer:number|undefined;
+    function cancelWarm() { window.clearTimeout(warmTimer); warmTimer=undefined; }
+    function warmNearby(first:number,last:number) {
+      cancelWarm();
+      warmTimer=window.setTimeout(async()=>{
+        const connection=(navigator as Navigator & {connection?:{saveData?:boolean;effectiveType?:string}}).connection;
+        if(document.hidden || !navigator.onLine || connection?.saveData || /2g/.test(connection?.effectiveType??''))return;
+        const pass=warmTimer;
+        const candidates=rows.flatMap(row=>{
+          const i=Number(row.dataset.index);
+          const distance=Math.max(first-i,i-last);
+          if(distance<=0||distance>buffer)return [];
+          return Array.from(row.querySelectorAll<HTMLElement>('[data-warm-bytes]'),tile=>({tile,distance}));
+        }).sort((a,b)=>a.distance-b.distance);
+        let budget=4*1024*1024;
+        for(const {tile} of candidates.slice(0,8)){
+          if(pass!==warmTimer||!tile.isConnected||document.hidden||!navigator.onLine)return;
+          const bytes=Number(tile.dataset.warmBytes);
+          if(bytes>budget)continue;
+          const task:{work?:Promise<void>}={};
+          tile.dispatchEvent(new CustomEvent('covo-warm',{detail:task}));
+          if(task.work){budget-=bytes;await task.work;}
+        }
+      },400);
+    }
     function update() {
+      cancelWarm();
       if (target.current || !viewport!.clientHeight || document.hidden) return;
       const boxTop = top();
       const bottom = boxTop + viewport!.clientHeight;
@@ -107,6 +134,7 @@ export function ChatTimeline<T extends Line>({ lines, own, onVisible, roomKey, h
       follow.current = gap < 36;
       setAway(gap > 70);
       const visible:T[]=[];
+      const receiptRows:T[]=[];
       const now=Date.now();
       const unobstructed=!document.hidden && document.hasFocus()
         && !document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]');
@@ -124,13 +152,17 @@ export function ChatTimeline<T extends Line>({ lines, own, onVisible, roomKey, h
             rect.bottom-Math.max(boxTop,rect.top)>=Math.min(32,rect.height)) {
           read = index;
           const line=lines[index];
-          if (onVisible && line?.confirmedAt && Math.abs(now-line.confirmedAt)<30000 && !own(line)) {
+          if ((onReadReceipts || onVisible && line?.confirmedAt && Math.abs(now-line.confirmedAt)<30000 && !own(line)) && line) {
             const y=(Math.max(boxTop,rect.top)+Math.min(bottom,rect.bottom))/2;
-            if (unobstructed && row.contains(document.elementFromPoint(rect.left+rect.width/2,y))) visible.push(line);
+            if (row.contains(document.elementFromPoint(rect.left+rect.width/2,y))) {
+              receiptRows.push(line);
+              if (line.confirmedAt && Math.abs(now-line.confirmedAt)<30000 && !own(line)) visible.push(line);
+            }
           }
         }
       }
       if(visible.length)onVisible?.(visible);
+      if(unobstructed)onReadReceipts?.(receiptRows);
       if(read>=0){
         const row=rows[read-range.start];
         const rect=row?.getBoundingClientRect();
@@ -144,6 +176,7 @@ export function ChatTimeline<T extends Line>({ lines, own, onVisible, roomKey, h
         const index = offsets.findIndex((value) => value > y);
         center(Math.max(0, index < 0 ? lines.length - 1 : index - 1));
       } else {
+        warmNearby(first,last);
         const start = Math.max(0, first - buffer), end = Math.min(lines.length, last + buffer + 1);
         if (Math.abs(start - range.start) >= 4 || Math.abs(end - range.end) >= 4 || end > range.end || start < range.start) move(start, end);
       }
@@ -202,6 +235,7 @@ export function ChatTimeline<T extends Line>({ lines, own, onVisible, roomKey, h
     document.addEventListener('close',schedule,true);
     return () => {
       observer.disconnect();
+      cancelWarm();
       cancelAnimationFrame(frame);
       viewport.removeEventListener('scroll', schedule);
       document.removeEventListener('visibilitychange', schedule);
@@ -209,7 +243,7 @@ export function ChatTimeline<T extends Line>({ lines, own, onVisible, roomKey, h
       document.removeEventListener('close',schedule,true);
       handle.current = null;
     };
-  }, [lines, range, marker, roomKey, key, scroll, handle, own, onVisible]);
+  }, [lines, range, marker, roomKey, key, scroll, handle, own, onVisible, onReadReceipts]);
   return <>
     <div ref={root} id={prefix + 'timeline'} className="covo-timeline" style={{ paddingTop: range.before, paddingBottom: range.after }}>
       {lines.slice(range.start, range.end).map((line, i) => (

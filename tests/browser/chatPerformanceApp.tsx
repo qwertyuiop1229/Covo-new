@@ -1,15 +1,18 @@
 import '../../src/internal.css';
+import '../../src/workspace.css';
 import { createRoot } from 'react-dom/client';
-import { useLayoutEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
+import { doc, onSnapshot } from 'firebase/firestore';
+import type { AccountRestrictions } from '../../src/types/accountAccess';
 import { SecureDm } from '../../src/components/SecureDm';
 import { SecureGroupChat } from '../../src/components/SecureGroupChat';
 import type { Server } from '../../src/types/covo';
-import { createBenchmarkReplacement, materializeBenchmarkMlsDevice, mode, peer, provisionBenchmarkDevice, serverId, thread, uid, user } from './chatPerformanceEnvironment';
+import { createBenchmarkReplacement, materializeBenchmarkMlsDevice, db, mode, peer, provisionBenchmarkDevice, serverId, thread, uid, user } from './chatPerformanceEnvironment';
 import '../../src/index.css';
 
 const server: Server = {
   id: serverId, name: 'Local benchmark', shortName: 'QA', description: '', accentColor: '#666666',
-  ownerId: thread.split('__')[0], channels: [], categories: [], memberIds: [uid, peer],
+  ownerId: thread.split('__')[0], channels: [], categories: [], memberIds: new URLSearchParams(location.search).get('crowd') === '20' ? Array.from('abcdefghijklmnopqrst', letter=>letter+uid.slice(1)) : [uid, peer],
 };
 
 const device = provisionBenchmarkDevice();
@@ -88,11 +91,19 @@ window.armBenchmark = (operation, marker, composer) => {
 };
 function BenchmarkChat() {
   const [open, setOpen] = useState(true);
+  const [restrictions, setRestrictions] = useState<AccountRestrictions | null>();
+  useEffect(() => {
+    if (mode === 'dm') return;
+    return onSnapshot(doc(db, 'accountRestrictions', uid), { includeMetadataChanges: true }, snapshot => {
+      setRestrictions(snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites ? undefined
+        : (snapshot.data() as AccountRestrictions | undefined) ?? null);
+    }, () => setRestrictions(undefined));
+  }, []);
   useLayoutEffect(() => { window.setBenchmarkChatOpen = setOpen; }, []);
   return <div className="flex h-dvh">
     {mode === 'dm' ? open && <SecureDm user={user} peerId={peer} thread={thread} name="Benchmark DM"
       profiles={{}} legacy={[]} blocked={false} menu={() => {}} />
-      : open && <SecureGroupChat user={user} server={serverId} channel="general" serverName={server.name} name="Benchmark MLS"
+      : open && <SecureGroupChat sessionRestrictions={{ current: restrictions }} user={user} server={serverId} channel="general" serverName={server.name} name="Benchmark MLS"
         serverState={server} profiles={{}} legacy={[]} menu={() => {}} loadProfiles={async () => {}} />}
   </div>;
 }

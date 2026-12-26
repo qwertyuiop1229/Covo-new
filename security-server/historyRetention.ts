@@ -50,7 +50,10 @@ export async function agree(txn: SecurityTransaction, root: string, devices: str
   // This counts envelopes, including controls. Both devices independently
   // enforce the stricter floor of 100 visible posts before submitting.
   if (!group && approved.length && !await txn.hasNewerDm?.(root, new Date(latest + 1),!!linkedDevice)) return false;
-  for (const id of approved) txn.delete(prefix + id);
+  for (const id of approved) {
+    txn.delete(prefix + id);
+    txn.delete(root + '/readReceipts/' + id);
+  }
   if (votes.size) txn.set(path, { scope, votes: Object.fromEntries([...votes].slice(-1024)) });
   else if (saved) txn.delete(path);
   return true;

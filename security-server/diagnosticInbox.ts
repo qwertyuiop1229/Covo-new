@@ -3,12 +3,11 @@ import { summarizeDiagnostics } from '../src/types/platformDiagnostics';
 import type { DiagnosticOperation, DiagnosticPosition, DiagnosticQuery, DiagnosticStatus, PlatformDiagnostic, PlatformDiagnosticPage } from '../src/types/platformDiagnostics';
 
 export type DiagnosticResult = { status: 201 | 200; expiresAt: number }
-  | { status: 429; retryAfter: number } | { status: 409 };
+  | { status: 409 };
 export type SubmitDiagnostic = (uid: string, submission: DiagnosticSubmission) => Promise<DiagnosticResult>;
 export type ManageDiagnostics = (operation: DiagnosticOperation) => Promise<Response>;
 
 const dayMs = 24 * 60 * 60 * 1000;
-const dailyLimit = 100;
 const pageSize = 20;
 type StoredDiagnostic = DiagnosticPosition & { status: DiagnosticStatus; payload: string };
 
@@ -24,7 +23,7 @@ interface DiagnosticState {
   };
 }
 
-// A single SQLite Durable Object makes the per-account and global limits atomic.
+// A single SQLite Durable Object keeps submission retries idempotent.
 export class DiagnosticInbox {
   private readonly sql: DiagnosticSql;
 
@@ -83,13 +82,6 @@ export class DiagnosticInbox {
         'SELECT payload, expiresAt FROM reports WHERE uid = ? AND id = ? AND expiresAt > ?', uid, submission.id, now,
       ).toArray()[0];
       if (prior) return prior.payload === payload ? { status: 200, expiresAt: prior.expiresAt } : { status: 409 };
-      if (!auto) {
-        const today = this.sql.exec<{ count: number }>('SELECT COUNT(*) AS count FROM reports WHERE day = ? AND automatic = ?', day,auto).toArray()[0];
-        const submitted = this.sql.exec<{count:number}>('SELECT COUNT(*) AS count FROM reports WHERE uid=? AND day=? AND automatic=?',uid,day,auto).toArray()[0];
-        if (today.count >= dailyLimit || submitted.count >= 1) {
-          return { status: 429, retryAfter: Math.max(1, Math.ceil(((day + 1) * dayMs - now) / 1000)) };
-        }
-      }
       this.sql.exec('DELETE FROM reports WHERE uid = ? AND id = ? AND expiresAt <= ?', uid, submission.id, now);
       this.sql.exec('INSERT INTO reports (uid, id, day, expiresAt, payload, automatic) VALUES (?, ?, ?, ?, ?, ?)',
         uid, submission.id, day, expiresAt, payload,auto);

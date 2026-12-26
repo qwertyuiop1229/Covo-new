@@ -30,6 +30,27 @@
         width: clamp(104px, 18vmin, 176px);
         height: auto;
       }
+      .covo-launch-recovery {
+        position: absolute;
+        inset-inline: 16px;
+        top: calc(50% + 96px);
+        color: #f0f4fb;
+        text-align: center;
+        visibility: hidden;
+        animation: covo-show-recovery 0s 12s forwards;
+      }
+      .covo-launch-recovery a {
+        display: inline-flex;
+        min-height: 44px;
+        padding-inline: 16px;
+        align-items: center;
+        border: 1px solid #70839b;
+        border-radius: 10px;
+        color: inherit;
+        pointer-events: auto;
+      }
+      @keyframes covo-show-recovery { to { visibility: visible; } }
+      .covo-launch[data-dismissed] .covo-launch-recovery { display: none; }
     </style>
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -85,6 +106,10 @@
     <div class="covo-status-surface" aria-hidden="true"></div>
     <div id="covo-launch" class="covo-launch" role="status" aria-label="Covo を起動中">
       <img src="/covo-splash-mark.png" width="384" height="328" alt="" fetchpriority="high" />
+      <div class="covo-launch-recovery">
+        <p>起動に時間がかかっています。</p>
+        <a href="?covo-retry=1">ネットワークから開き直す</a>
+      </div>
     </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>

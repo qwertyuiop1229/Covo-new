@@ -64,6 +64,16 @@ test('a PWA update and a compatible rollback wait for the user in each tab', { t
     assert.equal(await currentRelease(other), 'first');
     assert.equal(await form.inputValue(), 'local-draft@example.test');
     if (to === 'second') {
+      const reopened = await context.newPage();
+      await reopened.goto(origin);
+      assert.equal(await currentRelease(reopened), 'first');
+      await reopened.getByRole('button', { name: '今すぐ更新' }).waitFor();
+      await reopened.close();
+      const retry = await context.newPage();
+      const recovery = await retry.goto(origin + '/?covo-retry=1');
+      assert.ok(recovery && !recovery.fromServiceWorker());
+      assert.equal(await currentRelease(retry), to);
+      await retry.close();
       await first.evaluate(() => {
         const workers = navigator.serviceWorker;
         Object.defineProperty(workers, 'getRegistration', { configurable: true, value() { return Promise.reject(new Error('temporarily unavailable')); } });
@@ -718,6 +728,24 @@ for(const manual of [true,false])test('production entry requires admission for '
     assert.equal(await page.locator('#covo-launch[data-continuous=yes]').count(),1);
     assert.equal(await page.locator('.covo-launch').count(),1);
     assert.equal(chunks.filter(p=>p.endsWith('.js')).length,1);
+    if(!manual){
+      await page.addInitScript("Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => sessionStorage.getItem('fixture-offline') !== '1' })");
+      await page.evaluate(() => sessionStorage.setItem('fixture-offline', '1'));
+      const beforeOffline = registrationRequests.length;
+      const beforeChunks = chunks.length;
+      await page.reload();
+      await page.getByRole('heading', { name: '接続を待っています' }).waitFor();
+      assert.equal(registrationRequests.length, beforeOffline);
+      assert.equal(chunks.length, beforeChunks);
+      const afterReconnect = page.waitForResponse(r => r.url() === origin+'/_session/start' && r.status() === 204);
+      await page.evaluate(() => {
+        sessionStorage.removeItem('fixture-offline');
+        window.dispatchEvent(new Event('online'));
+        window.dispatchEvent(new Event('online'));
+      });
+      await afterReconnect;
+      assert.equal(registrationRequests.length, beforeOffline + 1);
+    }
     await page.goto(origin+'/?preview=ui');
     await page.locator('.covo-app-shell').waitFor();
     await page.getByRole('button',{name:'ユーザー設定',exact:true}).click();

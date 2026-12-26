@@ -1,3 +1,4 @@
+import { AvatarEditor } from './AvatarEditor';
 import { ChatEmojiText } from './ChatEmojiPicker';
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import {
@@ -175,11 +176,13 @@ export const CreateServerModal: React.FC<{
   state: CovoState;
   dispatch: React.Dispatch<CovoAction>;
   onServerJoined?: (serverId: string) => void;
+  allowIcon?: boolean;
   isExiting?: boolean;
-}> = ({ state, dispatch, onServerJoined, isExiting = false }) => {
+}> = ({ state, dispatch, onServerJoined, allowIcon = false, isExiting = false }) => {
   const [tab, setTab] = useState<'create' | 'join'>('create');
   const [name, setName] = useState('マイサーバー');
   const [color, setColor] = useState('#354961');
+  const [icon, setIcon] = useState('');
   const [inviteInput, setInviteInput] = useState('');
   const [joinError, setJoinError] = useState<string | null>(null);
   const [joining, setJoining] = useState(false);
@@ -212,7 +215,7 @@ export const CreateServerModal: React.FC<{
       setJoinError(
         msg === 'INVITE_NOT_FOUND'
           ? '招待リンクが見つからないか無効です。コードをご確認ください。'
-          : 'サーバーへの参加に失敗しました。',
+          : '参加できませんでした。管理者に空き（定員30人）と招待リンクを確認してください。',
       );
     } finally {
       setJoining(false);
@@ -233,7 +236,7 @@ export const CreateServerModal: React.FC<{
         onMouseDown={(e) => e.stopPropagation()}
         className={`${
           isExiting ? 'animate-dc-modal-out' : 'animate-dc-modal'
-        } dc-floating-surface w-full max-w-md rounded-xl border p-6 space-y-5`}
+        } dc-floating-surface max-h-[calc(100dvh-2rem)] overflow-y-auto w-full max-w-md rounded-xl border p-6 space-y-5`}
       >
         <div className="flex items-start justify-between">
           <div>
@@ -295,13 +298,14 @@ export const CreateServerModal: React.FC<{
               if (creating || !submittedName) return;
               if (state.appMode === 'firebase') setCreating(true);
               setCreateError('');
-              dispatch({ type: 'ADD_SERVER', name: submittedName, accentColor: color, onError: (message) => {
+              dispatch({ type: 'ADD_SERVER', name: submittedName, accentColor: color, iconUrl: allowIcon ? icon : undefined, onError: (message) => {
                 setCreating(false);
                 setCreateError(message);
               } });
             }}
             className="space-y-5"
           >
+            {allowIcon && <AvatarEditor kind="server" value={icon} change={setIcon} />}
             <div>
               <label className="block text-xs font-bold text-[var(--dc-text-secondary)] mb-1.5">
                 サーバー名
@@ -627,7 +631,7 @@ export const InviteModal: React.FC<{
           <div className="text-xs font-bold text-[var(--dc-text-secondary)]">
             サーバー招待リンク
           </div>
-          <p className="text-xs text-[var(--dc-text-secondary)]">有効期間は7日間、参加はリンクごとに25回までです。</p>
+          <p className="text-xs text-[var(--dc-text-secondary)]">サーバーは作成者を含め30人までです。招待リンクは7日間有効で、1本につき29回まで使えます。</p>
           {!inviteCode && <button type="button" className="covo-primary w-full" disabled={loading || !server}
             onClick={() => void generateInvite()}>{loading ? '作成中…' : '招待リンクを作成'}</button>}
           {inviteError ? (
@@ -854,7 +858,7 @@ export const InvitePreviewModal: React.FC<{
       dispatch({ type: 'SET_MODAL', modal: null });
       dispatch({ type: 'SHOW_TOAST', message: 'サーバーに参加しました！' });
     } catch {
-      setErrorMsg('サーバーに参加できませんでした。');
+      setErrorMsg('参加できませんでした。管理者に空き（定員30人）と招待リンクを確認してください。');
     } finally {
       setJoining(false);
     }
@@ -1595,7 +1599,8 @@ export const UserProfilePopout: React.FC<{
           style={{ backgroundColor: 'var(--dc-bg-floating)' }}
         >
           {/* Banner */}
-          <div className="h-[84px] relative" style={{ backgroundColor: user.bannerColor }}>
+          <div className="h-[84px] relative covo-profile-banner" style={{ backgroundColor: user.bannerColor }}>
+            {user.bannerUrl && <img src={user.bannerUrl} alt="" />}
             {user.id === state.currentUserId && (
               <Tooltip label="プロフィールを編集" side="left">
                 <button
