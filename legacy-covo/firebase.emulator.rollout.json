@@ -1,0 +1,11 @@
+{
+  "firestore": { "rules": "firestore.rules", "indexes": "firestore.indexes.json", "edition": "enterprise" },
+  "database": { "rules": "database.rules.json" },
+  "emulators": {
+    "auth": { "host": "127.0.0.1", "port": 9099 },
+    "firestore": { "host": "127.0.0.1", "port": 8787, "edition": "enterprise" },
+    "database": { "host": "127.0.0.1", "port": 9900 },
+    "ui": { "enabled": false },
+    "singleProjectMode": true
+  }
+}

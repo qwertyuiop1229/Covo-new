@@ -1,0 +1,117 @@
+
+.control-shell { height:100dvh; overflow:auto; background:var(--dc-bg-frame); color:var(--dc-text-primary);
+  padding:calc(18px + env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left)); }
+.control-frame { max-width:1232px; margin:auto; }
+.control-frame > a { min-height:40px; }
+.control-header { display:flex; align-items:center; gap:13px; padding:14px 0 22px; }
+.control-header > svg { width:42px; height:42px; padding:9px; border-radius:13px; color:#afc8ea; background:#2a405f; }
+.control-layout { display:grid; gap:14px; min-width:0; }
+.control-content { min-width:0; }
+.control-content > section { border-radius:16px; overflow-wrap:anywhere; }
+.control-nav { display:flex; gap:6px; min-width:0; overflow:auto; padding:5px 3px 10px; }
+.control-nav button { flex:none; white-space:nowrap; }
+.control-nav button[aria-current=page] { color:white; background:#304765; }
+.control-directory { display:grid; gap:12px; padding:14px; border:1px solid var(--dc-border-subtle); border-radius:13px; background:var(--dc-bg-sidebar); }
+.control-directory header,.control-directory footer { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; }
+.control-directory ul { display:grid; gap:4px; }
+.control-directory li button { width:100%; text-align:left; display:flex; align-items:center; gap:12px; padding:10px; border-radius:10px; min-height:54px; border:1px solid transparent; }
+.control-directory button[aria-pressed=true] { background:var(--dc-bg-modifier-selected); border-color:var(--dc-border-subtle); }
+.control-directory li button:not(:disabled):hover { background:var(--dc-bg-modifier-hover); }
+.control-directory li img,.control-initial { width:36px; height:36px; flex-shrink:0; border-radius:50%; object-fit:cover; }
+.control-initial { display:grid; place-items:center; background:#344d71; color:white; font-weight:650; }
+@media (min-width:768px) {
+  .control-layout[data-navigation=true] { grid-template-columns:208px minmax(0,1fr); align-items:start; }
+  .control-nav { position:sticky; top:0; flex-direction:column; padding:10px; border-radius:14px; background:var(--dc-bg-sidebar); }
+  .control-nav button { justify-content:flex-start; }
+}
+@media(prefers-reduced-motion:no-preference) {
+  .control-content { animation:control-enter 140ms ease-out; }
+  @keyframes control-enter { from { opacity:.6; transform:translateY(4px); } }
+}
+
+.control-help { color:var(--dc-text-secondary); font-size:.8125rem; line-height:1.5; margin-block-start:4px; }
+.control-tag {
+  display:inline-flex; align-items:center; border-radius:999px; padding:3px 9px;
+  font-size:.75rem; font-weight:650; background:var(--dc-bg-modifier-selected);
+}
+.control-tag[data-tone=warning] { color:var(--dc-text-primary); border:1px solid #b48b4b; }
+.control-server-row {
+  display:grid; gap:12px; padding-block:14px; align-items:start;
+}
+.control-server-row > div:last-child button { min-height:40px; }
+.control-diagnostic,.control-account {
+  border:1px solid var(--dc-border-subtle); background:var(--dc-bg-sidebar);
+  padding:14px; border-radius:12px;
+}
+.control-diagnostic summary { min-height:32px; align-content:center; }
+.control-nav svg { flex-shrink:0; opacity:.8; }
+@media(min-width:1024px) {
+  .control-server-row { grid-template-columns:minmax(13rem,1fr) minmax(0,1.5fr); }
+  .control-server-row > div:nth-child(2) { justify-content:flex-end; }
+}
+
+.next-control-layout { display:grid; grid-template-columns:minmax(0,1fr); gap:16px; min-width:0; }
+.next-control-nav { display:flex; gap:6px; overflow:auto; min-width:0; padding:6px; background:var(--dc-bg-sidebar); border-radius:12px; }
+.next-control-nav button { flex:none; white-space:nowrap; }
+.next-control-panel { min-width:0; display:grid; align-content:start; gap:14px; }
+.next-control-title { font-size:1.15rem; font-weight:750; }
+@media (min-width: 768px) {
+ .next-control-layout { grid-template-columns:180px minmax(0,1fr); align-items:start; }
+ .next-control-nav { flex-direction:column; }
+ .next-control-nav button { justify-content:flex-start; }
+}
+
+.admission-dashboard {display:grid; gap:14px; min-width:0}
+.admission-queue,.admission-tools {border:1px solid var(--dc-border-strong);border-radius:14px;background:var(--dc-bg-elevated);min-width:0}
+.admission-queue-header {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:start;padding:16px}
+.admission-queue-total {font-size:1rem;font-weight:750}
+.admission-queue ::slotted([role=alert]) {padding-inline:16px}
+.admission-empty {padding:24px 16px;margin:0 16px 16px;border:1px dashed var(--dc-border-strong);border-radius:10px;text-align:center}
+.admission-empty p,.admission-request-list p {font-size:.8rem;color:var(--dc-text-secondary);margin-top:5px}
+.admission-request-list {list-style:none;padding:0 16px 16px;margin:0}
+.admission-request-list li {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px 0;border-top:1px solid var(--dc-border-subtle);overflow-wrap:anywhere}
+.admission-request-list ::slotted(div) {display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.admission-tools summary {padding:12px 16px;cursor:pointer;font-weight:650}
+.admission-tools > div {display:flex;flex-wrap:wrap;gap:8px;padding:0 16px 12px}
+.admission-footer {display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:10px;font-size:.825rem}
+.admission-footer a {text-decoration:underline;color:var(--dc-text-link)}
+@media(max-width: 540px) {
+ .admission-queue-header,.admission-request-list li {grid-template-columns:minmax(0,1fr)}
+ .admission-queue-header ::slotted(button) {width:100%}
+}
+
+/* Shared surfaces and navigation for the new operations console. */
+.next-control-nav {border:1px solid var(--dc-border-strong);padding:7px}
+.next-control-nav button {border-radius:9px;text-align:left}
+.next-control-heading {min-width:0;padding:16px;border:1px solid var(--dc-border-strong);border-radius:14px;background:var(--dc-bg-elevated)}
+.next-control-heading.simple {padding:0;border:0;background:none}
+.next-control-heading .control-help {max-width:68ch}
+.next-control-panel section.covo-section,.next-control-panel > .covo-section {
+ min-width:0;border-radius:14px;border-color:var(--dc-border-strong);background:var(--dc-bg-elevated);overflow-wrap:anywhere
+}
+.next-control-panel :is(#platform-diagnostics,#platform-storage,#platform-reports,#platform-recovery,#platform-operations,#platform-grants-heading,#platform-audit-heading) {
+ position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap
+}
+.next-control-panel :is(input,select,textarea) {max-width:100%}
+.next-control-panel [role=alert]:not(:empty) {padding:9px 12px;border:1px solid var(--dc-border-strong);border-radius:9px;background:var(--dc-bg-secondary)}
+.next-control-panel .control-account-row {width:100%;min-height:52px}
+.next-control-panel :is(.next-control-results,.next-control-edit) {border-top:1px solid var(--dc-border-strong);padding-top:14px}
+.next-control-results h3 {margin-bottom:6px;font-weight:700}
+.next-control-empty {border:1px dashed var(--dc-border-strong);border-radius:10px;padding:16px;text-align:center;color:var(--dc-text-secondary)}
+.admission-tools summary {min-height:48px}
+.admission-tools summary small {margin-inline-start:12px;color:var(--dc-text-secondary);font-size:.75rem;font-weight:500}
+.admission-tools > .admission-tools-content {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px;padding:0 16px 16px}
+.admission-tools-content > section {min-width:0;padding:12px;border:1px solid var(--dc-border-subtle);border-radius:10px;background:var(--dc-bg-secondary)}
+.admission-tools-content h3 {font-size:.875rem;font-weight:700}
+.admission-tools-content p {margin:5px 0 12px;color:var(--dc-text-secondary);font-size:.8rem}
+.admission-footer {justify-content:flex-end;padding:10px 12px;border-top:1px solid var(--dc-border-subtle)}
+.admission-footer a {min-height:44px;text-decoration:none}
+@media(min-width:768px) {
+ .next-control-nav {position:sticky;top:8px}
+}
+@media(max-width:540px) {
+ .admission-tools summary small {display:block;margin:5px 0 0}
+ .admission-footer {justify-content:space-between;align-items:stretch;padding-inline:0}
+ .next-control-panel .covo-section {padding-inline:12px}
+}
+.admission-empty ::slotted(button) { margin-block-start:12px; }

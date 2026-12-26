@@ -1,0 +1,94 @@
+import { Search, X } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { ChatEmojiText, stickerEmoji } from './ChatEmojiPicker';
+import { searchDecryptedMessages } from '../utils/messageSearch';
+
+interface Message {
+  id: string;
+  text: string;
+}
+
+interface Props<T extends Message> {
+  messages: readonly T[];
+  author: (message: T) => string;
+  jump: (id: string) => void;
+}
+
+export function SecureMessageSearch<T extends Message>({ messages, author, jump }: Props<T>) {
+  const id = useId();
+  const root = useRef<HTMLDivElement>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [limit, setLimit] = useState(20);
+  const hasQuery = Boolean(query.normalize('NFKC').trim());
+  const matches = hasQuery ? searchDecryptedMessages(messages.map((message) => {
+    const emoji = stickerEmoji(message.text);
+    return emoji ? { ...message, text: emoji } : message;
+  }), query) : [];
+
+  useEffect(() => {
+    if (!open) return;
+    function dismiss(event: PointerEvent) {
+      if (event.target instanceof Node && !root.current?.contains(event.target)) {
+        setOpen(false);
+        setQuery('');
+      }
+    }
+    document.addEventListener('pointerdown', dismiss);
+    return () => document.removeEventListener('pointerdown', dismiss);
+  }, [open]);
+
+  function close() {
+    setOpen(false);
+    setQuery('');
+    toggle.current?.focus();
+  }
+
+  return (
+    <div ref={root} className="shrink-0">
+      <button ref={toggle} type="button" className="covo-icon" aria-label="復号済みメッセージを検索"
+        aria-expanded={open} aria-controls={open ? id : undefined}
+        onClick={() => open ? close() : setOpen(true)}>
+        <Search size={18} aria-hidden="true" />
+      </button>
+      {open && (
+        <section id={id} aria-label="メッセージ検索"
+          className="animate-dc-pop absolute inset-x-2 top-11 z-30 flex flex-col max-h-[min(65dvh,34rem)] gap-2 overflow-hidden rounded-xl border border-[var(--dc-border-subtle)] bg-[var(--dc-bg-elevated)] p-3 shadow-xl sm:left-auto sm:right-3 sm:w-88"
+          onKeyDown={(event) => { if (event.key === 'Escape') {
+            event.stopPropagation();
+            if (!event.nativeEvent.isComposing) close();
+          } }}>
+          <div className="flex shrink-0 items-center gap-2">
+            <input autoFocus autoComplete="off" spellCheck={false} aria-label="メッセージ本文を検索"
+              className="covo-field min-w-0 flex-1" placeholder="この会話のメッセージを検索"
+              maxLength={160} value={query} onChange={(event) => { setQuery(event.target.value); setLimit(20); }} />
+            <button type="button" className="covo-icon shrink-0" aria-label="検索を閉じる" onClick={close}><X size={17} /></button>
+          </div>
+          <p className="text-xs text-[var(--dc-text-muted)]">この端末で復号済みの履歴を検索</p>
+          {hasQuery && (
+            <>
+              <p role="status" className="text-xs text-[var(--dc-text-secondary)]">{matches.length}件</p>
+              <ul key={query} className="min-h-0 max-h-[min(42dvh,24rem)] space-y-1 overflow-y-auto overscroll-contain" onScroll={(event) => {
+                const el = event.currentTarget;
+                if (limit < matches.length && el.scrollHeight - el.scrollTop - el.clientHeight < 160) setLimit(limit + 20);
+              }}>
+                {matches.slice(0, limit).map((message) => (
+                  <li key={message.id}>
+                    <button type="button" onClick={() => { close(); jump(message.id); }}
+                      className="block w-full min-w-0 rounded-lg px-3 py-2 text-left hover:bg-[var(--dc-bg-modifier-hover)]">
+                      <span className="block truncate text-xs font-semibold"><ChatEmojiText text={author(message)} inline /></span>
+                      <span className="line-clamp-3 break-words text-sm"><ChatEmojiText text={message.text} inline /></span>
+                    </button>
+                  </li>
+                ))}
+                {limit < matches.length && <li><button type="button" className="covo-secondary min-h-11 w-full"
+                  onClick={() => setLimit(limit + 20)}>さらに表示</button></li>}
+              </ul>
+            </>
+          )}
+        </section>
+      )}
+    </div>
+  );
+}

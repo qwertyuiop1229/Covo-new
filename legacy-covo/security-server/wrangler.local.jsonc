@@ -1,0 +1,23 @@
+{
+  "name": "covo-security-local",
+  "main": "worker.ts",
+  "compatibility_date": "2026-12-11",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": {
+    "COVO_FIREBASE_PROJECT_ID": "demo-covo-rollout",
+    "COVO_FIRESTORE_DATABASE_ID": "(default)",
+    "COVO_APP_ORIGIN": "http://127.0.0.1:4173",
+    "FIREBASE_AUTH_EMULATOR_HOST": "127.0.0.1:9099",
+    "FIRESTORE_EMULATOR_HOST": "127.0.0.1:8787"
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "COVO_PUSH", "class_name": "PushInbox" }, { "name": "COVO_DIAGNOSTICS", "class_name": "DiagnosticInbox" }]
+  },
+  "migrations": [{ "tag": "diagnostics-v1", "new_sqlite_classes": ["DiagnosticInbox"] }, { "tag": "push-v1", "new_sqlite_classes": ["PushInbox"] }],
+  "kv_namespaces": [{
+    "binding": "COVO_DM_ATTACHMENTS",
+    "id": "c0012000000000000000000000000000"
+  }]
+}
