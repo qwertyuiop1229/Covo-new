@@ -1,0 +1,23 @@
+// Local only. Never project the one-time costs per message.
+import {readFileSync,writeFileSync} from 'node:fs';
+import assert from 'node:assert/strict';
+const json=name=>JSON.parse(readFileSync(name+'.json','utf8'));
+const clips=[...'abc'].map(k=>json('full-40k8-'+k).at(-1));
+const short=json('sample-40k12');
+const clean=json('cleanup-40k11-estimate');
+const media=json('media-load-40k8'),rotation=json('rotation-load9');
+const sum=(a,f)=>a.reduce((n,r)=>n+f(r),0);
+assert.ok(short.length===3&&short.every(r=>r.count===60&&r.talk.sockets===60&&r.reopen.sockets===60));
+const latency=short.flatMap(r=>r.delays).sort((a,b)=>a-b);
+const measured={prior40K8Partial:{posts:sum(clips,r=>r.i),wsBytes:sum(clips,r=>r.bytes),elapsedMs:Math.max(...clips.map(r=>r.elapsed))},sample:{posts:sum(short,r=>r.count),elapsedMs:Math.max(...short.map(r=>r.ms)),medianMs:latency[90],p95Ms:latency[170],receiptRows:sum(short,r=>r.head-r.count)},media,rotation};
+const keys=['reads','writes'];
+for(const k of ['setup','talk','reopen'])measured.sample[k]=Object.fromEntries(keys.map(x=>[x,sum(short,r=>r[k][x])]));
+const s=measured.sample;
+const estimate={input:'980ms window. 40K8 previous media and partial WS. 40K12 sample and 40K11 cleanup, 40K9 rotation.',posts:7200,assumptions:'40 x short conversation, single setup and reconnect, synthetic cleanup with 10% split receipts, plus separate media and rotation scenarios. Local, not billed usage.',cleanup:clean};
+for(const x of keys)estimate[x]=s.talk[x]*40+s.setup[x]+s.reopen[x]+clean.pins[x]+clean.sweep[x]+media[x]+rotation[x];
+estimate.wsConversationBytes=Math.round(measured.prior40K8Partial.wsBytes*7200/measured.prior40K8Partial.posts);
+estimate.readPercent=estimate.reads/50000;
+estimate.writePercent=estimate.writes/1000;
+estimate.kv={get:media.kvGet,put:media.kvPut+1,delete:media.kvDelete,peakUpperBytes:media.up+24*1024*1024+16};
+console.log({measured,estimate});
+writeFileSync('quick-40k12-report.json',JSON.stringify({measured,estimate},null,2)+'\n');

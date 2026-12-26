@@ -1,0 +1,35 @@
+import {readFileSync} from 'node:fs';
+import assert from 'node:assert/strict';
+import {arrival,receiptInterval,receiptOffset,carry,draftSignal} from './channel-traffic.mjs';
+const source=readFileSync(new URL('./channel-ui.mjs',import.meta.url),'utf8');
+const code=source.slice(source.indexOf(' function pending(s)'),source.indexOf(' async function details(s'));
+assert.ok(code.includes('function mark('));
+const state={room:'r',roster:Array.from({length:180},(_,i)=>({uid:i%30,device:i})),seen:0,sent:0,epoch:1,burst:0,lastAckDevice:null};
+let now=10000;
+const timers=new Map(), calls=[],doc={hidden:false};
+const env={state,receiptInterval,receiptOffset,keys:{uid:0,deviceId:0},client:'test',secondary:false,
+ setTimeout(fn,ms){timers.set(fn,now+ms);return fn},clearTimeout(fn){timers.delete(fn)},
+ run:fn=>fn(),live:()=>true,document:doc,Date:{now:()=>now},
+ call:async(_,p)=>{calls.push(carry(state,p,now));return {ok:true}}};
+const mark=new Function(...Object.keys(env),code+';return mark')(...Object.values(env));
+async function advance(end){
+ while(timers.size){
+  const [fn,at]=[...timers].sort((a,b)=>a[1]-b[1])[0];
+  if(at>end)break;
+  timers.delete(fn);now=at;fn();await Promise.resolve();await Promise.resolve();
+ }
+ now=end;
+}
+for(let i=1;i<=7200;i++){
+ await advance(now+500);arrival(state,now);mark(state,i);
+ if(i===3)assert.ok(draftSignal(state,'r',now));
+}
+await advance(now+20000);
+assert.equal(calls[0].typing,true);
+assert.equal(calls.filter(p=>p.typing).length,1);
+assert.ok(calls.length<=31);
+assert.equal(state.sent,7200);
+assert.equal(timers.size,0);
+doc.hidden=true;mark(state,7201);await advance(now+200000);
+assert.equal(state.sent,7200);
+console.log('7200 arrivals, standalone receipts',calls.length,'last cursor',state.sent,'hidden suppressed');

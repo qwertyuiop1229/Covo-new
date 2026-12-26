@@ -1,0 +1,28 @@
+import {relay,until} from './socket.mjs';
+import {client,seed,channel} from './fixture.mjs';
+import {setTimeout as pause} from 'node:timers/promises';
+import assert from 'node:assert/strict';
+const c=await Promise.all(['a','b'].map(client)),room='logout/test';
+await relay(c,[room],true,async({open,store,command})=>{
+ await seed(store,c,room);
+ const m=await channel(room,c);
+ const a=await open(0,room),b=await open(1,room);
+ a.send(await m.send(0,'before'));
+ await until(()=>a.events.length===1,'warm');
+ a.ws.pause();
+ const t=performance.now();
+ await command(room,'logout',{uid:'a'});
+ const committed=performance.now()-t;
+ await assert.rejects(store.pull(c[0].session,room),/denied/);
+ await assert.rejects(store.write(c[0].session,await m.send(0,'after')),/denied/);
+ await assert.rejects(open(0,room));
+ b.send(await m.send(1,'after'));
+ await until(()=>b.events.length===2,'authorized peer');
+ await pause(10200);
+ assert.equal(a.ws.readyState,1);
+ const resume=performance.now();
+ a.ws.resume();
+ await until(()=>a.blocked&&a.ws.readyState===3,'resume');
+ assert.equal(a.events.length,0);
+ console.log({committedMs:Math.ceil(committed),stalledMs:Math.ceil(resume-t),resumeToCloseMs:Math.ceil(performance.now()-resume)});
+});

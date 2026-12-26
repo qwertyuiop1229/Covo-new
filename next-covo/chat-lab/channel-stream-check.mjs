@@ -1,0 +1,56 @@
+// Only exercise transport here. The admission + D1 path is covered in live-check.
+import {createRequire} from 'node:module';
+import {readFileSync} from 'node:fs';
+import assert from 'node:assert/strict';
+const {Miniflare,convertV4MiniflareOptions}=createRequire(new URL('../../cloudflare-worker/package.json',import.meta.url))('miniflare');
+const cls=readFileSync('live-worker.mjs','utf8').split('export class DirectSignals')[1].split('export default')[0].replace(/this.env.DIRECT.prepare.*?\.first\(\)/,'Promise.resolve({epoch:4,revision:1})');
+const script=readFileSync('channel-push.mjs','utf8')+'\nconst permitted=()=>true,generation=async token=>{if(!token)throw Error();return token},session=JSON.parse,blocked=async()=>false,NextPush=class{purge(){}},policy=()=>({});export class DirectSignals'+cls+
+ 'export default {fetch(req,env){return env.SIGNALS.get(env.SIGNALS.idFromName("lab")).fetch(req)}}';
+const mf=new Miniflare(convertV4MiniflareOptions({cf:false,host:'127.0.0.1',modules:true,script,compatibilityDate:'2026-01-01',
+ bindings:{CHANNEL_STREAM:'test'},durableObjects:{SIGNALS:{className:'DirectSignals',useSQLite:true}},durableObjectsPersist:false}));
+const url='http://localhost/',room='srv/'+crypto.randomUUID();
+const post=data=>mf.dispatchFetch(url,{method:'POST',body:JSON.stringify(data)});
+const sockets=[],times=[];let renew;
+const next=ws=>new Promise((resolve,reject)=>{
+ const t=setTimeout(()=>reject(Error('delivery timeout')),4000);
+ ws.addEventListener('message',e=>{clearTimeout(t);resolve(JSON.parse(e.data))},{once:true});
+});
+try{
+ const boxes={},notices=[];
+ for(let i=0;i<60;i++){
+  const uid='u'+Math.floor(i/2),device='d'+i,client=crypto.randomUUID();
+  if(!(i%2))notices.push([uid,room]);
+  const {webSocket:ws}=await mf.dispatchFetch(url,{headers:{Upgrade:'websocket'}});
+  ws.accept();sockets.push(ws);
+  const ready=next(ws);
+  ws.send(JSON.stringify({token:JSON.stringify({uid,device,at:i===1?101:100,parent:i%2?'main':device}),body:JSON.stringify({op:'watch',push:true,client})}));
+  assert.equal(await ready,null);
+  if(i===1)renew={uid,device,client,room,epoch:4,renew:true,until:Date.now()+120000};
+  await post({notices:[],bind:{uid,device,client,room,generation:'2026-12-21T12:00:00.000001Z',epoch:4,until:i===1?0:Date.now()+120000}});
+  boxes[device]=String(i).padStart(151,'0');
+ }
+ for(let seq=1;seq<=54;seq++){
+  if(seq===51)delete boxes.d59;
+  const start=performance.now();
+  const all=Promise.all(sockets.map(async(ws,i)=>{
+   const delta=await next(ws);
+   if(seq>=53||(seq>=51&&i===59)||(seq===52&&i%2)){assert.deepEqual(delta,{room,resync:true});return}
+   assert.equal(delta.row.seq,seq);assert.equal(delta.row.box,boxes['d'+i]);assert.ok(!delta.row.boxes);
+   times.push(performance.now()-start);
+  }));
+  await post({notices,bind:seq===1||seq===52?renew:null,token:seq===53?null:seq===52?'2026-12-21T12:00:00.000002Z':'2026-12-21T12:00:00.000001Z',packet:{room,boxes,revision:seq===54?2:1,row:{epoch:4,seq,body:'a'.repeat(500)}}});
+  await all;
+ }
+ const closed=new Promise((resolve,reject)=>{
+  const timer=setTimeout(()=>reject(Error('close timeout')),3000);
+  sockets[0].addEventListener('close',e=>{clearTimeout(timer);resolve(e.code)},{once:true});
+ });
+ await post({disconnect:'u0',cutoff:100});
+ assert.equal(await closed,4004);
+ const received=next(sockets[1]);
+ await post({notices:[['u0',room]]});
+ assert.equal(await received,room);
+ console.log('older socket closed and newer session retained');
+ times.sort((a,b)=>a-b);
+ console.log('local DO 60 sockets deliveries',times.length,'p95 ms',times[Math.floor(times.length*.95)],'max',times.at(-1));
+}finally{for(const ws of sockets)ws.close();await mf.dispose()}

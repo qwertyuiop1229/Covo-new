@@ -1,0 +1,16 @@
+import {DatabaseSync} from 'node:sqlite';
+import {social} from '../chat-lab/social.mjs';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const db=new DatabaseSync(':memory:');
+db.exec("CREATE TABLE team_channels(id TEXT PRIMARY KEY);CREATE TABLE next_folders(uid TEXT,id TEXT,collapsed INTEGER,definition TEXT,PRIMARY KEY(uid,id)) WITHOUT ROWID;");
+db.exec(readFileSync('10d.sql','utf8'));
+db.exec("INSERT INTO team_channels VALUES('1'); INSERT INTO next_channel_layout VALUES('1','group','announcement'); DELETE FROM team_channels");
+assert.equal(db.prepare('SELECT count(*) n FROM next_channel_layout').get().n,0);
+for(const u of ['one','two'])for(const i of ['a','b','c'])db.prepare("INSERT INTO next_folders VALUES(?,?,1,'{}')").run(u,i);
+let signals=0;
+const send=order=>social({run:(sql,...args)=>db.prepare(sql).all(...args)},()=>signals++,{uid:'one'},{op:'moveFolder',data:{order}});
+const read=u=>db.prepare("SELECT id FROM next_folders WHERE uid=? ORDER BY coalesce(json_extract(definition,'$.rank'),10000),id").all(u).map(r=>r.id).join('');
+await send(['c','a','b']);assert.equal(read('one'),'cab');assert.equal(read('two'),'abc');
+await send(['c','a','b']);await send(['b','a','a']);await send(['b','missing','a']);assert.equal(signals,1);assert.equal(read('one'),'cab');
+console.log('folder order, isolation, duplicate, stale and cascade passed');

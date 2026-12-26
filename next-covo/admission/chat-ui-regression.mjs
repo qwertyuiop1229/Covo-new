@@ -1,0 +1,252 @@
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {build} from "esbuild";
+import {chromium,webkit} from "playwright";
+import {adapted} from "../full-app/original-view.mjs";
+const fixture=await build({
+ plugins:[{name:"production-thread",setup(b){b.onLoad({filter:/thread\.tsx$/},()=>({contents:adapted(),resolveDir:import.meta.dirname,loader:"tsx"}))}}],
+ stdin:{resolveDir:import.meta.dirname,loader:"tsx",contents:"import {renderThread} from \"./thread\";\nimport {bindNext} from \"../full-app/actions\";\nbindNext(async(op,data)=>{if(op===\"diagnostic\"){if(window.failReport){window.failReport=false;throw Error(\"offline\")}window.sent=data;}return {ok:true,expires:Date.now()+3600000}});\nwindow.draw=(direct,failed)=>renderThread(document.querySelector(\"#log\"),{direct,title:\"会話\",uid:\"qa\",me:\"qa\",room:String(direct),waiting:false,locked:false,rows:[{id:\"row\",name:\"qa\",mine:true,body:\"hello\",seq:1,read:[],likes:[],react:async()=>new Promise(resolve=>window.finishReaction=resolve),remove:async()=>new Promise(resolve=>window.finishRecall=resolve)}],observer:new IntersectionObserver(()=>{}),send:async(text,files,reply,id,progress)=>{if(window.pauseAttachment&&files.length){progress(files.length,files.length);await new Promise(resolve=>window.finishUpload=resolve)}window.message=text;window.attachments=await Promise.all(files.map(async f=>({name:f.name,type:f.type,size:f.size,sha:Array.from(new Uint8Array(await crypto.subtle.digest(\"SHA-256\",await f.arrayBuffer()))).join(\",\")})));window.files=files;if(window.failSend){await new Promise(resolve=>window.releaseSend=resolve);return false}return true},backup:direct?()=>{window.backup=true}:undefined,decryptFailed:failed});"},
+ format:"iife",jsx:"automatic",bundle:true,write:false
+});
+let videoSource;
+const assets=name=>readFileSync(new URL("../site/"+name,import.meta.url));
+for(const engine of [chromium,webkit]){
+ const browser=await engine.launch();
+ try{
+  for(const width of [375,1280]){
+   const page=await browser.newPage({viewport:{width,height:800}});
+   let release;const paused=new Promise(resolve=>{release=resolve});
+   await page.route("**/*",async route=>{
+    const file=new URL(route.request().url()).pathname.slice(1);
+    if(!file)return route.fulfill({contentType:"text/html",body:"<!doctype html><body style=\"margin:0\"><article style=\"height:100dvh\"><h2></h2><div></div><div id=\"log\"></div></article>"});
+    if(file==="account.css"){await paused;return route.fulfill({contentType:"text/css",body:assets(file)})}
+    if(file==="catalog.json")return route.fulfill({contentType:"application/json",body:assets(file)});
+    if(file.endsWith(".png"))return route.fulfill({contentType:"image/png",body:assets(file)});
+    if(file.endsWith(".svg"))return route.fulfill({contentType:"image/svg+xml",body:assets(file)});
+    return route.abort();
+   });
+   await page.goto("https://covo.test/");await page.addScriptTag({content:fixture.outputFiles[0].text});
+   await page.evaluate(()=>window.draw(true,false));
+   await page.getByRole("status",{name:"メッセージを読み込んでいます"}).waitFor();
+   assert.equal(await page.getByRole("log").isVisible(),false);release();
+   const composer=page.locator(".covo-message-input");
+   await composer.waitFor();
+   assert.equal(await page.getByText("暗号化 DM",{exact:true}).count(),0);
+   await page.getByRole("button",{name:"履歴のバックアップ"}).click();assert.ok(await page.evaluate(()=>window.backup));
+   for(const key of ["Backspace","Delete"]){
+    const field=page.getByRole("textbox",{name:"メッセージ",exact:true});
+    await field.fill("ab");await field.press("ArrowLeft");
+    await page.getByRole("button",{name:"絵文字とスタンプ"}).click();
+    const category=page.locator(".covo-emoji-categories");await category.waitFor();
+    assert.equal(await category.evaluate(e=>getComputedStyle(e).scrollbarWidth),"none");
+    if(engine===chromium){await category.hover();await page.mouse.wheel(0,400);await page.waitForFunction(()=>document.querySelector("article > div[data-timeline]").shadowRoot.querySelector(".covo-emoji-categories").scrollLeft>0)}
+    await page.locator("[data-emoji-choice]").first().click();
+    const rich=page.locator("[data-covo-rich-draft]");
+    if(engine===webkit){
+     assert.match(await field.inputValue(),/^a.+b$/u);
+     if(key==="Delete")await field.press("ArrowLeft");
+     await field.press(key);assert.equal(await field.inputValue(),"ab");
+    }else{
+     await rich.waitFor();
+     if(key==="Delete")await rich.press("ArrowLeft");
+     await rich.press(key);
+     assert.equal(await rich.locator("[data-covo-draft-emoji]").count(),0);assert.equal(await rich.textContent(),"ab");
+    }
+    await page.locator(".covo-send").click();
+    await page.waitForFunction(()=>window.message==="ab");
+   }
+   await page.getByRole("button",{name:"絵文字とスタンプ"}).click();
+   const library=page.locator('.covo-emoji-library-content');
+   const libraryHeight=await library.evaluate(el=>el.clientHeight);
+   const first=await page.locator('[data-emoji-choice]').first().getAttribute('aria-label');
+   await library.evaluate(el=>{el.scrollTop=5000});
+   await page.waitForFunction(name=>{
+    const root=document.querySelector('article > div[data-timeline]').shadowRoot;
+    return ![...root.querySelectorAll('[data-emoji-choice]')].some(el=>el.getAttribute('aria-label')===name);
+   },first);
+   assert.ok(await page.locator('[data-emoji-choice]').count()<100);
+   await page.getByRole('button',{name:'最近使った項目'}).click();
+   assert.equal((await library.boundingBox()).height,libraryHeight);
+   await page.getByRole("button",{name:"スタンプ",exact:true}).click();
+   const picker=page.getByRole("region",{name:"絵文字とスタンプを選ぶ"});
+   await picker.locator("[data-emoji-choice]").first().click();
+   await picker.waitFor({state:'hidden'});
+   assert.equal(await page.evaluate(()=>window.message),'ab');
+   await page.getByRole('button',{name:'選んだスタンプを送信'}).click();
+   await page.waitForFunction(()=>window.message!=="ab"&&typeof window.message==="string");
+   await page.evaluate(()=>{window.failSend=true});
+   const field=page.getByRole("textbox",{name:"メッセージ",exact:true});
+   await field.fill("応答前に表示する本文");
+   await page.locator(".covo-send").click();
+   await page.getByRole("log").getByText("応答前に表示する本文").waitFor();
+   await field.fill("続けて送る本文");
+   await page.locator(".covo-send").click();
+   await page.getByRole("log").getByText("続けて送る本文").waitFor();
+   assert.equal(await page.evaluate(()=>window.message),"応答前に表示する本文");
+   await page.evaluate(()=>{window.failSend=false;window.releaseSend()});
+   await page.waitForFunction(()=>window.message==="続けて送る本文");
+   await page.getByRole("log").getByText("応答前に表示する本文").waitFor({state:"hidden"});
+   await page.getByText("送信できませんでした。接続と送信状況を確認してください。").waitFor();
+   const received=page.getByRole('log').locator('article').first();
+   const openMenu=async()=>{
+    await received.click({button:'right'});
+    await page.getByLabel('メッセージの操作',{exact:true}).waitFor();
+   };
+   await openMenu();
+   await page.getByRole('button',{name:'👍 でリアクション'}).click();
+   const reaction=page.getByRole('button',{name:'👍 1件'});
+   await reaction.waitFor();
+   await page.evaluate(()=>window.finishReaction(false));
+   await reaction.waitFor({state:'hidden'});
+   await page.getByText('リアクションを更新できませんでした。').waitFor();
+   await openMenu();
+   const recall=page.getByRole('button',{name:'送信を取り消す',exact:true});
+   await recall.first().waitFor();
+   assert.equal(await recall.count(),1);
+   await recall.click();
+   const confirmation=page.getByRole('dialog',{name:'送信を取り消しますか？'});
+   const cancel=await confirmation.getByRole('button',{name:'キャンセル'}).boundingBox();
+   const confirm=await confirmation.getByRole('button',{name:'送信を取り消す'}).boundingBox();
+   assert.ok(Math.abs(cancel.y-confirm.y)<5);
+   await confirmation.getByRole('button',{name:'送信を取り消す'}).click();
+   await received.waitFor({state:'hidden'});
+   await page.evaluate(()=>window.finishRecall(false));
+   await received.waitFor();
+   await page.getByText('送信を取り消せませんでした。').waitFor();
+   if(engine===chromium){
+    const rect=await received.boundingBox();
+    await received.dispatchEvent('pointerdown',{composed:true,bubbles:true,isPrimary:true,pointerType:'touch',clientX:rect.x+rect.width/2,clientY:rect.y+rect.height/2});
+    await page.getByLabel('メッセージの操作',{exact:true}).waitFor();
+    await page.keyboard.press('Escape');
+   }
+   for(const direct of [true,false]){
+    await page.evaluate(d=>window.draw(d,true),direct);
+    await page.getByRole("button",{name:/復号できませんでした/}).click();
+    const alert=page.getByRole("dialog",{name:"復号エラーの詳細"});
+    await alert.getByText("decrypt-failed",{exact:true}).waitFor();
+    assert.equal(await alert.evaluate(e=>e.scrollWidth<=e.clientWidth),true);
+    await page.evaluate(()=>{window.failReport=true});
+    const reportButton=alert.getByRole("button",{name:"診断情報を運営に送る"});
+    await reportButton.click();
+    await alert.getByText("送信できませんでした。もう一度お試しください。").waitFor();
+    await reportButton.click();
+    await alert.getByText("運営に診断情報を送りました。").waitFor();
+    const sent=await page.evaluate(()=>window.sent);
+    assert.deepEqual(sent.report.errors.map(r=>[r.source,r.code]),[["crypto","decrypt-failed"]]);
+    assert.ok(sent.report.environment.os);assert.doesNotMatch(JSON.stringify(sent),/hello|会話/);
+    await alert.getByRole("button",{name:"閉じる",exact:true}).click();
+    if(width===1280)await verifyAttachments(page,engine===chromium);
+   }
+   await page.close();console.log(engine.name(),width,"stylesheet gate, emoji editing and categories, DM and channel diagnostic");
+  }
+ }finally{await browser.close()}
+}
+
+async function verifyAttachments(page,videoSupport){
+ const image=Buffer.from(await page.evaluate(()=>{
+  const canvas=document.createElement('canvas');
+  canvas.width=1200;canvas.height=650;
+  const ctx=canvas.getContext('2d');
+  for(let y=0;y<650;y+=2)for(let x=0;x<1200;x+=2){
+   ctx.fillStyle='rgb('+((x*y)%255)+','+((x+y)%255)+','+((y*31+x)%255)+')';
+   ctx.fillRect(x,y,2,2);
+  }
+  return canvas.toDataURL('image/png').split(',')[1];
+ }), 'base64');
+ const wave=Buffer.alloc(44+96_000);
+ wave.write('RIFF');wave.writeUInt32LE(wave.length-8,4);wave.write('WAVEfmt ',8);
+ wave.writeUInt32LE(16,16);wave.writeUInt16LE(1,20);wave.writeUInt16LE(1,22);
+ wave.writeUInt32LE(48_000,24);wave.writeUInt32LE(96_000,28);wave.writeUInt16LE(2,32);wave.writeUInt16LE(16,34);
+ wave.write('data',36);wave.writeUInt32LE(96_000,40);
+ for(let n=0;n<48_000;n++)wave.writeInt16LE(Math.round(1000*Math.sin(n/17)),44+n*2);
+ const inputs=[
+  {name:'chart.png',mimeType:'image/png',buffer:Buffer.concat([image,Buffer.alloc(512*1024)])},
+  {name:'signal.wav',mimeType:'audio/wav',buffer:wave},
+ ];
+ if(videoSupport&&!videoSource){
+  const bytes=await page.evaluate(async()=>{
+   const canvas=document.createElement('canvas');canvas.width=640;canvas.height=360;
+   const ctx=canvas.getContext('2d'),motion=canvas.captureStream(30);
+   const audio=new AudioContext(),destination=audio.createMediaStreamDestination();
+   const tone=audio.createOscillator(),volume=audio.createGain();
+   volume.gain.value=.02;tone.frequency.value=440;tone.connect(volume).connect(destination);
+   await audio.resume();tone.start();
+   motion.addTrack(destination.stream.getAudioTracks()[0]);
+   const rec=new MediaRecorder(motion,{mimeType:'video/webm;codecs=vp8,opus',videoBitsPerSecond:8_000_000});
+   const parts=[];
+   rec.ondataavailable=e=>parts.push(e.data);
+   const done=new Promise(resolve=>rec.onstop=resolve);
+   let seed=1;
+   const paint=setInterval(()=>{
+    const frame=ctx.createImageData(640,360);
+    for(let i=0;i<frame.data.length;i+=4){
+     seed=(Math.imul(1664525,seed)+1013904223)|0;
+     frame.data[i]=(seed>>>24);frame.data[i+1]=(seed>>>16)&255;frame.data[i+2]=(seed>>>8)&255;frame.data[i+3]=255;
+    }
+    ctx.putImageData(frame,0,0);
+   },34);
+   rec.start();await new Promise(resolve=>setTimeout(resolve,1250));rec.stop();await done;
+   clearInterval(paint);motion.getTracks().forEach(track=>track.stop());tone.stop();await audio.close();
+   return [...new Uint8Array(await new Blob(parts).arrayBuffer())];
+  });
+  videoSource=Buffer.from(bytes);
+ }
+ inputs.push({name:'motion.webm',mimeType:'video/webm',buffer:videoSource});
+ const pick=page.locator('input[type=file][multiple]').last();
+ const quality=page.getByRole('combobox',{name:'添付の画質'});
+ const send=async(original)=>{
+  await page.evaluate(()=>{window.attachments=null});
+  await pick.setInputFiles(inputs);
+  await quality.waitFor();
+  assert.equal(await quality.inputValue(),'compressed');
+  assert.deepEqual(await quality.locator('option').allTextContents(),['容量を抑える','オリジナル']);
+  if(original)await quality.selectOption('original');
+  await page.locator('.covo-send').click();
+  await page.waitForFunction(()=>window.attachments?.length>0);
+  await quality.waitFor({state:'hidden'});
+  return page.evaluate(()=>window.attachments);
+ };
+ assert.deepEqual(await page.getByRole('combobox',{name:'添付の画質'}).count(),0);
+ const original=await send(true);
+ const {createHash}=await import('node:crypto');
+ assert.deepEqual(original.map(({name,size,sha})=>[name,size,sha]),inputs.map(f=>[f.name,f.buffer.length,[...createHash('sha256').update(f.buffer).digest()].join(',')]));
+ const compressed=await send(false);
+ assert.ok(compressed[0].size<original[0].size);
+ if(videoSupport){
+  assert.ok(compressed[1].size<original[1].size,'Chromium audio compressed');
+  assert.ok(compressed[2].size<original[2].size,'Chromium video compressed');
+  assert.deepEqual(await page.evaluate(async()=>{
+   const video=document.createElement('video');
+   const url=URL.createObjectURL(window.files[2]);
+   video.muted=true;
+   try{
+    await new Promise((resolve,reject)=>{video.oncanplay=resolve;video.onerror=reject;video.src=url;});
+    const stream=video.captureStream();
+    const tracks=[stream.getVideoTracks().length,stream.getAudioTracks().length];
+    stream.getTracks().forEach(track=>track.stop());
+    return tracks;
+   }finally{video.removeAttribute('src');video.load();URL.revokeObjectURL(url)}
+  }),[1,1]);
+
+ }else{
+  assert.equal(compressed[1].sha,original[1].sha);
+  assert.equal(compressed[2].sha,original[2].sha);
+  await page.getByText('圧縮できなかったファイルはオリジナルで送信しました。').waitFor();
+ }
+ if(videoSupport){
+  const files=Array.from({length:6},(_,index)=>({name:'sample-'+index+'.txt',mimeType:'text/plain',buffer:Buffer.from('attachment')}));
+  await pick.setInputFiles([files[0],{name:'empty.txt',mimeType:'text/plain',buffer:Buffer.alloc(0)}]);
+  await page.getByText('空のファイルや48 MiBを超えるファイルは添付できません。').waitFor();
+  assert.equal(await page.locator('.covo-draft-attachment').count(),1);
+  await pick.setInputFiles(files.slice(1));
+  await page.getByText('一度に添付できるファイルは5件までです。').waitFor();
+  assert.equal(await page.locator('.covo-draft-attachment').count(),5);
+  await page.evaluate(()=>{window.pauseAttachment=true});
+  await page.locator('.covo-send').click();
+  await page.getByText('ファイルを送信中 5/5',{exact:true}).waitFor();
+  assert.equal(await page.locator('.covo-send').isDisabled(),true);
+  await page.evaluate(()=>{window.pauseAttachment=false;window.finishUpload()});
+  await page.locator('.covo-draft-attachment').first().waitFor({state:'hidden'});
+ }
+ console.log('attachments',videoSupport?'Chromium':'WebKit',original.map(x=>x.size),compressed.map(x=>x.size));
+}
