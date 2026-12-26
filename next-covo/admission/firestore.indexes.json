@@ -1,0 +1,37 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "secondDevice",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "method",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "created",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "secondDevice",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "swap.status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "swap.created",
+          "order": "ASCENDING"
+        }
+      ]
+    }
+  ],
+  "fieldOverrides": []
+}

@@ -1,0 +1,201 @@
+import {buildPushPayload} from '@block65/webcrypto-web-push';
+type Row = { endpoint:string; uid:string; prefs:string; last:number; event:string };
+type Sql = { exec<T = Row>(sql:string,...args:(string|number)[]):{toArray():T[]} };
+const encoder = new TextEncoder();
+const b64 = (data:ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(data))).replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_');
+const encode = (data:object) => b64(encoder.encode(JSON.stringify(data)).buffer);
+const id = /^[\w-]{1,128}$/;
+const allowed = /^https:\/\/(?:fcm\.googleapis\.com\/(?:fcm|wp)\/send|updates\.push\.services\.mozilla\.com\/wpush\/v[12]|web\.push\.apple\.com)\/[a-zA-Z0-9_:=-]{16,2000}$/;
+
+export function validPreference(p:any) {
+  return p && typeof p.dm==='boolean' && typeof p.group==='boolean' && typeof p.quiet==='boolean'
+    && Array.isArray(p.muted) && p.muted.length <= 500 && p.muted.every((s:unknown)=>typeof s==='string' && s.length<=256);
+}
+
+
+const appAvailable = `NOT EXISTS(SELECT 1 FROM next_ops WHERE id=1 AND json_extract(config,'$.maintenance.all')=1
+  AND (json_extract(config,'$.maintenanceUntil') IS NULL OR json_extract(config,'$.maintenanceUntil')>unixepoch('subsec')*1000)
+  AND CASE json_extract(config,'$.maintenanceAudience')
+    WHEN 'only' THEN a.uid IN (SELECT value FROM json_each(config,'$.testers'))
+    WHEN 'except' THEN a.uid NOT IN (SELECT value FROM json_each(config,'$.testers'))
+    ELSE 1 END)`;
+
+export async function unread(db:any,room:string,seq:number,targets:string[]){
+ const dm=room.startsWith('dm/');
+ const sql=dm?`SELECT a.uid,a.device,a.room server FROM access a
+ JOIN events e ON e.room=a.room AND e.seq=? AND e.kind='post' AND e.wire<>'' AND e.actor<>a.uid
+ WHERE NOT EXISTS(SELECT 1 FROM next_profiles p WHERE p.uid=a.uid AND json_extract(p.profile,'$.status')='dnd') AND a.room=? AND a.frozen=0 AND a.uid IN (SELECT value FROM json_each(?))
+ AND NOT EXISTS(SELECT 1 FROM dm_seen d WHERE d.room=a.room AND d.uid=a.uid AND d.seq>=e.seq)`:
+ `SELECT a.uid,a.device,coalesce(c.server,a.room) server FROM channel_roster a
+ JOIN channel_posts e ON e.room=a.room AND e.seq=? AND e.body<>'' AND e.epoch>=a.since
+ LEFT JOIN team_channels c ON c.id=a.room
+ WHERE NOT EXISTS(SELECT 1 FROM next_profiles p WHERE p.uid=a.uid AND json_extract(p.profile,'$.status')='dnd') AND NOT EXISTS(SELECT 1 FROM next_mutes m WHERE m.uid=a.uid AND m.room IN (a.room,'server:'||coalesce(c.server,a.room))) AND a.room=? AND a.uid IN (SELECT value FROM json_each(?))
+ AND json_extract(e.boxes,'$."'||a.device||'"') IS NOT NULL
+ AND NOT EXISTS(SELECT 1 FROM channel_seen d WHERE d.room=a.room AND d.uid=a.uid AND d.seq>=e.seq AND d.since<=e.epoch)`;
+ return (await db.prepare(sql+' AND '+appAvailable).bind(seq,room,JSON.stringify(targets)).all()).results;
+}
+export class NextPush {
+ sql:Sql;
+ constructor(private state:any,private db:any){
+  this.sql=state.storage.sql;
+  this.sql.exec('CREATE TABLE IF NOT EXISTS reminders(room TEXT,id TEXT,start INTEGER,PRIMARY KEY(room,id))');
+  this.sql.exec('CREATE INDEX IF NOT EXISTS due ON reminders(start)');
+  this.sql.exec('CREATE TABLE IF NOT EXISTS subscribers(endpoint TEXT PRIMARY KEY,uid TEXT,device TEXT,prefs TEXT,last INTEGER,event TEXT)');
+  this.sql.exec('CREATE INDEX IF NOT EXISTS byUser ON subscribers(uid)');
+  this.sql.exec('CREATE TABLE IF NOT EXISTS signing(id INTEGER PRIMARY KEY,jwk TEXT,pub TEXT)');
+ }
+  async key() {
+    const get=()=>this.sql.exec<{jwk:string;pub:string}>('SELECT * FROM signing WHERE id=1').toArray()[0];
+    const stored=get();
+    if(stored) return stored;
+    const pair=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
+    const jwk=await crypto.subtle.exportKey('jwk',pair.privateKey);
+    const pub=b64(await crypto.subtle.exportKey('raw',pair.publicKey));
+    this.sql.exec('INSERT OR IGNORE INTO signing VALUES (1,?,?)',JSON.stringify(jwk),pub);
+    return get();
+  }
+  private deliver(row:Row,p:any,event:string,now:number){
+    const ticket=p.keys?crypto.randomUUID():undefined;
+    if(ticket)p.routes=[{ticket,event,at:now},...(p.routes??[]).filter((r:any)=>now-r.at<86400000)].slice(0,12);
+    this.sql.exec('UPDATE subscribers SET last=?,event=?,prefs=? WHERE endpoint=?',now,event,JSON.stringify(p),row.endpoint);
+    return this.send(row.endpoint,p.keys,ticket);
+  }
+  async send(endpoint:string,keys?:{auth:string;p256dh:string},ticket?:string) {
+    const {jwk,pub}=await this.key();
+    if(keys&&ticket){
+     const init=await buildPushPayload({data:ticket,options:{ttl:300}},{endpoint,keys,expirationTime:null},{subject:'https://covo-talk.web.app',publicKey:pub,privateKey:JSON.parse(jwk).d});
+     const res=await fetch(endpoint,{...init,redirect:'manual'});
+     if(res.status===410||res.status===404)this.sql.exec('DELETE FROM subscribers WHERE endpoint=?',endpoint);
+     return res.ok;
+    }
+    const key=await crypto.subtle.importKey('jwk',JSON.parse(jwk),{name:'ECDSA',namedCurve:'P-256'},false,['sign']);
+    const input=encode({typ:'JWT',alg:'ES256'})+'.'+encode({aud:new URL(endpoint).origin,exp:Math.floor(Date.now()/1000)+3600,sub:'https://covo-talk.web.app'});
+    const sig=await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},key,encoder.encode(input));
+    const response=await fetch(endpoint,{method:'POST',body:new Uint8Array(0),redirect:'manual',headers:{
+      TTL:'30',Topic:'covo-update',Authorization:'vapid t='+input+'.'+b64(sig)+', k='+pub,
+    }});
+    if(response.status===410 || response.status===404) this.sql.exec('DELETE FROM subscribers WHERE endpoint=?',endpoint);
+    return response.ok;
+  }
+
+ async settings(uid:string,device:string,data:any){
+  const {op,endpoint,prefs}=data;
+  if(op==='key')return {key:(await this.key()).pub};
+  if(typeof endpoint!=='string'||!allowed.test(endpoint))throw Error('endpoint');
+  if(op==='remove'){this.sql.exec('DELETE FROM subscribers WHERE endpoint=? AND uid=? AND device=?',endpoint,uid,device);return {}}
+  const row=this.sql.exec('SELECT prefs,last,event FROM subscribers WHERE endpoint=? AND uid=? AND device=?',endpoint,uid,device).toArray()[0];
+  if(op==='destination'){
+   if(!row)return {};
+   const stored=JSON.parse(row.prefs);
+   if(data.ticket||stored.keys){
+    const match=stored.routes?.find((r:any)=>r.ticket===data.ticket);
+    if(!match||Date.now()-match.at>86400000)return {};
+    row.event=match.event;
+   }else if(!row.event||!Number.isSafeInteger(data.received)||data.received<row.last-2000||
+      data.received>row.last+32000||Date.now()-row.last>86400000)return {};
+   if(row.event.startsWith('[')){
+    const [room,id,start]=JSON.parse(row.event);
+    const p=JSON.parse(row.prefs);
+    if(!p.quiet&&p.group&&!p.muted.includes(room)&&(await this.attendees(room,id,start)).some((x:any)=>x.uid===uid&&x.device===device))
+     return {kind:'channel',server:room,channel:room};
+    return {};
+   }
+   const pos=row.event.lastIndexOf('/'),room=row.event.slice(0,pos),seq=Number(row.event.slice(pos+1));
+   if(pos<1||!Number.isSafeInteger(seq)||seq<1)return {};
+   const match=(await unread(this.db,room,seq,[uid])).find((x:any)=>x.device===device&&x.uid===uid);
+   if(!match)return {};
+   const prefs=JSON.parse(row.prefs),dm=room.startsWith('dm/');
+   if(prefs.quiet||!(dm?prefs.dm:prefs.group&&!prefs.muted.includes(room)&&!prefs.muted.includes(match.server)))return {};
+   return dm?{kind:'dm',thread:room}:{kind:'channel',channel:room,server:match.server};
+  }
+  if(op==='status')return {enabled:!!row,routing:!!row&&!!JSON.parse(row.prefs).keys};
+  if(op==='test'&&row&&row.last<Date.now()-30000){
+   this.sql.exec('UPDATE subscribers SET last=?,event=\'\' WHERE endpoint=?',Date.now(),endpoint);
+   if(!await this.send(endpoint))throw Error('delivery');
+   return {};
+  }
+  if(!(op==='save'||op==='update'&&row)||!validPreference(prefs))throw Error('preferences');
+  if(!row&&this.sql.exec('SELECT endpoint FROM subscribers WHERE uid=? LIMIT 8',uid).toArray().length>=8)throw Error('limit');
+  const old=row?JSON.parse(row.prefs):{};
+  const keys=data.keys??old.keys;
+  if(keys&&(!/^[\w-]{22}$/.test(keys.auth)||!/^B[\w-]{86}$/.test(keys.p256dh)))throw Error('subscription keys');
+  delete prefs.routes;delete prefs.keys;
+  if(keys){prefs.keys={auth:keys.auth,p256dh:keys.p256dh};if(old.routes)prefs.routes=old.routes}
+  if(row&&row.prefs===JSON.stringify(prefs))return {};
+  const changed=this.sql.exec('INSERT INTO subscribers VALUES(?,?,?,?,0,?) ON CONFLICT(endpoint) DO UPDATE SET prefs=excluded.prefs WHERE subscribers.uid=excluded.uid AND subscribers.device=excluded.device RETURNING 1 AS saved',endpoint,uid,device,JSON.stringify(prefs),'').toArray();
+  if(!changed.length)throw Error('conflict');
+  return {};
+ }
+ purge(uid:string){this.sql.exec('DELETE FROM subscribers WHERE uid=?',uid)}
+ private pending=new Map<string,Map<string,number>>();
+ private async arm(){
+  const first=this.sql.exec<{start:number}>('SELECT start FROM reminders ORDER BY start LIMIT 1').toArray()[0];
+  if(first)await this.state.storage.setAlarm(first.start);
+  else await this.state.storage.deleteAlarm();
+ }
+ async plan({room,id,start}:{room:string;id:string;start:number}){
+  if(!id)this.sql.exec('DELETE FROM reminders WHERE room=?',room);
+  else if(start>Date.now())this.sql.exec('INSERT OR REPLACE INTO reminders VALUES(?,?,?)',room,id,start);
+  else this.sql.exec('DELETE FROM reminders WHERE room=? AND id=?',room,id);
+  await this.arm();
+ }
+ private async attendees(room:string,id:string,start:number){
+  return (await this.db.prepare(`SELECT a.uid,a.device FROM guild_events e JOIN guild_answers g USING(room,id)
+   JOIN channel_roster a ON a.room=e.room AND a.uid=g.uid
+   WHERE e.room=? AND e.id=? AND e.startAt=?
+   AND NOT EXISTS(SELECT 1 FROM next_profiles p WHERE p.uid=a.uid AND json_extract(p.profile,'$.status')='dnd')
+   AND NOT EXISTS(SELECT 1 FROM next_mutes m WHERE m.uid=a.uid AND m.room IN (a.room,'server:'||a.room)) AND ${appAvailable}`)
+   .bind(room,id,new Date(start).toISOString()).all()).results;
+ }
+ async remind(){
+  const batch=this.sql.exec<{room:string;id:string;start:number}>('SELECT * FROM reminders WHERE start<=? ORDER BY start LIMIT 8',Date.now()).toArray();
+  for(const {room,id,start} of batch){
+   const event=JSON.stringify([room,id,start]);
+   if(start>Date.now()-300000&&this.sql.exec('SELECT uid FROM subscribers LIMIT 1').toArray().length){
+    const jobs=[];
+    for(const {uid,device} of await this.attendees(room,id,start)){
+     for(const row of this.sql.exec('SELECT * FROM subscribers WHERE uid=? AND device=?',uid,device).toArray()){
+      const p=JSON.parse(row.prefs);
+      if(p.quiet||!p.group||p.muted.includes(room)||row.event===event)continue;
+      jobs.push(this.deliver(row,p,event,Date.now()));
+     }
+    }
+    await Promise.allSettled(jobs);
+   }
+   this.sql.exec('DELETE FROM reminders WHERE room=? AND id=? AND start=?',room,id,start);
+  }
+  await this.arm();
+ }
+ schedule(room:string,seq:number,targets:string[]){
+  if(!targets.length)return;
+  // Skip only endpoints that cannot receive this event even at the end of the batch.
+  // D1 still checks membership, revocation, deletion, mute and read state at delivery.
+  const active=this.sql.exec(`SELECT DISTINCT uid FROM subscribers
+   WHERE uid IN (SELECT value FROM json_each(?))
+   AND event<>? AND json_extract(prefs,'$.quiet')=0
+   AND json_extract(prefs,?)=1`,JSON.stringify(targets),room+'/'+seq,room.startsWith('dm/')?'$.dm':'$.group').toArray();
+  if(!active.length)return;
+  const waiting=this.pending.get(room);
+  const queue=waiting??new Map<string,number>();
+  for(const {uid} of active)queue.set(uid,Math.max(seq,queue.get(uid)??0));
+  if(waiting)return;
+  this.pending.set(room,queue);
+  this.state.waitUntil(new Promise<void>(resolve=>setTimeout(resolve,1100)).then(async()=>{
+   this.pending.delete(room);
+   for(const n of new Set(queue.values()))await this.flush(room,n,[...queue].filter(([,i])=>i===n).map(([uid])=>uid));
+  }));
+ }
+ async flush(room:string,seq:number,targets:string[]){
+  const candidates=await unread(this.db,room,seq,targets);
+  const now=Date.now(),event=room+'/'+seq;
+  const work:Promise<boolean>[]=[];
+  for(const {uid,device,server} of candidates){
+   for(const row of this.sql.exec('SELECT * FROM subscribers WHERE uid=? AND device=?',uid,device).toArray()){
+    const p=JSON.parse(row.prefs);
+    if(p.quiet||row.event===event||(row.last>now-5000&&row.event.slice(0,row.event.lastIndexOf('/'))===room)||!(room.startsWith('dm/')?p.dm:p.group&&!p.muted.includes(room)&&!p.muted.includes(server)))continue;
+    work.push(this.deliver(row,p,event,now));
+   }
+  }
+  await Promise.allSettled(work);
+ }
+}

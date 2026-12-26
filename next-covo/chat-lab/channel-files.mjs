@@ -1,0 +1,113 @@
+// Isolated channel attachment adapter. KV never contains file keys or names.
+const chunk=24*1024*1024;
+export async function channelFiles(store,kv,install=true,dm=false){
+ const run=(...args)=>store.run(...args);
+ if(install)await run('CREATE TABLE IF NOT EXISTS channel_parts(room TEXT,post TEXT,slot INTEGER,part INTEGER,tag TEXT,expires INTEGER,ready INTEGER,bytes INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(room,post,slot,part)) WITHOUT ROWID');
+ if(install)await run('CREATE TABLE IF NOT EXISTS media_usage(op TEXT PRIMARY KEY,day INTEGER NOT NULL,used INTEGER NOT NULL) WITHOUT ROWID');
+ // Count attempted mutations, including an uncertain response. One atomic
+ // reservation across DM and channel, using D1 UTC rather than client time.
+ async function reserve(op){
+  const [ok]=await run(`INSERT INTO media_usage VALUES(?,unixepoch()/86400,1)
+   ON CONFLICT(op) DO UPDATE SET used=CASE WHEN day<excluded.day THEN 1 ELSE used+1 END,day=excluded.day
+   WHERE day<excluded.day OR (day=excluded.day AND used<800) RETURNING used`,op);
+  if(!ok)throw Error('media-limit');
+ }
+ const remove=async tag=>{await reserve('delete');await kv.delete(tag)};
+ const read=dm?`SELECT x.tag FROM channel_parts x JOIN events t ON t.room=x.room AND t.id=x.post AND t.grouped=0
+   JOIN access a ON a.room=x.room AND a.device=? AND a.uid=? AND a.pub=?
+   WHERE x.room=? AND x.post=? AND x.slot=? AND x.part=? AND x.ready=1 AND x.expires>unixepoch() AND a.frozen=0 AND t.kind='post' AND t.wire<>''`:`SELECT x.tag FROM channel_parts x JOIN channel_posts t ON t.room=x.room AND t.id=x.post
+   JOIN channel_roster r ON r.room=x.room AND r.device=? AND r.uid=? AND r.pub=?
+   WHERE x.room=? AND x.post=? AND x.slot=? AND x.part=? AND x.ready=1 AND x.expires>unixepoch()
+    AND t.body<>'' AND t.epoch>=r.since AND json_extract(t.boxes,'$."'||r.device||'"') IS NOT NULL`;
+ function validate(slot,part){
+  if(!Number.isInteger(slot)||slot<0||slot>4||![0,1].includes(part))throw Error('part');
+ }
+ return {
+  async put(s,room,id,slot,part,data,expected){
+   validate(slot,part);
+   if(!(data instanceof ArrayBuffer)||data.byteLength<=16||data.byteLength>chunk+16)throw Error('size');
+   const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),b=>b.toString(16).padStart(2,'0')).join('');
+   if(expected!==undefined&&digest!==expected)throw Error('digest');
+   const tag=['next',room,id,slot,part,digest].join('/');
+   const args=[room,id,slot,part];
+   await run('DELETE FROM channel_parts WHERE (room,post,slot,part) IN (SELECT room,post,slot,part FROM channel_parts WHERE expires<=unixepoch() ORDER BY expires LIMIT 12)');
+   const quota=" AND ((SELECT coalesce(sum(bytes),0) FROM channel_parts WHERE expires>unixepoch())+?<=805306368 OR EXISTS(SELECT 1 FROM channel_parts WHERE room=? AND post=? AND tag=?))";
+   const source=dm?` FROM events t JOIN access r ON r.room=t.room AND r.uid=t.actor
+     WHERE t.room=? AND t.id=? AND t.grouped=0 AND t.kind='post' AND t.wire<>'' AND r.frozen=0 AND r.epoch=t.epoch AND r.device=? AND r.uid=? AND r.pub=? AND json_extract(t.wire,'$.device')=r.device`:`
+    FROM channel_posts t JOIN channel_roster r ON r.room=t.room AND r.device=t.device
+    WHERE t.room=? AND t.id=? AND t.body<>'' AND t.epoch=r.epoch AND r.device=? AND r.uid=? AND r.pub=? AND r.role<>'reader'
+   `;
+   const [saved]=await run(`INSERT INTO channel_parts SELECT t.room,t.id,?,?,?,unixepoch()+259200,0,? ${source} AND NOT EXISTS(SELECT 1 FROM next_limits l WHERE l.uid=r.uid AND l.feature IN ('attachment','send') AND l.until>unixepoch()) ${quota}
+    ON CONFLICT(room,post,slot,part) DO UPDATE SET tag=excluded.tag WHERE channel_parts.tag=excluded.tag AND channel_parts.expires>unixepoch()
+    RETURNING expires,ready`,slot,part,tag,data.byteLength,room,id,s.device,s.uid,s.pub,data.byteLength,room,id,tag);
+   if(!saved){
+    if((await run("SELECT 1 FROM next_limits WHERE uid=? AND feature IN ('attachment','send') AND until>unixepoch()",s.uid)).length)throw Error('feature restricted');
+    throw Error('denied');
+   }
+   if(!saved.ready){
+    try{await reserve('put')}catch(error){
+     if(error.message==='media-limit')await run('DELETE FROM channel_parts WHERE room=? AND post=? AND slot=? AND part=? AND ready=0 AND tag=?',...args,tag);
+     throw error;
+    }
+    await kv.put(tag,data,{expiration:saved.expires});
+    const [committed]=await run('UPDATE channel_parts SET ready=1 WHERE room=? AND post=? AND slot=? AND part=? AND tag=? RETURNING ready',...args,tag);
+    if(!committed){
+     await run("INSERT OR IGNORE INTO team_cleanup VALUES(?,?)",tag,saved.expires);
+     await remove(tag);
+     await run("DELETE FROM team_cleanup WHERE tag=?",tag);
+     throw Error('denied');
+    }
+   }
+   if(!(await run(read,s.device,s.uid,s.pub,...args)).length){await remove(tag);throw Error('denied')}
+  },
+  async get(s,room,id,slot,part){
+   validate(slot,part);
+   const args=[s.device,s.uid,s.pub,room,id,slot,part];
+   const [item]=await run(read,...args);
+   if(!item)throw Error('denied');
+   const data=await kv.get(item.tag,'arrayBuffer');
+   if(!data||(await run(read,...args))[0]?.tag!==item.tag)throw Error('denied');
+   return data;
+  },
+  async eraseBatch(uid){
+   const rows=await run('SELECT tag,expires<=unixepoch() expired FROM next_erase_files WHERE uid=? LIMIT 17',uid);
+   const tags=[];
+   for(const {tag,expired} of rows.slice(0,16)){
+    if(!expired)await remove(tag);
+    tags.push(tag);
+   }
+   if(tags.length)await run("DELETE FROM next_erase_files WHERE uid=? AND tag IN (SELECT value FROM json_each(?))",uid,JSON.stringify(tags));
+   return rows.length>16;
+  },
+  async sweep(tags){
+   const batch=tags
+    ? await run('SELECT tag,expires<=unixepoch() expired FROM team_cleanup WHERE tag IN (SELECT value FROM json_each(?)) LIMIT 16',JSON.stringify(tags))
+    : await run('SELECT tag,expires<=unixepoch() expired FROM team_cleanup ORDER BY tag LIMIT 16');
+   const done=[];
+   try{
+    for(const item of batch){
+     if(!item.expired)await remove(item.tag);
+     done.push(item.tag);
+    }
+   }finally{
+    if(done.length)await run('DELETE FROM team_cleanup WHERE tag IN (SELECT value FROM json_each(?))',JSON.stringify(done));
+   }
+   return done.length;
+  },
+  async prune(room){
+   // KV expiry is the fallback for a large batch or an interrupted sweep.
+   const expired=await run(`SELECT DISTINCT post FROM channel_parts x WHERE room=? AND
+    (expires<=unixepoch() OR NOT EXISTS(SELECT 1 FROM channel_posts t WHERE t.room=x.room AND t.id=x.post AND t.body<>'')) LIMIT 8`,room);
+   if(expired.length)await this.clean(room,expired.map(x=>x.post));
+  },
+  async clean(room,id){
+   const ids=Array.isArray(id)?id:[id];
+   const condition=`room=? AND post IN (SELECT value FROM json_each(?)) AND
+    (expires<=unixepoch() OR NOT EXISTS(SELECT 1 FROM ${dm?'events':'channel_posts'} t WHERE t.room=channel_parts.room AND t.id=channel_parts.post AND ${dm?"t.grouped=0 AND t.wire":"t.body"}<>''))`;
+   const q=sql=>store.db.prepare(sql+condition).bind(room,JSON.stringify(ids));
+   const [,deleted]=await store.db.batch([q('INSERT OR IGNORE INTO team_cleanup SELECT tag,expires FROM channel_parts WHERE '),q('DELETE FROM channel_parts WHERE ')]);
+   if(deleted.meta.changes)await this.sweep();
+   return deleted.meta.changes;
+  }
+ };
+}

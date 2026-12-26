@@ -1,0 +1,162 @@
+import {artwork} from './server-art.mjs';
+import {relay} from './channel-relay.mjs';
+import {activity} from './channel-activity.mjs';
+const denied={error:'membership'};
+const changed={error:'changed'};
+const b64=x=>typeof x==='string'&&/^[\w-]+$/.test(x);
+export async function registerChannelKey(store,s){
+ const {uid,device,pub,agreement}=s;
+ // Only use the slot assigned by the trusted session. Client requests cannot set it.
+ const slot=device===s.parent?0:(s.approvedSlot??1);
+ if(!Number.isInteger(slot)||slot<Number(device!==s.parent)||slot>5)throw Error('denied');
+ if(!agreement||slot&&s.link!==device)throw Error('denied');
+ const q=(sql,...args)=>store.db.prepare(sql).bind(...args);
+ // Never allow a late, already retired identity to evict its replacement.
+ const ops=[];
+ if(slot)ops.push(q(`UPDATE channel_keys SET retired=1 WHERE uid=? AND slot=? AND retired=0 AND device<>?
+  AND NOT EXISTS(SELECT 1 FROM channel_keys WHERE device=?)`,uid,slot,device,device));
+ ops.push(q(`INSERT OR IGNORE INTO channel_keys(device,uid,slot,pub,agreement)
+  SELECT ?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM devices WHERE id=? AND (revoked<>0 OR uid<>? OR pub<>?))`,device,uid,slot,pub,agreement,device,uid,pub),
+  q('INSERT INTO policy SELECT 1,0 WHERE NOT EXISTS(SELECT 1 FROM channel_keys WHERE device=? AND uid=? AND pub=? AND retired=0 AND agreement=? AND slot=?)',device,uid,pub,agreement,slot));
+ await store.db.batch(ops);
+}
+export async function channel(store,notify,s,p){
+ const {room,cmd,post}=p,{uid,device,pub}=s;
+ if(!/^(?:srv|chn)\/[a-f0-9-]{36}$/.test(room))return denied;
+ const run=(...args)=>store.run(...args);
+ const self=[room,uid,device,pub];
+ const access='SELECT * FROM channel_roster WHERE room=? AND uid=? AND device=? AND pub=? AND NOT EXISTS(SELECT 1 FROM guild_channel_types WHERE id=channel_roster.room)';
+ const [me]=await run(access,...self);
+ if(!me)return denied;
+ const {epoch,since,role}=me;
+ if(cmd==='art')return artwork(run,p,me);
+ if(cmd==='keys'){
+  if(p.epoch!==epoch)return changed;
+  const {kind,item}=p;
+  if(kind==='pool'){
+   if(!Array.isArray(item)||item.length>2)return denied;
+   for(const x of item)await relay(store,s,room,epoch,'reserve',x);
+   return {ok:true};
+  }
+  if(typeof kind!=='string'||kind==='reserve')return denied;
+  const value=await relay(store,s,room,epoch,kind,item,async()=>{
+   for(const x of await run("SELECT uid FROM members WHERE room=? AND role NOT IN ('out','ban')",room))
+    notify(x.uid,'starting/'+room);
+  });
+  if(kind==='join'&&value.length){
+   const steps=Object.fromEntries((await run(`SELECT kind,payload,device FROM channel_relay WHERE room=? AND epoch=? AND EXISTS(${access} AND epoch=?)`,room,epoch,...self,epoch)).map(x=>[x.kind,{...JSON.parse(x.payload),device:x.device}]));
+   return {value,steps};
+  }
+  if(kind==='recover'&&!value){
+   const [due]=await run(`SELECT 121+max(started,coalesce((SELECT max(created) FROM channel_relay WHERE room=?1 AND epoch=?2),0))-unixepoch() delay FROM channel_leaders WHERE room=?1 AND epoch=?2 AND device<>?`,room,epoch,device);
+   return {value,delay:(due?.delay??0)*1000};
+  }
+  if(kind==='recover'||(item&&value?.length&&Number(kind)+1===(await run('SELECT count(*) n FROM channel_roster WHERE room=? AND epoch=?',room,epoch))[0].n)){
+   for(const x of await run("SELECT uid FROM members WHERE room=? AND role NOT IN ('out','ban')",room))
+    notify(x.uid,(kind==='recover'?'edit/':'keys/')+room);
+  }
+  return {value};
+ }
+ const version=async()=> (await run('SELECT revision FROM channel_versions WHERE room=?',room))[0]?.revision??0;
+ if(['seen','activity','like'].includes(cmd)){
+  if(cmd==='seen'&&(!Number.isSafeInteger(p.seen)||p.seen<1))return denied;
+  const r=(await activity(run,me,p))??{ok:true};
+  if(!r.error&&(cmd==='like'||me.ack)){
+   const seq=cmd==='like'?p.seq:me.ack;
+   const [target]=await run("SELECT t.id,t.boxes,h.name FROM channel_posts t JOIN handles h ON h.uid=? WHERE t.room=? AND t.seq=? AND t.body<>'' AND EXISTS("+access+" AND epoch=?)",uid,room,seq,...self,epoch);
+   if(target){
+    const change={seq,id:target.id,actorUid:uid,actor:target.name,seen:me.ack,...(cmd==='like'?{masks:r.masks,likes:r.likes,version:r.version}:{})};
+    notify(null,room,undefined,{room,change,row:{epoch},boxes:Object.fromEntries(Object.keys(JSON.parse(target.boxes)).map(d=>[d,true])),revision:await version()});
+   }
+  }
+  return r;
+ }
+ if(p.seen&&['history','publish'].includes(cmd))await activity(run,me,p);
+ const wipe="reply='',body='',boxes='{}',sig='',pinned=0,posted=0";
+ const sweep=async()=>!(await run("SELECT 1 FROM channel_posts INDEXED BY channel_due WHERE room=?1 AND pinned=0 AND body<>'' AND posted<=unixepoch()-604800 AND seq<=(SELECT max(seq)-100 FROM channel_posts WHERE room=?1) LIMIT 1",room)).length?[]:run(`UPDATE channel_posts INDEXED BY channel_due SET ${wipe}
+  WHERE room=?1 AND pinned=0 AND body<>'' AND posted<=unixepoch()-604800
+  AND seq<(SELECT seq FROM channel_posts WHERE room=?1 AND body<>'' ORDER BY seq DESC LIMIT 1 OFFSET 99)
+  AND NOT EXISTS(SELECT 1 FROM channel_posts c INDEXED BY channel_children WHERE c.room=?1 AND c.reply<>'' AND c.body<>'' AND c.reply=channel_posts.id)
+  RETURNING seq`,room).then(rows=>{if(rows.length)store.pruneMedia?.(room);return rows});
+ const announce=async()=>{
+  const peers=await run("SELECT uid FROM members WHERE room=? AND role NOT IN ('out','ban')",room);
+  for(const x of peers)notify(x.uid,'edit/'+room,x.uid===uid?p.client:undefined);
+ };
+ const edit=cmd==='pin'||cmd==='remove';
+ if(edit){
+  if(!/^[a-f0-9-]{36}$/.test(p.id)||!Number.isSafeInteger(p.revision)||p.epoch!==epoch)return changed;
+  if(cmd==='pin'&&typeof p.on!=='boolean')return denied;
+  if((await sweep()).length)await announce();
+  const result=await run(`UPDATE channel_posts SET ${cmd==='pin'?'pinned='+(p.on?1:0):wipe}
+   WHERE room=? AND id=? AND body<>'' AND epoch>=? AND json_extract(boxes,?) IS NOT NULL
+   AND coalesce((SELECT revision FROM channel_versions WHERE room=channel_posts.room),0)=?
+   AND EXISTS(${access} AND epoch=? AND (role IN ('owner','mod') ${cmd==='remove'?"OR (role='member' AND channel_posts.device IN (SELECT device FROM channel_keys WHERE uid=?))":''}))
+   RETURNING seq`,room,p.id,since,'$."'+device+'"',p.revision,...self,epoch,...(cmd==='remove'?[uid]:[]));
+  if(!result.length)return changed;
+  await sweep();await announce();
+ }
+ let roster;
+ if(cmd==='publish'||epoch!==p.epoch){
+  roster=await run(`SELECT ${cmd==='publish'&&epoch===p.epoch?'m.uid,k.device':'m.uid,k.device,k.pub,k.agreement'} FROM rooms r
+   CROSS JOIN members m ON m.room=r.id
+   CROSS JOIN users u ON u.uid=m.uid AND u.disabled=0
+   CROSS JOIN channel_keys k INDEXED BY channel_slot ON k.uid=m.uid AND k.retired=0
+   WHERE r.id=? AND r.epoch=? AND m.role NOT IN ('out','ban') ${cmd==='publish'&&epoch===p.epoch?'':'ORDER BY k.device'}`,room,epoch);
+  if(!roster.some(x=>x.device===device))return changed;
+ }
+ if(cmd==='publish'){
+  if(role==='reader')return denied;
+  if(!post||post.epoch!==epoch)return changed;
+  if(post.uid!==uid||post.device!==device||!/^[-a-f0-9]{36}$/.test(post.id)||!b64(post.sig)||post.sig.length!==86||
+    !b64(post.body)||post.body.length<39||post.body.length>8050||!post.boxes||Object.keys(post.boxes).length!==roster.length||
+    !roster.every(x=>b64(post.boxes[x.device])&&post.boxes[x.device].length===151))return denied;
+  const reply=post.reply??'';
+  if(typeof reply!=='string'||reply&&!/^[a-f0-9-]{36}$/.test(reply))return denied;
+  const result=await run(`INSERT OR IGNORE INTO channel_posts(room,seq,id,epoch,device,body,boxes,sig,posted,reply)
+    SELECT room,1+coalesce((SELECT max(seq) FROM channel_posts WHERE room=?),0),?,epoch,device,?,?,?,unixepoch(),?
+    FROM (${access}) WHERE epoch=? AND role<>'reader'
+    AND (?='' OR EXISTS(SELECT 1 FROM channel_posts t WHERE t.room=? AND t.id=? AND t.body<>'' AND t.epoch>=? AND json_extract(t.boxes,?) IS NOT NULL)) RETURNING seq,coalesce((SELECT revision FROM channel_versions WHERE room=?),0) AS rev`,
+    room,post.id,post.body,JSON.stringify(post.boxes),post.sig,reply,...self,epoch,reply,room,reply,since,'$."'+device+'"',room);
+  if(!result.length){
+   const [same]=await run('SELECT seq FROM channel_posts WHERE room=? AND id=? AND device=? AND sig=? AND epoch=? AND EXISTS('+access+' AND epoch=?)',room,post.id,device,post.sig,epoch,...self,epoch);
+   if(!same)return changed;
+  }else{
+    const [{name}]=await run('SELECT name FROM handles WHERE uid=?',uid);
+    const row={posted:Math.floor(Date.now()/1000),seen:me.ack,seq:result[0].seq,id:post.id,reply,epoch,uid,device,pub,name,body:post.body,sig:post.sig,pinned:0};
+    let packet={room,row,boxes:post.boxes,revision:result[0].rev};
+    for(const id of new Set(roster.map(x=>x.uid))){notify(id,room,id===uid?p.client:undefined,packet);packet=undefined}
+   }
+ }else if(cmd!=='history'&&cmd!=='pins'&&!edit)return denied;
+ if(!edit&&(await sweep()).length)await announce();
+ const revision=await version();
+ const reset=p.revision!==undefined&&(revision!==p.revision||p.epoch!==epoch);
+ const after=cmd!=='pins'&&!reset&&p.since===since&&Number.isSafeInteger(p.after)&&p.after>0?p.after:0;
+ const before=!reset&&!after&&p.since===since&&Number.isSafeInteger(p.before)&&p.before>0?p.before:0;
+ const rows=await run(`SELECT (SELECT json_group_array(json_array(lh.name,l.mask)) FROM channel_likes l JOIN handles lh ON lh.uid=l.uid WHERE l.room=t.room AND l.seq=t.seq) likes,t.posted,t.likes_version,t.seq,t.reply,t.pinned,t.id,t.device,t.body,t.epoch,t.sig,k.pub,k.uid,h.name,json_extract(t.boxes,?) box
+  FROM channel_posts t JOIN channel_keys k ON k.device=t.device JOIN handles h ON h.uid=k.uid
+  WHERE t.room=? ${cmd==='pins'?"AND t.pinned=1 AND json_extract(t.boxes,?1) IS NOT NULL":''} AND t.body<>'' AND t.epoch>=? AND t.seq${after?'>':'<'}? AND EXISTS(${access} AND epoch=? AND since=?)
+  ORDER BY t.seq ${after?'ASC':'DESC'} LIMIT ${after?81:31}`,
+  '$."'+device+'"',room,since,after||before||Number.MAX_SAFE_INTEGER,...self,epoch,since);
+ const limit=after?80:30;
+ const page=rows.slice(0,limit);
+ if(!after)page.reverse();
+ // An empty join may follow thousands of invisible or withdrawn rows.
+ // Only take a cursor when no rows are eligible in the SAME statement.
+ let last=page.at(-1)?.seq;
+ if(!last&&!before&&!after&&cmd==='history'){
+  const [empty]=await run("SELECT coalesce(max(seq),0) AS cursor FROM channel_posts WHERE room=? HAVING NOT EXISTS(SELECT 1 FROM channel_posts WHERE room=? AND body<>'' AND epoch>=?)",room,room,since);
+  last=empty?.cursor;
+ }
+ const positions=cmd==='history'||(cmd==='publish'&&p.cursors)?await run(`SELECT uid,name,seq,observed epoch FROM channel_seen s
+   WHERE s.room=? AND observed>=? AND (observed=? OR EXISTS(SELECT 1 FROM channel_posts t WHERE t.room=s.room AND t.seq=s.seq AND t.body<>'' AND json_extract(t.boxes,?) IS NOT NULL))
+   AND EXISTS(${access} AND epoch=?)`,room,since,epoch,'$."'+device+'"',...self,epoch):undefined;
+ // At most 30 x 6 rows. Preserve separate permission epochs without a D1 temp sort.
+ const latest=new Map();
+ for(const row of positions??[]){
+  const k=row.uid+':'+row.epoch;
+  if((latest.get(k)?.seq??-1)<row.seq)latest.set(k,row);
+ }
+ const cursors=positions?[...latest.values()]:undefined;
+ const rights=cmd==='history'?(await run('SELECT rights FROM art_rights WHERE uid=? AND room=coalesce((SELECT server FROM team_channels WHERE id=?),?)',uid,room,room))[0]?.rights??0:undefined;
+ return {rights,cursors,epoch,since,role,remaining:me.remaining,revision,reset,roster:epoch===p.epoch?undefined:roster,page:page.filter(x=>x.box),first:page[0]?.seq,last,more:rows.length>limit};
+}

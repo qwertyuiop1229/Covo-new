@@ -1,0 +1,17 @@
+import assert from "node:assert/strict";
+import {createHash} from "node:crypto";
+import {readFile} from "node:fs/promises";
+
+const origin="https://covo-talk.web.app";
+const worker="https://covo-next-chat.astro-fray-server.workers.dev";
+const bundle=await readFile(new URL("../chat-lab/private.generated.txt",import.meta.url));
+const expected=createHash("sha256").update(bundle).digest("hex");
+const ui=createHash("sha256").update(await readFile(new URL("../chat-lab/ui.generated.json",import.meta.url))).digest("hex");
+const response=await fetch(worker+"/release",{headers:{Origin:origin},cache:"no-store",signal:AbortSignal.timeout(12000)});
+assert.equal(response.status,200,"Chat release endpoint");
+assert.deepEqual(await response.json(),{chat:expected,ui},"The Worker is serving a different chat or UI build");
+for(const request of [{op:'app'},{op:'app',ui:true},{op:'control',cmd:'console'}]){
+ const unsigned=await fetch(worker+"/direct",{method:"POST",headers:{Origin:origin},body:JSON.stringify(request),signal:AbortSignal.timeout(12000)});
+ assert.equal(unsigned.status,403,"The protected bundle requires an authorized session");
+}
+console.log("Protected transport and UI builds match",expected,ui);

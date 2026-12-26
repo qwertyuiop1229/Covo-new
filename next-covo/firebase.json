@@ -1,0 +1,58 @@
+{
+  "hosting": {
+    "site": "covo-talk",
+    "public": "site",
+    "ignore": [
+      "**/.*",
+      "**/node_modules/**"
+    ],
+    "headers": [
+      {
+        "source": "**",
+        "headers": [
+          {
+            "key": "Content-Security-Policy",
+            "value": "default-src 'none'; manifest-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; worker-src 'self'; script-src 'self' blob: https://apis.google.com; connect-src 'self' https://firestore.googleapis.com https://covo-next-chat.astro-fray-server.workers.dev wss://covo-next-chat.astro-fray-server.workers.dev https://www.google.com/images/cleardot.gif https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://covo-talk.firebaseapp.com https://apis.google.com; frame-src https://covo-talk.firebaseapp.com https://accounts.google.com"
+          },
+          {
+            "key": "X-Content-Type-Options",
+            "value": "nosniff"
+          },
+          {
+            "key": "Referrer-Policy",
+            "value": "no-referrer"
+          },
+          {
+            "key": "Cache-Control",
+            "value": "no-store"
+          },
+          {
+            "key": "X-Robots-Tag",
+            "value": "noindex, nofollow"
+          }
+        ]
+      }
+    ]
+  },
+  "firestore": {
+    "database": "(default)",
+    "rules": "admission/firestore.rules", "indexes":"admission/firestore.indexes.json"
+  },
+  "database": {
+    "instance": "covo-talk-default-rtdb",
+    "rules": "database.rules.json"
+  },
+  "emulators": {
+    "firestore": {
+      "host": "127.0.0.1",
+      "port": 8793
+    },
+    "database": {
+      "host": "127.0.0.1",
+      "port": 9903
+    },
+    "ui": {
+      "enabled": false
+    }
+  }
+}

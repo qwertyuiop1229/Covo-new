@@ -1,0 +1,19 @@
+rules_version = '2';
+// Local cost baseline only. Synthetic precomputed access, no production grants.
+service cloud.firestore {
+ match /databases/{db}/documents {
+  match /lab/{room}/events/{id} {
+   function access(){
+    return get(/databases/$(db)/documents/lab/$(room)/sessions/$(request.auth.uid)).data;
+   }
+   function active(){
+    return request.auth!=null && access().device==request.auth.token.device && access().active==true;
+   }
+   allow read: if active();
+   allow create: if active() && access().write && request.resource.data.epoch==access().epoch
+    && request.resource.data.actor==request.auth.uid && request.resource.data.seq==request.time
+    && (request.resource.data.kind=='post' || (request.resource.data.kind=='read'
+     && get(/databases/$(db)/documents/lab/$(room)/events/$(request.resource.data.target)).data.actor!=request.auth.uid));
+  }
+ }
+}

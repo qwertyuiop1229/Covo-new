@@ -1,0 +1,412 @@
+import {requiresRecentControl} from '../full-app/control-access.mjs';
+import {retireDevice} from './retire-linked.mjs';
+import {verifyChange} from '../admission/standby.ts';
+import {grantTarget} from './authority.mjs';
+import {syncAdmission} from './admission-sync.mjs';
+import {administer} from './server-admin.mjs';
+import {settleSession} from './session-finish.mjs';
+import {moderate,submitCase,config,permitted,statusFor} from './moderator.mjs';
+import {authorize,authority} from './authority.mjs';
+import {erase} from './erase.mjs';
+import {NextPush} from './next-push.ts';
+import {control,report,blocked,revoke} from './control.mjs';
+import {channelFiles} from './channel-files.mjs';
+import {inspectStorage} from './storage-inspection.mjs';
+import {storageAction} from './storage-actions.mjs';
+import {delivery,current,generationQueue} from './channel-push.mjs';
+import {confirmedLinked,confirmedReplacement,session,generation,reviewerIdentity,targetReviewer} from '../admission/gate.ts';
+import {movePrimary,dispatch} from './direct-core.mjs';
+import {Store} from './store.mjs';
+import app from './private.generated.txt';
+import ui from './ui.generated.json';
+const origin='https://covo-talk.web.app';
+const policy=env=>({active:true,allowLinked:true,pin:env.PUBLIC_KEY,apiKey:env.FIREBASE_WEB_KEY});
+const headers={'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'POST','Access-Control-Allow-Headers':'Authorization,X-Device,X-File,Content-Type','Access-Control-Max-Age':'600','Cache-Control':'no-store',Vary:'Origin'};
+const reject=(status=403)=>new Response(null,{status,headers});
+export class DirectSignals{
+ constructor(state,env){this.state=state;this.env=env;this.afterCommit=generationQueue(generation)}
+ async alarm(){await this.inbox.remind()}
+ get inbox(){return this._inbox??=new NextPush(this.state,this.env.DIRECT)}
+ presence(ws,closing=false){
+  const a=ws.deserializeAttachment();
+  if(!a?.friends)return;
+  const peers=this.state.getWebSockets().filter(w=>w!==ws&&w.readyState===1);
+  const online=new Set(peers.map(w=>w.deserializeAttachment()).filter(x=>x?.friends&&!x.hidden).map(x=>x.uid));
+  if(!closing)ws.send(JSON.stringify({presence:a.friends.filter(uid=>online.has(uid))}));
+  if(online.has(a.uid)||a.hidden)return;
+  for(const w of peers){
+   const b=w.deserializeAttachment();
+   if(a.friends.includes(b?.uid)&&b?.friends?.includes(a.uid))try{w.send(JSON.stringify({presence:[],uid:a.uid,connected:!closing}))}catch{}
+  }
+ }
+ async fetch(req){
+  if(req.method==='POST'){
+   const targets=new Map();
+   const data=await req.json(),{bind,packet}=data;
+   if(data.serviceUpdate){
+    for(const ws of this.state.getWebSockets()){
+     const uid=ws.deserializeAttachment()?.uid;
+     if(uid)try{ws.send(JSON.stringify({service:statusFor(data.serviceUpdate,uid)}))}catch{}
+    }
+    return new Response(null,{status:204});
+   }
+   if(data.visibility){
+    const {uid,hidden}=data.visibility;
+    for(const w of this.state.getWebSockets()){
+     const a=w.deserializeAttachment();
+     if(a?.uid!==uid||!!a.hidden===hidden)continue;
+     if(hidden)this.presence(w,true);
+     w.serializeAttachment({...a,hidden});
+     if(!hidden)this.presence(w);
+    }
+    return new Response(null,{status:204});
+   }
+   if(data.retired){
+    const {uid,device}=data.retired;
+    this.inbox.sql.exec('DELETE FROM subscribers WHERE uid=? AND device=?',uid,device);
+    for(const ws of this.state.getWebSockets()){
+     const a=ws.deserializeAttachment();
+     if(a?.uid===uid&&a.device===device)ws.close(4004,'access');
+    }
+   }
+   if(data.roster){
+    const {uid,client,friends}=data.roster;
+    for(const w of this.state.getWebSockets()){
+     const a=w.deserializeAttachment();
+     if(a?.uid===uid&&a.client===client){w.serializeAttachment({...a,friends,hidden:data.roster.hidden});this.presence(w)}
+    }
+    return new Response(null,{status:204});
+   }
+   if(data.settings){
+    try{return Response.json(await this.inbox.settings(data.uid,data.device,data.settings))}catch{return reject()}
+   }
+   if(data.disconnect){
+    this.inbox.purge(data.disconnect);
+    for(const ws of this.state.getWebSockets()){
+     const a=ws.deserializeAttachment();
+     if((a?.uid===data.disconnect||a?.pending===data.disconnect)&&(!data.cutoff||!(a.at>data.cutoff))){
+      this.presence(ws,true);
+      ws.serializeAttachment({ended:true});
+      ws.close(data.cutoff?4004:4003,'access');
+     }
+    }
+    return new Response(null,{status:204});
+   }
+   for(const [uid,room='',skip] of data.notices??data){
+    if(!targets.has(uid))targets.set(uid,[]);
+    targets.get(uid).push([JSON.stringify(room),skip]);
+   }
+   if(data.reminder)await this.inbox.plan(data.reminder);
+   if(data.alert)this.inbox.schedule(data.alert.room,data.alert.seq,[...targets.keys()].filter(id=>id!==data.alert.author));
+   const sockets=this.state.getWebSockets();
+   if(packet){
+    // Recheck after commit. A stale publish or failed check can only trigger
+    // an authenticated history refresh, never deliver the recipient envelope.
+    try{
+     const linked=sockets.some(ws=>{const a=ws.deserializeAttachment();return a?.linked&&a.room===packet.room&&(packet.change||targets.has(a.uid))});
+     const [version,row]=await Promise.all([
+       linked?this.afterCommit(data.token,!!packet.change?.seen):null,
+       this.env.DIRECT.prepare('SELECT r.epoch,coalesce(v.revision,0) revision,(SELECT config FROM next_ops WHERE id=1) serviceConfig FROM rooms r JOIN servers sr ON sr.id=r.id AND sr.closed=0 LEFT JOIN channel_versions v ON v.room=r.id WHERE r.id=?').bind(packet.room).first()
+     ]);
+     packet.valid=row?.epoch===packet.row.epoch&&row.revision===packet.revision;
+     packet.generation=version;
+     if(row?.serviceConfig)packet.service=JSON.parse(row.serviceConfig);
+    }catch{packet.valid=false}
+   }
+   for(const ws of sockets){
+    const a=ws.deserializeAttachment();
+    if(bind&&a?.uid===bind.uid&&a.device===bind.device&&a.client===bind.client&&a.push){
+     // Publishing or advancing a receipt already verifies this device. Never switch rooms or cross
+     // a generation change while renewing an existing subscription.
+     if(!bind.renew){Object.assign(a,bind);ws.serializeAttachment(a)}
+     else if(packet?.valid&&a.room===bind.room&&a.epoch===bind.epoch&&(!a.linked||(current(a.generation,packet.generation)))){
+      a.until=bind.until;ws.serializeAttachment(a);
+     }
+    }
+    if(packet?.service&&!permitted(packet.service,a?.uid,{op:'channel'}))continue;
+    if(packet?.change&&a?.push&&a.room===packet.room){
+     const d=delivery(a,packet,Date.now());
+     if(d?.row)try{ws.send(JSON.stringify({room:a.room,epoch:a.epoch,revision:packet.revision,change:packet.change,ackDevice:bind?.uid===a.uid?bind.device:undefined}))}catch{}
+     if(!targets.has(a.uid))continue;
+    }
+    for(const [event,skip] of targets.get(a?.uid)??[]){
+     if(a.client!==skip)try{
+      const delta=packet&&!packet.change&&a.push&&event===JSON.stringify(packet.room)&&(delivery(a,packet,Date.now())??{room:packet.room,resync:true});
+      if(a.ownRead&&data.ack?.uid===a.uid&&event===JSON.stringify(data.ack.room))ws.send(JSON.stringify({ownRead:data.ack.seq,room:data.ack.room}));
+      else ws.send(delta?JSON.stringify(delta):event)
+     }catch{}
+    }
+   }
+   return new Response(null,{status:204});
+  }
+  const [client,server]=Object.values(new WebSocketPair());
+  this.state.acceptWebSocket(server);
+  server.serializeAttachment({started:Date.now()});
+  return new Response(null,{status:101,webSocket:client});
+ }
+ async webSocketMessage(ws,data){
+  try{
+   const a=ws.deserializeAttachment();
+   if(a.uid&&data==='leave'){ws.serializeAttachment({...a,room:null});return}
+   if(a.ended||a.pending||a.uid||a.started<Date.now()-30000||typeof data!=='string'||data.length>12000)throw Error();
+   const {token,proof,body}=JSON.parse(data);
+   const {op,client,push,social,ownRead}=JSON.parse(body);
+   if(op!=='watch'||!/^[-a-f0-9]{36}$/.test(client))throw Error();
+   ws.serializeAttachment({pending:true});
+   const s=await session(token,proof,policy(this.env),fetch,body);
+   if(!s)throw Error();
+   ws.serializeAttachment({pending:s.uid,at:s.at});
+   if(await blocked(this.env.DIRECT,s.uid,s.at))return ws.close(4004,"access");
+   if(ws.deserializeAttachment()?.pending!==s.uid)return;
+   ws.serializeAttachment({uid:s.uid,at:s.at,...(social?{friends:[]}:{}),device:s.device,client,ownRead:ownRead===true,push:push===true,linked:s.parent!==s.device});
+   ws.send('null');
+  }catch{ws.close(4003,'access')}
+ }
+ webSocketClose(ws){this.presence(ws,true);ws.close(1000)}
+}
+export default {
+ async fetch(req,env,ctx){
+  if(req.headers.get('Origin')!==origin)return reject();
+  const path=new URL(req.url).pathname;
+  if(path==="/release"&&req.method==="GET"&&/^[a-f0-9]{64}$/.test(env.PRIVATE_CHAT_REV??""))
+  return Response.json({chat:env.PRIVATE_CHAT_REV,ui:env.PRIVATE_UI_REV},{headers});
+  const signals=env.SIGNALS.get(env.SIGNALS.idFromName('covo-next-chat-v1'));
+  if(path==='/watch'&&req.method==='GET'&&req.headers.get('Upgrade')?.toLowerCase()==='websocket')return signals.fetch(req);
+  if(path!=='/direct')return reject();
+  if(req.method==='OPTIONS')return reject(204);
+  const fileHeader=req.headers.get('X-File');
+  if(req.method!=='POST'||Number(req.headers.get('Content-Length'))>(fileHeader?25165840:128000))return reject();
+  const token=req.headers.get('Authorization')?.match(/^Bearer ([\w.\-]+)$/)?.[1];
+  if(!token)return reject();
+  try{
+   const body=fileHeader??await req.text();
+   if(body.length>128000)return reject();
+   const p=JSON.parse(body);
+   if(body.length>96000&&!(p.op==='channel'&&p.cmd==='art'&&p.action==='create'))return reject();
+   if((p.op==='finishPrimary'||p.op==='finishLinked')&&!fileHeader){
+    const reviewer=await reviewerIdentity(token,'rights',undefined,async(uid,at,fields)=>{
+     await authorize(env.DIRECT,uid,at,fields,{cmd:'rights'});
+     if(!fields.registrationSigner?.booleanValue||!(fields.manageGrants?.booleanValue||fields.registrationAllowed?.booleanValue))throw Error('access');
+     return uid;
+    });
+    const store=new Store(env.DIRECT);
+    if(p.op==='finishLinked'){
+     await confirmedLinked(token,env.PUBLIC_KEY,p.uid,p.old,reviewer,p.slot);
+     await retireDevice(env.DIRECT,p.uid,p.old);
+    }else{
+    const keys=await confirmedReplacement(token,env.PUBLIC_KEY,p.uid,p.old,reviewer);
+    await movePrimary(store,p.uid,p.old,keys.deviceId,keys.deviceSigningPublicKey,Math.floor(Date.now()/1000)+1);
+    }
+    const notices=(await store.run('SELECT DISTINCT uid FROM members WHERE room IN (SELECT room FROM members WHERE uid=?)',p.uid)).map(a=>[a.uid,null]);
+    const done=await signals.fetch('https://signals.internal/',{method:'POST',body:JSON.stringify({retired:{uid:p.uid,device:p.old},notices})});
+    return done.ok?Response.json({ok:true},{headers}):reject(503);
+   }
+   if(p.op==='standby'&&!fileHeader&&env.NEXT_AUTH_ADMIN){
+    const {uid,at,active}=await reviewerIdentity(token,'rights',undefined,async(uid,at,fields)=>{
+     await authorize(env.DIRECT,uid,at,fields,{cmd:'rights'});
+     if(!fields.registrationSigner?.booleanValue||!(fields.manageGrants?.booleanValue||fields.registrationAllowed?.booleanValue))throw Error('access');
+     if(p.mode==='activate'&&!['pin','cert','iv','box'].every(k=>fields.standby?.mapValue?.fields?.[k]?.stringValue===p.backup?.[k]))throw Error('changed');
+     return {uid,at,active:fields.activePin?.stringValue};
+    });
+    if(!await verifyChange(env.PUBLIC_KEY,uid,token,p,active))return reject();
+    const cutoff=Math.floor(Date.now()/1000);
+    const task=(async()=>{
+     // Deny stale chat sessions even if the admission write loses its response.
+     if(p.mode==='activate')await env.DIRECT.prepare('UPDATE users SET cutoff=? WHERE uid=? AND cutoff<?').bind(cutoff,uid,cutoff).run();
+     const revoked=p.mode==='activate'?settleSession(env.DIRECT,signals,env.NEXT_AUTH_ADMIN,uid,cutoff).catch(()=>false):Promise.resolve(true);
+     ctx.waitUntil(revoked);
+     const ack=await env.NEXT_AUTH_ADMIN.fetch('https://auth.internal/standby',{method:'POST',body:JSON.stringify({uid,at,mode:p.mode,backup:p.backup,previous:p.previous,active,cutoff})});
+     if(!ack.ok)return false;
+     return revoked;
+    })();
+    ctx.waitUntil(task.catch(()=>{}));
+    return await task?Response.json({ok:true},{headers}):reject(503);
+   }
+   if(p.op==='control'&&!fileHeader){
+    if(p.cmd==='console'){
+     const {flags}=await reviewerIdentity(token,'rights',undefined,(uid,at,fields)=>authorize(env.DIRECT,uid,at,fields,{cmd:'rights'}),false);
+     if(!flags.canOpenConsole)return reject();
+     return Response.json(ui.operator,{headers});
+    }
+    const {uid:actor,flags,version,recent}=await reviewerIdentity(token,p.cmd,p.data?.op,(uid,at,fields)=>authorize(env.DIRECT,uid,at,fields,p),requiresRecentControl(p));
+    if(p.cmd==='rights')return Response.json(flags,{headers});
+    if(p.cmd==='storage'){
+     if(p.data?.op==='list')return Response.json(await inspectStorage(env.DIRECT,p.data,flags),{headers});
+     const result=await storageAction(env.DIRECT,actor,version,flags,p.data);
+     if(p.data?.op==='open')return Response.json(result,{headers:{...headers,'Cache-Control':'no-store'}});
+     if(result.notices.length)ctx.waitUntil(signals.fetch('https://signals.internal/',{method:'POST',body:JSON.stringify({notices:result.notices})}));
+     if(result.clean&&env.CHANNEL_MEDIA)ctx.waitUntil(channelFiles(new Store(env.DIRECT),env.CHANNEL_MEDIA,false).then(files=>files.sweep(result.cleanupTags)));
+     return Response.json({ok:true},{headers});
+    }
+    if(p.cmd==='grants'||p.cmd==='audit'){
+     const task=authority(env.DIRECT,actor,p,uid=>grantTarget(flags,uid,env.NEXT_AUTH_ADMIN,id=>targetReviewer(token,id)),{flags,version,recent,service:env.NEXT_AUTH_ADMIN});
+     if(p.cmd==='grants'&&(p.data||recent))ctx.waitUntil(task.catch(()=>{}));
+     return Response.json(await task,{headers});
+    }
+    p.version=version;
+    if(['messageDelete','serverAdmin','serverDelete','serverEdit'].includes(p.cmd)){
+     const notices=[];
+     const store=new Store(env.DIRECT);
+     const result=['messageDelete','serverEdit'].includes(p.cmd)?await moderate(env.DIRECT,actor,p,flags):await administer(store,actor,p,flags,(...args)=>notices.push(args));
+     if(p.cmd==='messageDelete')for(const {uid} of await store.run("SELECT uid FROM members WHERE room=? AND role NOT IN ('ban','out')",p.data.channel))notices.push([uid,'edit/'+p.data.channel]);
+     if(p.cmd==='serverEdit')for(const {uid} of await store.run("SELECT uid FROM members WHERE room=? AND role NOT IN ('ban','out')",p.uid))notices.push([uid,'guild']);
+     if(notices.length)ctx.waitUntil(signals.fetch('https://signals.internal/',{method:'POST',body:JSON.stringify({notices})}));
+     if(env.CHANNEL_MEDIA&&(p.cmd==='messageDelete'||result.stage==='complete'||p.data?.operation?.op==='deleteChannel'))ctx.waitUntil(channelFiles(store,env.CHANNEL_MEDIA,false).then(files=>files.sweep()));
+     return Response.json(result,{headers});
+    }
+    if(['reports','operations','recovery','servers'].includes(p.cmd)){
+     if(p.cmd==='operations'&&p.data?.op==='save'&&!env.NEXT_AUTH_ADMIN)return reject(503);
+     let admissionSyncPending=false;
+     const sync=async pending=>{
+      try{await syncAdmission(env.DIRECT,env.NEXT_AUTH_ADMIN,pending)}
+      catch(error){if(error.message!=='offline')throw error;admissionSyncPending=true}
+     };
+     const work=moderate(env.DIRECT,actor,p,flags,sync).then(async result=>{
+      if(p.cmd==='operations'&&p.data?.op==='save'){
+       const serviceUpdate=await config(env.DIRECT);
+       ctx.waitUntil(signals.fetch('https://signals.internal/',{method:'POST',body:JSON.stringify({serviceUpdate})}));
+       await sync();
+      }
+      return admissionSyncPending?{...result,admissionSyncPending:true}:result;
+     });
+     if(p.cmd==='operations')ctx.waitUntil(work.catch(()=>{}));
+     try{return Response.json(await work,{headers})}
+     catch(error){if(error.message==='offline')return reject(503);if(error.message==='operations-conflict')return reject(409);throw error}
+    }
+    const result=await control(env.DIRECT,actor,p,uid=>signals.fetch('https://signals.internal/',{method:'POST',body:JSON.stringify({disconnect:uid})}));
+    if(p.includeAccount===true&&result.ok&&['limit','restrict'].includes(p.cmd)){
+     return Response.json(await control(env.DIRECT,actor,{cmd:'accounts',uid:p.uid}),{headers});
+    }
+    return Response.json(result,{headers});
+   }
+   const fast=p.op==='channel'&&p.push===true;
+   const s=await session(token,req.headers.get('X-Device'),policy(env),fetch,body);
+   if(!s)return reject();
+   if(fileHeader&&p.op!=='file')return reject();
+   if(p.op==='stopDevice'){
+    const {uid,device}=s,old=p.old;
+    if(!env.NEXT_AUTH_ADMIN||s.parent!==device||typeof old!=='string'||!/^[-\w]{22}$/.test(old)||old===device||await blocked(env.DIRECT,uid,s.at))return reject();
+    const ack=await env.NEXT_AUTH_ADMIN.fetch('https://auth.internal/stopDevice',{method:'POST',body:JSON.stringify({uid,device,old})});
+    if(!ack.ok)return reject(503);
+    await retireDevice(env.DIRECT,uid,old);
+    const notices=(await new Store(env.DIRECT).run('SELECT DISTINCT uid FROM members WHERE room IN (SELECT room FROM members WHERE uid=?)',uid)).map(a=>[a.uid,null]);
+    const done=await signals.fetch('https://signals.internal/',{method:'POST',body:JSON.stringify({retired:{uid,device:old},notices})});
+    return done.ok?Response.json({ok:true},{headers}):reject(503);
+   }
+   if(p.op==='keyBackup'){
+    if(!env.NEXT_AUTH_ADMIN||s.parent!==s.device||fileHeader||await blocked(env.DIRECT,s.uid,s.at))return reject();
+    const b=p.backup,encoded=x=>typeof x==='string'&&/^[A-Za-z0-9_-]+$/.test(x);
+    if(b?.version!==1||!encoded(b.id)||!encoded(b.proofPublicKey)||![b.code,b.passphrase].every(k=>encoded(k?.iv)&&encoded(k?.ciphertext))||!encoded(b.passphrase.salt))return reject();
+    const sealed=k=>({iv:k.iv,ciphertext:k.ciphertext});
+    const backup={version:1,id:b.id,proofPublicKey:b.proofPublicKey,code:sealed(b.code),passphrase:{...sealed(b.passphrase),salt:b.passphrase.salt}};
+    const result=await env.NEXT_AUTH_ADMIN.fetch('https://auth.internal/backup',{method:'POST',body:JSON.stringify({uid:s.uid,device:s.device,backup,previous:p.previous})});
+    return result.ok?Response.json({ok:true},{headers}):reject(503);
+   }
+   if(p.op==='revoke'){
+    if(!env.NEXT_AUTH_ADMIN)return reject(503);
+    const task=revoke(env.DIRECT,s).then(cutoff=>settleSession(env.DIRECT,signals,env.NEXT_AUTH_ADMIN,s.uid,cutoff));
+    ctx.waitUntil(task.catch(()=>{}));
+    if(!await task)return reject(503);
+    return Response.json({ok:true},{headers});
+   }
+   if(p.op==='erase'){
+    const claims=JSON.parse(atob(token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')));
+    const store=new Store(env.DIRECT);
+    const task=erase(store,s,p.data,!!claims.covoReviewer).then(async result=>{
+    if(result.ok){
+     await signals.fetch('https://signals.internal/',{method:'POST',body:JSON.stringify({disconnect:s.uid})});
+     if(result.peers.length)await signals.fetch('https://signals.internal/',{method:'POST',body:JSON.stringify({notices:result.peers.map(uid=>[uid,null])})});
+     if(!env.CHANNEL_MEDIA)throw Error('media-limit');
+     const files=await channelFiles(store,env.CHANNEL_MEDIA,false,true);
+     if(await files.eraseBatch(s.uid))return {more:true};
+    }
+    return {ok:result.ok,error:result.error};
+    });
+    ctx.waitUntil(task.catch(()=>{}));
+    return Response.json(await task,{headers});
+   }
+   if(['reports','app','file','status','register'].includes(p.op)){
+    const policyState=await config(env.DIRECT);
+    if(p.op==='status'){
+     if(await blocked(env.DIRECT,s.uid,s.at))return reject();
+     return Response.json(statusFor(policyState,s.uid),{headers});
+    }
+    if(!permitted(policyState,s.uid,p)){
+     if(p.op==='app'&&await blocked(env.DIRECT,s.uid,s.at))return reject(401);
+     const service=statusFor(policyState,s.uid);
+     return Response.json({error:service.maintenance.all?'maintenance':'limited',service},{status:503,headers:{...headers,'Cache-Control':'no-store'}});
+    }
+   }
+   if(p.op==='reports')return Response.json(await submitCase(env.DIRECT,s,p.data),{headers});
+   if(p.op==='file'){
+    const dm=/^dm\/multi\/[a-f0-9-]{36}$/.test(p.room);
+    if(!env.CHANNEL_MEDIA||!dm&&!/^(?:srv|chn)\/[a-f0-9-]{36}$/.test(p.room)||!/^[-a-f0-9]{36}$/.test(p.id))return reject();
+    const store=new Store(env.DIRECT);
+    if(!(await store.run('SELECT 1 FROM users WHERE uid=? AND disabled=0 AND cutoff<?',s.uid,s.at)).length)return reject();
+    if(dm)await dispatch(store,()=>{},s,{...p,op:'dmAction',cmd:'file'});
+    const files=await channelFiles(store,env.CHANNEL_MEDIA,false,dm);
+    if(p.cmd==='get'&&!fileHeader)return new Response(await files.get(s,p.room,p.id,0,p.part),{headers:{...headers,'Content-Type':'application/octet-stream','X-Content-Type-Options':'nosniff'}});
+    if(p.cmd!=='put'||!fileHeader||typeof p.digest!=='string'||!/^[0-9a-f]{64}$/.test(p.digest))return reject();
+    await files.put(s,p.room,p.id,0,p.part,await req.arrayBuffer(),p.digest);
+    return Response.json({ok:true},{headers});
+   }
+   if(['app','diagnostic','push'].includes(p.op)&&await blocked(env.DIRECT,s.uid,s.at,p.op==='app'?cutoff=>ctx.waitUntil(settleSession(env.DIRECT,signals,env.NEXT_AUTH_ADMIN,s.uid,cutoff)):undefined))return reject(401);
+   if(p.op==='push'){
+    const answer=await signals.fetch('https://signals.internal/',{method:'POST',body:JSON.stringify({uid:s.uid,device:s.device,settings:p.data})});
+    return answer.ok?Response.json(await answer.json(),{headers}):reject();
+   }
+   if(p.op==='diagnostic')return Response.json(await report(env.DIRECT,s.uid,p.data),{headers});
+   if(p.op==='app'){
+    if(p.ui===true)return Response.json({transport:app,workspace:ui.workspace},{headers});
+    return new Response(app,{headers:{...headers,'Content-Type':'application/octet-stream','X-Content-Type-Options':'nosniff'}});
+   }
+   const notices=[];
+   const store=new Store(env.DIRECT);
+   if(env.CHANNEL_MEDIA)store.pruneMedia=room=>ctx.waitUntil(channelFiles(store,env.CHANNEL_MEDIA,false).then(files=>files.prune(room)));
+   store.dmRetention=true;
+   if(env.CHANNEL_MEDIA)store.cleanDirect=(room,ids)=>ctx.waitUntil(channelFiles(store,env.CHANNEL_MEDIA,false,true).then(f=>f.clean(room,ids)));
+   store.checkPolicy=(c,uid,request)=>{const service=statusFor(c,uid);if(!permitted(c,uid,request))throw Object.assign(Error('feature restricted'),{service});return service};
+   const result=await dispatch(store,(...args)=>notices.push(args),s,p);
+   if(p.op==='channel'&&p.typing===true&&!result.error&&['history','seen','like'].includes(p.cmd)){
+    // A transient signal cannot invalidate an already committed receipt.
+    const typing={op:'typing',client:p.client,data:{room:p.room}};
+    try{await dispatch(store,(...args)=>notices.push(args),s,typing)}catch{}
+   }
+   if(env.CHANNEL_MEDIA&&p.op==='guild'&&!result.error&&['destroy','channelDrop','index','create'].includes(p.cmd)){
+    ctx.waitUntil(channelFiles(store,env.CHANNEL_MEDIA,false).then(files=>files.sweep()));
+   }
+   if(env.CHANNEL_MEDIA&&p.op==='send'&&p.event.kind==='remove'){
+    const files=await channelFiles(store,env.CHANNEL_MEDIA,false,true);
+    ctx.waitUntil(files.clean(p.room,p.event.target));
+   }
+   if(p.op==='list'&&result.retired){
+    const retired={uid:s.uid,device:result.retired};delete result.retired;
+    ctx.waitUntil(signals.fetch('https://signals.internal/',{method:'POST',body:JSON.stringify({retired,notices:[]})}));
+   }
+   if(p.op==='list'&&p.social&&result.rows&&p.client){
+    const roster={uid:s.uid,client:p.client,hidden:result.hidden,friends:result.rows.filter(r=>r.accepted).map(r=>r.uid)};
+    ctx.waitUntil(signals.fetch('https://signals.internal/',{method:'POST',body:JSON.stringify({roster})}));
+   }
+   if(p.op==='profile'&&result.profile){
+    const visibility={uid:s.uid,hidden:result.profile.status==='offline'};
+    ctx.waitUntil(signals.fetch('https://signals.internal/',{method:'POST',body:JSON.stringify({visibility})}));
+   }
+   const version=s.checked;
+   if(env.CHANNEL_MEDIA&&p.op==='channel'&&p.cmd==='remove'&&!result.error){
+    const files=await channelFiles(new Store(env.DIRECT),env.CHANNEL_MEDIA,false);
+    ctx.waitUntil(files.clean(p.room,p.id));
+   }
+   const packet=notices.find(x=>x[3])?.[3];
+   const receipt=fast&&p.cmd==='seen'&&packet?.change?.seen&&packet.change.actorUid===s.uid;
+   const bind=fast&&!result.error&&(receipt||(result.page&&((p.cmd==='history'&&(!s.link||version))||p.cmd==='publish')))?{renew:p.cmd!=='history',generation:version,uid:s.uid,device:s.device,client:p.client,room:p.room,epoch:receipt?packet.row.epoch:result.epoch,
+    until:Math.min(Date.now()+240000,JSON.parse(atob(token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/'))).exp*1000)}:null;
+   const ack=p.op==='dmAction'&&p.cmd==='seen'&&result.cursor?{uid:s.uid,room:p.room,seq:result.cursor}:undefined;
+   const seq=p.op==='send'&&p.event.kind==='post'?result.seq:packet&&!packet.change?packet.row?.seq:0;
+   const alert=seq?{room:p.room,seq,author:s.uid}:undefined;
+   const reminder=p.op==='guild'&&(result.room===p.room||result.removed?.includes(p.room))&&!result.error&&['eventAdd','eventDrop','destroy'].includes(p.cmd)?
+    {room:p.room,id:p.cmd==='destroy'?'':p.id,start:p.cmd==='eventAdd'?Date.parse(p.startAt):0}:undefined;
+   if(notices.length||bind||reminder)ctx.waitUntil(signals.fetch('https://signals.internal/',{method:'POST',body:JSON.stringify({notices:notices.map(n=>n.slice(0,3)),ack,bind,packet,alert,reminder,token:packet?token:undefined})}));
+   return Response.json(result,{headers});
+  }catch(e){if(e.message?.includes('feature restricted'))return Response.json({error:e.service?.maintenance.all?'maintenance':'limited',...(e.service?.maintenance.all?{service:e.service}:{})},{headers});return reject(e.message==='reauth'?428:e.message==='grant-target-missing'?404:e.message==='grant-target-offline'?503:e.message==='media-limit'?429:e.message?.startsWith('D1_')?503:403)}
+ }
+};

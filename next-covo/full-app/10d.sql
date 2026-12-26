@@ -1,0 +1,1 @@
+CREATE TABLE IF NOT EXISTS next_channel_layout(id TEXT PRIMARY KEY REFERENCES team_channels(id) ON DELETE CASCADE, category TEXT NOT NULL CHECK(length(category)<=32), kind TEXT NOT NULL CHECK(kind IN ('text','announcement'))) WITHOUT ROWID;

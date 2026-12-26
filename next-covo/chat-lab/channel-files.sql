@@ -1,0 +1,4 @@
+CREATE TABLE IF NOT EXISTS channel_parts(room TEXT,post TEXT,slot INTEGER,part INTEGER,tag TEXT,expires INTEGER,ready INTEGER,PRIMARY KEY(room,post,slot,part)) WITHOUT ROWID;
+ALTER TABLE channel_parts ADD COLUMN bytes INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX channel_expiry ON channel_parts(expires);
+CREATE TABLE IF NOT EXISTS media_usage(op TEXT PRIMARY KEY,day INTEGER NOT NULL,used INTEGER NOT NULL) WITHOUT ROWID;

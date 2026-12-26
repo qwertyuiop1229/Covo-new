@@ -1,0 +1,372 @@
+import {arrival,draftSignal,carry,receiptInterval,typingFallback,observeTyping,fullIndicator,receiptOffset} from './channel-traffic.mjs';
+import {prepareChannel} from './channel-auto.mjs';
+import {sender,downloadFor,attachmentPicker,attachmentView,upload} from './channel-file-ui.mjs';
+import {fileInfo,label} from './media-file.mjs';
+import {changes} from './channel-window.mjs';
+import {sealPost,openPost} from './channel-crypto.mjs';
+export function channelUI({secondary,nickname=()=>undefined,local,leave,call:request,client,keys,agreement,sign,live,run,chat,hint,form,action}){
+ let state;
+ const call=(op,p,...args)=>request(op,op==="channel"?carry(state,p,Date.now()):p,...args);
+ const queue=changes(run,()=>state&&live()&&!document.hidden?load(state.room):undefined);
+ function close(){clearTimeout(state?.tail);clearTimeout(state?.typingTimer);clearTimeout(state?.timeoutEnd);clearTimeout(state?.recheck);clearTimeout(state?.flush);state?.observer?.disconnect();if(state)leave();queue.reset();state=null;chat.replaceChildren()}
+ function starting(){
+  const s=state;
+  if(!s||s.ready===s.epoch)return;
+  clearTimeout(s.recheck);
+  s.recheck=setTimeout(()=>{if(state===s)prepare()},121000);
+ }
+ function prepare(){
+  const s=state;
+  if(!s||document.hidden||!live())return;
+  if(s.running){s.again=true;return}
+  void prepareChannel(s,keys,sign,call,()=>state===s&&live()&&!document.hidden,
+   reload=>{if(state===s&&live()&&!document.hidden)void run(()=>reload?load(s.room):prepare())})
+   .catch(()=>{if(state===s&&live())hint.textContent='鍵の準備は次に開いたときに再開します。'})
+   .finally(()=>{if(s.again){s.again=false;if(state===s)prepare()}});
+ }
+ function notice(s,c){
+  const target=s.lines.find(l=>l.seq===c.seq&&(!c.id||c.id===l.id));
+  if(c.likes&&target&&c.version>=target.version){
+   target.version=c.version;
+   target.masks=c.masks;target.likes=new Set(c.likes);
+   if(target.toggle?.isConnected&&target.account){
+    target.toggle.textContent=target.likes.has(target.account)?'いいねを取り消す':'♡ いいね';
+   }
+  }
+  if(c.seen&&c.actor){
+   if(c.actorUid===keys.uid&&c.seen>s.sent){
+    s.sent=c.seen;
+    if(!c.snapshot){
+     s.nextAck=Date.now()+receiptInterval(s,Date.now());
+     clearTimeout(s.flush);s.flush=null;
+     if(s.seen>s.sent)scheduleReceipt(s);
+    }
+   }
+   const anchor=s.lines.find(l=>l.seq===c.seen);
+   const epoch=anchor?.epoch??c.epoch;
+   for(const l of s.lines)if(l.seq<=c.seen&&l.epoch===epoch&&l.name!==c.actor)l.read.add(c.actor);
+  }
+ }
+ function badges(s){
+  if(s.repaint&&s.log?.isConnected){s.repaint();return}
+  for(const l of s.lines){
+   if(!l.badge)continue;
+   const v=[l.mine&&l.read.size?'既読 '+l.read.size:'',l.likes.size?'♥ '+l.likes.size:''].filter(Boolean).join('　');
+   if(l.badge.textContent!==v)l.badge.textContent=v;
+   if(l.info?.isConnected)l.info.textContent='既読 '+l.read.size+'　'+[...l.read].map(n=>'@'+n).join('、')+'\nいいね '+l.likes.size+'　'+[...l.likes].map(n=>'@'+n).join('、');
+  }
+ }
+ async function push(delta){
+  const s=state;
+  if(!live()||s?.room!==delta.room||document.hidden)return;
+  if(delta.change){
+   if(delta.epoch===s.epoch&&s.revision===delta.revision){if(delta.ackDevice&&delta.change.seen>s.sent)s.lastAckDevice=delta.ackDevice;notice(s,delta.change);badges(s)}
+   return;
+  }
+  if(delta.row&&delta.revision===s.revision&&delta.row.epoch===s.epoch){
+   if(delta.row.seen){notice(s,{actorUid:delta.row.uid,actor:delta.row.name,seen:delta.row.seen});badges(s)}
+   if(delta.row.seq<=s.after)return;
+   if(delta.row.seq===s.after+1){arrival(s,Date.now());return load(s.room,{delta})}
+  }
+  return load(s.room);
+ }
+ function pending(s){return s.seen>s.sent?s.seen:undefined}
+ // Trailing acknowledgement only for visible activity. Continuous traffic
+ // already carries the cursor on the next history or publish request.
+ function mark(s,seq){
+  if(seq<=s.seen)return;
+  s.seen=seq;
+  clearTimeout(s.tail);
+  // Only after a sustained burst: let the last visible message catch up
+  // without waiting for the next two-minute window. No idle polling.
+  if(s.roster?.length>=60&&s.burst>=3&&s.nextAck>Date.now()+6000){
+   s.tail=setTimeout(()=>{
+    if(s!==state||!live()||document.hidden||!pending(s))return;
+    clearTimeout(s.flush);s.flush=null;s.nextAck=0;
+    scheduleReceipt(s);
+   },4200);
+  }
+  scheduleReceipt(s);
+ }
+ function scheduleReceipt(s){
+  if(s.flush||s.seen<=s.sent)return;
+  const own=s.roster.filter(x=>x.uid===keys.uid);
+  const rank=own.findIndex(x=>x.device===keys.deviceId);
+  const previous=own.findIndex(x=>x.device===s.lastAckDevice);
+  const wait=Math.max(1800,(s.nextAck??0)-Date.now())+receiptOffset(s,rank,previous,own.length,secondary,Date.now());
+  const ticket=s.flush=setTimeout(()=>void run(async()=>{
+   if(ticket!==s.flush)return;
+   s.flush=null;
+   const seen=pending(s);
+   if(!seen||!live()||s!==state||document.hidden)return;
+   const r=await call('channel',{room:s.room,cmd:'seen',push:true,seen,epoch:s.epoch,client});
+   if(!live()||s!==state)return;
+   if(r.error)return load(s.room);
+   if(seen>=s.sent)s.lastAckDevice=keys.deviceId;
+   s.sent=Math.max(s.sent,seen);s.nextAck=Date.now()+receiptInterval(s,Date.now());
+  }),wait);
+ }
+ async function details(s,l,options,on){
+  const seen=pending(s);
+  const r=await call('channel',{room:s.room,cmd:on===undefined?'activity':'like',epoch:s.epoch,client,seq:l.seq,seen,on});
+  if(!live()||state!==s||!options.isConnected)return;
+  if(r.error||r.id!==l.id){options.remove();return load(s.room)}
+  if(!delta){
+   clearTimeout(s.timeoutEnd);
+   if(result.remaining>0)s.timeoutEnd=setTimeout(()=>{
+    if(state===s&&live()&&!document.hidden)void run(()=>load(room));
+   },result.remaining*1000+100);
+  }
+  if(seen)s.sent=Math.max(s.sent,seen);
+  options.replaceChildren();
+  const info=document.createElement('small');
+  info.style.cssText='display:block;color:var(--muted);padding:8px 0';
+  info.textContent='既読 '+r.seen.length+'　'+r.seen.map(n=>'@'+n).join('、')+'\nいいね '+r.likes.length+'　'+r.likes.map(n=>'@'+n).join('、');
+  options.append(info);l.info=info;l.read=new Set(r.seen);l.account=r.account;notice(s,{...r,seq:l.seq});badges(s);
+  if(s.role!=='reader'){
+   action(options,l.likes.has(l.account)?'いいねを取り消す':'♡ いいね',()=>details(s,l,options,!l.likes.has(l.account)));
+   l.toggle=options.lastElementChild;
+  }
+ }
+ async function readPins(s,before){
+  const epoch=s.epoch,revision=s.revision;
+  const result=await call('channel',{room:s.room,client,cmd:'pins',before,since:s.since,epoch,revision});
+  if(!live()||state!==s||result.error||result.reset||result.epoch!==epoch||s.epoch!==epoch||s.revision!==revision)throw Error('changed');
+  return result;
+ }
+ async function pins(s,before){
+  const r=await readPins(s,before);
+  if(!live()||state!==s)return;
+  if(r.error||r.reset||r.epoch!==s.epoch)return load(s.room);
+  if(!before)s.panel.replaceChildren();
+  s.panel.hidden=false;
+  for(const row of r.page.reverse()){
+   const line=document.createElement('p');
+   try{line.textContent='@'+row.name+'　'+label(await openPost(s.room,row,keys,agreement))}
+   catch{line.textContent='この投稿を確認できませんでした。'}
+   if(!live()||state!==s)return;
+   s.panel.append(line);
+   if(['owner','mod'].includes(s.role))action(line,'解除',()=>load(s.room,{edit:{cmd:'pin',id:row.id,on:false}}));
+  }
+  if(!r.page.length&&!before)s.panel.textContent='ピン留めされた投稿はありません。';
+  if(r.more){const older=action(s.panel,'さらに表示',async()=>{older.remove();await pins(s,r.first)})}
+ }
+ async function load(room,options){
+  if(!state?.log||state.room!==room)chat.dataset.nextLoading='';
+  try{return await loadThread(room,options)}
+  finally{delete chat.dataset.nextLoading}
+ }
+ async function loadThread(room,{post,before,edit,delta}={}){
+  if(state?.room!==room){close();state={room,local,lines:[],after:0,seen:0,sent:0}}
+  const s=state;
+  const seen=(!edit&&!before&&!delta)?pending(s):undefined;
+  const result=delta?{revision:s.revision,epoch:s.epoch,since:s.since,role:s.role,page:[delta.row],last:delta.row.seq}:await call('channel',{room,push:true,seen,cursors:Date.now()>=(s.nextCursors??0),cmd:post?'publish':'history',client,post,...edit,revision:s.revision,epoch:s.epoch,since:s.since,after:before?0:s.after,before});
+  if(!live()||state!==s)return;
+  if(result.error){
+   if(result.error==='changed'){
+    hint.textContent='メンバーか端末が変わりました。内容を確認してもう一度送信してください。';
+    if(post||edit){s.epoch=null;await load(room);return false}
+   }
+   close();throw Error('membership');
+  }
+  if(seen)s.sent=Math.max(s.sent,seen);
+  if(s.since!==result.since||s.epoch!==result.epoch){clearTimeout(s.flush);s.flush=null;clearTimeout(s.tail);s.sent=s.seen=s.nextAck=s.burst=s.typingUntil=0;s.lastAckDevice=null;s.typists?.clear()}
+  if(result.reset||s.epoch!==result.epoch){
+   if(s.epoch!==result.epoch&&s.files?.length){s.files=[];s.draw();hint.textContent="参加状況が変わったため添付を選び直してください。";s.log=null;chat.replaceChildren()}
+   if(s.panel){s.panel.replaceChildren();s.panel.hidden=true}
+   if(s.reply){
+    s.reply=null;s.quote?.replaceChildren();s.replyExpired=true;
+    if(s.quote)s.quote.textContent='投稿や参加状況が変わりました。もう一度返信元を選んでください。';
+   }
+  }
+  if(result.rights!==undefined)s.rights=result.rights;
+  s.revision=result.revision;
+  if(result.reset)before=undefined;
+  if(result.reset||s.since!==result.since){
+   s.lines=[];s.first=s.after=0;
+   if(s.since!==result.since){chat.replaceChildren();s.log=null;}else if(s.log)s.log.replaceChildren();
+  }
+  s.epoch=result.epoch;s.since=result.since;
+  if(result.roster)s.roster=result.roster;
+  if(!before&&!delta){
+   if(post||s.after>0)queue.marked(s.roster.length);
+   else queue.reset();
+  }
+  const lines=await Promise.all(result.page.map(async row=>{
+   let body,valid=true;
+   try{body=await openPost(room,row,keys,agreement)}
+   catch{valid=false;body='この投稿を確認できませんでした。'}
+   return {valid,actor:row.uid,posted:row.posted,batch:fileInfo(body)?.batch,epoch:row.epoch,read:new Set(),version:row.likes_version??0,masks:JSON.parse(row.likes||'[]'),likes:new Set(JSON.parse(row.likes||'[]').filter(([,mask])=>mask&2).map(([name])=>name)),reply:row.reply,seq:row.seq,id:row.id,pinned:!!row.pinned,name:row.name,mine:row.uid===keys.uid,body:label(body),payload:fileInfo(body)?body:null};
+  }));
+  if(!live()||state!==s)return;
+  const append=!before&&s.after>0;
+  if(!append){
+   s.first=result.first;s.older=result.more;
+  }
+  s.after=Math.max(s.after,result.last||0);
+  s.lines=before?[...lines,...s.lines]:[...s.lines,...lines];
+  if(result.cursors){s.nextCursors=Date.now()+120000;for(const c of result.cursors)notice(s,{seen:c.seq,actor:c.name,actorUid:c.uid,snapshot:true,epoch:c.epoch})}
+  const viewport=s.log?.viewport?s.log.viewport():s.log;
+  if(append&&s.lines.length>150&&(!s.log||viewport&&viewport.scrollHeight-viewport.clientHeight-viewport.scrollTop<36)){
+   s.lines=s.lines.slice(-120);s.first=s.lines[0].seq;s.older=true;
+  }
+  if(append&&result.more)return load(room);
+  if(!s.log?.isConnected||s.role!==result.role){
+   s.role=result.role;chat.replaceChildren();
+   if(!chat.parentElement.renderThread){
+    s.panel=document.createElement('section');s.panel.hidden=true;
+    s.panel.style.cssText='overflow:auto;max-height:23dvh;overflow-wrap:anywhere';
+    action(chat,'ピン留め一覧',()=>s.panel.hidden?pins(s):s.panel.hidden=true);
+    chat.append(s.panel);
+   }
+   s.more=action(chat,'以前の投稿を表示',()=>load(room,{before:s.first}));
+   s.observer?.disconnect();
+   s.observer=new IntersectionObserver(entries=>{
+    if(!live()||state!==s||document.hidden)return;
+    for(const e of entries)if(e.isIntersecting&&e.intersectionRatio>=0.75&&e.target.isConnected)mark(s,Number(e.target.dataset.seq));
+   },{threshold:0.75});
+   s.log=document.createElement('div');s.log.setAttribute('role','log');
+   const note=document.createElement('small');note.style.display='block';note.style.color='var(--muted)';
+   note.textContent='投稿をタップすると操作できます。最新100件・ピン留め・返信元を除き、7日後から自動で削除します。';
+   if(!chat.parentElement.renderThread)chat.append(note);
+   s.log.style.cssText='max-height:42dvh;overflow:auto;overflow-wrap:anywhere;margin:12px 0';
+   s.quote=document.createElement('small');chat.append(s.log,s.quote);
+   if(s.role==='reader'){const note=document.createElement('p');note.textContent='このチャンネルは閲覧のみです。';chat.append(note)}
+   else s.input=form(chat,'一般のメッセージ','一般にメッセージを送る','送信',async (body,id)=>{
+    if(state!==s||s.role==='reader')return;
+    if(s.replyExpired){
+     s.replyExpired=false;
+     s.quote.textContent='返信先が解除されました。通常の投稿として送るには、もう一度送信してください。';
+     throw Error('channelChanged');
+    }
+    if(s.files.length){
+     try{
+      await upload(s,call,async (text,f)=>{
+       const post=f.attempt??=await sealPost(room,s.epoch,s.roster,keys,sign,text);
+       await s.checkpoint();
+       if(await load(room,{post})===false){f.attempt=null;throw Error('changed')}
+       f.post=post;
+      },()=>state===s&&live());
+     }catch(e){
+      s.warn(e.message==='media-limit'?'今日の添付の上限に達しました。日本時間の午前9時以降に再開できます。':'添付の送信が完了していません。送信を押すと再試行します。');
+      throw Error('channelChanged');
+     }
+    }
+    if(!body){s.lastFile=null;return}
+    const outgoing=await sealPost(room,s.epoch,s.roster,keys,sign,body,s.lastFile||s.reply,id);
+    if(await load(room,{post:outgoing})===false)throw Error('channelChanged');
+    s.lastFile=null;s.reply=null;s.quote.replaceChildren();
+   });
+   if(s.role!=='reader')await attachmentPicker(s,hint,action);
+  }
+  s.more.hidden=!s.older;
+  s.more.style.display=s.older?'':'none';
+  const panel=chat.parentElement;
+  if(panel.renderThread){
+   const valid=()=>state===s&&live()&&s.log?.isConnected;
+   const epoch=s.epoch;
+   const canSend=s.role!=='reader',manage=['owner','mod'].includes(s.role);
+   const act=fn=>async()=>{
+    let ok=false;
+    await run(async()=>{if(valid()){try{ok=(await fn())!==false}catch{}}});
+    return ok;
+   };
+   s.repaint=()=>{
+    if(!valid())return;
+    const me=panel.closest('[data-handle]')?.dataset.handle;
+    panel.renderThread(s.log,{uid:keys.uid,me,selfName:me,room,title:chat.dataset.channelName,direct:false,manage:!!s.rights,rights:s.rights,epoch,art:async data=>{if(!valid()||epoch!==s.epoch)throw Error("changed");const r=await call("channel",{...data,room,epoch,cmd:"art",client});if(!valid()||epoch!==s.epoch||r.error)throw Error("changed");return r},observer:s.observer,locked:false,
+     loadPins:async before=>{
+      const result=await readPins(s,before);
+      const entries=await Promise.all(result.page.map(async row=>{
+       let body;
+       try{body=label(await openPost(room,row,keys,agreement))}
+       catch{body='この投稿を確認できませんでした。'}
+       return {id:row.id,label:'@'+(nickname(row.uid)||row.name)+' · '+body,
+        unpin:manage?act(()=>load(room,{edit:{cmd:'pin',id:row.id,on:false}})):undefined};
+      }));
+      if(!valid()||epoch!==s.epoch)throw Error('changed');
+      return {entries,next:result.more?result.first:undefined};
+     },
+     decryptFailed:s.lines.some(l=>!l.valid),waiting:!!s.files?.length,send:canSend?sender(s,valid,run,()=>s.repaint()):undefined,
+     rows:s.lines.map(l=>({...l,name:nickname(l.actor)||l.name,read:[...l.read],likes:[...l.likes],seq:l.valid?l.seq:0,
+      open:l.payload?downloadFor(s,l,call,valid):undefined,
+      pin:l.valid&&manage?()=>run(async()=>{if(valid())await load(room,{edit:{cmd:'pin',id:l.id,on:!l.pinned}})}):undefined,
+      remove:l.valid&&(manage||l.mine&&canSend)?act(()=>load(room,{edit:{cmd:'remove',id:l.id}})):undefined,
+      react:l.valid&&canSend?(bit,on)=>act(async()=>{
+       const seen=pending(s);
+       const r=await call('channel',{room,cmd:'like',epoch:s.epoch,client,seq:l.seq,seen,bit,on});
+       if(!valid())return false;
+       if(r.error||r.id!==l.id){await load(room);return false}
+       if(seen)s.sent=Math.max(s.sent,seen);
+       l.read=new Set(r.seen);notice(s,{...r,seq:l.seq});badges(s);
+      })():undefined
+     }))
+    })
+   };
+   s.repaint();if(!delta&&!post&&!before&&!edit)prepare();return true;
+  }
+  const log=s.log,prev=log.scrollHeight,top=log.scrollTop;
+  const bottom=!prev||prev-top-log.clientHeight<36;
+  if(!append||lines.length||log.childElementCount!==s.lines.length){
+   const extend=delta&&append&&log.childElementCount>0&&log.childElementCount+lines.length===s.lines.length;
+   if(!extend){s.observer.disconnect();log.replaceChildren()}
+   if(!s.lines.length)log.textContent='まだこの端末で読める投稿はありません。';
+   for(const l of extend?lines:s.lines){
+    const item=document.createElement('p'),author=document.createElement('strong');
+    item.style.cssText='white-space:pre-wrap;margin:0 0 12px;line-height:1.55';
+    author.textContent=(l.pinned?'📌 ':'')+'@'+l.name;author.style.color=sameColor(l.mine);
+    if(l.reply){
+     const parent=s.lines.find(x=>x.id===l.reply);
+     const quote=document.createElement('small');
+     quote.textContent=parent?'↳ @'+parent.name+'　'+parent.body.slice(0,50):'↳ 返信元は表示されていません';
+     item.append(quote,document.createElement('br'));
+    }
+    const body=document.createElement('span');body.textContent=l.body;item.append(author,document.createElement('br'),body);log.append(item);
+    l.badge=document.createElement('small');l.badge.style.cssText='display:block;color:var(--muted)';item.append(l.badge);
+    if(l.payload)attachmentView(item,l,s,call,()=>state===s&&live());
+    const manage=['owner','mod'].includes(s.role);
+    if(l.valid&&!l.mine){body.dataset.seq=l.seq;s.observer.observe(body)}
+    if(l.valid){
+     item.tabIndex=0;item.title='投稿の操作を表示';
+     const menu=()=>{
+      const old=log.querySelector('[data-menu]'),same=old&&old.parentElement===item;
+      old?.remove();if(same)return;
+      const options=document.createElement('span');options.dataset.menu='';options.style.display='block';
+      options.onclick=e=>e.stopPropagation();item.append(options);
+      action(options,'既読・いいね',()=>details(s,l,options));
+      if(s.role!=='reader')action(options,'返信',()=>{
+       options.remove();s.replyExpired=false;s.reply=l.id;s.quote.textContent='@'+l.name+' に返信　'+l.body.slice(0,40);
+       action(s.quote,'返信をやめる',()=>{s.reply=null;s.quote.replaceChildren()});s.input.focus();
+      });
+      if(manage)action(options,l.pinned?'ピン留めを解除':'ピン留め',()=>load(room,{edit:{cmd:'pin',id:l.id,on:!l.pinned}}));
+      if(manage||(l.mine&&s.role!=='reader'))action(options,l.payload?'添付ファイルを削除':'投稿を取り消す',async()=>{
+       if(confirm('この投稿を全員の画面から取り消しますか？'))await load(room,{edit:{cmd:'remove',id:l.id}});
+      });
+      options.scrollIntoView({block:'nearest'});
+     };
+     item.onclick=menu;item.oncontextmenu=e=>{e.preventDefault();menu()};
+     item.onkeydown=e=>{if(e.target===item&&e.key==='Enter')menu()};
+    }
+   }
+   if(before)log.scrollTop=top+log.scrollHeight-prev;
+   else if(bottom||post)log.scrollTop=log.scrollHeight;
+   else log.scrollTop=top;
+  }
+  badges(s);if(!delta&&!post&&!before&&!edit)prepare();return true;
+ }
+ return {observeTyping:(room,id)=>observeTyping(state,room,id,Date.now()),typing:room=>{
+  const s=state;
+  if(!draftSignal(s,room,Date.now()))return false;
+  const until=s.typingUntil;
+  clearTimeout(s.typingTimer);
+  s.typingTimer=setTimeout(()=>{
+   if(live()&&!document.hidden&&state===s&&typingFallback(s,room,until)&&Date.now()<until){
+    s.typingUntil=0;
+    if(fullIndicator(s,Date.now()))return;
+    void request('typing',{client,data:{room}}).catch(()=>{});
+   }
+  },1250);
+  return true;
+ },cancelTyping:room=>{if(state?.room===room){clearTimeout(state.typingTimer);state.typingUntil=0}},starting,prepare,push,load,close,changed:queue.changed};
+}
+function sameColor(mine){return mine?'color-mix(in srgb,#8692ff 65%,currentColor)':'var(--muted)'}

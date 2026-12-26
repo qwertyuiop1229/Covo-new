@@ -1,0 +1,1007 @@
+import {retryFinish} from '../admission/retry-finish.ts';
+import {decodeSecureMessageAction} from '../../src/utils/secureMessageActions.ts';
+import {roomCode} from '../full-app/history-key.ts';
+import {openPost} from './channel-crypto.mjs';
+import {downloadFor,sender,attachmentPicker,attachmentView,upload} from './channel-file-ui.mjs';
+import {fileInfo,label} from './media-file.mjs';
+import {guildUI} from './guild-ui.mjs';
+import {archiveFor} from './direct-archive.mjs';
+import {sealHistory,openHistory} from './direct-history.mjs';
+import {openDB} from 'idb';
+import {encode,decode} from '../../src/crypto/deviceKeys.ts';
+import {newMlsPackage,newMlsGroup,readMlsPackage,commitMlsChange,nextMlsRoster,acceptMlsWelcome,encryptMlsMessage,receiveMlsEvent} from '../../src/crypto/mlsGroup.ts';
+import {prove} from '../admission/device-proof.ts';
+import {signedBytes} from './store.mjs';
+const text=new TextEncoder(),alg={name:'ECDSA',hash:'SHA-256'};
+const bytes=x=>text.encode(JSON.stringify(x));
+const check=value=>{if(!value)throw Error('changed')};
+const db=openDB('covo-next-direct',1,{upgrade(d){d.createObjectStore('local')}});
+export async function vault(scope){
+ const d=await db,k='key/'+scope;
+ let key=await d.get('local',k);
+ if(!key){
+  key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+  await d.add('local',key,k);
+ }
+ const params=(room,iv)=>({name:'AES-GCM',iv,additionalData:bytes([scope,room])});
+ return {
+  async get(room){
+   const record=await d.get('local',scope+room);
+   if(!record)return null;
+   return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt(params(room,record.iv),key,record.data)));
+  },
+  async cachedChannels(){
+   const result=new Set();
+   for(const k of await d.getAllKeys('local',IDBKeyRange.bound(scope,scope+'\uffff'))){
+    const name=k.slice(scope.length);
+    let room=name.replace(/^(?:mls-pool|mls-upload|outgoing|parts\/outgoing)\//,'');
+    if(name.startsWith('channel-mls/')){
+     try{const group=JSON.parse(name.slice('channel-mls/'.length));if(group[0]==='Covo channel MLS v1')room=group[1]}catch{continue}
+    }
+    const dm=name.replace(/^(history|parts|outgoing)\//,'');
+    if(/^dm\/multi\/[a-f0-9-]{36}$/.test(dm))result.add(dm);
+    if(room!==name&&/^(srv|chn)\/[a-f0-9-]{36}$/.test(room))result.add(room);
+   }
+   return [...result];
+  },
+  async forgetDM(rooms){
+   if(!rooms.length)return;
+   const tx=d.transaction('local','readwrite');
+   for(const room of rooms)if(/^dm\/multi\/[a-f0-9-]{36}$/.test(room)){
+    for(const k of ['','history/','parts/','outgoing/'])tx.store.delete(scope+k+room);
+   }
+   await tx.done;
+  },
+  async forgetChannel(room,device){
+   if(!/^(?:srv|chn)\/[0-9a-f-]{36}$/.test(room))return;
+   await navigator.locks.request('covo-next-mls/'+JSON.stringify([room,device]),async()=>{
+    const tx=d.transaction('local','readwrite',{durability:'strict'});
+    const prefix=scope+'channel-mls/'+JSON.stringify(['Covo channel MLS v1',room]).slice(0,-1)+',';
+    await Promise.all([tx.store.delete(IDBKeyRange.bound(prefix,prefix+'\uffff')),
+     ...['mls-pool/','mls-upload/','outgoing/','parts/outgoing/'].map(path=>tx.store.delete(scope+path+room)),tx.done]);
+   });
+  },
+  async parts(room){return d.get('local',scope+'parts/'+room)},
+  async save(room,state,chunks){
+   const iv=crypto.getRandomValues(new Uint8Array(12));
+   const data=await crypto.subtle.encrypt(params(room,iv),key,bytes(state));
+   const tx=d.transaction('local','readwrite',{durability:'strict'});
+   if(chunks===null)await tx.store.delete(scope+'parts/'+room);
+   else if(chunks)await tx.store.put(chunks,scope+'parts/'+room);
+   await tx.store.put({iv,data},scope+room);await tx.done;
+  }
+ };
+}
+export async function enter(user,keys,key,box,live,agreement,parent,directory,bindNext){
+ const client=crypto.randomUUID();
+ const uid=user.uid,device=keys.deviceId,scope=JSON.stringify([uid,device]);
+ const local=await navigator.locks.request(scope,()=>vault(scope));
+ const sign=async data=>encode(await crypto.subtle.sign(alg,key,data));
+ const binding=(room,from,to,data)=>bytes(['direct-v1',room,from,to,data]);
+ async function verify(peer,data,sig){
+  const pub=await crypto.subtle.importKey('spki',decode(peer.pub),{name:'ECDSA',namedCurve:'P-256'},false,['verify']);
+  check(await crypto.subtle.verify(alg,pub,decode(sig),binding(peer.room,peer.uid,uid,data)));
+ }
+ let socket;
+ async function call(op,fields={},signal,binary){
+  const token=await user.getIdToken(),body=JSON.stringify({op,...fields,...(['channel','watch','list','pull','dmAction','send','guild','typing'].includes(op)&&parent?{certificate:{keys:parent.keys,status:parent.status,email:parent.email,provider:parent.provider,signature:parent.signature,created:{seconds:parent.created.seconds,nanoseconds:parent.created.nanoseconds}}}:{})});
+  const proof=await prove(key,JSON.stringify(['friends-v1',token,body]));
+  const production=location.origin==='https://covo-talk.web.app';
+  // Token refresh and signing can finish after the tab was closed or locked.
+  if(signal?.aborted||!live())throw Error('channelChanged');
+  if(production&&op==='watch'&&signal){
+   const ws=socket=new WebSocket('wss://covo-next-chat.astro-fray-server.workers.dev/watch');
+   return new ReadableStream({
+    start(controller){
+     const timeout=setTimeout(()=>ws.close(),15000);
+     signal.addEventListener('abort',()=>ws.close(),{once:true});
+     ws.onopen=()=>signal.aborted||!live()?ws.close():ws.send(JSON.stringify({token,proof,body}));
+     ws.onmessage=e=>{clearTimeout(timeout);controller.enqueue(text.encode(e.data+'\n'))};
+     ws.onclose=e=>{clearTimeout(timeout);if(e.code===4004&&live()&&!signal.aborted&&user.auth.currentUser===user)void user.auth.signOut();if(e.code===4003&&live()&&!signal.aborted)void run(async()=>{throw Error('access')});controller.close()};
+    }
+   }).getReader();
+  }
+  const r=await fetch(production?'https://covo-next-chat.astro-fray-server.workers.dev/direct':'/direct',{method:'POST',body:binary??body,signal:signal??AbortSignal.timeout(op==='file'?90000:15000),
+   headers:{Authorization:'Bearer '+token,'X-Device':proof,...(binary?{'X-File':body}:{})},cache:'no-store',redirect:'error'});
+  if(r.status===503){
+   const denied=await r.json().catch(()=>null);
+   if(denied?.service?.maintenance.all){applyService(denied.service);throw Error('channelChanged')}
+   if(denied?.error==='limited')throw Error('limited');
+  }
+  if(op==='file'&&r.status===429)throw Error('media-limit');
+  if(op==='stopDevice'&&r.status>=500)throw Error('temporary');
+  if(r.status===403)throw Error('access');check(live()&&r.ok);
+  if(op==='watch')return r.body.getReader();
+  if(op==='file'&&fields.cmd==='get')return r.arrayBuffer();
+  const result=await r.json();
+  if(result.error==='maintenance'&&result.service?.maintenance.all){applyService(result.service);throw Error('channelChanged')}
+  if(result.error==='limited')throw Error('limited');
+  if(result.error&&op!=='guild'&&op!=='channel')throw Error(result.error);
+  return result;
+ }
+ const unbind=bindNext?.(async(op,data,signal)=>{
+  check(live());
+  if(op==='stopDevice')return retryFinish(()=>live()&&user.auth.currentUser===user,()=>call(op,{old:data.old}));
+  if(op==='keyBackup')return call(op,{backup:data.backup,previous:data.previous});
+  if(op==='revoke')return call(op,{});
+  if(op==='rename'||op==='moveFolder'){
+   const r=await call(op,{data,client});
+   await refresh();return r;
+  }
+  if(op==='inbox'){
+   const result=await call(op,{data,client});
+   for(const row of result.rows??[]){
+    check(live());
+    try{row.text=label(await openPost(row.room,row,keys,agreement))}catch{row.text=null}
+   }
+   check(live());return result;
+  }
+  if(op==='previewSharedInvite')return call('guild',{cmd:'sharePreview',code:data.code,client});
+  if(op==='guildAudit')return call('guild',{cmd:'audit',room:data.room,client});
+  if(op==='joinInvite'){
+   let result=await call('guild',{cmd:'joinShared',code:data.code,client,view:true});
+   if(result.error){
+    const index=await call('guild',{cmd:'index',client});
+    const invite=index.rows.find(x=>x.ticket===data.code);
+    if(!invite)throw Error('invite');
+    result=await call('guild',{cmd:'join',room:invite.room,ticket:invite.ticket,client,view:true});
+   }
+   if(!result.room)throw Error('invite');
+   current=roomShown=null;dirty=true;chat.replaceChildren();
+   await servers.open(me,result.room,true,result.view);
+   return {room:result.room};
+  }
+  return call(op,{data,client},signal);
+ },uid);
+ async function invite(name){
+  const room='dm/multi/'+crypto.randomUUID(),pack=await newMlsPackage(uid,device);
+  const offer={join:pack.join,sig:await sign(binding(room,uid,name,pack.join))};
+  await local.save(room,{pack});
+  await call('invite',{room,name,offer});
+ }
+ async function accept(peer){
+  const {room}=peer,{offer,welcome:existing}=await call('handshake',{room});
+  check(!existing);
+  const pub=await crypto.subtle.importKey('spki',decode(peer.pub),{name:'ECDSA',namedCurve:'P-256'},false,['verify']);
+  check(await crypto.subtle.verify(alg,pub,decode(offer.sig),binding(room,peer.uid,me.name,offer.join)));
+  const join=readMlsPackage(offer.join.keyPackage,{uid:peer.uid,device:peer.device,packageId:offer.join.packageId});
+  const creator=await newMlsPackage(uid,device),{keyPackage,...founder}=creator.join;
+  const group={epoch:0,revision:0,seq:0,roster:[founder],joins:[join],removals:[],bans:[],closed:false};
+  const id=crypto.randomUUID(),result=await commitMlsChange(room,await newMlsGroup(room,creator),group,id);
+  const event={id,seq:1,epoch:1,author:uid,kind:'commit',wire:result.wire,roster:nextMlsRoster(group),welcome:result.welcome};
+  const welcome={event,sig:await sign(binding(room,uid,peer.uid,event))};
+  await local.save(room,{createdHere:true,state:result.state,roster:event.roster,after:0,lines:[],pub:peer.pub});
+  await call('accept',{room,welcome});
+  current=room;
+ }
+ const archive=archiveFor(local,call,uid);
+ async function recoverLines(room){
+  if(await local.get('history/'+room))return archive.restore(room);
+  const key=await (await db).get('local',scope+'history-key');
+  if(!key)return [];
+  try{return await archive.restore(room,await roomCode(key,uid,room),true)}
+  catch(e){if(e.message==='code')return [];throw e}
+ }
+ const combine=(earlier,later)=>{
+  const existing=new Set(later.map(l=>l.id));
+  return [...earlier.filter(l=>!existing.has(l.id)),...later];
+ };
+ async function sync(peer,message,retry,idOverride){
+  const {room}=peer;
+  let s=await local.get(room);
+  if((me.child||me.replaced&&!s?.pack)&&!s?.state){
+   if(!s){
+    s={joining:await newMlsPackage(uid,device)};
+    await local.save(room,s);
+   }
+   const grant=await call('join',{room,client,version:2,join:s.joining.join});
+   if(grant.waiting)return {waiting:true,lines:await recoverLines(room)};
+   const e=grant.event;
+   check([uid,peer.uid].includes(e.author)&&e.roster.at(-1).device===device&&e.roster.at(-1).uid===uid);
+   const transferred=await openHistory(room,device,e.id,grant.history,uid,{privateKey:agreement,publicKey:await crypto.subtle.importKey("spki",decode(keys.agreementPublicKey),{name:"ECDH",namedCurve:"P-256"},true,[])},grant.source);
+   const lines=combine(await recoverLines(room),transferred);
+   s={state:await acceptMlsWelcome(room,s.joining,e),epoch:e.epoch,after:grant.cut,roster:e.roster,lines,pub:peer.pub,receipt:!!transferred.length};
+   await local.save(room,s);
+  }
+  check(s);
+  if(s.pack){
+   const {welcome}=await call('handshake',{room}),e=welcome.event;
+   await verify(peer,e,welcome.sig);
+   check(e.author===peer.uid&&e.roster.length===2&&e.roster[0].uid===peer.uid&&e.roster[0].device===peer.device&&e.roster[1].uid===uid&&e.roster[1].device===device);
+   s={createdHere:true,state:await acceptMlsWelcome(room,s.pack,e),roster:e.roster,after:0,lines:[],pub:peer.pub};
+   await local.save(room,s);
+  }
+  if(s.pub!==peer.pub){
+   // Only accept an authenticated key transition after verifying the previous
+   // trusted key against its revoked D1 entry. MLS still authenticates commits.
+   const change=await call('peerTransition',{room,previous:s.pub,current:peer.pub});
+   check(change?.ok);
+   s.pub=peer.pub;await local.save(room,s);
+  }
+  s.epoch??=1;
+  let firstPage=true;
+  async function pull(){
+   for(;;){
+    const checkpoint=[s.after,s.epoch];
+    const page=await call('pull',{room,version:2,multi:true,after:s.after,epoch:s.epoch,resume:roomShown!==room&&firstPage});
+    firstPage=false;
+    s.pins=page.pins??[];s.reactions=page.reactions??[];s.reads=page.reads??[];
+    const rows=page.events;
+    const advance=async()=>{
+     while(page.updates.length&&page.updates[0].cut===s.after){
+      const {event:e}=page.updates.shift();
+      check(e.epoch===s.epoch+1);
+      if(s.rotation?.steps.at(-1).id===e.id){
+       s.state=s.rotation.state;delete s.rotation;
+      }else if(!s.rotation?.steps.some(step=>step.id===e.id)){
+       s.state=(await receiveMlsEvent(room,s.state,s.roster,e)).state;
+       delete s.rotation;
+      }
+      s.epoch=e.epoch;s.roster=e.roster;
+     }
+    };
+    await advance();
+    for(const e of rows){
+     if(e.epoch>s.epoch)break;
+     check(e.seq===s.after+1);
+     if(e.kind==='remove'||(e.kind==='post'&&!e.wire)){
+      s.lines=s.lines.filter(l=>l.id!==(e.kind==='remove'?e.target:e.id));
+      if(e.id===s.pending?.event.id)delete s.pending;
+      s.after=e.seq;await advance();continue;
+     }
+     check(e.kind==='post');
+     let body;
+     if(e.actor===uid&&JSON.parse(e.wire).device===device){
+      check(e.id===s.pending?.event.id&&e.wire===s.pending.event.wire);
+      body=s.pending.body;delete s.pending;
+     }else{
+      const packet=JSON.parse(e.wire);
+      check([peer.uid,uid].includes(e.actor));
+      let r;
+      try{r=await receiveMlsEvent(room,s.state,s.roster,{...e,wire:packet.mls,authorDevice:packet.device,kind:"message",author:e.actor});}
+      catch{throw Error("decrypt-failed")}
+
+      s.state=r.state;body=r.line.text;
+     }
+     s.lines.push({mine:e.actor===uid,body,id:e.id,seq:e.seq});s.after=e.seq;await advance();
+    }
+    if(checkpoint[0]!==s.after||checkpoint[1]!==s.epoch)await local.save(room,s);
+    if(rows.length===50||s.epoch<page.epoch){check(checkpoint[0]!==s.after||checkpoint[1]!==s.epoch);continue;}
+    if(page.add||page.removed?.length){
+     const pack=page.add;
+     if(pack)check([uid,peer.uid].includes(pack.uid)&&pack.device!==device);
+     let state=s.state,roster=s.roster;
+     const steps=[],retired=page.removed??[];
+     check(!retired.includes(uid+':'+device));
+     for(const remove of [...(retired.length?[true]:[]),...(pack?[false]:[])]){
+      const epoch=s.epoch+steps.length,id=crypto.randomUUID();
+      const group={epoch,revision:0,seq:s.after,roster,joins:remove?[]:[pack],removals:remove?retired:[],bans:[],closed:false};
+      const result=await commitMlsChange(room,state,group,id);
+      state=result.state;roster=nextMlsRoster(group);
+      steps.push({id,epoch:epoch+1,author:uid,authorDevice:device,kind:'commit',wire:result.wire,roster,welcome:result.welcome});
+     }
+     s.rotation={steps,state};await local.save(room,s);
+     const history=pack?await sealHistory(room,{device:pack.device,agreement:page.agreement},steps.at(-1).id,s.lines,uid,peer.uid,sign):[];
+     const answer=await call('rotate',{room,from:s.epoch,cut:s.after,steps,client,recipient:pack?.device,history});
+     if(answer.committed)continue;
+     return false;
+    }
+    if(page.frozen)return false;
+    return true;
+   }
+  }
+  if(!await pull())return {waiting:true};
+  if(s.receipt){
+   await call('restored',{room});delete s.receipt;await local.save(room,s);
+  }
+  if(s.pending&&s.pending.event.epoch!==s.epoch){
+   if(retry){message=s.pending.body;delete s.pending}
+  }
+  if(message){
+   check(!s.pending);
+   const id=idOverride??crypto.randomUUID(),group={epoch:s.epoch,roster:s.roster,joins:[],removals:[],closed:false};
+   const enc=await encryptMlsMessage(room,s.state,group,id,uid,message);
+   const action=decodeSecureMessageAction(message);
+   const event={room,id,kind:'post',epoch:s.epoch,target:action?.type==='reply'?action.target:'',wire:JSON.stringify({device,mls:enc.wire})};
+   s.state=enc.state;s.pending={event,body:message};
+   await local.save(room,s);
+  }
+  if((message||retry)&&s.pending){
+   const {event}=s.pending;
+   const at=(await user.getIdTokenResult()).claims.auth_time;
+   const sig=await sign(signedBytes({uid,device,at},event));
+   await call('send',{client,room,event:{...event,sig}});
+   if(!await pull())return {waiting:true};
+  }
+  if(!me.child)try{
+   if((!me.replaced||s.createdHere)&&!await local.get('history/'+room)){
+    const key=await (await db).get('local',scope+'history-key');
+    if(key)await local.save('history/'+room,{code:await roomCode(key,uid,room),saved:[],lines:[]});
+   }
+   await archive.save(room,peer.uid,s.lines)
+  }catch(e){
+   if(e.message==='access')throw e;
+   hint.textContent='履歴の保存が止まりました。次にこの会話を開いたときに再開します。';
+  }
+  return s;
+ }
+ const panel=document.createElement('article'),header=document.createElement('h2'),list=document.createElement('div'),chat=document.createElement('div'),hint=document.createElement('p');
+ panel.append(header,list,chat,hint);
+ const title=box.querySelector('h1');
+ title.hidden=true;title.nextElementSibling.hidden=true;
+ box.prepend(panel);
+ const options=document.createElement('details'),summary=document.createElement('summary');
+ summary.textContent='端末の確認・ログアウト';options.dataset.devices="";options.append(summary);
+ for(const b of box.querySelectorAll(':scope > button'))options.append(b);
+ box.append(options);options.style.margin='1rem 0';
+ summary.style.cursor='pointer';summary.style.color='var(--muted)';
+ panel.style.textAlign='left';
+ hint.setAttribute('role','status');
+ let me,current,stream,chain=Promise.resolve(),input,log,roomShown;
+ function action(parent,name,fn,primary=false){
+  const b=document.createElement('button');b.textContent=name;b.type='button';
+  if(primary)b.className='primary';
+  b.onclick=()=>{b.disabled=true;void run(fn).finally(()=>b.disabled=false)};
+  parent.append(b);return b;
+ }
+ function form(parent,name,placeholder,label,fn){
+  const f=document.createElement('form'),i=document.createElement('input'),b=document.createElement('button');
+  i.setAttribute('aria-label',name);i.placeholder=placeholder;i.required=true;i.maxLength=name.endsWith('メッセージ')?2000:25;
+  i.autocapitalize='none';i.autocomplete='off';b.className='primary';b.textContent=label;
+  f.append(i,b);parent.append(f);
+  i.publish=fn;
+  f.onsubmit=e=>{
+   e.preventDefault();if(b.disabled||(!i.value.trim()&&!i.hasFiles?.()))return;
+   const v=i.value;b.disabled=true;
+   void run(async()=>{await fn(v.trim());if(i.value===v)i.value=''}).finally(()=>b.disabled=false);
+  };return i;
+ }
+ const handle=v=>{
+  const name=v.toLowerCase().replace(/^@/,'');
+  if(!/^[a-z0-9_]{3,24}$/.test(name))throw Error('name');
+  return name;
+ };
+ const servers=guildUI({secondary:!!parent,local,leave:()=>{if(socket?.readyState===1)socket.send("leave")},uid,client,call,keys,agreement,sign,live,run,action,form,header,list,chat,hint,back:refresh,navigate:showServer});
+ let serverButton,registeredForChannels=false;
+ const entry=()=>{serverButton=action(list,'サーバー',()=>servers.open(me));};
+ let guilds,dirty=true,restore=true;
+ const lastKey='next-last/'+scope;
+ function remember(value){try{if(value)localStorage.setItem(lastKey,JSON.stringify(value));else localStorage.removeItem(lastKey)}catch{}}
+ async function notification(){
+  const received=Number(sessionStorage.getItem('next-notice'));
+  if(!received||!navigator.onLine||!live())return;
+  try{
+   const reg=await navigator.serviceWorker?.getRegistration('/');
+   const endpoint=(await reg?.pushManager.getSubscription())?.endpoint;
+   if(!endpoint||!live()){sessionStorage.removeItem('next-notice');return}
+   const ticket=sessionStorage.getItem('next-ticket')??undefined;
+   const target=await call('push',{data:{op:'destination',received,endpoint,ticket}});
+   if(!live()||Number(sessionStorage.getItem('next-notice'))!==received||ticket!==(sessionStorage.getItem('next-ticket')??undefined))return;
+   sessionStorage.removeItem('next-ticket');
+   sessionStorage.removeItem('next-notice');
+   if(target.kind==='dm'||target.kind==='channel')return target;
+  }catch{ /* Retry only on reconnect or the next user-initiated open. */ }
+ }
+ function previous(){try{return JSON.parse(localStorage.getItem(lastKey))}catch{return null}}
+ function showServer(id,data){
+  if(!home)return;
+  list.hidden=!!data.selected;
+  if(!id){
+   remember(null);guilds=data.rows;delete panel.dataset.dmView;
+   if(home.supportsServerDirectory)home.show({...me,guilds},undefined,false,true);
+   else home.hide();
+   return
+  }
+  if(data.selected)remember({kind:'channel',server:id,channel:data.selected});
+  guilds=[...(guilds??[]).filter(x=>x.room!==id),{room:id,title:data.title,events:data.events,power:data.power,channels:data.channels,selected:data.selected,people:data.people,roles:data.roles,grants:data.grants,role:data.role,accent:data.accent,icon:data.icon,description:data.description,rev:data.rev}];
+  delete panel.dataset.dmView;
+  home.show({...me,guilds},id);
+ }
+ let presence=new Set();
+ const home=directory?.(box,uid,a=>void run(async()=>{
+  if(!me?.name)return;
+  if(a.type==='OPEN_SERVER_TOOLS'){
+   let opened=false;
+   try{
+    const view=await call('guild',{cmd:'show',room:a.serverId,client});
+    if(!live()||view.error)return;
+    current=roomShown=null;delete panel.dataset.dmView;chat.replaceChildren();
+    await servers.open(me,a.serverId,false,view);
+    opened=live();
+   }finally{a.done(opened)}
+   return;
+  }
+  if(a.type==='COMMUNITY'){
+   try{
+    const result=await call('guild',{...a.change,client,room:a.serverId});
+    if(!live()||result.error){a.done(false);return}
+    if(a.change.cmd==='leave'||result.removed){
+     if(servers.room===a.serverId){
+      servers.exit();current=roomShown=null;remember(null);chat.replaceChildren();list.replaceChildren();
+     }
+     dirty=true;
+     await refresh();
+     await Promise.allSettled((result.removed??[]).map(id=>local.forgetChannel(id,device)));
+    }else if(servers.active)await servers.show(me);
+    a.done(true);
+   }catch{a.done(false)}
+   return;
+  }
+  if(a.type==='UPDATE_SERVER_OVERVIEW'){
+   const item=guilds?.find(g=>g.room===a.serverId);
+   if(!servers.active||!item||item.role!=='owner'&&!item.power?.manageServer||!item.rev||item.rev!==a.rev){hint.textContent='設定が変更されました。開き直してください。';a.done?.(false);return}
+   const result=await call('guild',{cmd:'overview',room:item.room,client,view:true,rev:item.rev,title:a.name,description:a.description,accent:a.accentColor,icon:a.iconUrl}).catch(error=>{a.done?.(false);throw error});
+   if(!live())return;
+   if(result.error){hint.textContent=result.error==='title'?'サーバー名は40文字以内、説明は240文字以内で入力してください。':'権限と設定を確認してください。';a.done?.(false);return}
+   await servers.show(me,result.view);
+   a.done?.(true);
+   return;
+  }
+  if(a.type==='TEAM_CHANGE'){
+   const item=guilds?.find(g=>g.room===a.serverId);
+   if(!servers.active||!item||item.role!=='owner'&&!a.change.forumTopic&&!(a.change.cmd==='kick'?item.power?.kick:['roleSave','roleDrop','grant'].includes(a.change.cmd)?item.power?.manageRoles:item.power?.events)||item.rev!==a.rev){a.done(false);return}
+   try{
+    const result=await call('guild',{...a.change,room:item.room,client,view:true,rev:item.rev});
+    if(!live())return;
+    if(result.error){a.done(false);return}
+    if(a.change.cmd==='channelAdd')await servers.open(me,item.room,true,result.view,result.created);
+    else await servers.show(me,result.view);
+    if(a.change.cmd==='channelDrop'){
+     try{await local.forgetChannel(a.change.id,device)}catch{hint.textContent='チャンネルを削除しました。この端末の保存データを整理できませんでした。'}
+    }
+    a.done(true);
+   }catch(e){a.done(false);throw e}
+   return;
+  }
+  if(a.type==='ADD_SERVER'){
+   const id='srv/'+crypto.randomUUID();
+   let result;
+   try{result=await call('guild',{cmd:'create',room:id,title:a.name,accent:a.accentColor,icon:a.iconUrl,client,view:true})}
+   catch(e){a.onError?.('作成結果を確認できません。再読み込みして一覧を確認してください。');throw e}
+   if(!live())return;
+   if(result.error||result.room!==id){a.onError?.(result.error==='image'?'サーバーアイコンの画像を選び直してください。':'サーバー名と作成上限を確認してください。');return}
+   current=roomShown=null;chat.replaceChildren();chat.dataset.nextLoading='';dirty=true;
+   try{return await servers.open(me,id,true,result.view)}finally{delete chat.dataset.nextLoading}
+  }
+  if(a.type==='SELECT_HOME'&&(!a.subView||a.subView==='friends'))return openFriends();
+  if(['SELECT_SERVER','SELECT_CHANNEL','SET_MODAL'].includes(a.type)){
+   if(a.type==='SELECT_CHANNEL'&&servers.viewing(a.serverId,a.channelId))return;
+   if(a.serverId||a.modal?.serverId)chat.dataset.nextLoading='';
+   current=roomShown=null;delete panel.dataset.dmView;chat.replaceChildren();dirty=true;
+   const id=a.serverId??a.modal?.serverId;
+   try{await servers.open(me,id,a.type!=='SET_MODAL',undefined,a.channelId??id)}
+   finally{delete chat.dataset.nextLoading}
+   if(a.modal?.type==='invite'){const menu=list.querySelector('details[data-invite]');if(menu)menu.open=true}
+   return;
+  }
+  if(a.type==='ADD_FRIEND_REQUEST'){
+   if(me.child){hint.textContent='最初の端末から申請してください。';return}
+   await invite(handle(a.username));
+   await refresh();
+   const message='フレンド申請を送信しました。';
+   if(home)window.dispatchEvent(new CustomEvent('next-system-notice',{detail:{uid,message}}));
+   else hint.textContent=message;
+   return;
+  }
+  const peer=me.rows.find(r=>a.userId?r.uid===a.userId:r.room===a.subView?.threadId);
+  if(a.type==='BLOCK_USER'||a.type==='REMOVE_FRIEND_RELATION'&&(peer?.accepted||me.blocked?.some(x=>x.uid===a.userId))){
+   await call('relation',{client,data:{peer:a.userId,room:peer?.room,action:a.type==='BLOCK_USER'?'block':peer?'remove':'unblock'}});
+   if(current&&current===peer?.room){current=roomShown=null;remember(null);chat.replaceChildren()}
+   return refresh();
+  }
+  if(!peer)return;
+  if(a.type==='ACCEPT_FRIEND'&&!peer.accepted&&!peer.outgoing)await accept(peer);
+  else if(a.type==='REMOVE_FRIEND_RELATION'&&!peer.accepted)await call('decline',{room:peer.room});
+  else if(peer.accepted&&['OPEN_DM_WITH_USER','SELECT_HOME'].includes(a.type)){
+   if(servers.active)servers.exit();
+   else if(current===peer.room&&roomShown===current&&log?.isConnected)return;
+   current=peer.room;
+   list.hidden=false;delete list.dataset.nextServerPanel;
+   if(home){panel.dataset.dmView='';chat.dataset.nextLoading='';home.show({...me,guilds:guilds??[]},peer.room)}
+  }
+  else return;
+  try{await refresh()}
+  finally{delete chat.dataset.nextLoading}
+ }),hint,()=>presence);
+ async function openFriends(){
+  list.hidden=false;delete list.dataset.nextServerPanel;
+  current=roomShown=null;remember(null);
+  if(home&&me?.name)home.show({...me,guilds:guilds??[]},undefined,true);
+  servers.exit();
+  try{await refresh()}
+  catch(error){
+   if(home&&me?.name)home.show({...me,guilds:guilds??[]});
+   throw error;
+  }
+ }
+ async function refresh(){
+  const cache=me?.profiles??{};
+  const versions=Object.fromEntries(Object.entries(cache).slice(0,300).map(([id,v])=>[id,v.version]));
+  const candidates=home&&dirty?await local.cachedChannels().catch(()=>[]):[];
+  const cursorKey='next-cache-after/'+scope;
+  let after='';
+  try{after=localStorage.getItem(cursorKey)??''}catch{}
+  const cached=candidates.filter(id=>!id.startsWith('dm/')).sort().filter(id=>id>after).slice(0,256);
+  const before=me?.rows?.filter(x=>x.accepted).map(x=>x.room)??[];
+  me=await call('list',{social:!!home,versions,client,channels:!registeredForChannels,directory:!!home&&dirty,
+   cached:cached.length?cached:undefined});check(live());
+  if(me.name&&me.rows){
+   // A complete directory already contains the caller's DM visibility.
+   // Never upload the private list of cached DM identifiers on reconnect.
+   const stale=new Set(before);
+   if(me.guilds)for(const id of candidates)if(id.startsWith('dm/'))stale.add(id);
+   const active=new Set(me.rows.map(x=>x.room));
+   const expired=[],last=previous()?.thread;
+   for(const room of stale)if(!active.has(room)){
+    if(current===room){current=roomShown=null;chat.replaceChildren();remember(null)}
+    if(last===room)remember(null);
+    if(!me.inactive?.includes(room))expired.push(room);
+   }
+   await local.forgetDM(expired);
+  }
+  if(me.name&&me.guilds)try{
+   if(cached.length===256)localStorage.setItem(cursorKey,cached.at(-1));
+   else localStorage.removeItem(cursorKey);
+  }catch{}
+  if(me.name&&me.guilds&&me.absent?.length){
+   const missing=new Set(me.absent);
+   for(const id of cached)if(missing.has(id)){
+    check(live());
+    await local.forgetChannel(id,device).catch(()=>{hint.textContent='この端末の保存データを整理できませんでした。'});
+    const old=previous();
+    if(old?.thread===id||old?.server===id||old?.channel===id)remember(null);
+   }
+  }
+  for(const [id,p] of Object.entries(me.profiles??{}))if(!p.value&&cache[id]?.version===p.version)me.profiles[id]=cache[id];
+  if(me.muted)try{
+   const k='next-mute/'+uid;
+   const value=JSON.stringify({mutedServerIds:me.muted.filter(x=>x.startsWith('server:')).map(x=>x.slice(7)),mutedChannelIds:me.muted.filter(x=>!x.startsWith('server:'))});
+   if(localStorage.getItem(k)!==value){localStorage.setItem(k,value);window.dispatchEvent(new Event('next-mute'))}
+  }catch{}
+  if(registeredForChannels&&!me.name)throw Error('access');
+  registeredForChannels=!!me.name;
+  if(me.guilds){guilds=me.guilds;dirty=false}
+  if(!me.name){
+   header.textContent='あなたのIDを決めましょう';
+   list.textContent='友だちに伝える名前です。半角英数字と _ で3〜24文字。';
+   const handleInput=form(list,'ユーザーID','例　sora','このIDで始める',async v=>{await call('register',{name:handle(v)});localStorage.removeItem('next-handle/'+uid);await refresh()});
+   handleInput.value=localStorage.getItem('next-handle/'+uid)??'';
+   return;
+  }
+  accessDenied=false;
+  if(!stream&&!document.hidden)void watch();
+  if(home&&(restore||sessionStorage.getItem('next-notice'))){
+   const initial=restore&&!sessionStorage.getItem('next-notice');
+   restore=false;
+   const notice=await notification();
+   if(!live())return;
+   const target=notice??(initial?previous():null);
+   if(notice?.kind==='dm'&&me.rows.some(x=>x.accepted&&x.room===notice.thread)&&!me.hiddenItems?.some(h=>h.room===notice.thread&&!h.id)){
+    servers.exit();current=notice.thread;
+   }else if(notice?.kind==='channel'&&guilds?.some(g=>!g.ticket&&g.room===notice.server)){
+    const view=await call('guild',{cmd:'show',room:notice.server,client});
+    if(!view.error&&(notice.channel===notice.server||view.channels.some(x=>x.id===notice.channel))){
+     current=roomShown=null;chat.replaceChildren();
+     return servers.open(me,notice.server,true,view,notice.channel);
+    }
+   }
+   if(!current&&!servers.active&&target?.kind==='dm'&&!me.hiddenItems?.some(h=>h.room===target.thread&&!h.id)&&me.rows.some(x=>x.accepted&&x.room===target.thread))current=target.thread;
+   else if(!notice&&!current&&!servers.active&&target?.kind==='channel'&&guilds?.some(g=>!g.ticket&&g.room===target.server)){
+    const view=await call('guild',{cmd:'show',room:target.server,client});
+    if(!view.error&&(target.channel===target.server||view.channels.some(x=>x.id===target.channel)))return servers.open(me,target.server,true,view,target.channel);
+    remember(null);
+   }
+  }
+  if(servers.active){delete panel.dataset.dmView;return servers.show(me)}
+  const peer=me.rows.find(x=>x.accepted&&x.room===current);
+  if(peer){
+   if(home)panel.dataset.dmView="";
+   if(roomShown!==peer.room){chat.replaceChildren();list.replaceChildren();header.textContent='@'+peer.name;roomShown=null}
+   remember({kind:'dm',thread:peer.room});
+   if(!roomShown)chat.dataset.nextLoading="";
+   home?.show({...me,guilds:guilds??[]},peer.room);
+   try{return await showPeer(peer)}
+   finally{delete chat.dataset.nextLoading}
+  }
+  current=roomShown=null;delete panel.dataset.dmView;chat.replaceChildren();
+  header.textContent='フレンド　@'+me.name;
+  if(home){list.replaceChildren();home.show({...me,guilds:guilds??[]});return}
+  const focused=list.contains(document.activeElement);
+  if(me.child){
+   list.replaceChildren();
+   entry();
+   for(const p of me.rows)action(list,'@'+p.name+' と話す',async()=>{current=p.room;await refresh()},true);
+   if(!me.rows.length)list.textContent='最初の端末からフレンドを追加してください。';
+   return;
+  }
+  const draft=list.querySelector('[aria-label="相手のID"]')?.value;
+  list.replaceChildren();
+  entry();
+  const name=form(list,'相手のID','相手のID（@からでもOK）','申請する',async v=>{await invite(handle(v));name.value='';await refresh()});
+  name.value=draft??'';if(focused)name.focus();
+  for(const p of me.rows){
+   const row=document.createElement('div');list.append(row);
+   if(p.accepted)action(row,'@'+p.name+' と話す',async()=>{current=p.room;await refresh()},true);
+   else{
+    row.textContent='@'+p.name+(p.outgoing?' に申請中':' からの申請');
+    if(!p.outgoing)action(row,'承認して話す',async()=>{await accept(p);await refresh()},true);
+    action(row,p.outgoing?'申請を取り消す':'見送る',async()=>{await call('decline',{room:p.room});await refresh()});
+   }
+  }
+ }
+ function recovery(peer,parent,waiting){
+  const details=document.createElement(panel.renderThread?"div":"details"),label=document.createElement("summary");
+  const dialog=panel.renderThread?document.createElement("dialog"):null;
+  if(dialog){
+   dialog.className="covo-utility-dialog";
+   const title=document.createElement("h2");title.textContent="会話の履歴";
+   dialog.setAttribute("aria-label",title.textContent);
+   const close=document.createElement("button");close.type="button";close.textContent="閉じる";
+   close.className="covo-utility-close";close.onclick=()=>dialog.close();
+   dialog.append(title,close,details);
+  }
+  label.textContent=me.child||waiting?'復元コードで履歴を開く':me.replaced?'履歴の復元・保存':'履歴のバックアップ';
+  label.style.cssText='cursor:pointer;margin:12px 0;color:var(--muted)';
+  if(!dialog){details.append(label);parent.append(details)}
+  const attached=()=>dialog?parent.isConnected&&current===peer.room:details.isConnected;
+  const open=dialog?()=>{
+   if(!live()||!attached()||dialog.open)return;
+   parent.append(dialog);
+   dialog.addEventListener("close",()=>dialog.remove(),{once:true});
+   dialog.showModal();
+  }:undefined;
+  const note=document.createElement('p');details.append(note);
+  if(me.child||me.replaced){
+   note.textContent='この会話を保存したときのコードを入力してください。';
+   const i=form(details,'復元コード','コードを貼り付け','履歴を復元',async value=>{
+    const lines=await archive.restore(peer.room,value);
+    if(!live()||current!==peer.room||!attached())return;
+    i.value='';note.textContent=lines.length+'件の履歴を復元しました。';
+    if(waiting)await draw(peer,{waiting:true,lines});
+    else{
+     const state=await local.get(peer.room);
+     check(state?.state);
+     state.lines=combine(lines,state.lines);
+     await local.save(peer.room,state);
+     await draw(peer,await sync(peer));
+    }
+   });
+   i.maxLength=64;i.type='password';i.spellcheck=false;
+   if(me.child||waiting)return open;
+  }
+  {
+   const info=document.createElement('p');details.append(info);
+   info.textContent='この会話の直近最大200件を暗号化して保存します。次からはこの端末で会話を開いたときに更新します。';
+   action(details,'保存して復元コードを表示',async()=>{
+    if(me.replaced&&!await local.get('history/'+peer.room)){
+     const available=await call('restore',{room:peer.room,before:0});
+     if(available.ids?.length){note.textContent='保存済みの履歴があります。元の復元コードを入力してください。';return}
+    }
+    const code=await archive.enable(peer.room);
+    await archive.save(peer.room,peer.uid,(await local.get(peer.room)).lines);
+    note.textContent='保存しました。このコードは本人だけで保管してください。管理者にも渡さないでください。';
+    const out=document.createElement('input');out.readOnly=true;out.value=code;out.setAttribute('aria-label','この会話の復元コード');
+    out.onclick=()=>out.select();details.replaceChildren(...(dialog?[]:[label]),note,out);
+    action(details,'コピー',async()=>{try{await navigator.clipboard.writeText(code);note.textContent='コピーしました。安全な場所に保存してください。'}catch{out.select();note.textContent='選択したコードをコピーしてください。'}});
+   });
+  }
+  return open;
+ }
+ let dm,reader,ackTimer;
+ async function showPeer(peer){
+  try{await draw(peer,await sync(peer))}
+  catch(error){
+   if(error.message!=="decrypt-failed"||!panel.renderThread)throw error;
+   await draw(peer,{waiting:true,decryptFailed:true});
+  }
+ }
+ async function draw(peer,s){
+  reader?.disconnect();
+  check(live());
+  if(s.waiting){
+   roomShown=null;list.replaceChildren();chat.replaceChildren();
+   header.textContent='個チャを準備しています';
+   chat.textContent=me.replaced?'もう1台の端末か相手がこの個チャを開くと、自動で会話を再開できます。':me.child?'普段の端末か、相手のメイン端末でこの会話を開くと自動で続きます。最近のメッセージも最大50件引き継ぎます。':'新しい端末でこの会話を開いたままお待ちください。完了すると自動で切り替わります。';
+   if(panel.renderThread){
+    const message=s.decryptFailed?undefined:chat.textContent;
+    const history=document.createElement("div");chat.replaceChildren(history);
+    action(list,"フレンドに戻る",openFriends);
+    const backup=me.child||me.replaced?recovery(peer,chat,true):null;
+    reader=new IntersectionObserver(()=>{});
+    panel.renderThread(history,{uid,title:peer.name,room:peer.room,direct:true,me:uid,selfName:me.name,observer:reader,locked:true,waiting:false,
+     recoveryNote:s.lines?.length?"保存した履歴を表示しています。会話の準備ができると送信できます。":message,
+     decryptFailed:s.decryptFailed, retry:()=>run(()=>showPeer(peer)), backup:backup??undefined,
+     rows:s.lines?.map(line=>({...line,name:line.mine?me.name:peer.name,body:label(line.body),seq:0,read:[],likes:[]}))??[]});
+    return;
+   }
+   if(me.child||me.replaced){
+    if(s.lines?.length){
+     header.textContent='@'+peer.name+' の履歴';
+     const recoveryNote=me.child?'保存した履歴を表示しています。最初の端末か相手がこの個チャを開くと、送信できるようになります。':'保存した履歴を表示しています。もう1台の端末か相手がこの個チャを開くと、送信できるようになります。';
+     chat.textContent=recoveryNote;
+     const history=document.createElement('section');history.setAttribute('role','log');
+     history.style.cssText='max-height:38dvh;overflow:auto;overflow-wrap:anywhere';
+     for(const l of s.lines){const p=document.createElement('p');p.textContent=(l.mine?'自分　':'@'+peer.name+'　')+label(l.body);history.append(p)}
+     chat.append(history);history.scrollTop=history.scrollHeight;
+    }else recovery(peer,chat,true);
+   }
+
+   action(chat,'進み具合を確認',refresh);
+   action(list,'フレンドに戻る',openFriends);
+   return;
+  }
+  if(roomShown!==peer.room){
+   list.replaceChildren();chat.replaceChildren();header.textContent='@'+peer.name;
+   roomShown=peer.room;
+   action(list,'フレンドに戻る',openFriends);
+   log=document.createElement('div');log.setAttribute('role','log');log.dataset.thread='';
+   log.style.cssText='max-height:36dvh;overflow:auto;display:flex;flex-direction:column;gap:6px';chat.append(log);
+   input=form(chat,'メッセージ','メッセージを入力','送信',async (msg,id)=>{
+    check(roomShown===peer.room&&current===peer.room);
+    if(dm.files.length){
+     try{
+      await upload(dm,call,async(text,f)=>{
+       const id=f.attemptId??=crypto.randomUUID();await dm.checkpoint();
+       let updated=await sync(peer);
+       if(!updated.lines?.some(l=>l.id===id)){
+        if(updated.pending)throw Error('pending');
+        updated=await sync(peer,text,false,id);
+       }
+       await draw(peer,updated);f.post={id};
+      },()=>current===peer.room&&live());
+     }catch(e){dm.warn(e.message==='media-limit'?'今日の添付の上限に達しました。日本時間の午前9時以降に再開できます。':'添付の送信を中断しました。送信ボタンで再開できます。');throw Error('channelChanged')}
+    }
+    if(msg){
+     const body=dm.lastFile?'COVO-MESSAGE/1\n'+JSON.stringify(['reply',dm.lastFile])+'\n'+msg:msg;
+     await draw(peer,await sync(peer,body,false,id));
+    }
+    dm.lastFile=null;
+   });
+   dm={room:peer.room,input,epoch:s.epoch,local};
+   await attachmentPicker(dm,hint,action);
+   dm.backup=recovery(peer,chat,false);
+  }
+  if(dm.epoch!==s.epoch)dm.confirmed=0;
+  dm.epoch=s.epoch;dm.lines=s.lines;
+  if(s.reads)dm.confirmed=Math.max(dm.confirmed??0,s.reads.find(r=>r.uid===uid)?.seq??0);
+  const seen=id=>s.reads?.find(r=>r.uid===id)?.seq??0;
+  reader=new IntersectionObserver(entries=>{
+   if(document.hidden||current!==peer.room||!live())return;
+   const item=entries.filter(e=>e.isIntersecting&&e.target.isConnected).sort((a,b)=>b.target.dataset.seq-a.target.dataset.seq)[0]?.target;
+   if(!item||Number(item.dataset.seq)<=seen(uid))return;
+   reader.disconnect();
+   const active=dm,seq=Number(item.dataset.seq);
+   clearTimeout(ackTimer);
+   const sendAck=()=>void run(async()=>{
+    if(active!==dm||active.epoch!==s.epoch||!item.isConnected||current!==peer.room||document.hidden||!live()||seq<=active.confirmed)return;
+    await call('dmAction',{room:peer.room,client,epoch:s.epoch,cmd:'seen',id:item.dataset.id});
+    active.confirmed=Math.max(active.confirmed??0,seq);
+   });
+   // Give the primary a short head start. If it is offline a visible replica takes over.
+   if(me.child){
+    const siblings=s.roster?.filter(r=>r.uid===uid)??[];
+    const rank=Math.max(0,siblings.findIndex(r=>r.device===device)-1);
+    ackTimer=setTimeout(sendAck,350+rank*180+Math.random()*80);
+   }
+   else sendAck();
+  });
+  if(panel.renderThread){
+   const store=dm,active=()=>live()&&dm===store&&current===peer.room&&log.isConnected;
+   const mutate=async fn=>{
+    let ok=false;
+    await run(async()=>{if(active()){try{ok=(await fn())!==false}catch{}}});
+    return ok;
+   };
+   const render=()=>{
+    if(!active()||store.lines!==s.lines)return;
+    input.disabled=!!s.pending;
+    panel.renderThread(log,{uid,title:peer.name,room:peer.room,direct:true,me:uid,observer:reader,locked:!!s.pending,waiting:!!store.files.length,
+     backup:store.backup,
+     send:sender(store,active,run,()=>store.repaint?.()),
+     rows:s.lines.map(line=>{
+      const likes=(s.reactions??[]).filter(r=>r.post===line.id).map(r=>r.uid);
+      const pinned=!!s.pins?.includes(line.id);
+      return { ...line,pinned,pin:()=>run(async()=>{
+       if(!active()||store.lines!==s.lines)return;
+       await call('dmAction',{room:peer.room,client,epoch:s.epoch,cmd:'pin',id:line.id,on:!pinned});
+       await draw(peer,await sync(peer));
+      }),batch:fileInfo(line.body)?.batch,masks:(s.reactions??[]).filter(r=>r.post===line.id).map(r=>[r.uid,r.mask]),body:label(line.body),actor:line.mine?uid:peer.uid,name:line.mine?me.name:peer.name,
+       read:line.mine&&line.seq<=seen(peer.uid)?[peer.name]:[],likes,
+       open:fileInfo(line.body)?downloadFor(store,{...line,payload:line.body},call,active):undefined,
+       react:(bit,on)=>mutate(async()=>{
+        if(!active())throw Error('channelChanged');
+        await call('dmAction',{room:peer.room,client,epoch:s.epoch,cmd:'heart',id:line.id,bit,on});
+        await draw(peer,await sync(peer));
+       }),
+       remove:!line.mine?undefined:()=>mutate(async()=>{
+        if(!active())throw Error('channelChanged');
+        const at=(await user.getIdTokenResult()).claims.auth_time;
+        const event={room:peer.room,id:crypto.randomUUID(),kind:'remove',epoch:s.epoch,target:line.id,wire:''};
+        const sig=await sign(signedBytes({uid,device,at},event));
+        await call('send',{room:peer.room,event:{...event,sig},client});
+        const updated=await sync(peer);
+        await draw(peer,updated);
+        return !!updated.lines&&!updated.lines.some(item=>item.id===line.id);
+       })
+      }
+     })
+    });
+   };
+   store.repaint=render;render();
+   chat.querySelector('[data-retry]')?.remove();
+   if(s.pending)action(chat,'確認して再送',async()=>{if(active())await draw(peer,await sync(peer,null,true))},true).dataset.retry='';
+   return;
+  }
+  const kept=new Map(Array.from(log.querySelectorAll('[data-media]'),node=>[node.dataset.media,node]));
+  const atBottom=log.scrollHeight-log.scrollTop-log.clientHeight<40,top=log.scrollTop;
+  log.replaceChildren();
+  for(const line of s.lines){
+   const p=document.createElement('div');p.textContent=label(line.body);
+   p.dataset.mine=String(line.mine);p.style.cssText='max-width:88%;padding:8px 12px;border-radius:15px;text-align:left;white-space:pre-wrap;'+(line.mine?'align-self:end;background:#505bd7;color:white':'align-self:start;background:color-mix(in srgb,var(--fg) 10%,transparent)');
+   if(line.mine&&line.id){
+    const remove=async()=>{
+     if(!confirm('このメッセージを相手の画面からも取り消しますか？'))return;
+     const at=(await user.getIdTokenResult()).claims.auth_time;
+     const event={room:peer.room,id:crypto.randomUUID(),kind:'remove',epoch:s.epoch,target:line.id,wire:''};
+     const sig=await sign(signedBytes({uid,device,at},event));
+     await call('send',{room:peer.room,event:{...event,sig},client});
+     await draw(peer,await sync(peer));
+    };
+    p.title='右クリックまたはタップで送信を取り消す';
+    p.tabIndex=0;p.setAttribute('role','button');
+    p.oncontextmenu=e=>{e.preventDefault();void run(remove)};
+    p.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();void run(remove)}};
+    p.onclick=e=>{
+     if(e.pointerType==='mouse')return;
+     const old=log.querySelector('[data-cancel]');
+     const close=old===p.nextElementSibling&&old;
+     old?.remove();
+     if(close)return;
+     const cancel=document.createElement('button');
+     cancel.dataset.cancel='';cancel.textContent='送信を取り消す';cancel.style.alignSelf='end';
+     cancel.onclick=()=>{cancel.remove();void run(remove)};
+     p.after(cancel);cancel.scrollIntoView({block:'nearest'});
+    };
+   }
+   log.append(p);
+   if(fileInfo(line.body)){
+    const view=kept.get(line.id)??document.createElement('section');
+    view.dataset.media=line.id;log.append(view);
+    if(!kept.has(line.id))attachmentView(view,{payload:line.body,body:label(line.body),id:line.id},dm,call,()=>live()&&current===peer.room);
+   }
+   if(!line.id)continue;
+   if(!line.mine&&line.seq>seen(uid)){p.dataset.seq=line.seq;p.dataset.id=line.id;reader.observe(p)}
+   const bar=document.createElement('small');bar.style.cssText='align-self:'+(line.mine?'end':'start')+';color:var(--muted)';
+   if(line.mine&&line.seq<=seen(peer.uid))bar.textContent='既読 ';
+   const hearts=(s.reactions??[]).filter(r=>r.post===line.id),mine=hearts.some(r=>r.uid===uid);
+   const heart=action(bar,(mine?'♥':'♡')+(hearts.length?' '+hearts.length:''),async()=>{
+    if(!bar.isConnected||current!==peer.room)return;
+    await call('dmAction',{room:peer.room,client,epoch:s.epoch,cmd:'heart',id:line.id,on:!mine});
+    await draw(peer,await sync(peer));
+   });
+   heart.style.cssText='padding:2px 6px;min-height:24px;background:transparent;color:inherit';
+   heart.setAttribute('aria-label',mine?'いいねを取り消す':'いいね');heart.setAttribute('aria-pressed',String(mine));log.append(bar);
+  }
+  input.disabled=!!s.pending;
+  if(s.pending){input.value='';log.append('送信待ち　'+label(s.pending.body));action(log,'確認して再送',async()=>{await draw(peer,await sync(peer,null,true));if(input.value.trim()===s.pending.body)input.value=''},true);}
+  log.scrollTop=atBottom?log.scrollHeight:top;
+ }
+ function run(fn){
+  chain=chain.then(()=>navigator.locks.request(scope,async()=>{if(live()){hint.textContent='';await fn()}})).catch(e=>{
+   if(e.message==='channelChanged')return;
+   if(servers.active){servers.clear();list.replaceChildren();chat.replaceChildren()}
+   if(e.message==='access'){accessDenied=true;servers.exit();delete panel.dataset.dmView;home?.hide();stop();header.textContent='端末と利用権限の確認が必要です';guilds=[];dirty=true;list.replaceChildren();chat.replaceChildren();current=roomShown=null;}
+   console.warn('direct',e.message.slice(0,70));
+   hint.textContent=({limited:'この操作は管理者により制限されています。',changed:'IDが使用中か、承認待ちの申請があります。',membership:'参加状況が変わりました。サーバー一覧を開き直してください。',code:'この会話の復元コードを確認してください。',empty:'この会話には保存された履歴がありません。',name:'半角英数字と _ で3〜24文字にしてください。',taken:'このIDは使用中です。',unknown:'相手のIDを確認してください。',exists:'すでに申請済みか、フレンドになっています。'})[e.message]??'接続と利用許可を確認してください。';
+   if(!['limited','changed','name','taken','unknown','exists','code','empty'].includes(e.message))action(hint,'再接続',refresh);
+  });return chain;
+ }
+ function applyService(service){
+  if(!live())return;
+  if(service.maintenance.all)window.dispatchEvent(new CustomEvent('next-maintenance',{detail:{uid,service}}));
+  else if(me&&home){me.serviceStatus=service;home.show({...me,guilds:guilds??[]},servers.active?servers.room:current,false,servers.active&&!servers.room)}
+ }
+ let failures=0,reconnect;
+ async function watch(){
+  const c=stream=new AbortController();
+  try{
+   const r=await call('watch',{client,push:true,ownRead:true,social:!!home},c.signal);
+   let carry='';const decoder=new TextDecoder();
+   for(;;){
+    const {done,value}=await r.read();if(done)break;
+    if(!c.ready){c.ready=true;c.opened=Date.now()}
+    if(Date.now()-c.opened>=15000)failures=0;
+    carry+=decoder.decode(value,{stream:true});
+    const lines=carry.split('\n');carry=lines.pop();
+    const rooms=new Set(lines.map(line=>JSON.parse(line)));
+    if(live()&&stream===c)for(const event of rooms){
+     if(event?.service){rooms.delete(event);applyService(event.service);continue}
+     if(event?.ownRead){
+      if(dm&&event.room===current&&dm.room===current)dm.confirmed=Math.max(dm.confirmed??0,event.ownRead);
+      rooms.delete(event);
+      if(home)window.dispatchEvent(new CustomEvent('next-invalid',{detail:[event.room]}));
+      continue;
+     }
+     if(event?.typing||event?.presence){
+      if(Array.isArray(event.presence)){
+       if(!event.uid)presence=new Set(event.presence);
+       else if(event.connected)presence.add(event.uid);
+       else presence.delete(event.uid);
+      }
+      const name=me.rows.find(x=>x.accepted&&x.uid===event.uid)?.name??guilds?.flatMap(g=>g.people??[]).find(x=>x.uid===event.uid)?.name;
+      if(event.typing&&name)servers.observeTyping(event.typing,event.uid);
+      window.dispatchEvent(new CustomEvent('next-signal',{detail:{...event,account:uid,name}}));
+      rooms.delete(event);
+     }
+    }
+    if(rooms.size&&live()&&stream===c)void run(async()=>{
+     if(stream!==c)return;
+     if(home)window.dispatchEvent(new CustomEvent('next-invalid',{detail:[...rooms]}));
+     if(rooms.has('guild'))dirty=true;
+     if(rooms.has(null)||rooms.has(''))return refresh();
+     if(rooms.has('guild')){
+      dirty=true;
+      if(home&&!servers.active){
+       const result=await call('guild',{cmd:'index',client});
+       if(live()&&result.rows){guilds=result.rows;dirty=false;home.show({...me,guilds},current)}
+      }
+      if(servers.active)return servers.show(me);
+      if(serverButton?.isConnected)serverButton.textContent='サーバー（更新あり）';
+     }
+     if(servers.active)return servers.update(rooms);
+     const peer=me.rows.find(x=>x.room===current&&x.accepted);
+     if(peer&&rooms.has(current))await showPeer(peer);
+    });
+   }
+  }catch{}finally{if(stream===c){stream=null;if(live()&&!document.hidden&&!accessDenied&&navigator.onLine){
+    if(c.ready&&Date.now()-c.opened>=15000)failures=0;
+    const delays=[1200,2800,6000,12000,25000,50000,90000,120000];
+    if(failures<delays.length){
+     const wait=delays[failures++];
+     reconnect=setTimeout(()=>{reconnect=undefined;if(!accessDenied&&navigator.onLine)resume()},wait+Math.random()*wait*.25);
+    }else action(hint,'再接続',()=>{failures=0;resume()});
+   }}}
+ }
+ let background;
+ const stop=()=>{clearTimeout(background);clearTimeout(reconnect);reconnect=undefined;stream?.abort();stream=null};
+ const visibility=()=>{
+  clearTimeout(background);
+  if(document.hidden){
+   if(stream?.ready)background=setTimeout(()=>{if(document.hidden)stop()},10000);
+   else stop();
+  }else resume();
+ };
+ let pendingResume,retryVisible=false,accessDenied=false;
+ const finished=()=>{
+  pendingResume=null;
+  if(retryVisible&&!stream&&live()&&!document.hidden&&navigator.onLine&&!reconnect&&!accessDenied)resume();
+  retryVisible=false;
+ };
+ const resume=()=>{
+  if(!live()||document.hidden||!navigator.onLine||accessDenied){stop();return}
+  if(pendingResume&&!stream)retryVisible=true;
+  if(!stream&&!pendingResume){
+   dirty=true;
+   // Both hosts send null after authenticating watch. Read the directory
+   // there, with presence already attached, to cover the offline gap once.
+   if(me?.name&&!accessDenied)void watch();
+   else pendingResume=run(refresh).finally(finished);
+  }
+ };
+ const online=()=>{failures=0;if(stream&&!stream.ready)return;stop();if(pendingResume)retryVisible=true;else resume()};
+ let lastTyped=0,typedRoom;
+ const typing=e=>{
+  if(e.detail.cancel&&e.detail.uid===uid){servers.cancelTyping(e.detail.room);return}
+  if(!live()||document.hidden||e.detail.uid!==uid||(typedRoom===e.detail.room&&Date.now()-lastTyped<5000))return;
+  typedRoom=e.detail.room;lastTyped=Date.now();if(servers.typing(typedRoom))return;
+  void call('typing',{client,data:{room:e.detail.room}}).catch(()=>{});
+ };
+ window.addEventListener('next-input',typing);
+ const onNotice=()=>{if(live())void run(async()=>{if(sessionStorage.getItem('next-notice')){dirty=true;await refresh()}})};
+ window.addEventListener('next-notice',onNotice);
+ const dispose=()=>{window.removeEventListener('next-notice',onNotice);window.removeEventListener('next-input',typing);unbind?.();home?.dispose();stop();observer.disconnect();document.removeEventListener('visibilitychange',visibility);window.removeEventListener('offline',stop);window.removeEventListener('online',online);window.removeEventListener('pagehide',stop);window.removeEventListener('pageshow',resume)};
+ const observer=new MutationObserver(()=>{if(!live())dispose()});observer.observe(box,{childList:true});
+ document.addEventListener('visibilitychange',visibility);window.addEventListener('offline',stop);window.addEventListener('online',online);window.addEventListener('pagehide',stop);window.addEventListener('pageshow',resume);
+ pendingResume=run(refresh).finally(finished);
+ await pendingResume;
+}

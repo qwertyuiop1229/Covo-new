@@ -1,0 +1,9 @@
+{
+  "projectId": "covo-talk",
+  "origin": "https://covo-talk.web.app",
+  "authDomain": "covo-talk.firebaseapp.com",
+  "databaseId": "(default)",
+  "databaseURL": "https://covo-talk-default-rtdb.asia-southeast1.firebasedatabase.app",
+  "phase": "direct",
+  "signups": true
+}

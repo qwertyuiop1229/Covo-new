@@ -1,0 +1,406 @@
+import {LegacyHistoryView,type LegacyHistorySource} from '../full-app/legacy-history-view';
+import {ChatLoading} from './ChatLoading';
+import {showMentions} from '../full-app/mentions';
+import {ServerExpressionsSettings,ServerExpressionText} from './ServerExpressions';
+import type {ExpressionScope} from './artClient';
+import {SmilePlus,Settings2} from 'lucide-react';
+import {Fragment,useMemo} from 'react';
+import {Archive,ArrowLeft,AtSign,Hash,TriangleAlert,Users} from 'lucide-react';
+import {createDiagnosticReport} from '../../src/security/diagnostics';
+import {submitNextReport} from '../full-app/actions';
+import {SecureMessageSearch} from './SecureMessageSearch';
+import {attachTouchMenus} from './touchMenus';
+import {useLayoutEffect,useRef,useState,useEffect} from 'react';
+import {createRoot} from 'react-dom/client';
+import {Send,X,Download,Pin} from 'lucide-react';
+import {ChatTimeline,type TimelineHandle} from './ChatTimeline';
+import {AvatarWithStatus} from '../../src/components/AvatarWithStatus';
+import {AttachmentBatchDraft,AttachmentBatchPicker} from '../../src/components/DmAttachmentDraft';
+import {AttachmentZoomImage,closePhotoViewer} from '../../src/components/AttachmentZoomImage';
+import {attachmentPreviewType} from '../../src/utils/attachmentPreview';
+import {useAttachmentSelection} from '../../src/hooks/useAttachmentSelection';
+import {attachmentMediaKind,attachmentOriginalNotice,prepareAttachmentMedia} from '../../src/utils/attachmentMedia';
+import {submitOnComposerEnter} from '../../src/utils/chatComposer';
+import {reactionChoices,decodeSecureMessageAction,encodeSecureMessageAction} from '../../src/utils/secureMessageActions';
+import {ChatEmojiPicker,ChatEmojiText,EmojiComposer,focusChatComposer,insertChatEmoji} from './ChatEmojiPicker';
+import {SecurePins,type PinPageSource,SecureMessageControls,SecureReplyDraft,SecureReplyLink,SecureReactions} from './SecureMessageControls';
+import {ReadReceipt} from './ReadReceipt';
+import {attributes,load,useDisplay} from './display';
+
+type Row={id:string,seq:number,mine:boolean,name:string,body:string,reply?:string,read:string[],likes:string[],pinned?:boolean,
+ pending?:boolean,open?:()=>Promise<Blob>,remove?:()=>Promise<boolean>,pin?:()=>void,batch?:string,album?:Row[],masks?:[string,number][],react?:(bit:number,on:boolean)=>Promise<boolean>};
+type Model={loadPins?:PinPageSource,archive?:LegacyHistorySource,backup?:()=>void,retry?:()=>void,decryptFailed?:boolean,recoveryNote?:string,rights?:number,manage?:boolean,epoch?:number,art?:ExpressionScope["call"],title?:string,nav?:(name:string)=>void,uid:string,room:string,direct:boolean,me:string,selfName?:string,rows:Row[],locked:boolean,observer:IntersectionObserver,
+ send?:(body:string,files:File[],reply?:string,id?:string,attachmentStatus?:true | ((position:number,total:number)=>void))=>Promise<boolean|'pending'|'attachments-sent'>,waiting:boolean};
+function Media({row}:{row:Row}){
+ const [url,set]=useState(''),[busy,lock]=useState(false),[broken,fail]=useState(false);
+ const [opened,show]=useState(false),[ready,setReady]=useState(false);
+ useEffect(()=>{if(opened&&!dialog.current?.open)dialog.current?.showModal()},[opened]);
+ const dialog=useRef<HTMLDialogElement>(null),button=useRef<HTMLButtonElement>(null),guard=useRef(false);
+ const format=attachmentPreviewType(row.body),image=format?.kind==='image';
+ const address=useRef('');
+ async function load(){
+  if(guard.current||address.current||!row.open)return;
+  guard.current=true;lock(true);fail(false);
+  try{
+   const blob=await row.open();
+   if(!button.current?.isConnected)return;
+   address.current=URL.createObjectURL(blob.slice(0,blob.size,format&&format.kind!=='text'?format.mime:'application/octet-stream'));
+   set(address.current);
+  }catch{fail(true)}finally{guard.current=false;lock(false)}
+ }
+ useEffect(()=>{
+  let timer:number|undefined;
+  function cancel(){clearTimeout(timer)}
+  const io=new IntersectionObserver(entries=>{
+   clearTimeout(timer);
+   if(!document.hidden&&entries.some(e=>e.isIntersecting))timer=window.setTimeout(()=>{if(!document.hidden){io.disconnect();void load()}},450);
+  });
+  const start=()=>{cancel();io.disconnect();if(!document.hidden&&image&&button.current&&!address.current)io.observe(button.current)};
+  start();document.addEventListener('visibilitychange',start);
+  return ()=>{clearTimeout(timer);document.removeEventListener('visibilitychange',start);io.disconnect();if(address.current)URL.revokeObjectURL(address.current)};
+ },[]);
+ return <div className="min-w-0">
+  <button ref={button} type="button" className={image?'covo-inline-image':'covo-secondary'} aria-label={'プレビュー '+row.body} aria-busy={busy} data-ready={ready||undefined} disabled={busy}
+   onClick={()=>{if(!url)void load();else if(image)show(true)}}>
+   {image?<><span aria-hidden="true" className={"covo-inline-image-placeholder"+(busy?" covo-chat-loading-rows":"")}/>{url?<img src={url} onLoad={()=>setReady(true)} alt={row.body} onError={()=>fail(true)}/>:<span className="covo-inline-image-caption">{busy?'読み込み中…':'画像を開く'}</span>}</>:'プレビュー'}
+  </button>
+  <div className="flex items-center gap-2"><span className="truncate">{row.body}</span>{url&&<a href={url} download={row.body} aria-label="保存する"><Download size={16}/></a>}</div>
+  {broken&&<p role="status">開けませんでした。{!url&&<button type="button" onClick={()=>void load()}>再試行</button>}</p>}
+  {url&&image&&opened&&<dialog onClose={()=>show(false)} ref={dialog} className="covo-attachment-preview covo-photo-viewer" aria-label={row.body}
+    onCancel={e=>{e.preventDefault();closePhotoViewer(e.currentTarget)}}>
+   <header className="covo-photo-viewer-header"><h2 className="flex-1 truncate text-sm font-semibold">{row.body}</h2>
+    <a href={url} download={row.body} aria-label="表示中のファイルを保存"><Download size={17}/></a>
+    <button className="covo-icon" aria-label="プレビューを閉じる" onClick={()=>closePhotoViewer(dialog.current)}><X size={18}/></button></header>
+   <AttachmentZoomImage source={url} name={row.body} onError={()=>fail(true)}/>
+  </dialog>}
+  {url&&format?.kind==='video'&&<video src={url} controls playsInline preload="metadata"/>}
+  {url&&format?.kind==='audio'&&<audio src={url} controls preload="metadata"/>}
+ </div>
+}
+function profile(name:string){return {id:name,username:name,displayName:name,avatarColor:'#5865f2',bannerColor:'#5865f2',status:'offline' as const,bio:'',joinedAt:''}}
+function DecryptionNotice({direct}:{direct:boolean}){
+ const dialog=useRef<HTMLDialogElement>(null);
+ const [report,setReport]=useState<ReturnType<typeof createDiagnosticReport>>();
+ const [sending,setSending]=useState(false),[result,setResult]=useState("");
+ const request=useRef<AbortController|null>(null),id=useRef("");
+ useEffect(()=>()=>request.current?.abort(),[]);
+ function open(){
+  if(!report){
+   const time=new Date().toISOString().slice(0,16)+"Z";
+   setReport({...createDiagnosticReport(),errors:[{source:"crypto",code:"decrypt-failed",firstMinute:time,lastMinute:time,count:1}]});
+   id.current=crypto.randomUUID();
+  }
+  dialog.current?.showModal();
+ }
+ async function send(){
+  if(request.current||!report)return;
+  const abort=new AbortController();request.current=abort;setSending(true);
+  try{await submitNextReport({id:id.current,report},abort.signal);setResult("運営に診断情報を送りました。")}
+  catch{if(!abort.signal.aborted)setResult("送信できませんでした。もう一度お試しください。")}
+  finally{if(!abort.signal.aborted){request.current=null;setSending(false)}}
+ }
+ return <>
+  <button type="button" className="covo-icon covo-decryption-warning" aria-label="復号できませんでした。詳細を開く" onClick={open}><TriangleAlert size={17}/><span className="hidden sm:inline">復号できませんでした</span></button>
+  <dialog className="covo-section covo-decryption-dialog" ref={dialog} aria-label="復号エラーの詳細">
+   <h2>復号できませんでした</h2>
+   <p>{direct?"この個チャ":"このチャンネル"}の一部のメッセージをこの端末で開けませんでした。</p>
+   <p>エラーコード <code>decrypt-failed</code></p>
+   {report&&<p>送信する情報は、エラーコード、時刻、アプリのバージョン、OS・ブラウザーの種類と動作環境です。メッセージや暗号鍵は含まれません。</p>}
+   {result&&<p role="status">{result}</p>}
+   <div className="flex flex-wrap gap-2">
+    <button type="button" className="covo-secondary" onClick={()=>dialog.current?.close()}>閉じる</button>
+    <button type="button" className="covo-primary" onClick={()=>void send()} disabled={sending||result==="運営に診断情報を送りました。"}>{sending?"送信中…":"診断情報を運営に送る"}</button>
+   </div>
+  </dialog>
+ </>;
+}
+function Thread({m,painted}:{m:Model,painted:()=>void}){
+ useLayoutEffect(painted,[painted]);
+ useEffect(attachTouchMenus,[]);
+ const scope=useMemo<ExpressionScope|undefined>(()=>m.art?{server:m.room,uid:m.uid,images:new Map(),call:m.art}:undefined,[m.room,m.uid,m.epoch,m.manage]);
+ useEffect(()=>()=>{if(scope){scope.closed=true;for(const value of scope.images.values())void value.then(url=>{if(url)URL.revokeObjectURL(url)});scope.images.clear()}},[scope]);
+ const editor=useRef<HTMLDialogElement>(null);
+ const [kind,edit]=useState<'emoji'|'sticker'>();
+ useEffect(()=>{if(kind&&editor.current&&!editor.current.open)editor.current.showModal()},[kind]);
+ 
+ const prefs=useDisplay(m.uid),scroll=useRef<HTMLDivElement>(null),timeline=useRef<TimelineHandle>(null),input=useRef<HTMLTextAreaElement>(null);
+ const [typing,setTyping]=useState('');
+ useEffect(()=>{
+  const people=new Map<string,{name:string,timer:number}>();
+  const refresh=()=>setTyping(people.size?[...people.values()].map(x=>x.name).slice(0,2).join('、')+(people.size>2?' ほか'+(people.size-2)+'人':'')+' が入力中…':'');
+  refresh();
+  const show=(event:Event)=>{
+   const e=(event as CustomEvent).detail;
+   if(e.account!==m.uid||e.typing!==m.room||!e.name)return;
+   clearTimeout(people.get(e.uid)?.timer);
+   people.set(e.uid,{name:e.name,timer:window.setTimeout(()=>{people.delete(e.uid);refresh()},6000)});
+   refresh();
+  };
+  window.addEventListener('next-signal',show);
+  return ()=>{for(const p of people.values())clearTimeout(p.timer);window.removeEventListener('next-signal',show)};
+ },[m.room,m.uid]);
+ const [draft,setDraft]=useState(''),[reply,answer]=useState<string>(),[busy,setBusy]=useState(false),[notice,warn]=useState('');
+ useEffect(()=>{
+  if(!draft||!m.send)return;
+  const timer=window.setTimeout(()=>window.dispatchEvent(new CustomEvent("next-input",{detail:{room:m.room,uid:m.uid}})),350);
+  return ()=>{clearTimeout(timer);window.dispatchEvent(new CustomEvent("next-input",{detail:{room:m.room,uid:m.uid,cancel:true}}))};
+ },[!!draft,m.uid,m.room]);
+ const [attachmentStatus,setAttachmentStatus]=useState(''),[attachmentNotice,setAttachmentNotice]=useState(''),[attachmentError,setAttachmentError]=useState('');
+ const [sticker,setSticker]=useState<string>();
+ const [outgoing,setOutgoing]=useState<Row[]>([]);
+ const [retracted,setRetracted]=useState<Set<string>>(new Set());
+ const [reacting,setReacting]=useState<Map<string,boolean>>(new Map());
+ const editing=useRef(new Set<string>());
+ const queue=useRef<Promise<unknown>>(Promise.resolve());
+ const hold=useRef(false),abort=useRef(new AbortController());
+ const prepared=useRef(new Map<string,Awaited<ReturnType<typeof prepareAttachmentMedia>>>());
+ const fallbackPending=useRef(false);
+ const attachmentDraft=useAttachmentSelection(()=>!hold.current&&!m.waiting&&!m.locked,setAttachmentError,()=>setAttachmentNotice(''),id=>prepared.current.delete(id));
+ const {files,original}=attachmentDraft;
+ useEffect(()=>()=>abort.current.abort(),[]);
+ const canonical=new Set(m.rows.map(row=>row.id));
+ const rows=[...m.rows,...outgoing.filter(row=>!canonical.has(row.id))].filter(row=>!retracted.has(row.id)).map(row=>{
+  const a=m.direct&&!row.open?decodeSecureMessageAction(row.body):undefined;
+  return a?.type==='reply'?{...row,reply:a.target,body:a.text}:row;
+ });
+ useEffect(()=>{
+  if(!m.direct&&m.me)return showMentions(m.uid,m.room,m.me,m.rows);
+ },[m.rows,m.direct,m.uid,m.me,m.room]);
+ const List=m.direct?Fragment:"div";
+ const display:Row[]=[];
+ const albumIds=new Map<string,string>();
+ for(const row of rows){
+  const prev=display.at(-1);
+  const image=(x:Row)=>x.open&&attachmentPreviewType(x.body)?.kind==='image';
+  if(prev&&typeof row.batch==='string'&&row.batch.length===36&&prev.batch===row.batch&&prev.name===row.name&&prev.mine===row.mine&&image(row)&&image(prev)&&(prev.album?.length??1)<5){
+   (prev.album??=[{...prev}]).push(row);albumIds.set(row.id,prev.id);
+  }else display.push({...row});
+ }
+ const jump=(id:string)=>timeline.current?.jump(albumIds.get(id)??id);
+ const byId=new Map(rows.map(r=>[r.id,r]));
+ const target=reply?byId.get(reply):undefined;
+ const batch={...attachmentDraft,qualityLocked:m.waiting,processing:attachmentStatus,notice:attachmentNotice};
+ const sendFailed=()=>{
+  const message='送信できませんでした。接続と送信状況を確認してください。';
+  if(abort.current.signal.aborted)window.dispatchEvent(new CustomEvent('next-send-failed',{detail:{uid:m.uid,message}}));
+  else warn(message);
+ };
+ const enqueue=(work:()=>Promise<void>)=>{
+  queue.current=queue.current.then(async()=>{
+   if(abort.current.signal.aborted){sendFailed();return}
+   await work();
+  });
+ };
+ function sendText(body:string,parent?:Row){
+  if(!m.send||!body)return;
+  const send=m.send,id=crypto.randomUUID();
+  setOutgoing(current=>[...current,{id,body,reply:parent?.id,pending:true,seq:0,mine:true,name:m.selfName??'自分',read:[],likes:[]}]);
+  const payload=m.direct&&parent?encodeSecureMessageAction({type:'reply',target:parent.id,text:body}):body;
+  enqueue(async()=>{
+   const ok=await send(payload,[],parent?.id,id).catch(()=>false);
+   setOutgoing(current=>current.filter(row=>row.id!==id));
+   if(ok!==true)sendFailed();
+  });
+ }
+ function sendSticker(){
+  if(!sticker||m.locked||busy)return;
+  warn('');sendText(sticker);setSticker(undefined);
+  if(!matchMedia('(any-pointer: coarse)').matches)focusChatComposer(input.current);
+ }
+ function stickerDraft(){
+  return sticker&&<div className="covo-sticker-draft w-full">
+   <button type="button" aria-label="選んだスタンプを送信" onClick={sendSticker} disabled={disabled||m.waiting}>
+    {scope?<ServerExpressionText scope={scope} text={sticker}/>:<ChatEmojiText text={sticker}/>}
+   </button>
+   <button type="button" className="covo-icon" aria-label="スタンプを外す" onClick={()=>setSticker(undefined)}><X size={16}/></button>
+  </div>;
+ }
+ function submit(){
+  if(!m.send||hold.current||m.locked||reply&&!target)return;
+  const send=m.send,body=draft.trim(),selected=sticker;
+  if(!body&&!files.length&&!selected&&!m.waiting)return;
+  warn('');setDraft('');answer(undefined);setSticker(undefined);
+  if(!matchMedia('(any-pointer: coarse)').matches)focusChatComposer(input.current);
+  if(!files.length&&!m.waiting){
+   sendText(body,target);
+   if(selected)sendText(selected,body?undefined:target);
+   return;
+  }
+  hold.current=true;setBusy(true);setAttachmentNotice('');setAttachmentError('');
+  enqueue(async()=>{
+   const out:File[]=[];
+   let usedOriginal=m.waiting&&fallbackPending.current;
+   const signal=abort.current.signal;
+   const progress=(position:number,total:number)=>setAttachmentStatus(`ファイルを送信中 ${position}/${total}`);
+   try{
+    for(const [index,entry] of files.entries()){
+     let item=prepared.current.get(entry.id);
+     if(!item||item.original!==original){
+      if(!original&&attachmentMediaKind(entry.file))setAttachmentStatus(`圧縮中 ${index+1}/${files.length}`);
+      item=await prepareAttachmentMedia(entry.file,original,signal);
+      prepared.current.set(entry.id,item);
+     }
+     signal.throwIfAborted();
+     usedOriginal||=item.fallback;
+     out.push(item.file);
+    }
+    if(out.length)progress(1,out.length);
+    const result=await send(body,out,target?.id,undefined,progress);
+    fallbackPending.current=result==='pending'&&usedOriginal;
+    if(result===true||result==='pending'||result==='attachments-sent'){
+     attachmentDraft.clear(result!=='pending');prepared.current.clear();
+    }
+    if(result===true){
+     if(usedOriginal)setAttachmentNotice(attachmentOriginalNotice);
+     if(selected)sendText(selected);
+    }else{
+     setDraft(body);answer(target?.id);setSticker(selected);
+     if(usedOriginal&&result==='attachments-sent')setAttachmentNotice(attachmentOriginalNotice);
+     if(result!=='pending')warn(result==='attachments-sent'?'添付は送信済みです。本文の送信状況を確認してください。':'送信できませんでした。接続を確認してください。');
+    }
+   }catch{
+    if(signal.aborted){sendFailed();return}
+    setDraft(body);answer(target?.id);setSticker(selected);sendFailed();
+   }
+   finally{hold.current=false;setBusy(false);setAttachmentStatus('')}
+  });
+ }
+ async function retract(r:Row){
+  if(!r.remove||editing.current.has(r.id))return;
+  editing.current.add(r.id);
+  setRetracted(current=>new Set(current).add(r.id));
+  const ok=await r.remove().catch(()=>false);
+  editing.current.delete(r.id);
+  setRetracted(current=>{const next=new Set(current);next.delete(r.id);return next});
+  if(!ok)warn('送信を取り消せませんでした。');
+ }
+ const disabled=busy||m.locked;
+ function renderRow(r:Row,tile=false):React.ReactElement{
+    const reacts=new Map<string,Set<string>>();
+    reactionChoices.forEach((emoji,i)=>{
+     const users=new Set((r.masks??[]).filter(([,mask])=>mask&(1<<i)).map(([who])=>who));
+     const next=reacting.get(r.id+'/'+i);
+     if(next===true)users.add(m.me);
+     if(next===false)users.delete(m.me);
+     if(users.size)reacts.set(emoji,users);
+    });
+    const react=async(emoji:string)=>{
+     const i=reactionChoices.findIndex(e=>e===emoji),key=r.id+'/'+i;
+     if(i<0||!r.react||editing.current.has(key))return;
+     const on=!reacts.get(emoji)?.has(m.me);
+     editing.current.add(key);
+     setReacting(current=>new Map(current).set(key,on));
+     const ok=await r.react(1<<i,on).catch(()=>false);
+     editing.current.delete(key);
+     setReacting(current=>{const next=new Map(current);next.delete(key);return next});
+     if(!ok)warn('リアクションを更新できませんでした。');
+    };
+    const parent=r.reply?byId.get(r.reply):undefined;
+    const pinMarker=r.pinned&&<div className="covo-pin-marker"><Pin size={14} aria-label="ピン留め済み"/></div>;
+    if(r.album)return <div className="min-w-0">
+     <p className="text-sm font-semibold"><ChatEmojiText text={r.name} inline/></p>
+     <div className="covo-attachment-album">{r.album.map(file=>renderRow(file,true))}</div>
+    </div>;
+    return <article data-mine={r.mine} data-dm={m.direct?'':undefined} key={r.id} id={'next-'+r.id} tabIndex={-1} className="covo-message min-w-0" style={tile?{padding:0,margin:0}:undefined}>
+     {tile?<span hidden/>:<AvatarWithStatus user={profile(r.name)} size={32} showStatus={false}/>}
+     <div className="min-w-0 flex-1" style={tile?{width:"100%",maxWidth:"100%"}:undefined}>
+      {r.reply&&<SecureReplyLink removed={!parent} label={parent&&parent.name+' · '+parent.body} jump={parent?()=>jump(parent.id):undefined}/>}
+      <p className="text-sm font-semibold" hidden={tile}><span className={m.direct?"bubble-author":undefined}><ChatEmojiText text={r.name} inline/></span></p>
+      {pinMarker}
+      <div className="covo-receipted-content">
+       <div ref={el=>{if(el&&!r.mine&&r.seq)m.observer.observe(el);return ()=>{if(el)m.observer.unobserve(el)}}} data-seq={r.seq} data-id={r.id}>
+        {r.open?<Media row={r}/>:<p className="covo-message-body whitespace-pre-wrap break-words">{scope?<ServerExpressionText scope={scope} text={r.body}/>:<ChatEmojiText text={r.body}/>}</p>}
+       </div>
+       {r.mine&&<ReadReceipt readers={r.read} profiles={profiles} group={!m.direct}/>}
+      </div>
+      <SecureReactions reactions={reacts} uid={m.me} busy={!r.react||disabled} toggle={react}/>
+     </div>
+     {r.pending&&<span className="covo-pending-send" role="status">送信中</span>}
+     {!r.pending&&(m.send||r.remove)&&<SecureMessageControls busy={disabled} direct={m.direct} readOnly={!m.send} pinned={!!r.pinned} onPin={r.pin}
+      attachmentRemoval={r.open?'storage':undefined} onRetract={r.remove?()=>void retract(r):undefined}
+      onReply={()=>{answer(r.id);focusChatComposer(input.current)}} onReact={react}/>}
+    </article>;
+ }
+ const profiles=Object.fromEntries(rows.flatMap(r=>r.read).map(n=>[n,profile(n)]));
+ return <div {...attributes(prefs)} className="covo-app-shell dc-theme-surface flex flex-col min-w-0" style={{...attributes(prefs).style,height:'100%'}}
+  data-bubbles={prefs.appSettings.bubbleMessageMode||undefined} data-compact-messages={prefs.appSettings.compactMessageMode||undefined}>
+  <main className="relative covo-surface covo-view flex min-h-0 min-w-0 flex-1 flex-col text-[var(--dc-text-primary)]">
+  {m.manage&&scope&&kind&&<dialog ref={editor} onClose={()=>edit(undefined)} aria-label="サーバーの絵文字とスタンプ" className="covo-section m-auto w-full max-w-xl max-h-[85dvh] overflow-auto text-[var(--dc-text-primary)]">
+    <div className="flex gap-2 mb-3"><button className="covo-secondary" aria-pressed={kind==='emoji'} onClick={()=>edit('emoji')}>絵文字</button><button className="covo-secondary" aria-pressed={kind==='sticker'} onClick={()=>edit('sticker')}>スタンプ</button>
+    <button className="covo-icon ml-auto" aria-label="閉じる" onClick={()=>editor.current?.close()}><X size={18}/></button></div>
+    <ServerExpressionsSettings scope={scope} key={kind} kind={kind} canCreate={!!((m.rights??3)&1)} canManage={!!((m.rights??3)&2)}/>
+  </dialog>}
+  <header className="covo-chat-header covo-channel-head flex h-12 shrink-0 items-center gap-2 px-3 md:px-4">
+   <button type="button" className="covo-icon" aria-label="フレンドに戻る" onClick={()=>m.nav?.('フレンドに戻る')}><ArrowLeft size={m.direct?21:18}/></button>
+   {m.direct?<AtSign size={19} className="shrink-0 text-[var(--dc-text-muted)]"/>:<Hash size={19} className="shrink-0 text-[var(--dc-text-muted)]"/>}
+   <h1 className="min-w-0 flex-1 truncate text-[15px] font-bold">{m.title??'一般'}</h1>
+   {m.decryptFailed&&<DecryptionNotice direct={m.direct}/>} 
+   {m.archive&&!m.locked&&<LegacyHistoryView source={m.archive}/>}
+   {m.backup&&<button type="button" className="covo-icon" aria-label="履歴のバックアップ" onClick={m.backup}><Archive size={18}/></button>}
+   {!m.direct&&!m.send&&<span className="covo-chip">閲覧のみ</span>}
+   {!m.direct&&<button type="button" aria-label="メンバーリストを表示または非表示" className="covo-icon" onClick={e=>e.currentTarget.dispatchEvent(new CustomEvent('covo-members',{bubbles:true,composed:true}))}><Users size={20}/></button>}
+   {!m.direct&&<button className="covo-icon" aria-label="メンバー管理" onClick={()=>m.nav?.('メンバー管理')}><Settings2 size={18}/></button>}
+   {m.manage&&<button className="covo-icon" aria-label="サーバーの絵文字とスタンプ" onClick={()=>edit("emoji")}><SmilePlus size={18}/></button>}
+   <SecureMessageSearch messages={rows.map(r=>({...r,text:r.body}))} author={r=>r.name} jump={jump}/>
+   {(m.direct||m.loadPins)&&<SecurePins pins={rows.filter(r=>r.pinned).reverse().map(r=>({id:r.id,label:r.name+' · '+r.body}))}
+    load={m.loadPins} canJump={id=>byId.has(id)} jump={jump}/>}
+  </header>
+  <div className="relative min-h-0 flex-1"><div ref={scroll} role="log" className={m.direct?"covo-history covo-message-list flex h-full w-full flex-col overflow-y-auto p-4":"covo-history h-full overflow-y-auto px-4 py-5 sm:px-7"}>
+   <List {...(m.direct?{}:{className:"covo-message-list flex flex-col"})}>
+   {!!rows.length&&<ChatTimeline lines={display} scroll={scroll} handle={timeline} prefix="next-" roomKey={JSON.stringify([m.uid,m.room])} own={r=>r.mine} render={r=>{
+    return renderRow(r);
+   }}/>}
+   </List>
+  </div></div>
+  {typing&&<div className="px-2 pb-1 text-[11px] font-medium text-[var(--dc-text-muted)] flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-[var(--dc-green)] animate-pulse"/><span>{typing}</span></div>}
+  {m.recoveryNote&&<p className="mx-4 my-3 text-sm text-[var(--dc-text-secondary)]" role="status">{m.recoveryNote}</p>}
+  {m.retry&&<button type="button" className="covo-secondary self-start mx-4 my-2" onClick={m.retry}>もう一度確認</button>}
+  {attachmentError&&(m.direct?<p role="alert" className="px-4 py-2 text-sm">{attachmentError}</p>:
+   <div className="covo-feedback mx-4 sm:mx-6"><p role="alert">{attachmentError}</p></div>)}
+  {notice&&<p role="status">{notice}</p>}
+  {m.send&&<form className="relative covo-composer mx-4 my-4 flex flex-wrap items-center gap-2 sm:mx-6" onSubmit={e=>{e.preventDefault();void submit()}}>
+   {reply&&<SecureReplyDraft name={target?.name} cancel={()=>answer(undefined)}/>}
+   {stickerDraft()}
+   <AttachmentBatchDraft draft={batch} disabled={disabled}/>
+   <AttachmentBatchPicker draft={batch} disabled={disabled||m.waiting}/>
+   <EmojiComposer expressionScope={scope} ref={input} setValue={setDraft} rows={1} enterKeyHint={prefs.appSettings.enterToSend?"send":"enter"} aria-label={m.direct?'メッセージ':'一般のメッセージ'} className={m.direct?"rounded-lg border border-[var(--dc-border-subtle)] bg-[var(--dc-bg-input)] px-3 py-2 text-sm covo-dm-emoji-editor covo-message-input min-w-0 flex-1":"covo-field covo-message-input min-w-0 flex-1"} maxLength={reply||files.length?1900:2000}
+    onKeyDown={e=>submitOnComposerEnter(e,prefs.appSettings.enterToSend)} value={draft} onChange={e=>setDraft(e.target.value)} disabled={disabled} placeholder="メッセージを入力"/>
+   <ChatEmojiPicker expressionScope={scope} disabled={disabled} onSticker={setSticker} onEmoji={value=>!!input.current&&insertChatEmoji(input.current,value)}/>
+   <button className="covo-primary covo-send" aria-label="送信" disabled={disabled||(!files.length&&!draft.trim()&&!sticker&&!m.waiting)||!!reply&&!target}><Send size={17}/></button>
+  </form>}
+  </main>
+ </div>
+}
+export function renderThread(log:HTMLElement,m:Model){
+ const existing=log as HTMLElement & {viewport?:()=>Element|null,renderThread?:(model:Model)=>void};
+ if(existing.renderThread)return existing.renderThread(m);
+ const host=document.createElement('div');
+ host.style.cssText='height:100%;flex:1;min-height:0;position:relative;min-width:0';
+ log.hidden=true;log.style.display='none';log.removeAttribute('role');log.after(host);
+ const shadow=host.attachShadow({mode:'open'}),link=document.createElement('link'),el=document.createElement('div');
+ const loader=document.createElement("div");
+ loader.style.cssText="position:absolute;inset:0;background:var(--dc-bg-canvas,#2b2d31);color:var(--dc-text-secondary,#b9bbc1)";
+ host.dataset.timelinePending="";
+ const placeholder=createRoot(loader);
+ const prefs=load(m.uid).appSettings;
+ placeholder.render(<ChatLoading bubbles={prefs.bubbleMessageMode} compact={prefs.compactMessageMode} readOnly={!m.send}/>);
+ let styled=false,mounted=false;
+ const reveal=()=>{if(styled&&mounted){el.style.visibility="";delete host.dataset.timelinePending;placeholder.render(null);loader.hidden=true}};
+ const painted=()=>{mounted=true;reveal()};
+ el.style.cssText="height:100%;visibility:hidden";
+ link.onload=()=>{styled=true;reveal()};
+ link.onerror=()=>{
+  delete host.dataset.timelinePending;
+  placeholder.render(<div role="alert" style={{padding:16}}>画面を読み込めませんでした。<button type="button" onClick={()=>location.reload()}>再読み込み</button></div>);
+ };
+ link.rel="stylesheet";link.href="/account.css";shadow.append(link,el,loader);
+ const panel=log.closest('article')!,list=panel.children[1];
+ host.dataset.timeline='true';
+ const nav=(name:string)=>name==='フレンドに戻る'&&!panel.dispatchEvent(new Event('covo-back',{bubbles:true,cancelable:true}))?undefined:Array.from(list.querySelectorAll('button')).find(b=>b.textContent===name)?.click();
+ const root=createRoot(el);
+ const cleanup=new MutationObserver(()=>{if(!host.isConnected){cleanup.disconnect();root.unmount();placeholder.unmount();delete existing.viewport;delete existing.renderThread}});
+ cleanup.observe(document.body,{subtree:true,childList:true});
+ existing.viewport=()=>shadow.querySelector('[role="log"]');
+ existing.renderThread=model=>root.render(<Thread key={JSON.stringify([model.room,model.epoch])} m={{...model,nav}} painted={painted}/>);
+ existing.renderThread(m);
+}

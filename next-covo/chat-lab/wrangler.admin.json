@@ -1,0 +1,10 @@
+{
+  "name": "covo-next-auth-admin",
+  "main": "private-admin.mjs",
+  "workers_dev": false,
+  "preview_urls": false,
+  "compatibility_date": "2026-01-01",
+  "observability": {
+    "enabled": false
+  }
+}

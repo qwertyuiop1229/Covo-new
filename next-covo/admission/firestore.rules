@@ -1,0 +1,231 @@
+// applications/{uid}: immutable public device keys, verified identity and server timestamps.
+// First registration is signed by a pinned reviewer. Only the Google signer can enroll itself.
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function verified() {
+      return request.auth != null && request.auth.token.email_verified == true
+        && request.auth.token.firebase.sign_in_provider in ['password','google.com'];
+    }
+    // The server sets this boundary when a standby signing key is activated.
+    function signatureFormat(value) {
+      let pin=get(/databases/$(database)/documents/reviewers/$(request.auth.uid)).data.get('activePin','');
+      return (pin=='' && value.matches('^[a-zA-Z0-9_-]{86}$')) ||
+        (pin.matches('^[a-zA-Z0-9_-]{122}$') && value.matches('^'+pin+'[.][a-zA-Z0-9_-]{86}([.][a-zA-Z0-9_-]{122}[.][a-zA-Z0-9_-]{86}){0,7}[.][a-zA-Z0-9_-]{86}$'));
+    }
+    function reviewer() {
+      return verified() && request.auth.token.firebase.sign_in_provider == 'google.com'
+        && request.auth.token.covoReviewer == true
+        && request.auth.token.auth_time > get(/databases/$(database)/documents/reviewers/$(request.auth.uid)).data.get('recoveredAt',0)
+        && get(/databases/$(database)/documents/reviewers/$(request.auth.uid)).data.active == true;
+    }
+    function recentReviewer() {
+      return reviewer() && request.time.toMillis() - request.auth.token.auth_time * 1000 < 300000;
+    }
+    function signerReader() {
+      let r=get(/databases/$(database)/documents/reviewers/$(request.auth.uid)).data;
+      return reviewer() && r.get('registrationSigner',false)==true && (r.get('manageGrants',false)==true || r.get('registrationAllowed',false)==true);
+    }
+    function signer() {
+      return signerReader() && recentReviewer();
+    }
+    function unconfirmed(){
+      return request.auth != null && request.auth.token.email_verified == false
+        && request.auth.token.firebase.sign_in_provider == 'password'
+        && request.auth.token.email is string;
+    }
+    function applicant(uid){ return (verified() || unconfirmed()) && request.auth.uid == uid; }
+    function owner(uid) {
+      return applicant(uid) && (verified() || get(/databases/$(database)/documents/applications/$(uid)).data.provider == 'password-manual');
+    }
+    function validKeys(k, uid) {
+      return k.keys().size() == 8 && k.uid == uid && k.version == 1
+        && k.deviceId.matches('^[a-zA-Z0-9_-]{22}$')
+        && k.accountSigningPublicKey.size() == 122 && k.deviceSigningPublicKey.size() == 122
+        && k.agreementPublicKey.size() == 122 && k.accountSignature.size() == 86 && k.deviceSignature.size() == 86;
+    }
+    match /reviewers/{uid} {
+      allow get: if reviewer() && (request.auth.uid == uid || recentReviewer() &&
+        get(/databases/$(database)/documents/reviewers/$(request.auth.uid)).data.manageGrants == true);
+    }
+    function ownRemoval(uid) {
+      return applicant(uid) && request.auth.token.get('covoReviewer',false) == false
+        && !exists(/databases/$(database)/documents/reviewers/$(uid))
+        && request.time.toMillis()-request.auth.token.auth_time*1000<300000;
+    }
+    // Written by the private Admin service. Older pause records may omit until.
+    match /serviceState/admission { allow get: if request.auth != null; }
+    function outsideAdmissionScope(state) {
+      let scope = get(/databases/$(database)/documents/serviceState/admissionScope).data;
+      return scope.revision == state.revision
+        && ((scope.audience == 'only' && !(request.auth.uid in scope.accounts))
+          || (scope.audience == 'except' && request.auth.uid in scope.accounts));
+    }
+    function accepting() {
+      return !exists(/databases/$(database)/documents/serviceState/admission)
+        || get(/databases/$(database)/documents/serviceState/admission).data.paused == false
+        || (get(/databases/$(database)/documents/serviceState/admission).data.get('until', null) is timestamp
+          && request.time >= get(/databases/$(database)/documents/serviceState/admission).data.until)
+        || (get(/databases/$(database)/documents/serviceState/admission).data.get('scoped', false)
+          && outsideAdmissionScope(get(/databases/$(database)/documents/serviceState/admission).data));
+    }
+    match /keyRecovery/{uid} {
+      allow update: if primaryChange(uid) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['device'])
+        && resource.data.device==get(/databases/$(database)/documents/applications/$(uid)).data.keys.deviceId
+        && request.resource.data.device==getAfter(/databases/$(database)/documents/applications/$(uid)).data.keys.deviceId;
+      allow get: if owner(uid) && get(/databases/$(database)/documents/applications/$(uid)).data.status=='approved';
+      allow delete: if ownRemoval(uid) && !existsAfter(/databases/$(database)/documents/applications/$(uid));
+    }
+    function ownSignerEnrollment(uid) {
+      return uid == request.auth.uid && resource.data.provider == 'google.com'
+        && resource.data.email == request.auth.token.email
+        && resource.data.email.size() <= 320 && validKeys(resource.data.keys,uid);
+    }
+    function primaryChange(uid) {
+      let link=get(/databases/$(database)/documents/secondDevice/$(uid)).data;
+      let p=link.status=='approved'?link.swap:link;
+      let a=get(/databases/$(database)/documents/applications/$(uid)).data;
+      let n=getAfter(/databases/$(database)/documents/applications/$(uid)).data;
+      return signer() && p.primary==true && p.method=='admin' && p.status=='pending' && a.status=='approved'
+        && request.time.toMillis()-p.created.toMillis()<600000 && p.parentId==a.keys.deviceId
+        && p.keys.accountSigningPublicKey==a.keys.accountSigningPublicKey
+        && n.keys==p.keys && n.created==p.created && n.provider==p.provider && n.provider==a.provider
+        && n.email==a.email && n.status=='approved' && n.replaced==p.parentId
+        && n.retired==a.get('retired',[]).concat([p.parentId]) && !(n.keys.deviceId in n.retired)
+        && n.reviewer==request.auth.uid && n.reviewed==request.time && signatureFormat(n.signature)
+        && (request.auth.uid!=uid || (a.reviewer==uid && a.provider=='google.com' && a.email==request.auth.token.email))
+        && (link.status=='approved'?keepsSecond(uid,link,n):!existsAfter(/databases/$(database)/documents/secondDevice/$(uid)));
+    }
+    function keepsSecond(uid,link,n){
+      let k=getAfter(/databases/$(database)/documents/secondDevice/$(uid)).data;
+      return link.keys.deviceId==link.swap.old && link.parentId==n.replaced && k.parentId==n.keys.deviceId
+       && k.get('retired',[])==link.get('retired',[])
+       && k.get('extras',{}).keys()==link.get('extras',{}).keys()
+       && k.keys==link.keys && k.email==link.email && k.created==link.created && k.provider==link.provider
+       && k.status=='approved' && k.method=='admin' && !('swap' in k) && !('old' in k)
+       && k.reviewer==request.auth.uid && k.reviewed==request.time && signatureFormat(k.signature);
+    }
+    match /applications/{uid} {
+      allow update: if primaryChange(uid) && getAfter(/databases/$(database)/documents/keyRecovery/$(uid)).data.device==request.resource.data.keys.deviceId;
+      allow delete: if ownRemoval(uid) && resource.data.status=='approved'
+        && !existsAfter(/databases/$(database)/documents/secondDevice/$(uid));
+      allow get: if signerReader() || (applicant(uid) && (resource == null
+        || resource.data.status == 'pending'
+        || (resource.data.status == 'approved' && get(/databases/$(database)/documents/reviewers/$(resource.data.reviewer)).data.active == true)));
+      allow list: if signerReader() && request.query.limit <= 30;
+      allow create: if applicant(uid) && accepting() && request.resource.data.keys().hasOnly(['keys','email','created','status','provider'])
+        && request.resource.data.created == request.time
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.provider == (unconfirmed() ? 'password-manual' : request.auth.token.firebase.sign_in_provider)
+        && request.resource.data.status == 'pending' && validKeys(request.resource.data.keys,uid);
+      allow delete: if signer() && uid != request.auth.uid && resource.data.status == 'pending';
+      allow update: if signer() && (uid != request.auth.uid || ownSignerEnrollment(uid)) && resource.data.status == 'pending'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','signature','reviewed','reviewer'])
+        && request.resource.data.reviewer == request.auth.uid
+        && request.resource.data.reviewed == request.time && request.resource.data.status == 'approved'
+        && signatureFormat(request.resource.data.signature);
+    }
+    // Lab pairing is separate from admission. Never mutate the first registration.
+    match /streamControl/generation {
+      allow get: if verified() || (unconfirmed() && owner(request.auth.uid) && get(/databases/$(database)/documents/applications/$(request.auth.uid)).data.status=='approved');
+      allow create, update: if signer() && request.resource.data.keys().hasOnly(['changed'])
+        && request.resource.data.changed == request.time;
+    }
+    match /secondDevice/{uid} {
+      allow delete: if resource.data.status=='pending' && primaryChange(uid);
+      allow update: if resource.data.status=='approved' && resource.data.get('swap',{}).get('primary',false) && primaryChange(uid);
+      allow delete: if ownRemoval(uid) && !existsAfter(/databases/$(database)/documents/applications/$(uid));
+      function parent(){return get(/databases/$(database)/documents/applications/$(uid)).data;}
+      function eligible(){
+        return parent().status == 'approved' &&
+         get(/databases/$(database)/documents/reviewers/$(parent().reviewer)).data.active == true;
+      }
+      function fresh(){
+        let n=request.resource.data;
+        return owner(uid) && eligible() && n.keys().hasOnly(['keys','email','created','provider','status','method','parentId','primary'])
+         && (!('primary' in n) || (n.primary==true && n.method=='admin' && n.keys.accountSigningPublicKey==parent().keys.accountSigningPublicKey && n.provider==parent().provider))
+         && n.email==request.auth.token.email && n.email==parent().email && n.parentId==parent().keys.deviceId
+         && n.created==request.time && n.provider==request.auth.token.firebase.sign_in_provider
+         && n.method in ['admin','device'] && n.status=='pending' && validKeys(n.keys,uid)
+         && n.keys.deviceId!=n.parentId && !(n.keys.deviceId in parent().get('retired',[]));
+      }
+      allow get: if signerReader() || (owner(uid) && eligible() &&
+        (resource == null ||
+         resource.data.status!='approved' || (resource.data.parentId==parent().keys.deviceId && (resource.data.method!='admin' ||
+         get(/databases/$(database)/documents/reviewers/$(resource.data.reviewer)).data.active==true))));
+      allow list: if signerReader() && request.query.limit<=30;
+      // An administrator can approve their own phone only under their own
+      // Google registration. The Worker also checks the pinned signature.
+      function reviewerFor(ownerId,provider) {
+        return signer() && (ownerId!=request.auth.uid ||
+          (provider=='google.com' && parent().provider=='google.com' &&
+           parent().reviewer==request.auth.uid && parent().email==request.auth.token.email));
+      }
+      function changing(){
+        let s=resource.data.swap;
+        return reviewerFor(uid,s.provider) && eligible() && resource.data.status=='approved' && s.status=='pending'
+          && s.old==resource.data.keys.deviceId && s.parentId==parent().keys.deviceId
+          && request.time.toMillis()-s.created.toMillis()<600000;
+      }
+      allow update: if owner(uid) && eligible() && resource.data.status=='approved'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['swap'])
+        && (!('swap' in resource.data)||resource.data.swap.status=='denied'||request.time.toMillis()-resource.data.swap.created.toMillis()>=600000)
+        && validSwap(request.resource.data.swap);
+      function slotValid(s) {
+        let extras=resource.data.get('extras',{});
+        return !('slot' in s) ? !('prior' in s) :
+         s.slot in ['2','3','4','5'] && !('primary' in s)
+         && (s.slot in extras ? s.prior==extras[s.slot].keys.deviceId && s.keys.deviceId!=s.prior : !('prior' in s));
+      }
+      function addSlot(){
+       let s=resource.data.swap;
+       let n=request.resource.data;
+       let item=n.extras[s.slot];
+       return s.slot in ['2','3','4','5'] && !('swap' in n)
+        && n.diff(resource.data).affectedKeys().hasOnly(['swap','extras','retired'])
+        && n.retired==resource.data.get('retired',[]).concat(('prior' in s)?[s.prior]:[])
+        && n.extras.diff(resource.data.get('extras',{})).affectedKeys().hasOnly([s.slot])
+        && item.diff(s).affectedKeys().hasOnly(['status','reviewer','reviewed','signature'])
+        && item.status=='approved' && item.reviewer==request.auth.uid && item.reviewed==request.time
+        && signatureFormat(item.signature)
+        && (!('prior' in s)||getAfter(/databases/$(database)/documents/streamControl/generation).data.changed==request.time);
+      }
+      allow update: if resource.data.get('swap',{}).get('slot','')!='' && changing() && addSlot();
+      function alreadyLinked(id){
+       let m=resource.data.get('extras',{});
+       return ('2' in m && m['2'].keys.deviceId==id)||('3' in m && m['3'].keys.deviceId==id)||
+        ('4' in m && m['4'].keys.deviceId==id)||('5' in m && m['5'].keys.deviceId==id);
+      }
+      function validSwap(s){
+       return s.keys().hasOnly(['email','keys','created','provider','method','status','parentId','old','primary','slot','prior']) && slotValid(s)
+        && (!('primary' in s)||(s.primary==true && s.provider==parent().provider && s.keys.accountSigningPublicKey==parent().keys.accountSigningPublicKey))
+        && s.email==parent().email && s.email==request.auth.token.email && s.provider==request.auth.token.firebase.sign_in_provider
+        && !(s.keys.deviceId in resource.data.get('retired',[]))
+        && !alreadyLinked(s.keys.deviceId)
+        && s.created==request.time && s.status=='pending' && s.method=='admin' && s.old==resource.data.keys.deviceId
+        && s.parentId==parent().keys.deviceId && validKeys(s.keys,uid) && s.keys.deviceId!=s.old && !(s.keys.deviceId in parent().get('retired',[])) && s.keys.deviceId!=s.parentId;
+      }
+      allow update: if changing() && ((!resource.data.swap.get('primary',false) && !('slot' in resource.data.swap)
+       && request.resource.data.get('extras',{})==resource.data.get('extras',{})
+       && request.resource.data.diff(resource.data.swap).affectedKeys().hasOnly(['status','signature','reviewed','reviewer','extras','retired'])
+       && request.resource.data.retired==resource.data.get('retired',[]).concat([resource.data.keys.deviceId])
+       && request.resource.data.status=='approved' && request.resource.data.reviewer==request.auth.uid && request.resource.data.reviewed==request.time
+       && getAfter(/databases/$(database)/documents/streamControl/generation).data.changed==request.time
+       && signatureFormat(request.resource.data.signature)) ||
+       (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['swap']) && request.resource.data.swap.diff(resource.data.swap).affectedKeys().hasOnly(['status']) && request.resource.data.swap.status=='denied'));
+      allow create: if fresh();
+      allow update: if (resource.data.status=='denied' ||
+        (resource.data.status=='pending' && request.time.toMillis()-resource.data.created.toMillis()>=600000)) && fresh();
+      allow update: if resource.data.status=='pending' && (!resource.data.get('primary',false)||request.resource.data.status=='denied') && eligible()
+        && request.time.toMillis()-resource.data.created.toMillis()<600000
+        && resource.data.parentId==parent().keys.deviceId
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','signature','reviewer','reviewed'])
+        && request.resource.data.reviewed==request.time && request.resource.data.reviewer==request.auth.uid
+        && ((resource.data.method=='admin' && reviewerFor(uid,resource.data.provider))
+            || (resource.data.method=='device' && owner(uid)))
+        && request.resource.data.status in ['approved','denied']
+        && (resource.data.method=='device' ? request.resource.data.signature.matches('^[a-zA-Z0-9_-]{86}$') : signatureFormat(request.resource.data.signature));
+    }
+    // Admission alone never authorizes a message, key directory update or history read.
+  }
+}

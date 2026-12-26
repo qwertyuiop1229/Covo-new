@@ -1,0 +1,801 @@
+import {retryFinish} from './retry-finish';
+import {prepareHistory,rememberHistory} from '../full-app/history-key';
+import {prepare,recover,authorizeChange,type Standby} from './standby';
+import {installStandby} from './approval';
+import {openRecoveryBackup} from '../../src/crypto/deviceLifecycle';
+import {unsubscribeFromWebPush,savedPush} from '../full-app/push';
+import {bindNext} from '../full-app/actions';
+import {lockGate} from './auth-bridge';
+import {authSession,finishStartup,personal,personalConsole} from './auth-session';
+import {showLogin,waitForLoginStyle} from './login-ui';
+import {reviewerPanel,clearUI,settings} from './auth-ui';
+import {prove} from './device-proof';
+import {signInWithPopup,GoogleAuthProvider,createUserWithEmailAndPassword,
+ signInWithEmailAndPassword,sendEmailVerification,signOut,reauthenticateWithPopup,type User} from 'firebase/auth';
+import {getFirestore,connectFirestoreEmulator,doc,onSnapshot,getDocFromServer,setDoc,runTransaction,updateDoc,serverTimestamp,
+ query,collection,where,limit,getDocsFromServer} from 'firebase/firestore';
+import {createGeneratedDeviceVault,openGeneratedDeviceSecret} from '../../src/crypto/generatedDeviceVault';
+import {openDeviceVaultStore} from '../../src/crypto/deviceStore';
+import {deviceKeysEqual,unlockDeviceVault} from '../../src/crypto/deviceKeys';
+import {reviewerKey,sign,valid,type Entry} from './approval';
+import {loadUi,type UiPackage} from '../full-app/ui-modules';
+
+declare const LOCAL:boolean, TRUSTED_PIN:string, PROTECTED_UI:boolean;
+const {app,auth,projectId}=await authSession();
+const noticeKey='next-notice';
+function queueNotice(received:number,ticket?:string){
+ if(!Number.isSafeInteger(received)||received>Date.now()+5000||Date.now()-received>86400000)return;
+ if(ticket&&/^[a-f0-9-]{36}$/.test(ticket))sessionStorage.setItem('next-ticket',ticket);
+ else sessionStorage.removeItem('next-ticket');
+ sessionStorage.setItem(noticeKey,String(received));
+ window.dispatchEvent(new Event('next-notice'));
+}
+const entryURL=new URL(location.href);
+if(entryURL.searchParams.has('notice')){
+ queueNotice(Number(entryURL.searchParams.get('notice')),entryURL.hash.split('&ticket=')[1]);
+ if(entryURL.hash.startsWith('#talk&ticket='))entryURL.hash='#talk';
+ entryURL.searchParams.delete('notice');history.replaceState(history.state,'',entryURL);
+}
+navigator.serviceWorker?.addEventListener('message',e=>{
+ if(e.source===navigator.serviceWorker.controller&&e.data?.type==='covo-notice')queueNotice(e.data.received,e.data.ticket);
+});
+const db=getFirestore(app);
+if(LOCAL)connectFirestoreEmulator(db,'127.0.0.1',8793);
+const namespace=projectId+'-(default)',scope=JSON.stringify([location.origin,namespace]);
+const store=openDeviceVaultStore(namespace),google=new GoogleAuthProvider();
+google.setCustomParameters({prompt:'select_account'});
+const box=document.querySelector('section')!,alert=document.querySelector('[role=alert]')!;
+function add<K extends keyof HTMLElementTagNameMap>(tag:K,text=''){
+ const el=document.createElement(tag);el.textContent=text;box.append(el);return el;
+}
+let endWait=()=>{};
+function followDecision(ref:ReturnType<typeof pairRef>,user:User,ms:number,hint:HTMLElement,swap=false){
+ if(ms<=0)return;
+ endWait();
+ const stop=()=>{
+  unsubscribe();clearTimeout(timer);
+  document.removeEventListener('visibilitychange',visible);
+  endWait=()=>{};
+ };
+ const visible=()=>{
+  if(document.visibilityState!=='hidden')return;
+  stop();
+  const back=()=>{
+   if(document.visibilityState!=='visible')return;
+   endWait();
+   if(auth.currentUser===user)void run(refresh);
+  };
+  document.addEventListener('visibilitychange',back);
+  endWait=()=>{document.removeEventListener('visibilitychange',back);endWait=()=>{}};
+ };
+ const timer=setTimeout(()=>{stop();hint.textContent='自動確認を終了しました。下のボタンで最新の状況を確認できます。'},ms);
+ const unsubscribe=onSnapshot(ref,snap=>{
+  if(auth.currentUser!==user){stop();return}
+  if(snap.metadata.fromCache||snap.metadata.hasPendingWrites||(swap?snap.data()?.swap:snap.data())?.status==='pending')return;
+  stop();void run(refresh);
+ },()=>{stop();hint.textContent='下のボタンで最新の状況を確認できます。'});
+ document.addEventListener('visibilitychange',visible);
+ endWait=stop;
+ visible();
+}
+type DeviceView='choose'|'code'|'approval'|'waiting'|'complete';
+function screen(title:string,hint='',view?:DeviceView){
+ clearUI();
+ const main=box.closest('main')!;
+ delete main.dataset.authView;
+ main.dataset.admissionStep='';
+ delete main.dataset.deviceView;
+ if(view)main.dataset.deviceView=view;
+ endWait();
+ const nav=document.querySelector('nav')!;
+ const stage=view
+  ? ({choose:1,code:2,approval:2,waiting:2,complete:3} as const)[view]
+  : title.includes('完了')?3:title.includes('待って')||title.includes('番号')?2:title.includes('申請します')||title.includes('使います')?1:0;
+ nav.hidden=!stage;nav.replaceChildren();
+ if(stage){nav.setAttribute('aria-label','全3段階の'+stage+'段階目');for(let i=0;i<3;i++){const bar=document.createElement('i');if(i<stage)bar.className='on';nav.append(bar)}}
+ box.replaceChildren();alert.textContent='';add('h1',title);if(hint)add('p',hint);
+}
+let busy=false;
+let displayedUid:string|null=null;
+let consoleUid:string|undefined;
+async function run(fn:()=>Promise<unknown>){
+ if(busy)return;
+ busy=true;alert.textContent='';
+ const buttons=Array.from(box.querySelectorAll('button'));
+ buttons.forEach(b=>b.disabled=true);
+ try{await fn()}catch(e:any){
+   const code=e.code;
+   if(auth.currentUser && !box.querySelector('button')){screen('登録状況を確認できません');button('もう一度確認',refresh);leave()}
+   alert.textContent=['auth/user-disabled','auth/email-already-in-use','auth/account-exists-with-different-credential'].includes(code)
+    ?'このアドレスは登録済みか、旧版で使われていました。以前のアカウントは自動で引き継げません。'
+    :code==='auth/invalid-credential'?'メールアドレスとパスワードを確認してください。'
+    :code==='auth/weak-password'?'より長いパスワードを指定してください。'
+    :code==='auth/popup-closed-by-user'?'ログインをキャンセルしました。'
+    :code==='auth/too-many-requests'?'しばらく待ってからお試しください。'
+    :e.message==='changed'?'申請が変わりました。戻ってもう一度確認してください。'
+    :e.message==='signer'?'登録した管理者ブラウザーから開いてください。'
+    :'確認できませんでした。接続を確認し、もう一度お試しください。';
+   if(LOCAL)console.warn('verification',code||e.name);
+   if(!box.querySelector('button'))button('もう一度確認',refresh);
+ }finally{
+   buttons.forEach(b=>b.disabled=false);busy=false;
+   if((auth.currentUser?.uid??null)!==displayedUid){screen('ログインを確認しています');void run(refresh)}
+ }
+}
+function button(text:string,fn:()=>Promise<unknown>,primary=false){
+ const b=add('button',text);b.type='button';if(primary)b.className='primary';
+ b.onclick=()=>void run(fn);return b;
+}
+function leave(){button('ログアウト',async()=>{
+ const user=auth.currentUser;
+ if(user&&savedPush(user))await Promise.race([unsubscribeFromWebPush(user).catch(()=>{}),new Promise(resolve=>setTimeout(resolve,1800))]);
+ if(auth.currentUser===user){await signOut(auth);login()}
+})}
+function login(){
+ displayedUid=null;
+ endWait();
+ box.replaceChildren();
+ alert.textContent="";
+ showLogin(null,refresh);
+}
+function verification(user:User,apply?:()=>Promise<void>){
+ displayedUid=user.uid;
+ showLogin(user,async()=>{await user.getIdToken(true);await run(refresh)},apply);
+}
+type Pair=Entry & {retired?:string[],extras?:Record<string,Pair>,slot?:string,prior?:string,primary?:boolean,swap?:Pair,old?:string,method:'admin'|'device',parentId:string,reviewer?:string};
+function pairScope(p:Pair){
+ return JSON.stringify(['Covo link v1',scope,p.method,p.parentId,...(p.old?[p.old]:[]),...(p.slot?[p.slot,p.prior??'']:[])]);
+}
+async function numberFor(uid:string,p:Pair){
+ const value=JSON.stringify([p.primary?'primary':pairScope(p),uid,p.created.seconds,p.created.nanoseconds,p.keys.deviceId,p.keys.deviceSigningPublicKey]);
+ const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));
+ return String(new DataView(bytes).getUint32(0)%1000000).padStart(6,'0').replace(/^(...)/,'$1 ');
+}
+function pairRef(uid:string){return doc(db,'secondDevice',uid)}
+async function review(user:User,key:CryptoKey,uid:string,p:Pair){
+ const code=await numberFor(uid,p);
+ if(auth.currentUser!==user)return;
+ if(p.primary)screen('最初の端末を交換しますか？',p.email+' の最初の端末は使えなくなります。'+(p.old?'ほかの端末はそのまま使えます。':'')+'本人と番号を確認してください。','approval');
+ else if(p.slot)screen(p.prior?'端末を交換しますか？':'端末を追加しますか？',p.email+' の'+(Number(p.slot)+1)+'台目です。'+(p.prior?'以前の登録は使えなくなります。':'')+'本人と番号を確認してください。');
+ else screen(p.old?'2台目を入れ替えますか？':'端末を追加しますか？',(p.old?'以前の2台目は使えなくなります。':'')+p.email+' の申請です。'+(p.method==='device'?'もう一方の画面と同じ番号なら許可してください。':'本人に直接、または普段の連絡手段で番号を確認してください。'),'approval');
+ add('output',code);
+ async function answer(ok:boolean){
+  if(p.method==='admin')await confirmReviewer(user);
+  const signature=await sign(key,ok&&p.primary?scope:ok?pairScope(p):'decline:'+pairScope(p),uid,p);
+  if(auth.currentUser!==user)return;
+  await runTransaction(db,async tx=>{
+   const ref=pairRef(uid),row=(await tx.get(ref)).data() as Pair|undefined;
+   const now=p.old?row?.swap:row;
+   if(p.old&&(row?.keys.deviceId!==p.old||now?.slot!==p.slot||now?.prior!==p.prior))throw Error("changed");
+   if(auth.currentUser!==user||!now||now.status!=='pending'||!now.created.isEqual(p.created)||
+      now.primary!==p.primary||now.method!==p.method||now.parentId!==p.parentId||now.provider!==p.provider||
+      now.email!==p.email||!deviceKeysEqual(now.keys,p.keys))throw Error('changed');
+   if(ok&&p.primary){
+    const app=doc(db,'applications',uid),prior=(await tx.get(app)).data();
+    if(prior?.keys.deviceId!==p.parentId||prior.keys.accountSigningPublicKey!==p.keys.accountSigningPublicKey||p.method!=='admin')throw Error('changed');
+    tx.update(doc(db,'keyRecovery',uid),{device:p.keys.deviceId});
+    tx.set(app,{keys:p.keys,email:p.email,provider:p.provider,created:p.created,status:'approved',signature,reviewer:user.uid,reviewed:serverTimestamp(),replaced:p.parentId,retired:[...(prior.retired??[]),p.parentId]});
+    tx.set(doc(db,'streamControl','generation'),{changed:serverTimestamp()});
+    if(p.old&&row){
+     if(row.status!=='approved'||row.parentId!==prior.keys.deviceId||row.email!==prior.email||
+       !await valid(row.method==='admin'?TRUSTED_PIN:prior.keys.deviceSigningPublicKey,pairScope(row),uid,row))throw Error('changed');
+     const retained:Pair={keys:row.keys,email:row.email,provider:row.provider,created:row.created,status:'approved',method:'admin',parentId:p.keys.deviceId};
+     const extras:Record<string,Pair>={};
+     for(const [slot,old] of Object.entries(row.extras??{})){
+      if(old.slot!==slot||old.parentId!==prior.keys.deviceId||old.method!=='admin'||!await valid(TRUSTED_PIN,pairScope(old),uid,old))throw Error('changed');
+      const updated={...old,parentId:p.keys.deviceId,reviewer:user.uid};
+      extras[slot]={...updated,signature:await sign(key,pairScope(updated),uid,updated)};
+     }
+     tx.set(ref,{...retained,retired:row.retired??[],...(row.extras?{extras}:{}),reviewer:user.uid,reviewed:serverTimestamp(),signature:await sign(key,pairScope(retained),uid,retained)});
+    }else tx.delete(ref);
+    return;
+   }
+   if(p.old){
+    const retired=[...(row?.retired??[]),...(p.slot?(p.prior?[p.prior]:[]):[p.old])];
+    if(ok&&(!p.slot||p.prior))tx.set(doc(db,'streamControl','generation'),{changed:serverTimestamp()});
+    if(ok&&p.slot&&row){
+     if(row.extras?.[p.slot]?.keys.deviceId!==p.prior)throw Error('changed');
+     const {swap,...keep}=row;
+     tx.set(ref,{...keep,retired,extras:{...row.extras,[p.slot]:{...now,status:'approved',signature,reviewer:user.uid,reviewed:serverTimestamp()}}});
+    }
+    else if(ok)tx.set(ref,{...now,retired,...(row?.extras?{extras:row.extras}:{}),status:'approved',signature,reviewer:user.uid,reviewed:serverTimestamp()});
+    else tx.update(ref,{'swap.status':'denied'});
+    return;
+   }
+   tx.update(ref,{signature,status:ok?'approved':'denied',reviewer:user.uid,reviewed:serverTimestamp()});
+  });
+  if(ok&&(p.primary||(p.slot?p.prior:p.old))){
+   const finish=async()=>{
+    screen('交換の完了を確認しています','接続が戻ると自動で続けます。','waiting');
+    const title=box.querySelector('h1');
+    const active=()=>auth.currentUser===user&&title!==null&&title===box.querySelector('h1');
+    try{
+     const response=await retryFinish(active,async()=>{
+     const token=await user.getIdToken();
+     if(!active())throw Error('cancelled');
+     const r=await fetch('https://covo-next-chat.astro-fray-server.workers.dev/direct',{method:'POST',headers:{Authorization:'Bearer '+token},body:JSON.stringify(p.primary?{op:'finishPrimary',uid,old:p.parentId}:{op:'finishLinked',uid,old:p.slot?p.prior:p.old,slot:p.slot??'1'}),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)});
+     if(r.status>=500)throw Error('temporary');
+     return r;
+     });
+     if(!active())return;
+     if(!response.ok)throw Error('retry');
+     screen('許可しました','以前の端末の利用を停止しました。新しい端末でチャットを開いてください。');
+     button('戻る',refresh,true);
+    }catch{
+     if(!active())return;
+     screen('交換の完了を確認しています','承認は済んでいます。接続を確認し、もう一度試すか、新しい端末でチャットを開いてください。','waiting');
+     button('もう一度試す',finish,true);leave();
+    }
+   };
+   await finish();return;
+  }
+  screen(ok?'許可しました':'申請を断りました',ok?'新しい端末に戻ってください。画面が変わらないときは「結果を確認」を押してください。':'端末は追加されていません。');
+  button('戻る',refresh,true);
+ }
+ button('許可する',()=>answer(true),true);button('心当たりがない・断る',()=>answer(false));leave();
+}
+async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnType<typeof store.read>>){
+ const ref=pairRef(u.uid);
+ const directory=(await getDocFromServer(ref)).data() as Pair|undefined;
+ if(initial&&directory?.retired?.includes(initial.publicKeys.deviceId)){
+  screen("この端末の利用は終了しました","交換前の登録ではチャットを開けません。新しく登録した端末を使ってください。");leave();return;
+ }
+ const request=Object.values(directory?.extras??{}).find(x=>x.keys.deviceId===initial?.publicKeys.deviceId)??directory;
+ const own=box.dataset.reviewer===u.uid&&(parent as Entry&{reviewer?:string}).reviewer===u.uid;
+ const lostPC=()=>{if(own)button('承認用のPCをなくした場合',async()=>{location.hash='manage';await refresh()})};
+ const instructions='管理者登録をしたPCで運営コンソールの「端末の申請を確認」を押し、同じ番号なら許可してください。';
+ let local=initial;
+ if(auth.currentUser!==u)return;
+ function recovery(){
+  if(local)return;
+  button('バックアップから再開',async()=>{
+   const back=Array.from(box.childNodes);
+   const nav=document.querySelector('nav')!,bars=Array.from(nav.childNodes),hidden=nav.hidden;
+   const label=nav.getAttribute('aria-label');
+   screen('バックアップから再開','保存した回復コードを貼り付けてください。次に、普段の端末か管理者に承認を頼みます。','code');
+   const hint=box.querySelector('p')!;
+   let mode:'code'|'passphrase'='code';
+   const input=add('input');input.type='password';input.maxLength=512;input.autocomplete='off';input.setAttribute('aria-label','復旧情報');
+   input.placeholder='COVO1. から始まるコード';
+   input.spellcheck=false;input.autocapitalize='none';
+   input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)box.querySelector<HTMLButtonElement>('button.primary')?.click()};
+   button('次へ',async()=>{
+    if(auth.currentUser!==u)return;
+    if(!input.value.trim()){alert.textContent='入力してください。';input.focus();return}
+
+    if(mode==='code'&&!/^COVO1\.[A-Za-z0-9_-]{43}$/.test(input.value.trim())){
+     alert.textContent='回復コードを最初から最後まで貼り付けてください。';input.focus();return
+    }
+    const data=(await getDocFromServer(doc(db,'keyRecovery',u.uid))).data();
+    if(auth.currentUser!==u||!box.contains(input))return;
+    if(!data||data.device!==parent.keys.deviceId){alert.textContent='この端末で使えるバックアップがありません。';return}
+
+    const result=await openRecoveryBackup(u.uid,parent.keys.accountSigningPublicKey,data.backup,mode,mode==='code'?input.value.trim():input.value).catch(()=>null);
+    input.value='';
+    if(!result){alert.textContent='回復コードか合言葉を確認してください。';return}
+    const restored=await createGeneratedDeviceVault(namespace,u.uid,result.material);
+    if(auth.currentUser!==u||restored.publicKeys.accountSigningPublicKey!==parent.keys.accountSigningPublicKey)throw Error('changed');
+    await rememberHistory(u.uid,restored.publicKeys.deviceId,await prepareHistory(u.uid,result.material.root));
+    await store.add({...restored,firstRegistrationPending:true});
+    await refresh();
+   },true);
+   const other=add('button','以前の合言葉を使う');
+   other.onclick=()=>{
+    mode=mode==='code'?'passphrase':'code';
+    input.value='';alert.textContent='';
+    hint.textContent=mode==='code'?'保存した回復コードを貼り付けてください。次に端末の承認を頼みます。':'回復コードを作ったときの合言葉を入力してください。ログイン用のパスワードとは別です。';
+    input.placeholder=mode==='code'?'回復コード':'合言葉（復旧用パスフレーズ）';
+    other.textContent=mode==='code'?'以前の合言葉を使う':'回復コードを使う';
+    input.focus();
+   };
+   button('戻る',async()=>{
+    if(auth.currentUser!==u||!box.contains(input))return;
+    input.value='';alert.textContent='';box.replaceChildren(...back);
+    nav.replaceChildren(...bars);nav.hidden=hidden;
+    if(label)nav.setAttribute('aria-label',label);
+    box.querySelectorAll('button').forEach(b=>b.disabled=false);
+    box.querySelector<HTMLButtonElement>('button.primary')?.focus();
+   });
+  });
+ }
+ if(request?.status==='approved'){
+  if(!local||!deviceKeysEqual(local.publicKeys,request.keys)){
+   const swap=request.swap;
+   if(swap?.status==='pending'&&Date.now()-swap.created.toMillis()<600000){
+    screen(swap.slot&&!swap.prior?'端末を追加しています':'入れ替えの確認中です','','waiting');
+    if(local&&deviceKeysEqual(local.publicKeys,swap.keys))add('output',await numberFor(u.uid,swap));
+    const hint=add('p',own?instructions:'管理者に番号を伝えてください。承認されると自動で進みます。');
+    followDecision(ref,u,600000,hint,true);button('結果を確認',refresh,true);leave();return;
+   }
+   const recovered=local&&local.publicKeys.accountSigningPublicKey===parent.keys.accountSigningPublicKey&&parent.provider===provider;
+   if(recovered){
+    screen('端末をどう使いますか？','使わなくなった端末を選んでください。管理者が許可すると、選んだ端末だけが使えなくなります。','choose');
+    button('最初の端末を交換する',async()=>{
+     if(!local||auth.currentUser!==u)return;
+     await updateDoc(ref,{swap:{primary:true,email:u.email,keys:local.publicKeys,created:serverTimestamp(),provider,method:'admin',status:'pending',parentId:parent.keys.deviceId,old:request.keys.deviceId}});
+     await refresh();
+    },true);
+   }else screen('2台目を入れ替えますか？',own?'PCで許可すると以前のスマホは使えなくなります。PCはそのまま使えます。':'管理者が許可すると、以前の2台目は使えなくなります。最初の端末はそのまま使えます。','choose');
+   const slots=['2','3','4','5'];
+   const available=request.retired?.includes(request.keys.deviceId)?'1':slots.find(k=>!request.extras?.[k]||request.retired?.includes(request.extras[k].keys.deviceId));
+   async function extra(slot:string){
+    if(!local){local=await createGeneratedDeviceVault(namespace,u.uid);await store.add({...local,firstRegistrationPending:true})}
+    if(auth.currentUser!==u||!request)return;
+    const prior=request.extras?.[slot]?.keys.deviceId;
+    await updateDoc(ref,{swap:{...(slot==='1'?{}:{slot}),...(prior?{prior}:{}),email:u.email,keys:local.publicKeys,created:serverTimestamp(),provider,method:'admin',status:'pending',parentId:parent.keys.deviceId,old:request.keys.deviceId}});
+    await refresh();
+   }
+   if(!recovered){
+    box.querySelector('h1')!.textContent=available?'この端末を追加しますか？':'交換する端末を選んでください';
+    box.querySelector('p')!.textContent=available?'登録済み '+(1+[request,...Object.values(request.extras??{})].filter(r=>!request.retired?.includes(r.keys.deviceId)).length)+' / 6台。追加すると、今の端末も使い続けられます。':'使わなくなった端末を選んでください。ほかの端末はそのまま使えます。';
+   }
+   if(available)button('この端末を追加する',()=>extra(available),!recovered);
+   const choose=add('details','');choose.className='device-replace-list';const heading=document.createElement('summary');heading.textContent='登録済みの端末を交換する';choose.append(heading);
+   choose.open=!available;
+   for(const [k,v] of Object.entries(request.extras??{})){
+    if(request.retired?.includes(v.keys.deviceId))continue;
+    button((Number(k)+1)+'台目を交換・'+new Date(v.created.toMillis()).toLocaleDateString('ja-JP'),()=>extra(k));
+    choose.append(box.lastElementChild!);
+   }
+   if(available!=='1'){
+   button(recovered?'2台目を交換する':own?'2台目を交換・PCに入れ替えを申請':'2台目を交換・管理者に入れ替えを申請',async()=>{
+    if(!local){local=await createGeneratedDeviceVault(namespace,u.uid);await store.add({...local,firstRegistrationPending:true})}
+    if(auth.currentUser!==u)return;
+    await updateDoc(ref,{swap:{email:u.email,keys:local.publicKeys,created:serverTimestamp(),provider,method:'admin',status:'pending',parentId:parent.keys.deviceId,old:request.keys.deviceId}});
+    await refresh();
+   });choose.append(box.lastElementChild!);
+   }
+   if(!choose.querySelector('button'))choose.remove();
+   lostPC();recovery();leave();return;
+  }
+  const pin=request.method==='admin'?TRUSTED_PIN:parent.keys.deviceSigningPublicKey;
+  if(request.parentId!==parent.keys.deviceId||request.email!==u.email||!local||!deviceKeysEqual(local.publicKeys,request.keys)
+     ||!await valid(pin,pairScope(request),u.uid,request)){
+   screen('この端末を追加できません','すでに別の端末が登録されているか、確認が必要です。普段の端末で登録を確認してください。');leave();return;
+  }
+  const unlocked=await unlockDeviceVault(local,await openGeneratedDeviceSecret(namespace,local));
+  if(auth.currentUser!==u)return;
+  screen('端末の確認が完了しました','この端末では次回から番号の確認は不要です。','complete');leave();
+
+  if(!LOCAL||location.pathname==='/friends'){
+   const title=box.querySelector('h1');
+   const stop=onSnapshot(ref,snap=>{
+    if(snap.metadata.fromCache||snap.metadata.hasPendingWrites)return;
+    const pair=request.slot?snap.data()?.extras?.[request.slot]:snap.data();
+    if(snap.data()?.retired?.includes(local?.publicKeys.deviceId)||pair?.status!=='approved'||pair.keys?.deviceId!==local?.publicKeys.deviceId)revoke();
+   },()=>revoke());
+   function revoke(){
+    if(auth.currentUser!==u||box.querySelector('h1')!==title)return;
+    screen('この端末の利用は終了しました','別の端末に入れ替えられたか、利用許可を確認できません。');
+    button('登録状況を確認',refresh);leave();
+   }
+   const observer=new MutationObserver(()=>{if(box.querySelector('h1')!==title){stop();observer.disconnect()}});
+   observer.observe(box,{childList:true});
+  }
+  await chat(u,local.publicKeys,unlocked.deviceSigningKey,unlocked.agreementKey,parent);return;
+ }
+ if(request?.status==='pending'&&Date.now()-request.created.toMillis()<600000){
+  if(!local||!deviceKeysEqual(local.publicKeys,request.keys)){
+   screen('別の端末で確認中です','自分の申請でなければ、普段の端末で断ってください。申請は10分で切れます。','waiting');button('結果を確認',refresh,true);leave();return;
+  }
+  screen('番号を確認してください',request.primary?'最初の端末を交換します。管理者にこの番号を伝えてください。':own&&request.method==='admin'?instructions:request.method==='admin'?'管理者に普段の連絡手段でこの番号を伝えてください。':'普段の端末で「端末の申請を確認」を開き、同じ番号なら「許可する」を押してください。','approval');
+  add('output',await numberFor(u.uid,request));
+  const hint=add('p','申請は10分間有効です。画面が変わらないときは「結果を確認」を押してください。');
+  followDecision(ref,u,Math.min(600000,request.created.toMillis()+600000-Date.now()),hint);
+  button('結果を確認',refresh,true);leave();return;
+ }
+ async function ask(method:'admin'|'device',primary=false){
+  if(!local){local=await createGeneratedDeviceVault(namespace,u.uid);await store.add({...local,firstRegistrationPending:true})}
+  if(auth.currentUser!==u)return;
+  await setDoc(ref,{...(primary?{primary:true}:{}),email:u.email,keys:local.publicKeys,created:serverTimestamp(),provider,method,status:'pending',parentId:parent.keys.deviceId});
+  await refresh();
+ }
+ if(local&&local.publicKeys.accountSigningPublicKey===parent.keys.accountSigningPublicKey&&local.publicKeys.deviceId!==parent.keys.deviceId&&parent.provider===provider){
+  screen('端末をどう使いますか？','今の端末を残すなら追加、使わなくなった端末があるなら交換を選んでください。どちらも承認が必要です。','choose');
+  button('最初の端末を交換する',()=>ask('admin',true),true);
+  button(own?'PCに申請する':'手元にないので管理者に頼む',()=>ask('admin'));
+  if(!own)button('普段の端末に申請する',()=>ask('device'));
+  lostPC();leave();return;
+ }
+ if(own){
+  screen('この端末でも使いますか？','PCとこの画面に出る番号を確認するだけです。次回から確認は不要です。','choose');
+  button('PCに申請する',()=>ask('admin'),true);lostPC();recovery();leave();return;
+ }
+ screen('この端末でも使いますか？','普段使う端末から許可できます。手元になければ、管理者に頼んでください。','choose');
+ button('普段の端末に申請する',()=>ask('device'),true);
+ button('手元にないので管理者に頼む',()=>ask('admin'));recovery();leave();
+}
+
+async function updateStandby(user:User,key:CryptoKey,mode:'save'|'activate',backup:Standby,previous?:string){
+ const token=await user.getIdToken();
+ const proof=await authorizeChange(key,user.uid,token,mode,backup,previous);
+ if(auth.currentUser!==user||locked(user))throw Error('changed');
+ const response=await fetch('https://covo-next-chat.astro-fray-server.workers.dev/direct',{
+  method:'POST',body:JSON.stringify({op:'standby',mode,backup,proof,previous}),
+  headers:{Authorization:'Bearer '+token},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(25000)});
+ if(!response.ok||!(await response.json()).ok)throw Error('changed');
+}
+async function createStandby(user:User,key:CryptoKey,chain:string,previous?:string){
+ if(chain.length>1470){alert.textContent='署名端末の再登録が必要です。';return}
+ const {backup,code}=await prepare(key,user.uid,chain);
+ if(auth.currentUser!==user||locked(user))return;
+ screen('管理者用コードを保存',(previous?'有効にすると前のコードは使えなくなります。':'')+'PCを失ったときに必要です。チャット用の回復コードとは別に、パスワード管理アプリなどへ保存してください。','code');
+ const field=add('input');field.readOnly=true;field.value=code;field.setAttribute('aria-label','管理者用コード');field.onclick=()=>field.select();
+ button('コピー',async()=>{await navigator.clipboard.writeText(code);alert.textContent='コピーしました。'});
+ button('保存したので有効にする',async()=>{
+  if(!box.contains(field))return;
+  try{await updateStandby(user,key,'save',backup,previous)}
+  catch{alert.textContent='保存を確認できません。同じコードを保管したまま再試行してください。';return}
+  field.value='';screen('復旧の準備ができました','新しいPCで運営コンソールを開き、同じGoogleアカウントと管理者用コードを使います。','complete');
+  button('戻る',refresh,true);
+ },true);
+ button('キャンセル',refresh);
+}
+function restoreStandby(user:User,b:Standby){
+ screen('管理者のPCを引き継ぐ','保存した管理者用コードを入力してください。引き継ぐと全端末からログアウトし、このPCで登録申請を承認できるようになります。','code');
+ const field=add('input');field.type='password';field.autocomplete='off';field.placeholder='管理者用コード';field.setAttribute('aria-label','管理者用コード');
+ button('このPCに引き継ぐ',async()=>{
+  const pair=await recover(TRUSTED_PIN,user.uid,b,field.value.trim()).catch(()=>null);
+  field.value='';
+  if(!pair){alert.textContent='管理者用コードを確認してください。';return}
+  if(!box.contains(field)||auth.currentUser!==user||locked(user))return;
+  try{
+   await confirmReviewer(user);
+   await updateStandby(user,pair.privateKey,'activate',b);
+   await installStandby(scope,user.uid,pair);
+  }catch{
+   screen('引き継ぎの完了を確認できません','運営コンソールで再度ログインし、同じコードでやり直してください。','waiting');
+   leave();return;
+  }
+  await signOut(auth);
+  login();
+ },true);
+ button('キャンセル',refresh);
+}
+async function confirmReviewer(user:User){
+ const token=await user.getIdTokenResult();
+ if(auth.currentUser!==user)throw Error('changed');
+ if(Date.now()-Date.parse(token.authTime)>=285000){
+  await reauthenticateWithPopup(user,google);
+  await user.getIdToken(true);
+ }
+ if(auth.currentUser!==user)throw Error('changed');
+}
+async function admin(user:User){
+ screen('登録申請');leave();
+ const adminDoc=(await getDocFromServer(doc(db,'reviewers',user.uid))).data();
+ if(auth.currentUser!==user)return;
+ const restricted=()=>{add('p','登録申請の承認には登録済みの署名端末と承認権限が必要です。');return reviewerPanel(box,alert,false)};
+ if(adminDoc?.registrationSigner!==true||!(adminDoc.manageGrants===true||adminDoc.registrationAllowed===true))return restricted();
+ if(!TRUSTED_PIN){
+  button('このブラウザーで署名鍵を準備',async()=>{
+   const {pin}=await reviewerKey(scope,user.uid,true);
+   screen('管理者の公開鍵','公開鍵が登録されるまで承認できません。');add('code',pin);leave();
+  },true);return;
+ }
+ const signer=await reviewerKey(scope,user.uid).catch(()=>null);
+ if(!signer||signer.pin!==(adminDoc.activePin??TRUSTED_PIN)){
+  if(adminDoc.standby){
+   screen('管理者のPCを変更しますか？','以前のPCをなくした場合は、保存した管理者用コードで引き継げます。普段のスマホではチャットを開いてください。','choose');
+   button('管理者用コードで引き継ぐ',async()=>restoreStandby(user,adminDoc.standby),true);
+   button('チャットを開く',async()=>{location.assign('/#talk')});leave();return reviewerPanel(box,alert,false);
+  }
+  if(location.hash==='#manage'){
+   screen('このPCには承認の登録がありません','管理者用コードの準備がまだです。登録済みのPCが使える場合は、運営コンソールで「PCの紛失に備える」を選んでください。使えない場合は署名端末の再登録が必要です。','choose');
+   button('チャットに戻る',async()=>{location.hash='talk';await refresh()},true);leave();return;
+  }
+  return restricted();
+ }
+ button(adminDoc.standby?'管理者用コードを再発行':'PCの紛失に備える',async()=>{await confirmReviewer(user);await createStandby(user,signer.key,signer.chain,adminDoc.standby?.iv)});
+ const pending=await getDocsFromServer(query(collection(db,'applications'),where('status','==','pending'),limit(30)));
+ if(auth.currentUser!==user)return;
+
+ for(const d of pending.docs){
+  if(d.id===user.uid)continue;
+  const entry=d.data() as Entry;
+  const row=add('div');
+  row.dataset.reviewAddress=entry.email;
+  row.dataset.requestTime=entry.created.toDate().toLocaleString('ja-JP');
+  row.dataset.reviewStatus=entry.provider==='password-manual'?'メール未確認・本人を確認してから承認してください':entry.provider==='password'?'メール確認済み · 鍵の準備完了':'Google · 鍵の準備完了';
+  row.append(button('承認',async()=>{
+   await confirmReviewer(user);
+   const signature=await sign(signer.key,scope,d.id,entry);
+   if(!await valid(TRUSTED_PIN,scope,d.id,{...entry,status:'approved',signature}))throw Error('signer');
+   if(auth.currentUser!==user)return;
+   await runTransaction(db,async tx=>{
+    const latest=(await tx.get(d.ref)).data();
+    if(auth.currentUser!==user||latest?.status!=='pending'||!latest.created.isEqual(entry.created)||latest.email!==entry.email||latest.provider!==entry.provider||latest.keys?.deviceId!==entry.keys.deviceId)throw Error('changed');
+    tx.update(d.ref,{reviewer:user.uid,signature,status:'approved',reviewed:serverTimestamp()});
+   });
+   alert.textContent=entry.email+' を承認しました。';
+   row.replaceChildren();row.dispatchEvent(new Event('review-complete',{bubbles:true}));
+  },true));
+  row.append(button('却下',async()=>{
+   if(!confirm(entry.email+' の登録申請を却下しますか？ 申請が取り消され、本人は再申請できます。'))return;
+   await confirmReviewer(user);
+   await runTransaction(db,async tx=>{
+    const latest=(await tx.get(d.ref)).data();
+    if(auth.currentUser!==user||latest?.status!=='pending'||!latest.created.isEqual(entry.created)||latest.email!==entry.email||latest.provider!==entry.provider||latest.keys?.deviceId!==entry.keys.deviceId)throw Error('changed');
+    tx.delete(d.ref);
+   });
+   alert.textContent=entry.email+' の申請を却下しました。';
+   row.replaceChildren();row.dispatchEvent(new Event('review-complete',{bubbles:true}));
+  }));
+ }
+ button('端末の申請を確認',async()=>{
+  const results=await getDocsFromServer(query(collection(db,'secondDevice'),where('status','==','pending'),where('method','==','admin'),where('created','>',new Date(Date.now()-600000)),limit(30)));
+  const d=results.docs.find(d=>d.id===user.uid)??results.docs.find(d=>d.data().method==='admin'&&Date.now()-d.data().created.toMillis()<600000);
+  if(!d){
+   const swaps=await getDocsFromServer(query(collection(db,'secondDevice'),where('swap.status','==','pending'),where('swap.created','>',new Date(Date.now()-600000)),limit(30)));
+   const next=swaps.docs.find(d=>d.id===user.uid)??swaps.docs[0];
+   if(next)return review(user,signer.key,next.id,next.data().swap);
+   alert.textContent='確認が必要な端末はありません。';return;
+  }
+  await review(user,signer.key,d.id,d.data() as Pair);
+ });
+ button('申請一覧を更新',refresh).slot='reload-review';
+ return reviewerPanel(box,alert);
+}
+function locked(u:User){
+ return lockGate?.(u,()=>{screen('チャットをロックしました');document.querySelectorAll('dialog[open]').forEach(d=>(d as HTMLDialogElement).close())},()=>{if(auth.currentUser===u)void run(refresh)});
+}
+async function refresh(){
+ const u=auth.currentUser;
+ displayedUid=u?.uid??null;
+ if(!u)return login();
+ if(locked(u))return;
+ const token=await u.getIdTokenResult();
+ if(auth.currentUser!==u||locked(u))return;
+ if(localStorage.getItem('next-removal/'+u.uid)){
+  screen('アカウント削除の確認','削除を中断した場合は本人確認して続けてください。');
+  const event=new CustomEvent('next-removal-panel',{detail:box,cancelable:true});
+  if(window.dispatchEvent(event))leave();
+  return;
+ }
+ const manual=!u.emailVerified;
+ if(manual&&token.signInProvider!=='password')return verification(u);
+ const reviewer=!manual&&token.claims.covoReviewer===true&&token.signInProvider==='google.com';
+ const preferChat=consoleUid!==u.uid&&location.pathname!=='/admission.html'&&location.hash!=='#manage'&&
+  (localStorage.getItem('next-use-chat/'+u.uid)==='1'||(reviewer&&!personal&&TRUSTED_PIN&&!(await reviewerKey(scope,u.uid).catch(()=>null))));
+ if(auth.currentUser!==u||locked(u))return;
+ if(reviewer&&(!personal||personalConsole)&&!preferChat&&location.hash!=='#talk'){
+  consoleUid=u.uid;
+  return admin(u);
+ }
+ if(reviewer&&!personal)box.dataset.reviewer=u.uid;else delete box.dataset.reviewer;
+ const ref=doc(db,'applications',u.uid);
+ const snapshot=await getDocFromServer(ref).catch(error=>{
+  // Earlier deployed rules require email verification even for an own-document read.
+  if(manual&&error?.code==='permission-denied')return null;
+  throw error;
+ });
+ if(auth.currentUser!==u||locked(u))return;
+ if(!snapshot)return verification(u);
+ if(personal&&reviewer&&(!snapshot.exists()||snapshot.data()?.status==="pending")){
+  screen("管理者のチャットを有効にする","管理者アカウントの初回設定を行うと、この画面からもチャットを利用できます。","choose");
+  button("管理者のチャットを開く",async()=>{location.replace((location.pathname==="/admission.html"?"/":"/admission.html")+"#talk")},true);
+  button("アカウントを選び直す",async()=>{await signOut(auth);login()});
+  return;
+ }
+ if(reviewer&&!personal&&(!snapshot.exists()||snapshot.data()?.status==='pending')){
+  if(Date.now()-Date.parse(token.authTime)>=300000){
+   screen('最初の端末を確認します','初回だけGoogleで本人確認をしてください。','choose');
+   button('Googleで確認',async()=>{await reauthenticateWithPopup(u,google);await refresh()},true);leave();return;
+  }
+  const signer=await reviewerKey(scope,u.uid).catch(()=>null);
+  const r=signer?(await getDocFromServer(doc(db,'reviewers',u.uid))).data():null;
+  if(auth.currentUser!==u||locked(u))return;
+  if(!signer||signer.pin!==(r?.activePin??TRUSTED_PIN)||!r?.registrationSigner||!(r.manageGrants||r.registrationAllowed)){
+   screen('最初は管理者登録をしたブラウザーで開いてください','そこでチャットを始めると、この端末も追加できます。');button('もう一度確認',refresh);leave();return;
+  }
+  screen('このアカウントでチャットを始めますか？',u.email+' を使います。次回からこの端末の登録は不要です。');
+  button('チャットを始める',async()=>{
+   let v=await store.read(u.uid);
+   if(!v&&!snapshot.exists()){
+    v=await createGeneratedDeviceVault(namespace,u.uid);
+    await store.add({...v,firstRegistrationPending:true});
+   }
+   if(!v||!v.localUnlock||auth.currentUser!==u||locked(u))throw Error('vault');
+   const keys=v.publicKeys;
+   if(!snapshot.exists())await setDoc(ref,{keys,email:u.email,created:serverTimestamp(),status:'pending',provider:'google.com'});
+   await runTransaction(db,async tx=>{
+    const a=(await tx.get(ref)).data() as Entry;
+    if(!a||a.provider!=='google.com'||a.email!==u.email||!deviceKeysEqual(keys,a.keys))throw Error('changed');
+    if(a.status==='approved')return;
+    const signature=await sign(signer.key,scope,u.uid,a);
+    if(!await valid(TRUSTED_PIN,scope,u.uid,{...a,status:'approved',signature})||auth.currentUser!==u||locked(u))throw Error('signer');
+    tx.update(ref,{reviewer:u.uid,signature,status:'approved',reviewed:serverTimestamp()});
+   });
+   await refresh();
+  },true);leave();return;
+ }
+ if(!snapshot.exists()){
+  const apply=async()=>{
+   let vault=await store.read(u.uid);
+   if(!vault){
+    vault=await createGeneratedDeviceVault(namespace,u.uid);
+    await store.add({...vault,firstRegistrationPending:true});
+   }
+   if(auth.currentUser!==u) return;
+   if(vault.registered || !vault.localUnlock)throw Error('vault');
+   try{   await setDoc(ref,{keys:vault.publicKeys,email:u.email,created:serverTimestamp(),status:'pending',provider:manual?'password-manual':token.signInProvider});}
+   catch(error){
+    if((error as {code?:string}).code==='permission-denied'&&(await getDocFromServer(doc(db,'serviceState','admission'))).data()?.paused){
+     screen('現在、新規申請の受付を停止しています','しばらくしてからもう一度お試しください。');leave();return;
+    }
+    throw error;
+   }
+   waiting();
+  };
+  if(manual)return verification(u,()=>run(apply));
+  screen('利用を申請しますか？',u.email+(personal?' で申請します。元の管理画面で「申請一覧を更新」を押して承認してください。':' で申請します。許可されたら、この画面に戻ってください。'));
+  button('管理者に申請する',apply,true);leave();return;
+ }
+ const entry=snapshot.data() as Entry;
+ if(manual&&entry.provider!=='password-manual')return verification(u);
+ if(entry.email!==u.email){screen('登録情報が変わっています','以前の申請内容を確認してください。');leave();return}
+ if(entry.status==='pending')return waiting();
+ if(!await valid(TRUSTED_PIN,scope,u.uid,entry)){
+  screen('承認を確認できません','管理者に確認してください。この端末ではまだチャットを開けません。');
+  button('もう一度確認',refresh);leave();return;
+ }
+ const vault=await store.read(u.uid);
+ if(vault&&(entry as Entry&{retired?:string[]}).retired?.includes(vault.publicKeys.deviceId)){
+  screen('この端末の利用は終了しました','最初の端末を交換したため、この登録ではチャットを開けません。新しい端末から利用してください。');leave();return;
+ }
+ if(!vault || !deviceKeysEqual(vault.publicKeys,entry.keys)){
+  return link(u,entry,token.signInProvider!,vault);
+ }
+ const unlocked=await unlockDeviceVault(vault,await openGeneratedDeviceSecret(namespace,vault));
+ if(auth.currentUser!==u)return;
+ screen('承認と端末の確認が完了しました','この端末では次回から確認は不要です。');
+ button('端末の申請を確認',async()=>{
+  const p=(await getDocFromServer(pairRef(u.uid))).data() as Pair|undefined;
+  if(!p||p.status!=='pending'||p.method!=='device'||p.parentId!==entry.keys.deviceId||Date.now()-p.created.toMillis()>=600000){
+   alert.textContent='確認が必要な端末はありません。';return;
+  }
+  await review(u,unlocked.deviceSigningKey,u.uid,p);
+ },true);
+ leave();
+ {
+  const controls=Array.from(box.querySelectorAll('button'));
+  controls.forEach(b=>b.disabled=true);
+  try{await chat(u,vault.publicKeys,unlocked.deviceSigningKey,unlocked.agreementKey)}
+  finally{controls.forEach(b=>b.disabled=false)}
+ }
+}
+const chatEndpoint='https://covo-next-chat.astro-fray-server.workers.dev/direct';
+function maintenanceScreen(user:User,service: {serverNow:number; maintenanceUntil?:number|null; notice?:{title:string;text:string;start:number;end:number}|null}){
+ screen('ただいまメンテナンス中です','サービスを一時停止しています。');
+ const main=box.closest('main')!;
+ main.dataset.authView='maintenance';
+ if(service.maintenanceUntil) add('p','解除予定 '+new Date(service.maintenanceUntil).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'})+'（日本時間）');
+ const announcement=document.createElement('section');
+ announcement.className='admission-maintenance-notice';
+ announcement.setAttribute('aria-label','運営のお知らせ');
+ announcement.hidden=true;box.append(announcement);
+ button('状態を再確認',refresh,true);
+ const manage=document.createElement('a');
+ manage.textContent='運営コンソールを開く';
+ manage.href=personal?'/admission.html?view=manage&session=personal#manage':'/admission.html?view=manage#manage';
+ manage.className='admission-console-link';
+ manage.hidden=true;
+ box.append(manage);
+ leave();
+ let timer:number|undefined,retried=false;
+ const initial=performance.now();
+ const update=()=>{
+  clearTimeout(timer);
+  if(document.hidden)return;
+  const now=service.serverNow+Math.max(0,performance.now()-initial);
+  const notice=service.notice;
+  if(notice&&now>=notice.start&&now<notice.end){
+   if(announcement.hidden){
+    const heading=document.createElement('h2'),body=document.createElement('p');
+    heading.textContent=notice.title;body.textContent=notice.text;announcement.replaceChildren(heading,body);announcement.hidden=false;
+   }
+  }else if(!announcement.hidden){announcement.hidden=true;announcement.replaceChildren()}
+  if(service.maintenanceUntil&&now>=service.maintenanceUntil&&!retried){
+   if(busy){timer=window.setTimeout(update,250);return}
+   retried=true;void run(refresh);return;
+  }
+  const next=Math.min(...[notice?.start,notice?.end,service.maintenanceUntil].filter((at):at is number=>typeof at==='number'&&at>now));
+  if(Number.isFinite(next))timer=window.setTimeout(update,Math.min(next-now+25,2_147_483_647));
+ };
+ document.addEventListener('visibilitychange',update);
+ const access=new AbortController();
+ endWait=()=>{access.abort();clearTimeout(timer);document.removeEventListener('visibilitychange',update)};
+ void (async()=>{
+  const info=await user.getIdTokenResult();
+  if(access.signal.aborted||auth.currentUser!==user||info.claims.covoReviewer!==true||info.signInProvider!=='google.com')return;
+  const response=await fetch(chatEndpoint,{method:'POST',body:JSON.stringify({op:'control',cmd:'rights'}),
+   headers:{Authorization:'Bearer '+info.token},cache:'no-store',redirect:'error',signal:AbortSignal.any([access.signal,AbortSignal.timeout(6500)])});
+  if(response.ok&&(await response.json()).canOpenConsole===true&&!access.signal.aborted&&auth.currentUser===user)manage.hidden=false;
+ })().catch(()=>{});
+ update();
+}
+let maintenanceListener:AbortController|undefined;
+async function chat(u:User,keys:Entry['keys'],key:CryptoKey,agreement:CryptoKey,parent?:Entry){
+ if(auth.currentUser!==u||locked(u))return;
+ if(box.dataset.reviewer===u.uid)localStorage.setItem('next-use-chat/'+u.uid,'1');
+ settings(u,box);
+ if(!LOCAL){
+  const title=box.querySelector('h1');
+  const live=()=>auth.currentUser===u&&box.querySelector('h1')===title&&!locked(u);
+  maintenanceListener?.abort();
+  const listener=maintenanceListener=new AbortController();
+  window.addEventListener('next-maintenance',event=>{
+   const {uid,service}=(event as CustomEvent).detail;
+   if(live()&&uid===u.uid&&service?.maintenance?.all){listener.abort();maintenanceScreen(u,service)}
+  },{signal:listener.signal});
+  try{
+   const bundled=typeof PROTECTED_UI!=='undefined'&&PROTECTED_UI;
+   const token=await u.getIdToken(),body=JSON.stringify({op:'app',...(bundled?{ui:true}:{})});
+   const proof=await prove(key,JSON.stringify(['friends-v1',token,body]));
+   if(!live())return;
+   const response=await fetch(chatEndpoint,{method:'POST',body,
+    headers:{Authorization:'Bearer '+token,'X-Device':proof},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(18000)});
+   if(response.status===401&&auth.currentUser===u){await auth.signOut();return}
+   if(response.status===503){
+    const value=await response.json().catch(()=>null);
+    if(live()&&value?.error==='maintenance'&&value.service?.maintenance?.all){listener.abort();maintenanceScreen(u,value.service);return}
+   }
+   if(!response.ok)throw Error('access');
+   const payload=bundled?await response.json() as {transport:string;workspace:UiPackage}:null;
+   const url=URL.createObjectURL(new Blob([payload?payload.transport:await response.arrayBuffer()],{type:'text/javascript'}));
+   try{
+    if(!live())return;
+    const [{enter},workspace]=await Promise.all([import(url),typeof PROTECTED_UI!=='undefined'&&PROTECTED_UI
+     ?loadUi<typeof import('../full-app/bridge')>(payload!.workspace):import('./workspace')]);
+    if(live()){
+     delete box.closest('main')!.dataset.admissionStep;
+     const {directory}=workspace;
+     await enter(u,keys,key,box,live,agreement,parent,directory,bindNext);
+    }
+   }finally{URL.revokeObjectURL(url)}
+  }catch{
+   if(live()){
+    screen('Covoを開けませんでした','接続を確認し、もう一度お試しください。');
+    box.closest('main')!.dataset.authView='connection';
+    button('もう一度開く',refresh,true);leave();
+   }
+  }
+  return;
+ }else{
+ if(location.pathname==='/friends'){
+  const title=box.querySelector('h1');
+  const live=()=>auth.currentUser===u&&box.querySelector('h1')===title;
+  const [{enter},{directory}]=await Promise.all([import('../chat-lab/friends.mjs'),import('./workspace')]);
+  if(live())await enter(u,keys,key,box,live,agreement,undefined,directory);
+  return;
+ }
+ if(!(window as any).enterLab)return;
+ const title=box.querySelector('h1');
+ const live=()=>auth.currentUser===u&&box.querySelector('h1')===title;
+ const {enter}=await import('../chat-lab/admitted.mjs');
+ if(live())await enter(u,keys,key,box,live);
+ }
+}
+function waiting(){
+ screen('承認を待っています');
+ box.closest('main')!.dataset.authView='waiting';
+ const status=document.createElement('span');
+ status.className='admission-status';
+ status.textContent='申請済み';
+ box.prepend(status);
+ const hint=add('p',personal?'元の管理画面で「申請一覧を更新」を押し、この申請を承認してください。承認後にここへ戻ると利用を開始できます。':'申請を送りました。許可されると自動で切り替わります。');
+ if(auth.currentUser)followDecision(doc(db,'applications',auth.currentUser.uid),auth.currentUser,600000,hint);
+ button('承認状況を確認',refresh,true);leave();
+}
+try{
+ await auth.authStateReady();
+ auth.onAuthStateChanged(u=>{
+  if(!busy && (u?.uid??null)!==displayedUid){
+   screen('ログインを確認しています');void run(refresh);
+  }
+ });
+ await run(refresh);
+ await waitForLoginStyle();
+}finally{
+ finishStartup();
+}

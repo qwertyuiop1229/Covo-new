@@ -1,0 +1,21 @@
+const theme=document.querySelector('#theme');
+const layout=document.querySelector('#layout');
+const messages=document.querySelector('.messages');
+const draft=document.querySelector('#draft');
+theme.addEventListener('change',()=>{document.documentElement.dataset.theme=theme.value});
+layout.addEventListener('change',()=>{messages.dataset.layout=layout.value});
+document.querySelector('form').addEventListener('submit',event=>{
+ event.preventDefault();
+ const text=draft.value.trim();
+ if(!text)return;
+ const article=document.createElement('article');
+ article.className='mine';
+ const author=document.createElement('strong');
+ author.textContent='自分';
+ const body=document.createElement('p');
+ body.textContent=text;
+ article.append(author,body);
+ messages.append(article);
+ draft.value='';
+ draft.focus();
+});

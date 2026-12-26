@@ -1,0 +1,1716 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+
+async function setting(page,tab,name,on){
+ await page.locator('.covo-app-shell').getByLabel('ユーザー設定',{exact:true}).click();
+ const dialog=page.getByRole('dialog',{name:'ユーザー設定'});
+ await dialog.getByRole('button',{name:tab,exact:true}).click();
+ const control=dialog.getByRole('switch',{name,exact:true});
+ await control.waitFor();
+ if((await control.getAttribute('aria-checked')==='true')!==on)await control.click();
+ assert.equal(await control.getAttribute('aria-checked'),String(on));
+ await dialog.getByLabel('設定を閉じる',{exact:true}).click();
+ await dialog.waitFor({state:'hidden'});
+}
+
+async function composerSettings(sender,receiver,label,tabLabel){
+ const editor=sender.getByLabel(label,{exact:true});
+ const log=receiver.getByRole('log');
+ await setting(sender,'メッセージ','Enterで送信',false);
+ await editor.fill(tabLabel+'の下書き');
+ await editor.press('Enter');
+ assert.equal(await editor.evaluate(el=>el.hasAttribute('contenteditable')?el.innerText:el.value).then(s=>s.includes('\n')),true);
+ assert.equal(await log.getByText(tabLabel+'の下書き',{exact:true}).count(),0);
+ await setting(sender,'メッセージ','Enterで送信',true);
+ const text=tabLabel+'のEnter送信';
+ await editor.fill(text);
+ await editor.press('Shift+Enter');
+ assert.equal(await editor.evaluate(el=>el.hasAttribute('contenteditable')?el.innerText:el.value).then(s=>s.includes('\n')),true);
+ await editor.fill(text);
+ await editor.dispatchEvent('keydown',{key:'Enter',code:'Enter',isComposing:true});
+ assert.equal(await log.getByText(text,{exact:true}).count(),0);
+ await editor.press('Enter');
+ await log.getByText(text,{exact:true}).waitFor();
+ assert.equal(await log.getByText(text,{exact:true}).count(),1);
+ const thread=sender.locator('.covo-app-shell[data-bubbles]').filter({has:sender.getByLabel(label,{exact:true})}).last();
+ await setting(sender,'アクセシビリティ','モーションを減らす',true);
+ assert.equal(await thread.getAttribute('data-reduce-motion'),'true');
+ const own=thread.getByRole('log').getByText(text,{exact:true});
+ await own.waitFor();
+ assert.ok(await own.evaluate(el=>parseFloat(getComputedStyle(el).transitionDuration)<.01));
+ assert.equal(await own.evaluate(el=>getComputedStyle(el).getPropertyValue('--covo-message-font').trim()),'18px');
+ const baseline=await own.evaluate(el=>getComputedStyle(el).backgroundColor);
+ await own.click({button:'right'});
+ const menu=sender.getByLabel('メッセージの操作',{exact:true});
+ await menu.waitFor();
+ assert.notEqual(await own.evaluate(el=>getComputedStyle(el).backgroundColor),baseline);
+ assert.equal(await own.evaluate(el=>getComputedStyle(el.closest('article')).outlineStyle),'none');
+ await sender.keyboard.press('Escape');
+ await menu.waitFor({state:'hidden'});
+ assert.equal(await own.evaluate(el=>getComputedStyle(el).getPropertyValue('--covo-message-gap').trim()),'20px');
+ assert.equal(await sender.evaluate(()=>getComputedStyle(document.documentElement).zoom),'1.05');
+ const input=thread.getByLabel(label,{exact:true});
+ await input.press('Control+k');
+ const quick=sender.getByRole('dialog',{name:'クイックスイッチャー'});
+ await quick.waitFor();
+ await sender.keyboard.press('Escape');
+ await quick.waitFor({state:'hidden'});
+ console.log(tabLabel+' composer, IME, motion and keyboard passed');
+}
+export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host,liveTest,count,reviewer,password,email,selectGoogle}){
+ let requests=0;
+ for(const p of [mail,g]){
+  p.on('request',r=>{if(r.url().endsWith('/direct')||new URL(r.url()).port==='8795')requests++});
+  await p.setViewportSize({width:1280,height:800});
+  await p.getByLabel('ユーザーID',{exact:true}).fill(p===mail?'sora':'dev');
+  await click(p,'このIDで始める');
+  await p.locator('.covo-app-shell').first().waitFor();
+  await click(p,'フレンド');
+ }
+ await mail.locator('.covo-app-shell').getByLabel('ユーザー設定',{exact:true}).click();
+ const dialog=mail.getByRole('dialog',{name:'ユーザー設定'});
+ await dialog.getByText('Googleを連携',{exact:true}).waitFor();
+ await dialog.getByRole('list',{name:'設定済みのログイン方法'}).getByText('メールとパスワード',{exact:true}).waitFor();
+ await dialog.getByRole('region',{name:'アカウントの削除'}).getByRole('button',{name:'アカウントを削除',exact:true}).waitFor();
+ await dialog.getByRole("button",{name:"セキュリティセンター",exact:true}).click();
+ await dialog.getByRole("button",{name:"端末の操作を開く",exact:true}).click();
+ const deviceTools=mail.getByRole("dialog",{name:"この端末",exact:true});
+ await deviceTools.getByRole("button",{name:"ログアウト",exact:true}).waitFor();
+ await deviceTools.getByRole("button",{name:"閉じる",exact:true}).click();
+ await dialog.getByRole("button",{name:"プロフィール",exact:true}).click();
+ const avatar=dialog.getByRole('button',{name:'プロフィール画像を変更'});
+ await avatar.hover();
+ const [chooser]=await Promise.all([mail.waitForEvent('filechooser'),avatar.click()]);
+ await chooser.setFiles({
+  name:'profile.png',mimeType:'image/png',
+  buffer:readFileSync(new URL('../../public/covo-splash-mark.png',import.meta.url)),
+ });
+ await dialog.getByText('プロフィール画像の位置を調整',{exact:true}).waitFor();
+ await dialog.getByRole('button',{name:'適用',exact:true}).click();
+ await avatar.locator('img[src^="data:image/"]').waitFor();
+ const theme=dialog.getByRole('button',{name:'ミッドナイト',exact:true});
+ await theme.click();
+ assert.equal(await theme.getAttribute('aria-pressed'),'true');
+ const banner=dialog.getByRole('button',{name:'バナーカラー #5485CE',exact:true});
+ await banner.click();
+ assert.equal(await banner.getAttribute('aria-pressed'),'true');
+ const decoration=dialog.getByRole('button',{name:'フロスト',exact:true});
+ await decoration.click();
+ assert.equal(await decoration.getAttribute('aria-pressed'),'true');
+ const bio=dialog.locator('textarea[maxlength="190"]');
+ await bio.fill('新環境でプロフィールを確認');
+ await dialog.getByRole('button',{name:'変更を保存',exact:true}).click();
+ await dialog.getByRole('button',{name:'保存中…',exact:true}).waitFor({state:'hidden'});
+ await dialog.getByRole('button',{name:'変更を保存',exact:true}).waitFor({state:'hidden',timeout:7000});
+ if(liveTest){
+  const bannerEditor=dialog.locator('[data-image-kind=banner]');
+  const bannerButton=dialog.getByRole('button',{name:'背景画像を変更'});
+  assert.equal(await dialog.getByRole('button',{name:'背景画像を選択'}).count(),0);
+  const [bannerChooser]=await Promise.all([mail.waitForEvent('filechooser'),bannerButton.click()]);
+  await bannerChooser.setFiles({name:'banner.png',mimeType:'image/png',buffer:readFileSync(new URL('../../public/covo-splash-mark.png',import.meta.url))});
+  await bannerEditor.getByRole('button',{name:'適用',exact:true}).click();
+  await bannerButton.locator('img[src^="data:image/"]').waitFor();
+  await dialog.getByRole('button',{name:'変更を保存',exact:true}).click();
+  await dialog.getByRole('button',{name:'保存中…',exact:true}).waitFor({state:'hidden'});
+  await dialog.getByRole('button',{name:'変更を保存',exact:true}).waitFor({state:'hidden'});
+  const stored=async()=>JSON.parse((await liveTest.db.prepare("SELECT profile FROM next_profiles WHERE uid=(SELECT uid FROM handles WHERE name='sora')").first()).profile);
+  assert.match((await stored()).bannerUrl,/^data:image\/(webp|jpeg);base64,/);
+  assert.ok((await stored()).bannerUrl.length<=32000);
+  assert.ok((await stored()).avatarUrl.length<=8192);
+  const previewCard=dialog.locator('.covo-profile-preview');
+  const resetAvatar=previewCard.getByRole('button',{name:'プロフィール画像を初期状態に戻す'});
+  const resetBanner=previewCard.getByRole('button',{name:'背景画像を初期状態に戻す'});
+  for(const width of [1280,390]){
+   await mail.setViewportSize({width,height:800});
+   const card=await bannerButton.boundingBox();
+   assert.ok((await resetAvatar.boundingBox()).y>card.y+card.height);
+   assert.ok((await resetBanner.boundingBox()).y>card.y+card.height);
+  }
+  await mail.setViewportSize({width:1280,height:800});
+  await resetBanner.click();
+  await dialog.getByRole('button',{name:'変更を保存',exact:true}).click();
+  await dialog.getByRole('button',{name:'保存中…',exact:true}).waitFor({state:'hidden'});
+  await dialog.getByRole('button',{name:'変更を保存',exact:true}).waitFor({state:'hidden'});
+  assert.equal((await stored()).bannerUrl,undefined);
+ }
+ console.log('profile saved');
+ await dialog.getByRole('button',{name:'外観',exact:true}).click();
+ const preview=dialog.locator('.covo-settings-chat-preview');
+ const canvasColor=()=>preview.evaluate(el=>getComputedStyle(el).backgroundColor);
+ const initial=await canvasColor();
+ await dialog.getByText('ライト',{exact:true}).click();
+ assert.notEqual(await canvasColor(),initial);
+ const light=await canvasColor();
+ await dialog.getByText('オニキス',{exact:true}).click();
+ assert.notEqual(await canvasColor(),light);
+ await dialog.getByText('ライト',{exact:true}).click();
+ await dialog.getByText('吹き出し',{exact:true}).click();
+ if(process.env.COVO_SETTINGS_TEST){
+  await dialog.getByRole('slider',{name:'チャットフォントサイズ'}).fill('18');
+  await dialog.getByRole('slider',{name:'メッセージグループ間のスペース'}).fill('20');
+  await dialog.getByRole('slider',{name:'ズームレベル'}).fill('105');
+ }
+ assert.equal(await preview.getAttribute('data-layout'),'bubbles');
+ assert.equal(await preview.locator('.covo-settings-preview-own').evaluate(el=>getComputedStyle(el).flexDirection),'row-reverse');
+ await mail.getByLabel('設定を閉じる',{exact:true}).click();
+ await dialog.waitFor({state:'hidden'});
+ if(liveTest){
+  await mail.getByLabel('プロフィールとステータスを変更',{exact:true}).first().click();
+  await mail.getByText('退席中',{exact:true}).first().click();
+  await mail.waitForTimeout(400);
+  const value=await liveTest.db.prepare("SELECT profile FROM next_profiles LIMIT 1").first('profile');
+  assert.equal(JSON.parse(value).avatarDecoration,'frost');
+  assert.equal(JSON.parse(value).bannerColor.toUpperCase(),'#5485CE');
+  assert.match(JSON.parse(value).avatarUrl,/^data:image\/(webp|jpeg);base64,/);
+  assert.equal(JSON.parse(value).status,'idle');assert.equal(JSON.parse(value).bio,'新環境でプロフィールを確認');
+ }
+ await click(mail,'フレンドを追加');
+ await g.getByRole('button',{name:/保留中/}).first().click();
+ const ask=async()=>{
+  await mail.getByPlaceholder(/ユーザーIDを入力/).fill('@dev');
+  await click(mail,'フレンド申請を送信');
+  await g.getByLabel('sora を承認').waitFor();
+ };
+ await ask();await click(g,'sora を拒否');
+ await g.getByLabel('sora を承認').waitFor({state:'hidden'});
+ await mail.evaluate(()=>window.addEventListener('next-signal',e=>{if(e.detail.presence?.length||e.detail.connected)document.body.dataset.connected='yes'}));
+ await ask();await click(g,'sora を承認');
+ if(liveTest){
+  await mail.locator('body[data-connected=yes]').waitFor({timeout:7000});
+  console.log('friend online via active sockets');
+ }
+ const open=async(p,name)=>p.locator('.covo-dm-item .covo-directory-row').filter({hasText:name}).first().click();
+ const home=mail.locator('.dc-server-item').filter({has:mail.getByRole('button',{name:'ダイレクトメッセージ',exact:true})}).first();
+ await home.waitFor();
+ if(process.env.COVO_SETTINGS_TEST){
+  const divider=mail.getByRole('separator',{name:'チャンネルリストの幅を調整'});
+  await divider.press('End');
+  assert.equal(await divider.getAttribute('aria-valuenow'),'380');
+  await divider.press('ArrowLeft');
+  assert.equal(await divider.getAttribute('aria-valuenow'),'368');
+  await divider.press('Enter');
+  assert.equal(await divider.getAttribute('aria-valuenow'),'248');
+ }
+ assert.ok(await home.evaluate(item=>{
+  const pill=item.querySelector('.dc-pill').getBoundingClientRect();
+  const icon=item.querySelector('button').getBoundingClientRect();
+  return Math.abs(pill.top+pill.height/2-icon.top-icon.height/2)<1;
+ }));
+ await click(mail,"フレンド");
+ await mail.setViewportSize({width:1500,height:800});
+ const friend=mail.locator(".covo-friend-row").filter({hasText:"dev"});
+ await friend.hover();
+ const geometry=await friend.evaluate(row=>{
+  const list=row.parentElement,
+   dot=row.querySelector(".covo-status-dot").getBoundingClientRect();
+  return {overflow:list.scrollWidth>list.clientWidth,radius:parseFloat(getComputedStyle(row).borderRadius),
+   dot:Math.abs(dot.width-dot.height)};
+ });
+ assert.equal(geometry.overflow,false);assert.ok(geometry.radius>=8&&geometry.dot<1);
+ const seam=await friend.evaluate(row=>{
+  const view=row.closest(".covo-friends-view"),section=view.querySelector(".covo-active-friends");
+  const line=getComputedStyle(view,"::after"),layout=view.getBoundingClientRect(),body=section.getBoundingClientRect();
+  return {offset:Math.abs(layout.right-body.left-body.width),width:line.width,top:line.top,bottom:line.bottom,visible:line.content!== "none"};
+ });
+ assert.ok(seam.offset<=1&&Math.abs(parseFloat(seam.width)-1)<0.05&&seam.top==="0px"&&seam.bottom==="0px"&&seam.visible,JSON.stringify(seam));
+ if(process.env.COVO_SETTINGS_TEST){
+  const divider=mail.getByRole("separator",{name:"チャンネルリストの幅を調整"});
+  const rect=await divider.boundingBox(),session=await mail.context().newCDPSession(mail);
+  const x=rect.x+rect.width/2,y=rect.y+rect.height/2;
+  await session.send("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:1});
+  await session.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x,y}]});
+  await session.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{x:x+36,y}]});
+  await session.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+  assert.ok(Number(await divider.getAttribute("aria-valuenow"))>248);
+  await divider.press("Enter");
+  await session.send("Emulation.setTouchEmulationEnabled",{enabled:false});await session.detach();
+ }
+ await mail.setViewportSize({width:1280,height:800});
+ await mail.route("**/direct",async route=>{
+  const req=route.request();
+  if(req.method()==="POST"&&req.postDataJSON()?.op==="pull")await new Promise(resolve=>setTimeout(resolve,550));
+  await route.fallback();
+ });
+ await open(mail,"dev");
+ const skeleton=mail.getByRole("status",{name:"メッセージを読み込んでいます",exact:true});
+ await skeleton.waitFor();
+ assert.equal(await mail.locator("[data-dm-view]>h2").isVisible(),false);
+ assert.equal(await mail.locator(".covo-utility-dialog:not([open]) summary:visible").count(),0);
+ assert.equal(await mail.locator("[data-chat-skeleton] .covo-chat-skeleton-header").count(),1);
+ assert.equal(await mail.locator("[data-chat-skeleton] .covo-chat-skeleton-composer").count(),1);
+ await skeleton.waitFor({state:"hidden"});
+ await mail.unroute("**/direct");
+ await mail.getByRole("button",{name:"履歴のバックアップ",exact:true}).click();
+ const history=mail.getByRole("dialog",{name:"会話の履歴",exact:true});
+ await history.getByRole("button",{name:"保存して復元コードを表示",exact:true}).waitFor();
+ await history.getByRole("button",{name:"閉じる",exact:true}).click();
+ await mail.route("**/direct",async route=>{
+  const request=route.request();
+  if(request.method()==="POST"&&request.postDataJSON()?.op==="list")await new Promise(resolve=>setTimeout(resolve,550));
+  await route.fallback();
+ });
+ await click(mail,"フレンド");
+ await mail.getByRole("status",{name:"フレンドを読み込んでいます",exact:true}).waitFor();
+ assert.equal(await mail.locator("[slot=thread]>article:visible").count(),0);
+ assert.equal(await mail.locator(".covo-utility-dialog[aria-label=\"会話の履歴\"]").count(),0);
+ await mail.locator(".covo-friend-row").filter({hasText:"dev"}).waitFor();
+ await mail.unroute("**/direct");
+ await open(mail,"dev");
+ await g.locator(".covo-send").waitFor();
+ const send=async(p,q,v)=>{
+  await p.getByLabel('メッセージ',{exact:true}).fill(v);await click(p,'暗号化して送信');
+  for(const t of [p,q]){
+   const item=t.getByRole('log').getByText(v,{exact:true});
+   await item.waitFor();assert.equal(await item.count(),1);
+  }
+ };
+ if(liveTest){
+  await mail.getByLabel('メッセージ',{exact:true}).fill('下書き');
+  await g.getByText('sora が入力中…').waitFor({timeout:5500});
+  console.log('typing received');
+ }
+ await send(mail,g,'はじめまして');
+ await send(g,mail,'返信です');
+ if(process.env.COVO_SETTINGS_TEST){
+  await composerSettings(mail,g,'メッセージ','個チャ');
+  await g.getByRole('button',{name:'ダイレクトメッセージ',exact:true}).first().click();
+  await g.getByLabel('メッセージ',{exact:true}).waitFor({state:'hidden'});
+  await mail.getByLabel('メッセージ',{exact:true}).fill('個チャの未読確認');
+  if(process.env.COVO_NOTICE_TEST==='1'){
+   await g.bringToFront();
+   await mail.getByRole('button',{name:'暗号化して送信'}).dispatchEvent('click');
+   const notice=g.getByRole('complementary',{name:'新着通知'}).getByRole('button',{name:/ダイレクトメッセージ.*新着/});
+   await notice.waitFor();
+   assert.equal(await notice.locator('..').locator('.covo-notice-meter').count(),1);
+  }else await click(mail,'暗号化して送信');
+  const badge=g.locator('.covo-dm-item').filter({hasText:'sora'}).locator('.covo-dm-unread');
+  await badge.waitFor();
+  await setting(g,'通知','未読バッジを表示',false);
+  await badge.waitFor({state:'hidden'});
+  await setting(g,'通知','未読バッジを表示',true);
+  await badge.waitFor();
+  await open(g,'sora');
+  await g.getByRole('log').getByText('個チャの未読確認',{exact:true}).waitFor();
+  console.log('DM unread badge hidden and restored');
+ }
+ if(process.env.COVO_SIX_TEST){
+  const family=[mail];
+  for(let n=2;n<=8;n++){
+   const fresh=await newBrowser(1280);
+   await password(fresh,email,false);
+   if(n>=7){
+    await fresh.getByText('交換する端末を選んでください').waitFor();
+    assert.equal(await fresh.getByText('この端末を追加する',{exact:true}).count(),0);
+    await fresh.getByRole('button',{name:n===7?/3台目を交換/:/2台目を交換/}).click();
+   }else await click(fresh,n===2?'手元にないので管理者に頼む':'この端末を追加する');
+   const code=await fresh.locator('output').innerText();
+   await click(reviewer,'端末の申請を確認');
+   assert.equal(await reviewer.locator('output').innerText(),code);
+   await click(reviewer,'許可する');await click(reviewer,'戻る');
+   await fresh.locator('.covo-app-shell').first().waitFor();
+   console.log('approved device',n);
+   if(n>=7){
+    assert.equal((await liveTest.db.prepare("SELECT count(*) n FROM devices WHERE uid=(SELECT uid FROM handles WHERE name='sora') AND revoked=1").first()).n,n-6);
+    console.log('revoked before joining');
+   }
+   await open(fresh,'dev');
+   await fresh.getByRole('log').getByText('返信です',{exact:true}).waitFor();
+   if(n>=7){await family[n===7?2:1].reload();await family[n===7?2:1].getByText('この端末の利用は終了しました').waitFor();family[n===7?2:1]=fresh}
+   else family.push(fresh);
+   const measure=n===2||n===6;
+   const group=[...family,g],calls={},watch=r=>{
+    if(!r.url().endsWith('/direct')||r.method()!=='POST')return;
+    const op=r.postDataJSON().op;
+    calls[op]=(calls[op]??0)+1;bytes+=r.postDataBuffer().length;
+   };
+   let bytes=0;
+   if(measure){
+    await fresh.waitForTimeout(1800);
+    for(const tab of group)tab.on('request',watch);
+   }
+   await send(fresh,g,'from '+n);await send(g,fresh,'to '+n);
+   for(const tab of family)await tab.getByRole('log').getByText('to '+n,{exact:true}).waitFor();
+   if(measure){
+    await fresh.waitForTimeout(2000);
+    console.log('DM two messages, replicas + peer, request bytes, operations',n,bytes,JSON.stringify(calls));
+    const prior=bytes;
+    await fresh.waitForTimeout(2200);
+    for(const tab of group)tab.off('request',watch);
+    console.log('idle POST bodies',bytes-prior);
+   }
+   console.log('history and bidirectional, replicas',family.length);
+  }
+  assert.equal((await liveTest.db.prepare("SELECT count(*) n FROM devices WHERE uid=(SELECT uid FROM handles WHERE name='sora') AND revoked=0").first()).n,6);
+  if(process.env.COVO_K){
+   await mail.locator('.covo-app-shell').getByLabel('ユーザー設定',{exact:true}).click();
+   await click(mail,'セキュリティセンター');await click(mail,'端末一覧');await click(mail,'4台目の利用を停止');
+   let tries=0;
+   await mail.route('**/direct',async route=>{
+    if(route.request().method()!=='POST'||route.request().postDataJSON()?.op!=='stopDevice'||++tries>1)return route.continue();
+    const result=await route.fetch();if(process.env.COVO_K_INTERRUPT)assert.equal(result.status(),503);else assert.ok(result.ok());await route.abort();
+   });
+   await click(mail,'この端末を停止する');
+   await mail.locator('.covo-notice-card').getByText('選んだ端末の利用を停止しました。').waitFor({timeout:14000});
+   assert.equal(tries,2);await mail.unroute('**/direct');
+   await family[3].reload();await family[3].getByText('この端末の利用は終了しました').waitFor();
+   await send(family[4],g,'after stop');await send(g,family[5],'still here');
+   console.log('lost stop acknowledgement, retry, denied and kept DM passed');
+   const reuse=await newBrowser(390);
+   await password(reuse,email,false);await click(reuse,'この端末を追加する');
+   await reuse.locator('output').waitFor();
+   await click(reviewer,'端末の申請を確認');
+   assert.equal(await reviewer.locator('output').innerText(),await reuse.locator('output').innerText());
+   await click(reviewer,'許可する');await reuse.locator('.covo-app-shell').first().waitFor();
+   assert.equal((await liveTest.db.prepare("SELECT count(*) n FROM channel_keys WHERE uid=(SELECT uid FROM handles WHERE name='sora') AND retired=0").first()).n,6);
+   console.log('stopped slot reusable at 390px');
+  }
+  console.log('six registered, seventh replaced third, eighth replaced second');return;
+ }
+ await mail.getByRole('log').getByText('返信です',{exact:true}).click({button:'right'});
+ if(liveTest){
+  await click(mail,'メッセージを通報');
+  const dialog=mail.locator('dialog[open]').filter({hasText:'通報対象'});
+  await dialog.locator('select').selectOption('spam');
+  await dialog.locator('button[type=submit]').click();
+  await mail.getByText('通報を受け付けました。').waitFor({timeout:6000});
+  await mail.locator('dialog[open]').getByText('閉じる').click();
+  let rightsCalls=0;
+  const counter=r=>{if(r.method()==='POST'&&new URL(r.url()).port==='8795'&&r.postData()?.includes('"cmd":"rights"'))rightsCalls++};
+  reviewer.on('request',counter);
+  await reviewer.getByRole('button',{name:'ストレージ',exact:true}).evaluate(el=>el.click());
+  await click(reviewer,'通報センター');await click(reviewer,'通報を開く');
+  reviewer.off('request',counter);
+  assert.equal(rightsCalls,0);
+  console.log('admin tab changes reused loaded rights');
+  const restricted=await reviewer.context().newPage();
+  await restricted.route('**/direct',async route=>{
+   const request=route.request();
+   if(request.method()==='POST'&&request.postDataJSON()?.cmd==='rights')return route.fulfill({json:{readStorage:true}});
+   await route.fallback();
+  });
+  await restricted.goto(new URL('/friends#manage',reviewer.url()).href);
+  const tabs=restricted.getByRole('navigation',{name:'運営メニュー'});
+  await tabs.getByRole('button',{name:'ストレージ',exact:true}).waitFor();
+  assert.deepEqual(await tabs.getByRole('button').allTextContents(),['登録申請','ストレージ']);
+  await restricted.close();
+  await reviewer.getByText('返信です',{exact:true}).waitFor({timeout:6000});
+  await reviewer.locator('[aria-labelledby=platform-reports] select').first().selectOption('reviewing');
+  await click(reviewer,'対応状況を保存');
+  await reviewer.getByText('対応状況を更新しました。').waitFor({timeout:7000});
+  console.log('report via message menu passed');
+  await mail.getByRole('log').getByText('返信です',{exact:true}).click({button:'right'});
+ }
+ await click(mail,'ピン留め');
+ await g.getByLabel('ピン留め済み',{exact:true}).first().waitFor({timeout:7000});
+ console.log('DM pin received');
+ await mail.reload();
+ await mail.getByRole('log').getByText('返信です',{exact:true}).waitFor();
+ await click(mail,'ピン留め一覧');
+ await mail.getByLabel('ピン留め済みのメッセージ').getByText(/返信です/).first().waitFor({timeout:5000});
+ await click(mail,'ピン留め一覧');
+ console.log('DM pin after reload passed');
+ await mail.locator('.covo-app-shell[data-theme=light][data-bubbles] .covo-send').waitFor();
+ await g.setViewportSize({width:375,height:800});
+ await g.reload();
+ await g.locator('.covo-mobile-layer[data-open=false]').waitFor({state:'attached'});
+ await g.getByRole('log').getByText('返信です',{exact:true}).waitFor();
+ await click(g,'一覧に戻る');
+ await g.locator('.covo-mobile-workspace .covo-dm-item .covo-directory-row').first().click();
+ await Promise.all([send(mail,g,'同時送信A'),send(g,mail,'同時送信B')]);
+ await g.context().setOffline(true);
+ await mail.getByLabel('メッセージ',{exact:true}).fill('復帰後に確認');
+ await click(mail,'暗号化して送信');
+ await mail.getByRole('log').getByText('復帰後に確認',{exact:true}).waitFor();
+ await g.context().setOffline(false);
+ await g.getByRole('log').getByText('復帰後に確認',{exact:true}).waitFor();
+ for(const t of [mail,g]){
+  assert.equal(await t.getByRole('log').locator('article.covo-message').count(),process.env.COVO_SETTINGS_TEST?7:5);
+  assert.ok(await t.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ }
+ const expectedMessages=process.env.COVO_SETTINGS_TEST?7:5;
+ const records=liveTest?(await liveTest.db.prepare('SELECT * FROM events').all()).results:await host.audit();
+ assert.equal(records.length,expectedMessages);
+ assert.doesNotMatch(JSON.stringify(records),/はじめまして|返信です|同時送信|復帰後/);
+ await mail.waitForTimeout(1000);
+ const before=requests;
+ await mail.waitForTimeout(2000);assert.equal(requests,before);
+ console.log('shell encrypted roundtrip, reload, requests',before,'idle 0',liveTest?count():JSON.stringify(host.metrics()));
+ await verifySticker(g,mail,true);
+ if(process.env.COVO_ATTACHMENT_CHECK==='1')await verifyMediaTransport(g,mail,liveTest, process.env.COVO_STORAGE_ACTIONS==='1'?reviewer:undefined);
+ if(process.env.COVO_RESUME==='1'){
+  let lists=0;
+  const measure=r=>{if(r.method()==='POST'&&new URL(r.url()).port==='8795'){
+   try{if(r.postDataJSON().op==='list')lists++}catch{}
+  }};
+  mail.on('request',measure);
+  await mail.evaluate(()=>{
+   window.dispatchEvent(new Event('pagehide'));
+   window.dispatchEvent(new Event('pageshow'));
+   document.dispatchEvent(new Event('visibilitychange'));
+   window.dispatchEvent(new Event('online'));
+  });
+  await mail.waitForTimeout(1600);
+  mail.off('request',measure);
+  console.log('three resume events, directory calls',lists);
+  assert.equal(lists,1);
+ }
+ if(process.env.COVO_SEVEN==='1'){
+  const old=await mail.context().newPage();
+  old.setDefaultTimeout(9000);
+  old.on('console',m=>{if(/^direct/.test(m.text()))console.log('legacy',m.text().slice(0,80))});
+  old.on('pageerror',e=>console.log('legacy',e.message.slice(0,100)));
+  await old.goto(mail.url().split('#')[0]+'#published-contract');
+  const openOld=old.getByRole('button',{name:'@dev と話す'});
+  await old.getByRole('log').or(openOld).first().waitFor().catch(async()=>console.log('legacy controls',await old.getByRole('button').allTextContents()));
+  if(await openOld.isVisible())await openOld.click();
+  await old.getByRole('log').getByText(/復帰後に確認/).first().waitFor();
+  await old.getByLabel('メッセージ',{exact:true}).fill('旧呼出から新版');
+  await click(old,'送信');
+  await g.getByRole('log').getByText('旧呼出から新版',{exact:true}).waitFor();
+  await g.getByLabel('メッセージ',{exact:true}).fill('新版から旧呼出');
+  await click(g,'暗号化して送信');
+  await old.getByRole('log').getByText(/新版から旧呼出/).first().waitFor();
+  await old.close();await mail.bringToFront();
+  console.log('published 7 argument contract DM roundtrip passed');
+ }
+ if(liveTest)return guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,count,reviewer,password,email,selectGoogle});
+ await host.block();
+ await mail.getByLabel('メッセージ',{exact:true}).fill('ブロック後');
+ await click(mail,'暗号化して送信');
+ await mail.getByText('再接続',{exact:true}).waitFor();
+ assert.equal(await mail.getByRole('log').count(),0);
+ assert.equal((await host.audit()).length,expectedMessages+1);
+ await mail.locator('summary').filter({hasText:'端末の確認・ログアウト'}).click();
+ await click(mail,'ログアウト');await mail.getByText('ログイン',{exact:true}).first().waitFor();
+ console.log('blocked send, cleared history and logout passed');
+}
+
+async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,count,reviewer,password,email,selectGoogle}){
+ const see=(p,v)=>p.getByText(v,{exact:true}).first().waitFor();
+ const post=async(p,text)=>{
+  await p.getByLabel('グループメッセージ',{exact:true}).fill(text);
+  await click(p,'グループメッセージを送信');
+ };
+ const both=[mail,g];
+ await g.setViewportSize({width:1280,height:800});
+ await click(mail,'サーバーを追加');
+ await mail.locator('input[name=serverName]').fill('放課後');
+ await cropImage(mail.getByRole('dialog',{name:'サーバーを追加・参加'}).locator('[data-image-kind=server]'));
+ await click(mail,'新規作成');
+ await mail.getByLabel('グループメッセージ',{exact:true}).waitFor();
+ assert.equal(await mail.getByText('所有者　·　1 / 30人',{exact:true}).isVisible(),false);
+ const initialIcon=(await liveTest.db.prepare("SELECT icon FROM guilds WHERE title='放課後'").first()).icon;
+ assert.match(initialIcon,/^data:image\/(webp|jpeg);base64,/);
+ await mail.locator('.dc-server-icon[aria-label="放課後"] img').waitFor();
+ await mail.locator('.covo-server-title').click();
+ const settingsItem=mail.getByRole('button',{name:'サーバー設定',exact:true});
+ await settingsItem.hover();
+ await mail.mouse.down();
+ await settingsItem.evaluate(el=>new Promise((ok,reject)=>{
+  setTimeout(()=>el.isConnected?ok():reject(Error('server menu closed during pointer down')),175);
+ }));
+ await mail.mouse.up();
+ const description=mail.getByPlaceholder('サーバーの雰囲気や参加ルールなどを記入...');
+ await description.fill('テスト用の部屋');
+ await click(mail,'変更を保存');
+ const noticeStack=mail.getByRole('complementary',{name:'新着通知'});
+ await noticeStack.getByText('設定を保存しました。',{exact:true}).last().waitFor();
+ if(process.env.COVO_NOTICE_TEST==='1'){
+  const viewport=mail.viewportSize();
+  await mail.setViewportSize({width:390,height:600});
+  await mail.evaluate(()=>{
+   const prefix='covo-system-notices/';
+   const uid=Object.keys(localStorage).find(key=>key.startsWith(prefix)).slice(prefix.length);
+   for(let index=1;index<=24;index++)window.dispatchEvent(new CustomEvent('next-system-notice',{detail:{uid,message:'通知テスト '+index}}));
+  });
+  const cards=noticeStack.locator('article');
+  await cards.filter({hasText:'通知テスト 24'}).waitFor({state:'attached'});
+  assert.equal(await cards.count(),20);
+  const scroller=noticeStack.locator('.covo-notice-scroll');
+  await noticeStack.locator('.covo-notice-scroll[data-fade=true]').waitFor({state:'attached',timeout:2000}).catch(async error=>{
+   console.log('notice scroll geometry',await scroller.evaluate(el=>({scroll:el.scrollHeight,client:el.clientHeight,style:getComputedStyle(el).maxHeight,overflow:getComputedStyle(el).overflowY})));
+   throw error;
+  });
+  assert.equal(await cards.first().locator('p').textContent(),'通知テスト 24');
+  await scroller.evaluate(el=>el.scrollTop=el.scrollHeight);
+  assert.ok(await scroller.evaluate(el=>el.scrollTop>0));
+  await noticeStack.waitFor({state:'hidden',timeout:10000});
+  await mail.setViewportSize(viewport);
+  await mail.keyboard.press('Escape');
+  await description.waitFor({state:'hidden'});
+  await mail.locator('.covo-app-shell').getByLabel('ユーザー設定',{exact:true}).click();
+  const dialog=mail.getByRole('dialog',{name:'ユーザー設定'});
+  await dialog.getByRole('button',{name:'通知',exact:true}).click();
+  const archive=dialog.getByRole('region',{name:'システム通知の履歴'});
+  assert.equal(await archive.getByRole('listitem').count(),20);
+  const first=archive.getByRole('listitem').first();
+  await mail.bringToFront();
+  await mail.context().grantPermissions(['clipboard-read','clipboard-write']);
+  await first.getByRole('button',{name:'通知をコピー'}).click();
+  assert.equal(await mail.evaluate(()=>navigator.clipboard.readText()),'通知テスト 24');
+  await first.getByRole('button',{name:'通知を削除'}).click();
+  assert.equal(await archive.getByRole('listitem').count(),19);
+  await dialog.getByLabel('設定を閉じる',{exact:true}).click();
+  await mail.locator('.covo-server-title').click();
+  await click(mail,'サーバー設定');
+  await description.waitFor();
+  console.log('notification queue, overflow, expiry, clipboard, history cap and deletion passed');
+ }
+ assert.equal((await liveTest.db.prepare('SELECT description FROM guilds').first()).description,'テスト用の部屋');
+ const settingsPane=mail.getByRole('region',{name:'放課後 のサーバー設定'});
+ await settingsPane.getByRole('navigation',{name:'設定項目'}).waitFor();
+ const wide=mail.viewportSize();
+ await mail.setViewportSize({width:390,height:844});
+ await settingsPane.getByRole('button',{name:'チャンネルに戻る'}).waitFor();
+ await mail.locator('.covo-mobile-layer').waitFor({state:'attached'});
+ const paneSize=await settingsPane.evaluate(el=>({scroll:el.scrollWidth,width:el.clientWidth}));
+ assert.ok(paneSize.width>0&&paneSize.scroll<=paneSize.width,JSON.stringify(paneSize));
+ await mail.setViewportSize(wide);
+ const iconEditor=mail.locator('[data-image-kind=server]');
+ await cropImage(iconEditor);
+ await click(mail,'変更を保存');
+ await mail.locator('.dc-server-icon[aria-label="放課後"] img').waitFor();
+ const savedIcon=(await liveTest.db.prepare("SELECT icon FROM guilds WHERE title='放課後'").first()).icon;
+ assert.match(savedIcon,/^data:image\/(webp|jpeg);base64,/);
+ assert.ok(savedIcon.length<=8192);
+ await iconEditor.getByRole('button',{name:'初期画像に戻す'}).click();
+ await click(mail,'変更を保存');
+ await mail.locator('.dc-server-icon[aria-label="放課後"] img').waitFor({state:'hidden'});
+ assert.equal((await liveTest.db.prepare("SELECT icon FROM guilds WHERE title='放課後'").first()).icon,'');
+
+ await mail.keyboard.press('Escape');await description.waitFor({state:'hidden'});
+ await mail.setViewportSize({width:390,height:844});
+ const mobileMenu=mail.getByRole('region',{name:'モバイルナビゲーション'});
+ await click(mail,'一覧に戻る');
+ await mobileMenu.locator('.covo-server-title').click();
+ await mobileMenu.getByRole('button',{name:'サーバー設定',exact:true}).click();
+ await settingsPane.getByRole('button',{name:'サーバーアイコンを変更'}).waitFor();
+ await settingsPane.getByRole('button',{name:'チャンネルに戻る'}).click();
+ await mail.setViewportSize(wide);
+ const splitter=mail.getByRole('separator',{name:'メンバー一覧の幅'});
+ await splitter.press('ArrowLeft');
+ assert.equal(await splitter.getAttribute('aria-valuenow'),'252');
+ const boundary=async()=>{
+  const handle=await splitter.boundingBox();
+  const members=await mail.locator('.covo-member-list').boundingBox();
+  assert.ok(Math.abs(handle.x+handle.width/2-members.x)<1,'resize handle must center on the member pane edge');
+  const line=await splitter.evaluate(el=>getComputedStyle(el,'::after').left);
+  assert.ok(Math.abs(parseFloat(line)-handle.width/2)<1,'highlight must center on the resize handle');
+  return handle;
+ };
+ const handle=await boundary();
+ await mail.mouse.move(handle.x+handle.width/2,handle.y+120);
+ await mail.mouse.down();
+ await mail.mouse.move(handle.x+handle.width/2+24,handle.y+120,{steps:4});
+ await mail.mouse.up();
+ assert.equal(await splitter.getAttribute('aria-valuenow'),'228');
+ await boundary();
+ await click(mail,'メンバー管理');
+ await mail.getByRole('heading',{name:'メンバー管理'}).waitFor();
+ await splitter.waitFor({state:'hidden'});
+ await click(mail,'サーバー一覧');
+ const directory=mail.locator('[data-next-server-panel="directory"]');
+ await directory.getByRole('heading',{name:'サーバー一覧'}).waitFor();
+ await mail.locator('.covo-app-shell').waitFor();
+ const desktop=mail.viewportSize();
+ await mail.setViewportSize({width:390,height:844});
+ await mail.locator('.covo-mobile-layer').waitFor({state:'attached'});
+ const sizes=await directory.evaluate(el=>({scroll:el.scrollWidth,visible:el.clientWidth}));
+ assert.ok(sizes.visible>0&&sizes.scroll<=sizes.visible,JSON.stringify(sizes));
+ await directory.getByRole('button',{name:'放課後'}).click();
+ await directory.waitFor({state:'hidden'});
+ await mail.locator('[data-timeline]').waitFor();
+ assert.equal(await mail.locator('.covo-mobile-layer').getAttribute('data-open'),'false');
+ await mail.setViewportSize(desktop);
+ await splitter.waitFor();
+ await click(reviewer,'サーバー');
+ await reviewer.getByText('サーバー情報を編集',{exact:true}).first().waitFor({timeout:6000});
+ await click(reviewer,'チャンネル・ロール管理');
+ await reviewer.locator('option[value="createChannel"]').waitFor({state:'attached',timeout:6000});
+ await click(reviewer,'登録申請');await click(reviewer,'サーバー');
+ await click(reviewer,'サーバー削除');
+ await reviewer.locator('input[name=confirmation]').waitFor({timeout:6000});
+ await click(reviewer,'登録申請');await click(reviewer,'サーバー');
+ await click(reviewer,'サーバー情報を編集');
+ await reviewer.locator('input[name=name]').first().waitFor({timeout:6000});
+ await click(reviewer,'登録申請');
+ console.log('guild created and updated');
+ if(process.env.COVO_11X_TEST==='1'){
+  await mail.locator('.covo-server-title').click();await click(mail,'友達を招待');
+  await click(mail,'共有招待リンクを作成');
+  const share=mail.getByRole('textbox',{name:'リンクを共有'});
+  await share.waitFor();
+  const href=await share.inputValue();
+  await mail.goto(href);
+  const preview=mail.getByRole('dialog',{name:'サーバー招待'});
+  await preview.getByRole('heading',{name:'放課後'}).waitFor();
+  await preview.getByRole('button',{name:'今はしない'}).click();
+  await mail.locator('.covo-server-title').click();await click(mail,'友達を招待');
+  await share.waitFor();
+  assert.equal(await share.inputValue(),href);
+  await click(mail,'共有リンクを無効にする');
+  await share.waitFor({state:'hidden'});
+  await click(mail,'チャンネルに戻る');
+  await mail.locator('.covo-server-title').click();await click(mail,'サーバー設定');
+  await click(mail,'履歴を表示');
+  await mail.getByRole('region',{name:'操作履歴'}).getByText(/共有招待リンクを無効化/).waitFor();
+  await mail.keyboard.press('Escape');
+  console.log('shared link navigation, restoration, revocation and audit UI passed');
+ }
+ const rail=mail.locator('button[aria-label="放課後"]').first();
+ await rail.click({button:'right'});
+ mail.once('dialog',d=>d.accept('学校'));
+ await mail.getByRole('menuitem',{name:'フォルダーを作成'}).click();
+ const group=mail.getByRole('button',{name:'フォルダー 学校'});
+ await group.waitFor({timeout:6000});
+ await rail.click({button:'right'});
+ await mail.getByRole('menuitem',{name:'フォルダーから出す'}).click();
+ await group.waitFor({state:'hidden',timeout:6000});
+ console.log('folder creation and removal passed');
+ await mail.getByText('イベント',{exact:true}).first().click();
+ await click(mail,'イベントを作成');
+ await mail.getByPlaceholder('例: 週末デザインレビュー会').fill('テスト予定');
+ await click(mail,'イベントを公開');
+ await see(mail,'テスト予定');
+ await mail.getByRole('button',{name:/参加予定.*1/}).click();
+ await mail.getByRole('button',{name:/興味あり.*0/}).waitFor();
+ await mail.getByLabel('イベントを削除').click();
+ await see(mail,'予定されているイベントはありません');
+ await mail.keyboard.press('Escape');
+ console.log('events UI passed');
+ await click(mail,'一般');
+ await post(mail,'参加前の本文');await see(mail,'参加前の本文');
+ await click(mail,'メンバー管理');
+ await mail.getByText('フレンドを招待',{exact:true}).click();
+ await click(mail,'招待する');
+ await mail.getByText('招待を取り消す',{exact:true}).first().waitFor();
+ const invite=(await liveTest.db.prepare("SELECT ticket FROM guild_invites").first()).ticket;
+ await click(g,'公開サーバーを発見');
+ await g.getByPlaceholder(/招待コード/).fill(invite);
+ await click(g,'参加する');
+ await g.locator('.covo-server-title').waitFor({timeout:6500});
+ console.log('discovery join passed');
+ await g.locator('.covo-server-title').click();
+ await click(g,'サーバーから脱退');
+ await g.locator('.covo-server-title').waitFor({state:'detached',timeout:6000});
+ assert.equal((await liveTest.db.prepare("SELECT count(*) n FROM members WHERE room LIKE 'srv/%' AND role='out'").first()).n,1);
+ const section=mail.locator('details[data-invite]');
+ if(!await section.evaluate(el=>el.open))await mail.getByText('フレンドを招待',{exact:true}).click();
+ await click(mail,'招待する');
+ await mail.getByText('招待を取り消す',{exact:true}).first().waitFor();
+ const reinvite=(await liveTest.db.prepare('SELECT ticket FROM guild_invites').first()).ticket;
+ assert.notEqual(reinvite,invite);
+ await click(g,'公開サーバーを発見');
+ await g.getByPlaceholder(/招待コード/).fill(reinvite);
+ await click(g,'参加する');
+ await g.locator('.covo-server-title').waitFor({timeout:6500});
+ console.log('sidebar leave and fresh invitation passed');
+ await mail.locator('.covo-server-title').click();await click(mail,'サーバー設定');
+ await mail.getByRole('button',{name:/^ロール・権限(?:\s*\d+)?$/}).click();
+ await click(mail,'ロールを作成');
+ if(process.env.COVO_NOTICE_TEST==='1'){
+  for(const width of [1280,390]){
+   await mail.setViewportSize({width,height:800});
+   await mail.getByRole('button',{name:'削除',exact:true}).click();
+   const dialog=mail.getByRole('dialog',{name:'ロールの削除確認'});
+   const bounds=await dialog.boundingBox();
+   assert.ok(bounds.width<=416&&bounds.x>=0&&bounds.x+bounds.width<=width);
+   await dialog.getByRole('button',{name:'キャンセル'}).click();
+  }
+  await mail.setViewportSize({width:1280,height:800});
+ }
+ await mail.locator('input[value="新しいロール"]').fill('部員');
+ await click(mail,'ロールを保存');
+ await mail.getByText('部員',{exact:true}).first().waitFor();
+ const members=mail.getByRole('button',{name:/メンバー管理/}).filter({has:mail.locator('span')});
+ await members.click();
+ await mail.getByPlaceholder('メンバーを検索...').fill('dev');
+ const grant=mail.getByRole('button',{name:/部員/});
+ await click(mail,'devをタイムアウト');
+ await click(mail,'適用する');
+ await mail.getByRole('button',{name:'タイムアウト解除'}).waitFor();
+ await click(mail,'タイムアウト解除');
+ await mail.getByRole('button',{name:'タイムアウト解除'}).waitFor({state:'hidden'});
+ await grant.click();
+ await mail.getByRole('button',{name:/部員/}).locator('svg.lucide-check').first().waitFor();
+ await mail.keyboard.press('Escape');await description.waitFor({state:'hidden'});
+ console.log('role granted');
+ await mail.locator('.covo-server-title').click();await click(mail,'チャンネルを作成');
+ const form=mail.locator('form').filter({has:mail.getByPlaceholder('新しいチャンネル')});
+ await form.getByText('アナウンス',{exact:true}).click();
+ await form.locator('input[name=category]').fill('クラブ');
+ await form.getByPlaceholder('新しいチャンネル').fill('部室');
+ await form.locator('select[name=gate]').selectOption({label:'部員 と所有者のみ'});
+ await form.getByRole('button',{name:'チャンネルを作成',exact:true}).click();
+ const channelLink=g.locator('.covo-wide-navigation').getByText('部室',{exact:true}).first();
+ await channelLink.waitFor();
+ await g.locator('.covo-wide-navigation').getByText('クラブ',{exact:true}).first().waitFor();
+ await g.locator('.covo-wide-navigation svg.lucide-megaphone').first().waitFor();
+ console.log('category and announcement received');
+ await channelLink.click({button:'right'});
+ await g.getByRole('menuitem',{name:'チャンネルをミュート'}).click();
+ await channelLink.click({button:'right'});
+ await g.getByRole('menuitem',{name:'通知をオンにする'}).click();
+ await channelLink.click();
+ await g.setViewportSize({width:375,height:800});
+ await post(mail,'限定投稿');await see(g,'限定投稿');
+ console.log('private delivered');
+ await g.setViewportSize({width:1280,height:800});
+ await post(mail,'@部員 お知らせ');await see(g,'@部員 お知らせ');
+ const roleInbox=g.getByRole('button',{name:'受信ボックス',exact:true}).first();
+ await roleInbox.click();
+ await g.waitForTimeout(400);
+ await g.getByText('メンション',{exact:true}).first().click();
+ await g.locator('[aria-label="受信ボックス"]').getByText('@部員 お知らせ',{exact:true}).waitFor({timeout:7000});
+ await roleInbox.click();
+ await g.setViewportSize({width:375,height:800});
+ console.log('role inbox passed');
+ await post(mail,'運営削除の確認');await see(g,'運営削除の確認');
+ const candidate=await liveTest.db.prepare("SELECT room,id FROM channel_posts WHERE room LIKE 'chn/%' ORDER BY seq DESC LIMIT 1").first();
+ await click(reviewer,'サーバー');
+ await click(reviewer,'メッセージ削除');
+ await reviewer.locator('input[name=channel]').fill(candidate.room);
+ await reviewer.locator('input[name=target]').fill(candidate.id);
+ await reviewer.locator('input[name=reason]').fill('qa');
+ await selectGoogle(reviewer,'本人確認して削除','reviewer@example.com');
+ await reviewer.getByText(/非表示にする更新を記録/).waitFor({timeout:6500});
+ for(const p of [mail,g])await p.getByText('運営削除の確認',{exact:true}).waitFor({state:'hidden',timeout:6500});
+ await click(reviewer,'登録申請');
+ console.log('admin removal on both clients passed');
+ await mail.locator('.covo-server-title').click();await click(mail,'サーバー設定');
+ await mail.getByLabel(/^親チャンネル/).selectOption({label:'#部室'},{timeout:5000});
+ await mail.getByLabel('スレッド名',{exact:true}).fill('分室');
+ await click(mail,'スレッドを作成');
+ await mail.waitForFunction(()=>document.body.textContent.includes('分室'),null,{timeout:6000});
+ await mail.keyboard.press('Escape');
+ assert.equal(await liveTest.db.prepare("SELECT count(*) n FROM next_threads t JOIN team_channels p ON p.id=t.parent JOIN team_channels c ON c.id=t.id WHERE c.gate=p.gate").first('n'),1);
+ console.log('private thread passed');
+ await mail.locator('.covo-server-title').click();await click(mail,'サーバー設定');
+ await mail.getByRole('button',{name:/^ロール・権限(?:\s*\d+)?$/}).click();
+ await members.click();await mail.getByPlaceholder('メンバーを検索...').fill('dev');
+ await grant.click();await g.getByText('限定投稿',{exact:true}).waitFor({state:'hidden'});
+ await mail.keyboard.press('Escape');
+ const restricted=mail.locator('.covo-wide-navigation').getByText('部室',{exact:true}).first();
+ await restricted.click({button:'right'});
+ await mail.getByRole('menuitem',{name:'チャンネルを編集'}).click();
+ await click(mail,'チャンネルを削除');await click(mail,'削除確定');
+ await restricted.waitFor({state:'detached'});
+ assert.equal(await liveTest.db.prepare("SELECT count(*) n FROM channel_posts WHERE room LIKE 'chn/%'").first('n'),0);
+ assert.equal(await liveTest.db.prepare('SELECT count(*) n FROM next_threads').first('n'),0);
+ console.log('channel removal passed');
+ await g.setViewportSize({width:1280,height:800});
+ assert.equal(await g.getByLabel('グループメッセージ',{exact:true}).count(),0);
+ console.log('private revoked');
+ await g.context().setOffline(true);
+ await g.evaluate(async()=>{
+  const req=indexedDB.open('covo-next-direct');
+  const db=await new Promise(resolve=>req.onsuccess=()=>resolve(req.result));
+  const tx=db.transaction('local','readwrite'),store=tx.objectStore('local');
+  const keys=store.getAllKeys();
+  keys.onsuccess=()=>{
+   const prefix=keys.result.find(k=>k.startsWith('key/')).slice(4);
+   const id='chn/11111111-1111-4111-8111-111111111111';
+   for(const part of ['outgoing/'+id,'parts/outgoing/'+id,'mls-upload/'+id,'channel-mls/'+JSON.stringify(['Covo channel MLS v1',id,9])])store.put({fixture:true},prefix+part);
+  };
+  await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=reject});db.close();
+ });
+ await g.waitForTimeout(300);
+ await g.context().setOffline(false);
+ await g.reload();
+ await g.locator('.covo-app-shell').waitFor();
+ await roleInbox.click();
+ await g.getByText('メンション',{exact:true}).first().click();
+ await g.waitForTimeout(650);
+ assert.equal(await g.getByText('@部員 お知らせ',{exact:true}).count(),0);
+ assert.equal(await g.getByText('限定投稿',{exact:true}).count(),0);
+ await roleInbox.click();
+ if(!await g.locator('.covo-server-title').count())await click(g,(await liveTest.db.prepare("SELECT title FROM guilds WHERE id LIKE 'srv/%'").first()).title);
+ assert.equal(await g.evaluate(async()=>{
+  const req=indexedDB.open('covo-next-direct');
+  const db=await new Promise(resolve=>req.onsuccess=()=>resolve(req.result));
+  const keys=db.transaction('local').objectStore('local').getAllKeys();
+  const all=await new Promise(resolve=>keys.onsuccess=()=>resolve(keys.result));db.close();
+  return all.filter(k=>k.includes('11111111-1111-4111-8111-111111111111')).length;
+ }),0);
+ console.log('reconnect and local cleanup after private removal passed');
+ for(const p of both)await click(p,'一般');
+ await g.getByLabel('グループメッセージ',{exact:true}).waitFor();
+ assert.equal(await g.getByText('参加前の本文',{exact:true}).count(),0);
+ const calls=new Map();
+ let bytes=0;
+ const collect=r=>{
+  if(r.method()!=='POST'||new URL(r.url()).port!=='8795')return;
+  bytes+=r.postDataBuffer()?.length??0;
+  try{const {op,cmd}=r.postDataJSON();const key=[op,cmd].filter(Boolean).join('/');
+   if(/^[a-zA-Z/]+$/.test(key))calls.set(key,(calls.get(key)??0)+1);
+  }catch{}
+ };
+ for(const p of both)p.on('request',collect);
+ const before=count();
+ const pinned=mail.getByLabel('ピン留め済みのメッセージ');
+ const pinToggle=mail.getByRole('button',{name:'ピン留め一覧',exact:true});
+ await pinToggle.click();
+ await pinned.getByText('表示できるピン留めはありません。').waitFor();
+ await pinToggle.press('Escape');
+ await pinned.waitFor({state:'hidden'});
+ await post(mail,'サーバーテストA');await see(g,'サーバーテストA');
+ await post(g,'サーバーテストB');await see(mail,'サーバーテストB');
+ await see(g,'既読 1');
+ const sentForPin=mail.getByRole('log').getByText('サーバーテストA',{exact:true});
+ await sentForPin.click({button:'right'});
+ await mail.getByLabel('メッセージの操作').getByRole('button',{name:'ピン留め',exact:true}).click();
+ await mail.getByRole('log').getByLabel('ピン留め済み',{exact:true}).waitFor();
+ await pinToggle.click();
+ await pinned.getByText(/サーバーテストA/).waitFor();
+ await pinned.getByRole('button',{name:/ピン留めを解除.*サーバーテストA/}).click();
+ await pinned.getByText('表示できるピン留めはありません。').waitFor();
+ await mail.getByRole('log').click({position:{x:3,y:3}});
+ await pinned.waitFor({state:'hidden'});
+ console.log('server pin popover empty, populated, unpin and outside close passed');
+ if(process.env.COVO_SETTINGS_TEST){
+  await composerSettings(mail,g,'グループメッセージ','サーバー');
+  const server=(await g.locator('.covo-server-title').innerText()).trim();
+  await g.getByRole('button',{name:'ダイレクトメッセージ',exact:true}).first().click();
+  if(process.env.COVO_NOTICE_TEST==='1'){
+   await mail.getByLabel('グループメッセージ',{exact:true}).fill('サーバーの未読確認');
+   await g.bringToFront();
+   const sendButton=mail.locator('button[aria-label="グループメッセージを送信"]:enabled');
+   await sendButton.waitFor();
+   await sendButton.dispatchEvent('click');
+   await mail.getByRole('log').getByText('サーバーの未読確認',{exact:true}).waitFor();
+   await g.getByRole('complementary',{name:'新着通知'}).getByRole('button',{name:/サーバーの新着メッセージ/}).waitFor();
+  }else await post(mail,'サーバーの未読確認');
+  const badge=g.locator('.dc-server-item').filter({has:g.getByRole('button',{name:server,exact:true})}).locator('[data-unread-marker=true]');
+  await badge.waitFor();
+  await setting(g,'通知','未読バッジを表示',false);
+  await badge.waitFor({state:'hidden'});
+  await setting(g,'通知','未読バッジを表示',true);
+  await badge.waitFor();
+  await g.getByRole('button',{name:server,exact:true}).click();
+  await click(g,'一般');
+  await see(g,'サーバーの未読確認');
+  console.log('server unread badge hidden and restored');
+ }
+ if(process.env.COVO_MEMBER_TEST){
+  const toggle=mail.getByLabel('メンバーリストを表示または非表示');
+  const members=mail.getByLabel('メンバーリスト',{exact:true}).first();
+  await members.waitFor();await toggle.click();await members.waitFor({state:'hidden'});
+  await toggle.click();await members.waitFor();
+  await mail.setViewportSize({width:375,height:800});
+  await members.waitFor({state:'hidden'});await toggle.click();await members.waitFor();
+  await mail.getByLabel('メンバー一覧を閉じる').click({position:{x:10,y:100}});
+  await members.waitFor({state:'hidden'});
+  await mail.setViewportSize({width:1280,height:800});
+  console.log('member list opened and closed');
+ }
+ console.log('server roundtrip POST including receipt',count()-before);
+ for(const p of both)p.off('request',collect);
+ console.log('server request bodies',bytes,JSON.stringify(Object.fromEntries(calls)));
+ await verifySticker(g,mail,false);
+ if(process.env.COVO_ATTACHMENT_CHECK==='1')await verifyMediaTransport(g,mail,liveTest, process.env.COVO_STORAGE_ACTIONS==='1'?reviewer:undefined);
+ const alias=async value=>{
+  await mail.locator('.covo-server-title').click();
+  await click(mail,'サーバーニックネームを設定');
+  const panel=mail.getByRole('dialog',{name:'サーバーニックネームを変更'});
+  await panel.locator('input').fill(value);
+  await panel.getByRole('button',{name:'保存',exact:true}).click();
+  await panel.waitFor({state:'hidden',timeout:4500});
+ };
+ if(!liveTest.previous){
+ const activeTitle=(await mail.locator('.covo-server-title').innerText()).trim();
+ await mail.locator('.covo-app-shell').getByLabel('ユーザー設定',{exact:true}).click();
+ const dialog=mail.getByRole('dialog',{name:'ユーザー設定'});
+ await dialog.getByRole('button',{name:'プロフィール',exact:true}).click();
+ await dialog.getByRole('button',{name:'サーバーごとのプロフィール',exact:true}).click();
+ await dialog.getByLabel('サーバーを選択',{exact:true}).selectOption({label:activeTitle});
+ assert.equal(await dialog.getByRole('button',{name:'プロフィール画像を変更'}).count(),0);
+ await dialog.getByLabel(/サーバーニックネーム/).fill('そらさん');
+ await dialog.getByRole('button',{name:'変更を保存',exact:true}).click();
+ await dialog.getByRole('button',{name:'変更を保存',exact:true}).waitFor({state:'hidden'});
+ if(await dialog.isVisible())await dialog.getByLabel('設定を閉じる',{exact:true}).click();
+ const unchanged=await liveTest.db.prepare("SELECT profile FROM next_profiles WHERE profile LIKE '%新環境でプロフィールを確認%'").first('profile');
+ assert.equal(JSON.parse(unchanged).bio,'新環境でプロフィールを確認');
+ assert.equal(JSON.parse(unchanged).avatarDecoration,'frost');
+ assert.notEqual(JSON.parse(unchanged).displayName,'そらさん');
+ const aliasVisible=()=>g.getByRole('log').getByText('そらさん',{exact:false}).first();
+ try{await aliasVisible().waitFor({timeout:7500})}
+ catch(e){console.log('alias stored',await liveTest.db.prepare("SELECT count(*) n FROM next_alias WHERE nickname='そらさん'").first('n'),'log lengths',await Promise.all([g,mail].map(async p=>(await p.getByRole('log').first().innerText()).includes('そらさん'))));throw e}
+ await alias('');
+ await aliasVisible().waitFor({state:'detached',timeout:7500});
+ console.log('nickname on recipient timeline and reset passed');
+ }
+ async function restore(){
+ await click(mail,'回復コードを作成');
+
+ const code=await mail.getByLabel('新しい回復コード',{exact:true}).inputValue({timeout:18000});
+ assert.equal(code.length,49);
+ await click(mail,'回復コードを保存しました');
+ await see(mail,'新しい回復コードが使えます。');
+ const crash=await mail.context().newPage();
+ await crash.setViewportSize({width:1280,height:800});
+ await crash.goto(mail.url());
+ await crash.locator('.covo-app-shell').first().waitFor({timeout:12000});
+ if(process.env.COVO_KEEP){
+  await crash.getByLabel('ダイレクトメッセージ',{exact:true}).first().click();
+  await open(crash,'dev');await crash.locator('.covo-send').waitFor();
+  assert.ok(await liveTest.db.prepare('SELECT COUNT(*) n FROM dm_archive').first('n')>0);
+  console.log('automatic history saved');
+ }
+ await crash.locator('.covo-app-shell').getByLabel('ユーザー設定',{exact:true}).click();
+ await click(crash,'セキュリティセンター');await click(crash,'回復コードを作成');
+
+ const aborted=await crash.getByLabel('新しい回復コード',{exact:true}).inputValue({timeout:18000});
+ assert.ok(aborted.length===49&&aborted!==code);
+ await crash.close();
+ const fresh=await newBrowser(375);
+ await password(fresh,email,false);
+ await click(fresh,'バックアップから再開');
+ let backRequests=0;
+ const trackBack=req=>{if(/firestore|:8793|:8795|:9097/.test(req.url()))backRequests++};
+ fresh.on('request',trackBack);
+ await click(fresh,'戻る');await click(fresh,'バックアップから再開');
+ fresh.off('request',trackBack);
+ assert.equal(backRequests,0);console.log('recovery back extra requests',backRequests);
+ const secret=fresh.getByLabel('復旧情報');
+ await fresh.locator('main[data-device-view=code]').waitFor();
+ for(const [width,height] of [[375,667],[320,568]]){
+  await fresh.setViewportSize({width,height});
+  const excess=await fresh.evaluate(()=>Math.max(document.documentElement.scrollWidth-innerWidth,document.documentElement.scrollHeight-innerHeight));
+  console.log('recovery overflow',width,excess);assert.ok(excess<=0);
+ }
+ await secret.fill('invalid');await click(fresh,'次へ');
+ await see(fresh,'回復コードを最初から最後まで貼り付けてください。');
+ assert.ok(await fresh.evaluate(()=>document.documentElement.scrollHeight<=innerHeight));
+ await click(fresh,'以前の合言葉を使う');await click(fresh,'回復コードを使う');
+ await secret.fill(aborted);
+ await click(fresh,'次へ');
+ await fresh.getByText('回復コードか合言葉を確認してください。').waitFor({timeout:5000});
+ await secret.fill(code);await click(fresh,'次へ');
+ await fresh.getByText('バックアップから再開',{exact:true}).waitFor({state:'detached',timeout:15000});
+ await fresh.reload();
+ await fresh.getByText('端末をどう使いますか？',{exact:true}).waitFor({timeout:8000});
+ assert.equal(await fresh.locator('.covo-app-shell').count(),0);
+
+ return fresh;
+ }
+ if(process.env.COVO_RECOVERY){
+  let kept;
+  if(process.env.COVO_KEEP){
+   kept=await newBrowser(1280);await password(kept,email,false);
+   await click(kept,'手元にないので管理者に頼む');await kept.locator('output').waitFor();
+   await click(reviewer,'端末の申請を確認');await see(reviewer,'端末を追加しますか？');
+   await click(reviewer,'許可する');
+   await kept.locator('.covo-app-shell').first().waitFor({timeout:15000});
+   await g.getByLabel('ダイレクトメッセージ',{exact:true}).first().click();await open(g,'sora');
+   await open(kept,'dev');await kept.locator('.covo-send').waitFor();await send(g,kept,'残す端末の確認');
+   if(process.env.COVO_K){
+    for(let n=3;n<=6;n++){
+     await click(reviewer,'戻る');
+     const phone=await newBrowser(1280);
+     await password(phone,email,false);await click(phone,'この端末を追加する');
+     await phone.locator('output').waitFor();
+     await click(reviewer,'端末の申請を確認');
+     assert.equal(await reviewer.locator('output').innerText(),await phone.locator('output').innerText());
+     await click(reviewer,'許可する');await phone.locator('.covo-app-shell').first().waitFor();
+     await open(phone,'dev');await phone.getByRole('log').getByText('残す端末の確認',{exact:true}).first().waitFor();
+     await phone.context().setOffline(true);console.log('pre-recovery linked',n);
+    }
+   }
+   console.log('secondary joined');await g.context().setOffline(true);
+   await click(reviewer,'戻る'); 
+  }
+  await mail.locator('.covo-app-shell').getByLabel('ユーザー設定',{exact:true}).click();
+  await click(mail,'セキュリティセンター');
+  const restored=await restore();
+  const primary=!!process.env.COVO_FIRST_CHECK;
+  await click(restored,primary?'最初の端末を交換する':'手元にないので管理者に頼む');
+  await restored.locator('output').waitFor();
+  await click(reviewer,'端末の申請を確認');await see(reviewer,primary?'最初の端末を交換しますか？':'端末を追加しますか？');
+  assert.ok(await reviewer.locator('output').innerText()===await restored.locator('output').innerText());
+  let lost=false;
+  if(process.env.COVO_K)await reviewer.route('**/direct',async r=>{
+   if(r.request().method()!=='POST'||r.request().postDataJSON()?.op!=='finishPrimary'||lost)return r.continue();
+   lost=true;await r.abort();
+  });
+  await click(reviewer,'許可する');
+  if(process.env.COVO_K){
+   await reviewer.getByText('交換の完了を確認しています').waitFor();
+   await see(reviewer,'許可しました');assert.ok(lost);
+   console.log('approval interrupted before D1, automatic retry passed');
+  }
+  await restored.setViewportSize({width:1280,height:800});
+  await restored.locator('.covo-app-shell').first().waitFor({timeout:12000});
+  if(primary){
+   await see(reviewer,'許可しました');
+   const owners=await liveTest.db.prepare("SELECT d.revoked,h.device=d.id current FROM devices d JOIN handles h ON h.uid=d.uid WHERE h.name='sora'").all();
+   assert.ok(owners.results.some(r=>!r.current&&r.revoked));
+   assert.equal(owners.results.filter(r=>r.current&&!r.revoked).length,1);
+   await mail.reload();await mail.waitForTimeout(1500);
+   assert.equal(await mail.locator('.covo-app-shell').count(),0);
+   console.log('old primary denied and new primary active');
+  }
+  console.log('restored approved');
+  if(kept){
+   await kept.context().setOffline(true);
+   await open(restored,'dev');
+   await restored.getByRole('log').getByText(/残す端末の確認/).first().waitFor();
+   assert.equal(await restored.locator('.covo-send').count(),0);
+   console.log('automatic history without either device');
+   await kept.context().setOffline(false);
+   await kept.reload();await kept.locator('.covo-app-shell').first().waitFor({timeout:15000});
+   await open(kept,'dev');
+   await send(restored,kept,'相手が不在の間');await send(kept,restored,'交換完了');
+   await see(restored,'残す端末の確認');
+   console.log('secondary retained and primary restored without peer');
+   await g.context().setOffline(false);await g.reload();
+   await g.locator('.covo-app-shell').first().waitFor({timeout:15000});await open(g,'sora');
+   await see(g,'相手が不在の間');await see(g,'交換完了');
+   await send(g,restored,'復帰後');console.log('offline peer caught up');
+   await click(g,(await liveTest.db.prepare("SELECT title FROM guilds WHERE id LIKE 'srv/%'").first()).title);await click(g,'一般');
+  }
+  await click(restored,(await liveTest.db.prepare("SELECT title FROM guilds WHERE id LIKE 'srv/%'").first()).title);
+  await click(restored,'一般');
+  await post(restored,'復旧後サーバー');await see(g,'復旧後サーバー');
+  await post(g,'復旧後応答');await see(restored,'復旧後応答');
+  console.log('restored server passed');
+  for(const p of [g,restored])await p.getByLabel('ダイレクトメッセージ',{exact:true}).first().click();
+  await open(restored,'dev');await open(g,'sora');
+  await send(restored,g,'復旧後個チャ');await send(g,restored,'復旧後返信');
+  await restored.getByRole('log').getByText('返信です',{exact:true}).first().waitFor({timeout:10000});
+  assert.equal(await restored.getByRole('log').getByText('返信です',{exact:true}).count(),1);
+  console.log('restored DM passed (pre-recovery reply present once)');return;
+ }
+ await post(g,'@sora 確認');await see(mail,'@sora 確認');
+ const inbox=mail.getByRole('button',{name:'受信ボックス',exact:true}).first();
+ await inbox.click();
+ await mail.getByText('メンション',{exact:true}).first().click();
+ await mail.locator('[aria-label="受信ボックス"]').getByText('@sora 確認',{exact:true}).waitFor({timeout:5500});
+
+ await inbox.click();
+ console.log('mention in original inbox passed');
+ await mail.getByText('サーバーテストB',{exact:true}).click({button:'right'});
+ await click(mail,'❤️ でリアクション');await g.locator('.covo-reaction-chip').waitFor();
+ await click(mail,'メンバー管理');
+ const manage=async v=>{await mail.getByText('管理',{exact:true}).click();await click(mail,v)};
+ await manage('閲覧のみに変更');
+ await see(g,'このチャンネルは閲覧のみです。');
+ assert.equal(await g.getByLabel('グループメッセージ',{exact:true}).count(),0);
+ mail.once('dialog',d=>d.accept());await manage('BANする');
+ await g.getByRole('log').waitFor({state:'detached'});
+ assert.equal(await g.getByText('サーバーテストA',{exact:true}).count(),0);
+ const posts=(await liveTest.db.prepare("SELECT * FROM channel_posts WHERE room LIKE 'srv/%'").all()).results;
+ assert.equal(posts.length,(process.env.COVO_SETTINGS_TEST?6:4)+1+(process.env.COVO_ATTACHMENT_CHECK==='1'?7:0));assert.doesNotMatch(JSON.stringify(posts),/サーバーテスト|参加前の本文|@sora|の未読確認|のEnter送信/);
+ await click(mail,'ダイレクトメッセージ');
+ await mail.locator('.covo-dm-item .covo-directory-row').filter({hasText:'dev'}).first().click();
+ await see(mail,'返信です');
+ const direct=(await liveTest.db.prepare("SELECT room FROM friends WHERE welcome IS NOT NULL").first()).room;
+ const launch=async target=>mail.evaluate(target=>{
+  const get=Object.getOwnPropertyDescriptor(navigator,'serviceWorker');
+  const native=window.fetch;
+  window.fetch=async(url,init)=>{
+   if(typeof init?.body==='string'&&init.body.includes('"op":"destination"')){
+    window.fetch=native;
+    if(get)Object.defineProperty(navigator,'serviceWorker',get);else delete navigator.serviceWorker;
+    return Response.json(target);
+   }
+   return native(url,init);
+  };
+  Object.defineProperty(navigator,'serviceWorker',{configurable:true,value:{getRegistration:async()=>({pushManager:{getSubscription:async()=>({endpoint:'mock'})}})}});
+  sessionStorage.setItem('next-notice',String(Date.now()));window.dispatchEvent(new Event('next-notice'));
+ },target);
+ await launch({kind:'channel',server:posts[0].room,channel:posts[0].room});
+ await mail.getByLabel('グループメッセージ',{exact:true}).waitFor({timeout:8000});
+ await launch({kind:'dm',thread:direct});
+ await see(mail,'返信です');
+ console.log('click via mock destination restored server and DM');
+ await inbox.click();
+ await mail.getByText('メンション',{exact:true}).first().click();
+ await mail.locator('[aria-label="受信ボックス"]').getByText('@sora 確認',{exact:true}).waitFor({timeout:5500});
+ await inbox.click();
+ await mail.getByRole('button',{name:'受信ボックス',exact:true}).first().click();
+ await mail.getByText('メンション',{exact:true}).first().click();
+ await mail.getByLabel('メンションを閉じる').first().click();
+ await mail.getByLabel('メンションを閉じる').waitFor({state:'detached'});
+ await inbox.click();
+ console.log('inactive channel inbox passed');
+ await click(mail,(await liveTest.db.prepare("SELECT title FROM guilds WHERE id LIKE 'srv/%'").first()).title);
+ await mail.locator('.covo-server-title').click();await click(mail,'サーバー設定');
+ await mail.getByLabel(/^親チャンネル/).selectOption({label:'#一般'},{timeout:5000});
+ await mail.getByLabel('スレッド名',{exact:true}).fill('一般の話題');
+ await click(mail,'スレッドを作成');
+ await mail.waitForFunction(()=>document.body.textContent.includes('一般の話題'),null,{timeout:6000});
+ assert.equal(await liveTest.db.prepare("SELECT count(*) n FROM next_threads WHERE parent LIKE 'srv/%'").first('n'),1);
+ console.log('general thread passed');
+ await mail.keyboard.press('Escape');
+ if(process.env.COVO_11X_TEST==='1'){
+  async function createChannel(kind,name){
+   await mail.locator('.covo-server-title').click();await click(mail,'チャンネルを作成');
+   const form=mail.getByRole('dialog',{name:'チャンネルを作成'});
+   await form.getByText(kind,{exact:true}).click();
+   await form.getByPlaceholder('新しいチャンネル').fill(name);
+   await form.getByRole('button',{name:'チャンネルを作成',exact:true}).click();
+  }
+  await createChannel('フォーラム','交流フォーラム');
+  await mail.getByRole('heading',{name:'交流フォーラム'}).waitFor();
+  await mail.getByLabel('トピック名').fill('自己紹介');
+  await click(mail,'トピックを作成');
+  await mail.getByRole('heading',{name:'自己紹介'}).waitFor();
+  await mail.locator('.covo-server-title').click();await click(mail,'チャンネルを作成');
+  const form=mail.getByRole('dialog',{name:'チャンネルを作成'});
+  assert.equal(await form.getByText('ボイス',{exact:true}).count(),0);
+  await form.getByRole('button',{name:'キャンセル'}).click();
+  assert.equal((await liveTest.db.prepare("SELECT count(*) n FROM guild_channel_types WHERE kind='forum'").first()).n,1);
+  console.log('forum topic navigation and deferred voice verified');
+ }
+ await mail.locator('.covo-server-title').click();await click(mail,'サーバーを削除');
+ await mail.getByRole('dialog',{name:'サーバーの削除確認'}).waitFor();
+ await click(mail,'完全に削除する');
+ await mail.locator('.covo-server-title').waitFor({state:'detached',timeout:6000});
+ assert.equal(await liveTest.db.prepare('SELECT id FROM guilds').first(),null);
+ console.log('server delete UI passed');
+ await mail.locator('.covo-dm-item').first().hover();
+ await click(mail,'dev のDMを閉じる');
+ await mail.locator('.covo-dm-item').first().waitFor({state:'detached'});
+ await mail.waitForFunction(()=>document.readyState==='complete');
+ await mail.waitForTimeout(400);
+ await mail.reload();
+ await mail.locator('.covo-app-shell').waitFor();
+ await mail.locator('.covo-dm-item').first().waitFor({state:'detached'});
+ console.log('hidden DM after reload passed');
+ await click(mail,'フレンド');await click(mail,'すべて');await click(mail,'dev にメッセージ');
+ await see(mail,'返信です');
+ await mail.locator('.covo-app-shell').getByLabel('ユーザー設定',{exact:true}).click();
+ await mail.evaluate(()=>{
+  let active=null;
+  const reg={active:{scriptURL:location.origin+'/next-push.js'},pushManager:{
+   getSubscription:async()=>active,subscribe:async options=>active={options,endpoint:'https://fcm.googleapis.com/fcm/send/'+crypto.randomUUID(),unsubscribe:async()=>{active=null;return true}}
+  }};
+  Object.defineProperty(navigator,'serviceWorker',{value:{getRegistration:async()=>reg,ready:Promise.resolve(reg)},configurable:true});
+  Object.defineProperty(window,'Notification',{value:{permission:'granted',requestPermission:async()=>'granted'},configurable:true});
+  if(!window.PushManager)Object.defineProperty(window,'PushManager',{value:class{}});
+ });
+ await mail.getByRole('button',{name:'通知',exact:true}).last().click();
+ await click(mail,'通知を有効にする');
+ await click(mail,'この端末の通知を解除');
+ await mail.getByText('通知を有効にする',{exact:true}).waitFor();
+ console.log('mock browser push registration and removal passed');
+ await mail.getByRole('button',{name:'アプリ情報',exact:true}).click();
+ const license=mail.getByText('素材とライセンス',{exact:true});
+ await license.click();
+ await mail.getByRole('link',{name:'Lucideのライセンス'}).waitFor();
+ assert.equal(await mail.getByRole('link',{name:'CC BY 4.0'}).getAttribute('href'),'/twemoji-LICENSE.txt');
+ assert.equal(await mail.getByRole('link',{name:'テストUIを開く'}).getAttribute('href'),'/test-ui.html');
+ await mail.getByRole('button',{name:'診断情報',exact:true}).click();
+ await click(mail,'診断内容を確認');await click(mail,'この診断を送信');
+ await mail.getByText(/診断を送信しました/).waitFor();
+ await mail.keyboard.press('Escape');await click(mail,'フレンド');await click(mail,'すべて');
+ await mail.getByRole('button',{name:'その他',exact:true}).first().click();
+ await g.context().setOffline(true);
+ await g.evaluate(async()=>{
+  const db=await new Promise(resolve=>{const r=indexedDB.open('covo-next-direct');r.onsuccess=()=>resolve(r.result)});
+  const tx=db.transaction('local','readwrite'),store=tx.objectStore('local');
+  const keys=await new Promise(resolve=>{const r=store.getAllKeys();r.onsuccess=()=>resolve(r.result)});
+  const scope=keys.find(x=>x.startsWith('key/')).slice(4);
+  for(let i=0;i<300;i++)store.put({age:90},scope+'history/dm/multi/'+crypto.randomUUID());
+  await new Promise(resolve=>tx.oncomplete=resolve);db.close();
+ });
+ await mail.getByRole('menuitem',{name:'ブロックする'}).click();
+ await click(mail,'ブロック中');await click(mail,'ブロックを解除');
+ await mail.getByText('ブロックを解除',{exact:true}).waitFor({state:'hidden'});
+ await g.context().setOffline(false);
+ await g.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await g.waitForFunction(async()=>{
+  const db=await new Promise(resolve=>{const r=indexedDB.open('covo-next-direct');r.onsuccess=()=>resolve(r.result)});
+  const keys=await new Promise(resolve=>{const r=db.transaction('local').objectStore('local').getAllKeys();r.onsuccess=()=>resolve(r.result)});
+  db.close();return !keys.some(k=>String(k).includes('dm/multi/'));
+ },null,{timeout:9000});
+ console.log('offline block and unblock passed');
+ await click(reviewer,'サービス運用');
+ await reviewer.locator('#platform-operations').waitFor({timeout:6000});
+ const operations=reviewer.locator('section[aria-labelledby="platform-operations"]');
+ const activeLimits=operations.getByRole('region',{name:'施行中の制限'});
+ const saveOperation=async(message='運用設定を反映しました。')=>{
+  await operations.locator('input[name=reason]').fill('qa operations');
+  await selectGoogle(reviewer,'本人確認して反映','reviewer@example.com');
+  await reviewer.locator('.covo-notice-card').getByText(message,{exact:true}).first().waitFor();
+ };
+ await operations.getByLabel('アプリ全体を停止').check();
+ await operations.getByLabel('解除時刻を設定する').check();
+ await operations.getByLabel('お知らせを掲載する').check();
+ await operations.getByLabel('見出し').fill('試験メンテナンスのお知らせ');
+ await operations.getByLabel('本文').fill('試験環境のため、解除までお待ちください。');
+ await click(reviewer,'変更内容を確認');
+ await saveOperation();
+ await activeLimits.getByText('アプリ全体を停止中').waitFor();
+ assert.equal(await operations.getByLabel('アプリ全体を停止').count(),0);
+ assert.equal(await liveTest.paused(),true);
+ const until=(await liveTest.db.prepare("SELECT json_extract(config,'$.maintenanceUntil') until FROM next_ops WHERE id=1").first()).until;
+ assert.ok(until>Date.now());
+ await mail.bringToFront();
+ await mail.reload();
+ const maintenance=mail.locator('main[data-auth-view=maintenance]');
+ await maintenance.getByRole('heading',{name:'ただいまメンテナンス中です'}).waitFor();
+ await maintenance.getByRole('region',{name:'運営のお知らせ'}).getByText('試験メンテナンスのお知らせ').waitFor();
+ await maintenance.getByRole('link',{name:'運営コンソールを開く'}).waitFor({state:'hidden'});
+ const operator=await reviewer.context().newPage();
+ await operator.goto(new URL('/?view=chat#talk',reviewer.url()).href);
+ const operatorConsole=operator.getByRole('link',{name:'運営コンソールを開く'});
+ await operatorConsole.waitFor();
+ await operatorConsole.click();
+ await operator.getByRole('heading',{name:'運営コンソール',exact:true}).waitFor();
+ await operator.getByRole('button',{name:'サービス運用',exact:true}).waitFor();
+ await operator.close();
+ assert.equal(await mail.locator('.covo-app-shell').count(),0);
+ await mail.evaluate(()=>{window.restoreClock=Date.now;Date.now=()=>window.restoreClock()+2*86400000;});
+ const blockedApp=mail.waitForResponse(r=>r.request().method()==='POST'&&r.request().postData()?.includes('"op":"app"'));
+ await maintenance.getByRole('button',{name:'状態を再確認'}).click();
+ assert.ok([403,503].includes((await blockedApp).status()));
+ assert.equal(await mail.locator('.covo-app-shell').count(),0);
+ await mail.evaluate(()=>{Date.now=window.restoreClock;delete window.restoreClock;});
+ const retry=mail.getByRole('button',{name:/状態を再確認|もう一度開く/});
+ await retry.click();
+ await maintenance.getByRole('heading',{name:'ただいまメンテナンス中です'}).waitFor();
+ // Simulate the saved server deadline passing, leaving the policy revision and devices unchanged.
+ await liveTest.db.prepare("UPDATE next_ops SET config=json_set(config,'$.maintenanceUntil',?) WHERE id=1").bind(Date.now()-1000).run();
+ await maintenance.getByRole('button',{name:'状態を再確認'}).click();
+ await mail.locator('.covo-app-shell').first().waitFor();
+ const peerMaintenance=g.locator('main[data-auth-view=maintenance]');
+ await peerMaintenance.getByRole('heading',{name:'ただいまメンテナンス中です'}).waitFor();
+ await peerMaintenance.getByRole('button',{name:'状態を再確認'}).click();
+ await g.locator('.covo-app-shell').first().waitFor();
+ await activeLimits.getByRole('button',{name:'更新'}).click();
+ await activeLimits.getByText('施行中のメンテナンス制限はありません。').waitFor();
+ await operations.getByLabel('新規申請の受付を停止').check();
+ await operations.getByLabel('新規サーバー作成を停止').check();
+ await click(reviewer,'変更内容を確認');
+ await saveOperation();
+ await activeLimits.getByText('新規サーバー作成を停止中').waitFor();
+ await activeLimits.getByRole('button',{name:'施行内容を変更'}).click();
+ await operations.getByLabel('新規サーバー作成を停止').uncheck();
+ await click(reviewer,'変更内容を確認');
+ await saveOperation();
+ await activeLimits.getByText('新規サーバー作成を停止中').waitFor({state:'hidden'});
+ liveTest.setAdmissionOffline(true);
+ await activeLimits.getByRole('button',{name:'制限を解除'}).click();
+ const pendingMessage='設定は保存されました。新規申請の受付への反映を確認しています。';
+ await saveOperation(pendingMessage);
+ await activeLimits.getByText('施行中のメンテナンス制限はありません。').waitFor();
+ await activeLimits.getByText('新規申請の受付は同期待ちです。').waitFor();
+ const announcement=reviewer.locator('.covo-notice-announcement');
+ assert.equal(await announcement.textContent(),pendingMessage);
+ assert.ok(await announcement.evaluate(element=>element.getBoundingClientRect().width<=1&&getComputedStyle(element).clipPath!=='none'));
+ assert.equal(await operations.getByText(pendingMessage,{exact:true}).count(),0);
+ assert.equal(await liveTest.paused(),true);
+ liveTest.setAdmissionOffline(false);
+ await activeLimits.getByRole('button',{name:'更新'}).click();
+ await activeLimits.getByText('新規申請の受付は同期待ちです。').waitFor({state:'hidden'});
+ await activeLimits.getByText('施行中のメンテナンス制限はありません。').waitFor();
+ assert.equal(await liveTest.paused(),false);
+ console.log('release survives admission sync failure, one visible notification, authorized retry completed');
+ console.log('maintenance notice, server deadline, local clock, notification, edit and release passed');
+ console.log('operations on and off passed');
+ await click(reviewer,'復旧支援');
+ const target=await liveTest.db.prepare('SELECT uid FROM handles LIMIT 1').first('uid');
+ await reviewer.locator('input[name=uid]').first().fill(target);
+ await reviewer.locator('input[name=reason]').first().fill('qa recovery');
+ await selectGoogle(reviewer,'本人確認して状態を表示','reviewer@example.com');
+ await reviewer.getByText('端末登録',{exact:true}).waitFor({timeout:8000});
+ await click(reviewer,'サーバー');
+ await reviewer.getByText('表示できるサーバーはありません。').waitFor({timeout:6000});
+ console.log('operations recovery server panels passed');
+ await click(reviewer,'ストレージ');
+ await reviewer.locator('#platform-storage').waitFor({timeout:6000});
+ await reviewer.getByText('確認したファイル',{exact:true}).waitFor();
+ const storage=reviewer.locator('section[aria-labelledby="platform-storage"]');
+ await storage.getByLabel('ファイルの用途').selectOption('banner');
+ await storage.getByText('表示できるファイルはありません。',{exact:true}).waitFor();
+ const profileUid=await liveTest.db.prepare("SELECT uid FROM handles WHERE name='sora'").first('uid');
+ const updateBanner=liveTest.db.prepare("UPDATE next_profiles SET profile=json_set(profile,'$.bannerUrl',?) WHERE uid=?");
+ await updateBanner.bind('data:image/webp;base64,YWJjZA==',profileUid).run();
+ await storage.getByRole('button',{name:'更新'}).click();
+ await storage.getByRole('heading',{name:'プロフィール背景画像 1 件'}).waitFor();
+ await liveTest.db.prepare("UPDATE next_profiles SET profile=json_remove(profile,'$.bannerUrl') WHERE uid=?").bind(profileUid).run();
+ await storage.getByRole('button',{name:'更新'}).click();
+ await storage.getByText('表示できるファイルはありません。',{exact:true}).waitFor();
+ await storage.getByLabel('ファイルの用途').selectOption('avatar');
+ await storage.getByRole('heading',{name:/プロフィール画像.*件/}).waitFor();
+ if(process.env.COVO_STORAGE_ACTIONS==='1'){
+  let downloads=0;
+  const logOpen=request=>{if(request.method()==='POST'&&request.postData()?.includes('"op":"open"')&&request.postData().includes('"cmd":"storage"'))downloads++};
+  reviewer.on('request',logOpen);
+  assert.equal(downloads,0);
+  const row=storage.locator('li').first();
+  await row.getByRole('button',{name:'プレビュー・保存'}).click();
+  const viewer=reviewer.getByRole('dialog',{name:'ファイルのプレビュー'});
+  await viewer.getByRole('img',{name:'保存された画像'}).waitFor();
+  const [file]=await Promise.all([reviewer.waitForEvent('download'),viewer.getByRole('link',{name:'ダウンロード'}).click()]);
+  assert.ok(readFileSync(await file.path()).length>0);
+  await file.delete();
+  await viewer.getByRole('button',{name:'閉じる',exact:true}).click();
+  assert.equal(downloads,1);
+  reviewer.off('request',logOpen);
+  console.log('console preview fetched once and save reused the file');
+ }
+ console.log('storage filters and refresh after image addition and reset passed');
+ await click(reviewer,'診断情報');
+ await reviewer.locator('.control-diagnostic').first().waitFor();
+ await reviewer.getByRole('button',{name:'確認済みにする'}).first().click();
+ await reviewer.getByRole('button',{name:'未確認に戻す'}).first().waitFor();
+ const download=reviewer.waitForEvent('download',{timeout:15000}).then(file=>({file}),error=>({error}));
+ const exportResponse=reviewer.waitForResponse(r=>r.request().postData()?.includes('"cmd":"diagnostics"')&&r.request().postData()?.includes('"op":"export"'),{timeout:12000})
+  .then(r=>r.status(),()=>null);
+ await click(reviewer,'このページを出力');
+ const {file,error}=await download;
+ if(error){
+  console.log('diagnostic export feedback',await exportResponse,await reviewer.locator('.control-shell [role="alert"],.control-shell [role="status"]').allTextContents());
+  throw error;
+ }
+ assert.equal(file.suggestedFilename(),'covo-diagnostics.json');await file.delete();
+ await click(reviewer,'アカウント制限');
+ await reviewer.getByRole('button',{name:/@dev/}).click();
+ await reviewer.locator('select[name=feature]').selectOption('attachment');
+ reviewer.once('dialog',d=>d.accept());
+ await click(reviewer,'機能制限を確認');
+ await reviewer.getByText(/ファイル送信 · /).first().waitFor({timeout:5000});
+ console.log('admin feature limit passed');
+ await reviewer.locator('select[name=mode]').selectOption('suspended');
+ await reviewer.locator('input[name=hours]').first().fill('3');
+ reviewer.once('dialog',d=>d.accept());
+ await click(reviewer,'利用状態の変更を確認');
+ await reviewer.getByText('利用状態を変更しました。').waitFor();
+ assert.equal(await reviewer.locator('select[name=mode]').inputValue(),'suspended');
+ await reviewer.locator('select[name=mode]').selectOption('banned');
+ reviewer.once('dialog',d=>d.accept());
+ await click(reviewer,'利用状態の変更を確認');
+ await reviewer.getByText('利用状態を変更しました。').waitFor();
+ await g.getByText('端末と利用権限の確認が必要です').waitFor();
+ await reviewer.locator('select[name=mode]').selectOption('active');
+ reviewer.once('dialog',d=>d.accept());
+ await click(reviewer,'利用状態の変更を確認');
+ await reviewer.getByText('利用状態を変更しました。').waitFor();
+ await click(reviewer,'監査ログ');
+ await reviewer.getByText('利用制限・お知らせの変更',{exact:false}).first().waitFor({timeout:6000});
+ await click(reviewer,'運営権限');
+ const permissions=reviewer.locator('[aria-labelledby=platform-grants-heading]');
+ const grantLookup=permissions.getByRole('textbox',{name:'CovoのユーザーIDまたはFirebase UID'});
+ await grantLookup.fill('@dev');
+ await click(reviewer,'権限を確認');
+ await permissions.getByRole('heading',{name:'@dev'}).waitFor({timeout:8000});
+ for(const revoke of [false,true]){
+  await grantLookup.fill('qaDelegate');
+  await click(reviewer,'権限を確認');
+  await permissions.getByLabel(revoke?'運営権限を失効する':'ストレージ使用状況の閲覧').check({timeout:8000});
+  if(!revoke)await permissions.getByLabel('登録申請の承認・却下').check({timeout:4000});
+  await permissions.locator('[name=reason]').fill('qa-test');
+  await selectGoogle(reviewer,revoke?'本人確認して失効':'本人確認して保存','reviewer@example.com');
+  await permissions.getByText(revoke?'運営権限を失効させました。':'運営権限を更新しました。').waitFor({timeout:8000});
+  await verifyReviewer(!revoke);
+ }
+ await click(reviewer,'監査ログ');
+ await reviewer.getByText('qa-test',{exact:true}).first().waitFor({timeout:6000});
+ console.log('admin grant and revoke via popup passed');
+ console.log('admin diagnostics and restriction passed');
+ await mail.locator('.covo-app-shell').getByLabel('ユーザー設定',{exact:true}).click();
+ const sibling=await mail.context().newPage();
+ await sibling.goto(mail.url());
+ await sibling.locator('.covo-app-shell').waitFor({timeout:12000});
+ await mail.bringToFront();
+ await click(mail,'セキュリティセンター');
+ console.log('before lock');
+ await mail.getByText('チャットのロックと暗証番号',{exact:true}).click({timeout:5000});
+ const lockPanel=mail.getByRole('region',{name:'暗号化チャットのロック'});
+ if(process.env.COVO_PIN==='1'){
+  await lockPanel.getByRole('button',{name:'チャットのPINを設定'}).click();
+  await lockPanel.locator('input[name=pin]').fill('530761');
+  await lockPanel.locator('input[name=confirmPin]').fill('530761');
+  await lockPanel.locator('input[name=password]').fill('Only-for-local-test-352');
+  await lockPanel.getByRole('button',{name:'本人確認してPINを保存'}).click();
+  await lockPanel.getByRole('button',{name:'チャットのPINを変更・解除'}).waitFor();
+ }
+ if(process.env.COVO_AUTO==='1'){
+  await mail.getByRole('region',{name:'暗号化チャットのロック'}).locator('select').selectOption('1');
+  for(const elapsed of [58000,61000]){
+   const covered=await mail.evaluate(ms=>{
+    const now=Date.now;
+    window.dispatchEvent(new Event('pagehide'));
+    const covered=document.documentElement.hasAttribute('data-covo-chat-private');
+    Date.now=()=>now()+ms;
+    try{window.dispatchEvent(new Event('pageshow'))}finally{Date.now=now}
+    return covered;
+   },elapsed);
+   assert.equal(covered,true);
+   if(elapsed<60000)assert.equal(await mail.locator('html[data-covo-chat-private]').count(),0);
+  }
+  console.log('auto-lock threshold tested');
+ }else await click(mail,'今すぐロック');
+ for(const p of [mail,sibling]){
+  await p.getByRole('button',{name:'本人確認して開く'}).waitFor({timeout:7000});
+  assert.equal(await p.locator('.covo-app-shell').count(),0);
+ }
+ if(process.env.COVO_PIN==='1'){
+  const pin=mail.getByLabel('チャットのPIN',{exact:true});
+  await pin.fill('530762');
+  await click(mail,'PINで開く');
+  await mail.getByRole('alert').filter({hasText:/PIN/}).waitFor();
+  assert.equal(await mail.locator('.covo-app-shell').count(),0);
+  await pin.fill('530761');
+  await click(mail,'PINで開く');
+ }else{
+  await mail.getByLabel('ログインパスワード',{exact:true}).fill('Only-for-local-test-352');
+  await click(mail,'本人確認して開く');
+ }
+ for(const p of [mail,sibling])await p.locator('.covo-app-shell').waitFor({timeout:12000});
+ console.log('lock/unlock both tabs');
+ await mail.locator('.covo-app-shell').getByLabel('ユーザー設定',{exact:true}).click();
+ await click(mail,'セキュリティセンター');
+ const fresh=await restore();
+ await fresh.close();await mail.bringToFront();
+ console.log('account recovery after restart, new device still gated');
+ await click(mail,'すべての端末からログアウト');
+ await mail.locator('[aria-labelledby=session-revocation-heading] input').fill('Only-for-local-test-352');
+ await click(mail,'本人確認してログアウト');
+ await mail.locator('.covo-app-shell').waitFor({state:'hidden',timeout:8000});
+ await sibling.locator('.covo-app-shell').waitFor({state:'hidden',timeout:8000});
+ await sibling.close();
+ await mail.waitForTimeout(1300);
+ await liveTest.checkRevoked(email);
+ await password(mail,email,false);
+ await mail.locator('.covo-app-shell').waitFor({timeout:12000});
+ console.log('logout and relogin passed');
+ await mail.locator('.covo-app-shell').getByLabel('ユーザー設定',{exact:true}).click();
+ await click(mail,'アカウントを削除');
+ const panel=mail.locator('section[aria-label="アカウント削除"]');
+ await panel.locator('input[autocomplete=off]').fill('アカウントを削除');
+ await panel.locator('input[name=password]').fill('incorrect-test-password');
+ await click(mail,'本人確認して削除を開始');
+ await panel.getByText(/本人確認を完了できませんでした/).waitFor({timeout:8000});
+ assert.equal(await liveTest.db.prepare('SELECT count(*) n FROM users WHERE disabled=3').first('n'),0);
+ const context=mail.context(),url=mail.url();
+ const dmRoom=await liveTest.db.prepare("SELECT id FROM rooms WHERE id LIKE 'dm/multi/%' LIMIT 1").first('id');
+ assert.ok(dmRoom);
+ const tag='next/'+dmRoom+'/sample';
+ await liveTest.media.put(tag,'encrypted');
+ await liveTest.db.prepare("INSERT INTO channel_parts VALUES(?,'sample',0,0,?,unixepoch()+600,1,9)").bind(dmRoom,tag).run();
+ let cut;
+ const interrupted=new Promise(resolve=>cut=resolve);
+ await mail.route('**/direct',async r=>{
+  if(!r.request().postData()?.includes('"op":"erase"'))return r.fallback();
+  const response=await r.fetch();
+  assert.equal((await response.json()).ok,true);
+  await r.abort();cut();
+ });
+ await panel.locator('input[name=password]').fill('Only-for-local-test-352');
+ await click(mail,'本人確認して削除を開始');
+ await Promise.race([interrupted,new Promise((_,reject)=>setTimeout(()=>reject(Error('erase timeout')),12000))]);
+ await mail.close({runBeforeUnload:false});
+ assert.equal(await liveTest.media.get(tag),null);
+ mail=await context.newPage();
+ await mail.goto(url);
+ for(const stage of ['batch','vault']){
+  const pending=mail.locator('section[aria-label="アカウント削除"]');
+  await pending.locator('input[autocomplete=off]').fill('アカウントを削除');
+  await mail.evaluate(v=>localStorage.cut=v,stage);
+  await pending.locator('input[name=password]').fill('Only-for-local-test-352');
+  await click(mail,'本人確認して削除を開始');
+  await mail.waitForFunction(()=>localStorage.cut==='stop',null,{timeout:12000});
+  await mail.close({runBeforeUnload:false});
+  mail=await context.newPage();await mail.goto(url);
+  console.log('cut at '+stage);
+ }
+ const resume=mail.locator('section[aria-label="アカウント削除"]');
+ await resume.locator('input[autocomplete=off]').fill('アカウントを削除',{timeout:9000});
+ await resume.locator('input[name=password]').fill('Only-for-local-test-352');
+ await click(mail,'本人確認して削除を開始');
+ assert.equal(await liveTest.db.prepare('SELECT count(*) n FROM next_cases').first('n'),0);
+ console.log('erase response lost, KV gone, new tab resumed');
+ assert.equal(await liveTest.db.prepare('SELECT count(*) n FROM users WHERE disabled=3').first('n'),1);
+ await mail.getByText('ログイン',{exact:true}).first().waitFor({timeout:8000});
+ console.log('account deletion and reauthentication passed');
+ console.log('channel join ACL, reaction, read-only, BAN, back to DM passed');
+}
+
+async function verifySticker(sender,recipient,tap){
+ const stickers=recipient.getByRole('log').locator('.covo-sticker-art');
+ const before=await stickers.count();
+ await sender.getByRole('button',{name:'絵文字とスタンプ',exact:true}).click();
+ await sender.getByRole('button',{name:'スタンプ',exact:true}).click();
+ await sender.locator('[data-emoji-choice]').first().click();
+ const draft=sender.getByRole('button',{name:'選んだスタンプを送信',exact:true});
+ await draft.waitFor();
+ assert.equal(await stickers.count(),before);
+ if(tap)await draft.click();
+ else await sender.locator('.covo-send').click();
+ await stickers.nth(before).waitFor();
+ await draft.waitFor({state:'hidden'});
+ console.log(tap?'DM sticker sent via preview':'Channel sticker sent via composer');
+}
+
+async function cropImage(editor){
+ await editor.locator('input[type=file]').setInputFiles({
+  name:'covo.png',mimeType:'image/png',
+  buffer:readFileSync(new URL('../../public/covo-splash-mark.png',import.meta.url)),
+ });
+ await editor.locator('canvas').waitFor();
+ await editor.locator('canvas').press('ArrowLeft');
+ await editor.getByRole('button',{name:'適用',exact:true}).click();
+ await editor.locator('canvas').waitFor({state:'hidden'});
+}
+
+let videoSample;
+async function verifyMediaTransport(sender,recipient,liveTest,operator){
+ const downloads=new Map();
+ const measure=request=>{
+  if(request.method()!=='POST')return;
+  try{const p=request.postDataJSON();if(p.op==='file'&&p.cmd==='get')downloads.set(p.id,(downloads.get(p.id)??0)+1)}catch{}
+ };
+ recipient.on('request',measure);
+ const image=Buffer.concat([readFileSync(new URL('../../public/covo-splash-mark.png',import.meta.url)),Buffer.alloc(131072)]);
+ const audio=Buffer.alloc(44+96_000);
+ audio.write('RIFF');audio.writeUInt32LE(audio.length-8,4);audio.write('WAVEfmt ',8);
+ audio.writeUInt32LE(16,16);audio.writeUInt16LE(1,20);audio.writeUInt16LE(1,22);
+ audio.writeUInt32LE(48_000,24);audio.writeUInt32LE(96_000,28);audio.writeUInt16LE(2,32);audio.writeUInt16LE(16,34);
+ audio.write('data',36);audio.writeUInt32LE(96_000,40);
+ for(let n=0;n<48_000;n++)audio.writeInt16LE(Math.round(1000*Math.sin(n/17)),44+n*2);
+ videoSample??=await makeVideoSample(sender);
+ const {createHash}=await import('node:crypto');
+ const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
+ const samples=[
+  {extension:'png',mimeType:'image/png',buffer:image,element:'img'},
+  {extension:'webm',mimeType:'video/webm',buffer:videoSample,element:'video'},
+  {extension:'wav',mimeType:'audio/wav',buffer:audio,element:'audio'},
+ ];
+ const fileInput=sender.locator('input[type=file][multiple]').last();
+ const quality=sender.getByRole('combobox',{name:'添付の画質'});
+ for(const original of [true,false]){
+  const prefix=original?'qa-original-':'qa-compressed-';
+  const files=samples.map(({extension,mimeType,buffer,element})=>({name:prefix+element+'.'+extension,mimeType,buffer}));
+  if(!original)files.push({name:prefix+'fallback.gif',mimeType:'image/gif',buffer:Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7','base64')});
+  await fileInput.setInputFiles(files);
+  assert.equal(await quality.inputValue(),'compressed');
+  if(original)await quality.selectOption('original');
+  await sender.locator('.covo-send').click();
+  await quality.waitFor({state:'hidden'});
+  for(const [index,file] of files.entries()){
+   const element=samples[index]?.element??'img';
+   const preview=recipient.getByRole('log').getByRole('button',{name:new RegExp('^プレビュー '+file.name.split('.')[0]+'\\.')});
+   await preview.scrollIntoViewIfNeeded();
+   const id=await preview.evaluate(el=>el.closest('[data-id]').dataset.id);
+   if(element!=='img'){assert.equal(downloads.get(id)??0,0);await preview.click();}
+   const media=preview.locator('..').locator(element);
+   await media.waitFor();
+   const bytes=Buffer.from(await media.evaluate(async el=>{
+    const blob=await (await fetch(el.src)).blob();
+    if(el instanceof HTMLImageElement)await el.decode();
+    else {
+     el.muted=true;
+     try{
+      await el.play();
+      if(el.currentTime===0)await new Promise((resolve,reject)=>{
+       const timer=setTimeout(()=>reject(Error('media playback timed out')),5000);
+       const check=()=>{if(el.currentTime>0){clearTimeout(timer);el.removeEventListener('timeupdate',check);resolve()}};
+       el.addEventListener('timeupdate',check);check();
+      });
+     }catch(error){throw Error(el.tagName+' '+blob.type+' ('+blob.size+' bytes) '+el.readyState+' '+el.error?.code+': '+error.message)}
+     el.pause();
+    }
+    return [...new Uint8Array(await blob.arrayBuffer())];
+   }).catch(error=>{throw Error(file.name+': '+error.message)}));
+   if(original||index===samples.length)assert.equal(hash(bytes),hash(file.buffer),file.name);
+   else assert.ok(bytes.length<file.buffer.length,file.name);
+   if(original&&index===0){
+    const fetched=downloads.get(id);assert.ok(fetched>0);
+    await preview.click();
+    const viewer=recipient.getByRole('dialog',{name:file.name,exact:true});
+    await viewer.locator('img').waitFor();
+    const [saved]=await Promise.all([recipient.waitForEvent('download'),viewer.getByRole('link',{name:'表示中のファイルを保存'}).click()]);
+    assert.equal(hash(readFileSync(await saved.path())),hash(file.buffer));await saved.delete();
+    await viewer.getByRole('button',{name:'プレビューを閉じる'}).click();
+    await viewer.waitFor({state:'hidden'});
+    assert.equal(downloads.get(id),fetched,'Opening the full image and saving reused downloaded parts');
+    console.log('preview and save reused '+fetched+' file request(s)');
+   }
+  }
+  await quality.waitFor({state:'hidden'});
+  if(!original)await sender.getByText('圧縮できなかったファイルはオリジナルで送信しました。',{exact:true}).waitFor();
+ }
+ if(liveTest){
+  const file=/^プレビュー qa-compressed-fallback\./;
+  const local=sender.getByRole('log').getByRole('button',{name:file});
+  const remote=recipient.getByRole('log').getByRole('button',{name:file});
+  const post=await remote.evaluate(el=>el.closest('[data-id]').dataset.id);
+  const saved=(await liveTest.db.prepare('SELECT tag FROM channel_parts WHERE post=?').bind(post).all()).results;
+  assert.ok(saved.length>0);
+  if(operator){
+   const room=await liveTest.db.prepare('SELECT room FROM channel_parts WHERE post=? LIMIT 1').bind(post).first('room');
+   const id=hash(JSON.stringify(['attachment',room,post,0])).slice(0,24);
+   await operator.getByRole('button',{name:'ストレージ',exact:true}).click();
+   const storage=operator.locator('section[aria-labelledby="platform-storage"]');
+   await storage.getByLabel('ファイルの用途').selectOption('attachment');
+   let chosen=storage.locator('li').filter({hasText:id});
+   for(let page=0;page<6;page++){
+    await storage.getByText('確認したファイル',{exact:true}).waitFor();
+    if(await chosen.count())break;
+    await storage.getByRole('button',{name:'次のページ',exact:true}).click();
+   }
+   await chosen.waitFor();
+   assert.equal(await chosen.getByRole('button',{name:'プレビュー・保存'}).count(),0);
+   await chosen.getByRole('button',{name:'削除',exact:true}).click();
+   const confirmation=operator.getByRole('dialog',{name:'保存先から削除しますか？'});
+   await confirmation.getByLabel('削除理由（監査ログに記録）').fill('保存先の管理を試験環境で検証');
+   await confirmation.getByRole('button',{name:'削除する',exact:true}).click();
+   await confirmation.waitFor({state:'hidden'});
+   await storage.getByText('ファイルを削除しました。').waitFor();
+   assert.equal(await liveTest.db.prepare("SELECT COUNT(*) n FROM next_audit WHERE action='platformStorageDeleted' AND target=? AND json_extract(detail,'$.file')=?").bind(room,post).first('n'),1);
+   console.log('console attachment deletion and audit entry passed');
+  }else{
+   await local.click({button:'right'});
+   await sender.getByLabel('メッセージの操作').getByRole('button',{name:'添付ファイルを削除',exact:true}).click();
+   await sender.getByRole('dialog',{name:'添付ファイルを削除しますか？'}).getByRole('button',{name:'削除する'}).click();
+  }
+  await local.waitFor({state:'detached'});
+  await remote.waitFor({state:'detached'});
+  assert.equal(await recipient.getByText('送信を取り消せませんでした。',{exact:true}).count(),0);
+  let gone=false;
+  for(let retry=0;retry<20;retry++){
+   const parts=await liveTest.db.prepare('SELECT count(*) n FROM channel_parts WHERE post=?').bind(post).first('n');
+   if(!parts&&(await Promise.all(saved.map(x=>liveTest.media.get(x.tag)))).every(x=>x===null)){gone=true;break;}
+   await new Promise(resolve=>setTimeout(resolve,100));
+  }
+  assert.ok(gone,'attachment rows and KV objects were removed');
+  console.log('attachment disappears on both peers and is removed from D1 and KV');
+ }
+ recipient.off('request',measure);
+ console.log('media transport: original checksums, compressed sizes, playback, default quality and fallback notice passed');
+}
+async function makeVideoSample(page){
+ const encoded=await page.evaluate(async()=>{
+  const canvas=document.createElement('canvas');canvas.width=640;canvas.height=360;
+  const ctx=canvas.getContext('2d'),stream=canvas.captureStream(30);
+  const audio=new AudioContext(),destination=audio.createMediaStreamDestination();
+  const tone=audio.createOscillator(),volume=audio.createGain();
+  volume.gain.value=.02;tone.frequency.value=440;tone.connect(volume).connect(destination);
+  await audio.resume();tone.start();stream.addTrack(destination.stream.getAudioTracks()[0]);
+  const recorder=new MediaRecorder(stream,{mimeType:'video/webm;codecs=vp8,opus',videoBitsPerSecond:8_000_000});
+  const chunks=[];
+  recorder.ondataavailable=event=>chunks.push(event.data);
+  const complete=new Promise(resolve=>recorder.onstop=resolve);
+  let seed=1;
+  const painter=setInterval(()=>{
+   const frame=ctx.createImageData(640,360);
+   for(let i=0;i<frame.data.length;i+=4){
+    seed=(Math.imul(1664525,seed)+1013904223)|0;
+    frame.data[i]=seed>>>24;frame.data[i+1]=(seed>>>16)&255;frame.data[i+2]=(seed>>>8)&255;frame.data[i+3]=255;
+   }
+   ctx.putImageData(frame,0,0);
+  },34);
+  try{
+   recorder.start();await new Promise(resolve=>setTimeout(resolve,1250));recorder.stop();await complete;
+   return await new Promise(resolve=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve(reader.result.split(';base64,')[1]);
+    reader.readAsDataURL(new Blob(chunks,{type:recorder.mimeType}));
+   });
+  }finally{clearInterval(painter);stream.getTracks().forEach(track=>track.stop());tone.stop();await audio.close()}
+ });
+ return Buffer.from(encoded,'base64');
+}

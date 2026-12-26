@@ -1,0 +1,104 @@
+export function adminService(auth,db){
+ return async req=>{
+  if(req.method==='POST'&&req.url==='https://auth.internal/stopDevice'){
+   const {uid,device,old}=await req.json();
+   if(!/^[\w-]{1,128}$/.test(uid)||!/^[-\w]{22}$/.test(old)||old===device)return new Response(null,{status:400});
+   const ref=db.doc('secondDevice/'+uid);
+   await db.runTransaction(async t=>{
+    const app=(await t.get(db.doc('applications/'+uid))).data();
+    const row=(await t.get(ref)).data();
+    if(!app||app.status!=='approved'||app.keys.deviceId!==device||row?.parentId!==device||row.status!=='approved')throw Error('access');
+    if(row.retired?.includes(old))return;
+    if(![row,...Object.values(row.extras??{})].some(x=>x.keys.deviceId===old&&x.status==='approved'))throw Error('changed');
+    t.update(ref,{retired:[...(row.retired??[]),old]});
+    t.set(db.doc('streamControl/generation'),{changed:new Date()});
+   });
+   return new Response(null,{status:204});
+  }
+  if(req.method==='POST'&&req.url==='https://auth.internal/standby'){
+   const {uid,at,mode,backup,previous,active,cutoff}=await req.json();
+   if(!/^[\w-]{1,128}$/.test(uid)||!Number.isSafeInteger(at)||!Number.isSafeInteger(cutoff)||Math.abs(Date.now()/1000-cutoff)>30||!backup||JSON.stringify(backup).length>2700)return new Response(null,{status:400});
+   const ref=db.doc('reviewers/'+uid);
+   await db.runTransaction(async t=>{
+    const r=(await t.get(ref)).data();
+    if(!r?.active||!r.registrationSigner||!(r.manageGrants||r.registrationAllowed)||at<=(r.recoveredAt??0))throw Error('access');
+    const same=r.standby&&['pin','cert','iv','box'].every(k=>r.standby[k]===backup[k]);
+    if(mode==='save'&&r.activePin===active&&(same||(!r.standby&&!previous)||(previous&&r.standby?.iv===previous)))t.update(ref,{standby:backup});
+    else if(mode==='activate'&&same)t.update(ref,{activePin:backup.pin,recoveredAt:cutoff});
+    else throw Error('changed');
+   });
+   return new Response(null,{status:204});
+  }
+  if(req.method==='POST'&&req.url==='https://auth.internal/signer'){
+   const {uid,revision,enabled}=await req.json();
+   if(typeof uid!=='string'||!/^[-a-zA-Z0-9_]{1,128}$/.test(uid)||!Number.isSafeInteger(revision)||revision<1||typeof enabled!=='boolean')return new Response(null,{status:400});
+   const ref=db.doc('reviewers/'+uid);
+   await db.runTransaction(async t=>{
+    const r=(await t.get(ref)).data();
+    if(r?.active!==true||r.registrationSigner!==true||r.owner||r.manageGrants)throw Error('access');
+    if((r.signerRevision??0)<revision)t.update(ref,{signerRevision:revision,registrationAllowed:enabled});
+    else if(r.signerRevision!==revision||r.registrationAllowed!==enabled)throw Error('changed');
+   });
+   return new Response(null,{status:204});
+  }
+  if(req.method==='POST'&&req.url==='https://auth.internal/backup'){
+   const {uid,device,backup,previous}=await req.json();
+   if(typeof uid!=='string'||!/^[-a-zA-Z0-9_]{1,128}$/.test(uid)||!backup||backup.version!==1||JSON.stringify(backup).length>5000)return new Response(null,{status:400});
+   const ref=db.doc('keyRecovery/'+uid);
+   await db.runTransaction(async t=>{
+    const parent=(await t.get(db.doc('applications/'+uid))).data();
+    if(!parent||parent.status!=='approved'||parent.keys.deviceId!==device)throw Error('access');
+    const current=(await t.get(ref)).data()?.backup;
+    const fields=[...Object.keys(backup).sort(),'iv','salt','ciphertext'];
+    if(current?.id===backup.id&&JSON.stringify(current,fields)===JSON.stringify(backup,fields))return;
+    if((current?.id??null)!==previous||current?.id===backup.id)throw Error('changed');
+    t.set(ref,{device,backup});
+   });
+   return new Response(null,{status:204});
+  }
+  if(req.method==='POST'&&req.url==='https://auth.internal/reviewer'){
+   const {uid}=await req.json();
+   if(typeof uid!=='string'||!/^[-a-zA-Z0-9_]{1,128}$/.test(uid))return new Response(null,{status:400});
+   const data=(await db.doc('reviewers/'+uid).get()).data();
+   if(data?.active===false)return new Response(null,{status:403});
+   if(!data){
+    try{
+     const user=await auth.getUser(uid);
+     if(user.disabled)return new Response(null,{status:403});
+     return Response.json({active:{booleanValue:true}});
+    }catch(e){
+     if(e.code==='auth/user-not-found')return new Response(null,{status:404});
+     throw e;
+    }
+   }
+   return Response.json(Object.fromEntries(Object.entries(data).filter(([,v])=>typeof v==='boolean').map(([k,v])=>[k,{booleanValue:v}])));
+  }
+  if(req.method==='POST'&&req.url==='https://auth.internal/admission'){
+   const {revision,paused,until=null,scope}=await req.json();
+   if(!Number.isSafeInteger(revision)||revision<1||typeof paused!=='boolean'||until!==null&&(!paused||!Number.isSafeInteger(until)||until<=0))return new Response(null,{status:400});
+   if(scope!==undefined&&(!paused||!['only','except'].includes(scope?.audience)||!Array.isArray(scope.accounts)||!scope.accounts.length||scope.accounts.length>64||scope.accounts.some(id=>typeof id!=='string'||!/^[-\w]{1,128}$/.test(id))))return new Response(null,{status:400});
+   const ref=db.doc('serviceState/admission');
+   const scopeRef=db.doc('serviceState/admissionScope');
+   await db.runTransaction(async t=>{
+    const prior=(await t.get(ref)).data();
+    if(!prior||prior.revision<revision){
+     t.set(ref,{revision,paused,until:until===null?null:new Date(until),scoped:!!scope});
+     if(scope)t.set(scopeRef,{revision,audience:scope.audience,accounts:scope.accounts});
+     else if(prior?.scoped)t.delete(scopeRef);
+    }else if(prior.revision===revision){
+     const oldScope=prior.scoped?(await t.get(scopeRef)).data():null;
+     const oldUntil=prior.until instanceof Date?prior.until.getTime():prior.until?.toMillis?.()??null;
+     if(prior.paused!==paused||oldUntil!==until||!!prior.scoped!==!!scope||
+      scope&&(oldScope?.audience!==scope.audience||JSON.stringify(oldScope?.accounts)!==JSON.stringify(scope.accounts)))throw Error('conflict');
+    }
+   });
+   return new Response(null,{status:204});
+  }
+  if(req.method!=='POST'||req.url!=='https://auth.internal/revoke')return new Response(null,{status:403});
+  const {uid,cutoff}=await req.json();
+  if(typeof uid!=='string'||!/^[-a-zA-Z0-9_]{1,128}$/.test(uid)||!Number.isSafeInteger(cutoff)||Math.abs(Date.now()/1000-cutoff)>30)return new Response(null,{status:400});
+  const user=await auth.getUser(uid);
+  if(Date.parse(user.tokensValidAfterTime)<cutoff*1000)await auth.revokeRefreshTokens(uid,cutoff);
+  return new Response(null,{status:204});
+ };
+}

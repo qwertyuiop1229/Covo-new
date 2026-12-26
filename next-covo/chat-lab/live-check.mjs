@@ -1,0 +1,85 @@
+import {initializeApp} from 'firebase-admin/app';
+import {privateRevoke} from './auth-admin.mjs';
+import {createRequire} from 'node:module';
+import {readFileSync} from 'node:fs';
+import {build} from 'esbuild';
+import assert from 'node:assert/strict';
+const {Miniflare,convertV4MiniflareOptions}=createRequire(new URL('../../cloudflare-worker/package.json',import.meta.url))('miniflare');
+const source=file=>readFileSync(new URL(file,import.meta.url),'utf8');
+const endpoint='http://127.0.0.1:8795';
+const remote='https://covo-next-chat.astro-fray-server.workers.dev';
+export const plugin={name:'local',setup(b){
+ b.onLoad({filter:/login-entry\.ts$/},()=>({contents:source('../admission/login-entry.ts')+`
+ import {getAuth,GoogleAuthProvider,signInWithCredential} from 'firebase/auth';
+ globalThis.mockGoogle=async email=>{await signInWithCredential(getAuth(),GoogleAuthProvider.credential(JSON.stringify({sub:email,email,email_verified:true})))};
+`,loader:'ts',resolveDir:process.cwd()}));
+ b.onLoad({filter:/removal\.ts$/},()=>({contents:source('../full-app/removal.ts').replace(":'/direct'",":'"+endpoint+"/direct'").replace(/await (?:batch\.commit\(\)|store\.remove!\(u.uid\));/g,m=>m+"if(localStorage.cut==='"+(m.includes('batch')?'batch':'vault')+"'){localStorage.cut='stop';await new Promise(()=>{});}"),loader:'ts',resolveDir:process.cwd()}));
+ b.onLoad({filter:/start\.ts$/},()=>({contents:source('../admission/start.ts').replace('await enter(u,keys,key,box,live,agreement,parent,directory,bindNext)',"await (location.hash==='#published-contract'?enter(u,keys,key,box,live,agreement,parent):enter(u,keys,key,box,live,agreement,parent,directory,bindNext))").replace(' if(!LOCAL){\n  const title',' if(true){\n  const title').replaceAll(remote,endpoint).replace("if(!response.ok)throw Error('access')","console.log('direct app',response.status);if(!response.ok)throw Error('access')").replace("}catch{\\n   if(live())","}catch(e){console.log('direct error',e.name);\\n   if(live())"),loader:'ts',resolveDir:process.cwd()}));
+}};
+export async function testLive(origin,pin,protectedUi){
+ assert.equal(process.env.FIREBASE_AUTH_EMULATOR_HOST,'127.0.0.1:9097');
+ const appAdmin=initializeApp({projectId:'demo-covo-40b'},'qa-session');
+ const revoke=privateRevoke(appAdmin);
+ let attempts=0,stopAttempts=0,admissionOffline=false;
+ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
+ const worker=source('live-worker.mjs').replace('https://covo-talk.web.app',origin);
+ const gate=source('../admission/gate.ts').replaceAll('covo-talk','demo-covo-40b').replace('https://demo-covo-40b.web.app',origin)
+ .replace('https://identitytoolkit.googleapis.com','http://127.0.0.1:9097/identitytoolkit.googleapis.com')
+ .replaceAll('https://firestore.googleapis.com','http://127.0.0.1:8793');
+ const app=source('friends.mjs').replace("location.origin==='https://covo-talk.web.app'","true")
+ .replace(remote,endpoint).replace(remote.replace('https:','wss:'),endpoint.replace('http:','ws:'));
+ const dir=process.cwd()+'/../chat-lab';
+ const code=(await build({stdin:{contents:app,resolveDir:dir},bundle:true,format:'esm',minify:true,write:false})).outputFiles[0].text;
+ // Rebuild the pre-9X chat renderer from the two original source fragments.
+ const published=process.env.COVO_PUBLIC_10I==='1'?source('../full-app/results/10l-previous.txt'):null;
+ if(published){
+  assert.equal((await import('node:crypto')).createHash('sha256').update(published).digest('hex'),'4ab1dd96e94c6bfb56a9b48a1e3e5e13f17ab28b21f00acc13c78bd61629986b');
+  console.log('public renderer d53844b5');
+ }
+ const previous=published?published.replaceAll('https://covo-talk.web.app',origin).replaceAll(remote,endpoint).replaceAll(remote.replace('https:','wss:'),endpoint.replace('http:','ws:')):process.env.COVO_MIXED==='1'?(await build({stdin:{contents:app,resolveDir:dir},bundle:true,format:'esm',minify:true,write:false,plugins:[{name:'previous-chat',setup(b){
+  b.onLoad({filter:/[\\/](guild|channel)-ui\.mjs$/},a=>{
+   const text=readFileSync(a.path,'utf8').replaceAll('\r\n','\n');
+   const old=text.replace(' let displayNames=new Map();\n','').replace('nickname:actor=>displayNames.get(actor),','').replace(/^  displayNames=new Map.*\n/m,'').replace('nickname=()=>undefined,','').replace('name:nickname(l.actor)||l.name,','');
+   assert.notEqual(old,text);
+   return {contents:old,loader:'js',resolveDir:dir};
+  });
+ }}]})).outputFiles[0].text:null;
+ const script=(await build({stdin:{contents:worker,resolveDir:dir},bundle:true,format:'esm',write:false,plugins:[{name:'local',setup(b){
+  b.onLoad({filter:/gate\.ts$/},()=>({contents:gate,loader:'ts',resolveDir:process.cwd()}));
+  b.onLoad({filter:/private\.generated\.txt$/},()=>({contents:code,loader:'text'}));
+  b.onLoad({filter:/ui\.generated\.json$/},()=>({contents:JSON.stringify(protectedUi??{}),loader:'json'}));
+  b.onResolve({filter:/ui\.generated\.json$/},a=>({path:dir+'/ui.generated.json'}));
+ }}]})).outputFiles[0].text;
+ const mf=new Miniflare(convertV4MiniflareOptions({host:'127.0.0.1',port:8795,cf:false,modules:true,script,compatibilityDate:'2026-01-01',
+  serviceBindings:{NEXT_AUTH_ADMIN:async req=>{
+   if(admissionOffline&&req.url.endsWith('/admission'))return new Response(null,{status:503});
+   if(process.env.COVO_K_INTERRUPT&&req.url.endsWith('/stopDevice')&&++stopAttempts===1){
+    await revoke(req);return new Response(null,{status:503});
+   }
+   return req.url.endsWith("/revoke")&&++attempts===1?new Response(null,{status:503}):revoke(req)}},bindings:{CHANNEL_STREAM:"test",PUBLIC_KEY:pin,FIREBASE_WEB_KEY:'demo-key'},kvNamespaces:['CHANNEL_MEDIA'],kvPersist:false,d1Databases:['DIRECT'],durableObjects:{SIGNALS:{className:'DirectSignals',useSQLite:true}}}));
+ const db=await mf.getD1Database('DIRECT');
+ const schema=(source('direct.sql')+'\n'+source('direct-freeze.sql')+'\n'+source('direct-history.sql')+'\n'+source('direct-archive.sql')+'\n'+source('guild.sql')+'\n'+source('channel.sql')+'\n'+source('channel-retention.sql')+'\n'+source('channel-replies.sql')+'\n'+source('channel-activity.sql')+'\n'+source('reaction-mask.sql')+'\n'+source('channel-files.sql')+'\n'+source('channel-mls.sql')+'\n'+source('dm-retention.sql')).replace(/^--.*$/gm,'');
+ await db.batch(schema.split(/;\s*(?=ALTER |CREATE |DROP |INSERT INTO policy|$)/).filter(q=>q.trim()).map(q=>db.prepare(q)));
+ return {previous,setAdmissionOffline:value=>{admissionOffline=value},checkRotation:async uid=>{
+  const store=(await import('firebase-admin/firestore')).getFirestore(appAdmin);
+  const ref=store.doc('keyRecovery/'+uid);
+  const {device,backup}= (await ref.get()).data();
+  const send=(previous,b)=>revoke(new Request('https://auth.internal/backup',{method:'POST',body:JSON.stringify({uid,device,backup:b,previous})}));
+  assert.equal((await send(null,backup)).status,204);
+  const old=backup.id;
+  const writes=await Promise.allSettled(['a','b'].map(id=>send(old,{...backup,id})));
+  assert.equal(writes.filter(x=>x.value?.ok).length,1);
+  const active=(await ref.get()).data().backup.id;
+  assert.ok(active==='a'||active==='b');
+  assert.equal((await send(old,{...backup,id:active})).status,204);
+  await assert.rejects(send(null,backup));
+  assert.equal((await ref.get()).data().backup.id,active);
+  console.log('rotation replay and concurrent update passed');
+ },paused:async()=> (await (await import('firebase-admin/firestore')).getFirestore(appAdmin).doc('serviceState/admission').get()).data()?.paused,checkRevoked:async email=>{
+  const {getAuth}=await import('firebase-admin/auth');
+  const record=await getAuth(appAdmin).getUserByEmail(email);
+  const cutoff=await db.prepare('SELECT cutoff FROM users WHERE uid=?').bind(record.uid).first('cutoff');
+  assert.ok(cutoff>0&&Date.parse(record.tokensValidAfterTime)>=cutoff*1000);
+  assert.equal(attempts,2);console.log('Firebase refresh cutoff confirmed after 503');
+ },close:()=>mf.dispose(),db,media:await mf.getKVNamespace('CHANNEL_MEDIA')};
+}

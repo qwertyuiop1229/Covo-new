@@ -1,0 +1,202 @@
+<!doctype html><html lang="ja" data-covo-starting><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Covo</title><meta name="theme-color" content="#19293b"><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" type="image/png" href="/pwa-192x192.png"><link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png"><link rel="stylesheet" href="/welcome.css">
+<style>
+html[data-covo-chat-private] body{opacity:0;pointer-events:none}
+[data-covo-splash]{display:none}
+html[data-covo-starting] main{visibility:hidden}
+html[data-covo-starting] [data-covo-splash]{
+ display:grid;place-items:center;position:fixed;inset:0;z-index:9999;
+ background:var(--bg); isolation:isolate;overflow:hidden;pointer-events:auto;
+}
+[data-covo-splash]::before{content:"";position:absolute;inset:-22%;z-index:-1;background:radial-gradient(ellipse at 25% 20%,var(--glow),transparent 58%),radial-gradient(ellipse at 85% 85%,color-mix(in srgb,var(--glow) 72%,transparent),transparent 55%),var(--bg)}
+[data-covo-splash] img{display:block;width:clamp(90px,14vw,124px);height:auto}
+@media(prefers-reduced-motion:no-preference){
+ [data-covo-splash]::before{animation:covo-gradient-drift 26s ease-in-out infinite alternate}
+ [data-covo-splash] img{animation:covo-start 220ms ease-out both}
+ @keyframes covo-gradient-drift{from{transform:translate3d(-3%,-2%,0)}to{transform:translate3d(5%,4%,0)}}
+ @keyframes covo-start{from{opacity:.65;transform:scale(.95)}}
+}
+main[data-auth-view="maintenance"] .admission-maintenance-notice { margin-block:14px; padding:14px 16px; border:1px solid color-mix(in srgb,var(--action) 24%,transparent); border-radius:12px; background:color-mix(in srgb,var(--action) 8%,transparent); }
+.admission-maintenance-notice h2 { font-size:1rem; margin:0 0 7px; }
+.admission-maintenance-notice p { white-space:pre-wrap; overflow-wrap:anywhere; margin:0; }
+main[data-auth-view="maintenance"] a { display:inline-flex; align-items:center; min-height:44px; }
+main[data-auth-view="waiting"] { text-align:left; }
+main[data-auth-view="waiting"] header { justify-content:center; margin-block:4px 21px; }
+main[data-auth-view="waiting"] section h1 { margin-block:0 8px; }
+main[data-auth-view="waiting"] section button:not(.primary) {
+ background:transparent;color:var(--muted);font-size:.86rem;margin-bottom:0;
+}
+main[data-auth-view="waiting"] .admission-status {
+ display:flex;align-items:center;gap:8px;width:fit-content;
+ padding:5px 9px;border-radius:8px;margin-bottom:13px;
+ color:var(--fg);background:color-mix(in srgb,var(--action) 13%,transparent);font-size:.78rem;
+}
+.admission-status::before { content:"";width:7px;height:7px;border-radius:50%;background:var(--action); }
+main{max-width:25rem;min-width:0;overflow-wrap:anywhere}
+button,input{display:block;font:inherit;width:100%;padding:.85rem;border-radius:.85rem;margin:.65rem 0;background:transparent;color:inherit;border:1px solid color-mix(in srgb,var(--fg) 28%, transparent)}
+button{cursor:pointer;font-weight:650}
+button.primary{background:var(--action);color:var(--ink)}
+button:disabled{opacity:.55}
+button:hover{filter:brightness(1.1)}
+h1{font-size:1.45rem}label{text-align:left;display:block;font-size:.85rem}
+[role=alert]{color:var(--fg)}
+main{background:color-mix(in srgb,var(--bg) 90%,var(--fg));border-radius:24px;margin:8px;width:min(420px,calc(100% - 16px));box-shadow:0 14px 60px #0001;padding:clamp(16px,5vw,28px)}
+header{font-size:1.12rem;justify-content:start}header img{width:32px;height:32px}
+h1{font-size:1.3rem;margin:18px 0 8px}p{line-height:1.55;font-size:.91rem;margin:8px 0 14px}
+button,input{min-height:44px;padding:10px 12px;margin:7px 0;border-radius:12px}
+button{border-color:transparent}form button{border-color:var(--muted)}
+button[aria-pressed=true]{background:color-mix(in srgb,var(--action) 20%,transparent)}
+button.primary{background:#505bd7;color:white}
+button:focus-visible,input:focus-visible{outline:3px solid var(--action)}
+main a{color:var(--muted);background:transparent;margin:8px auto 0;font-size:.8rem;min-height:32px;padding:0}
+[role=alert]:empty{display:none}
+output{display:block;padding:12px;letter-spacing:.13em;border-radius:14px;background:color-mix(in srgb,var(--action) 12%,transparent);font-size:1.8rem;font-weight:bold}
+nav:not([hidden]){display:flex;gap:6px;margin-top:18px}nav i{height:4px;border-radius:5px;flex:1;background:color-mix(in srgb,var(--muted) 25%,transparent)}nav i.on{background:var(--action)}
+@media(prefers-reduced-motion:no-preference){section h1{animation:appear .15s ease-out}@keyframes appear{from{opacity:0;transform:translateY(4px)}}}
+
+ [data-thread] [data-mine]{font-size:var(--covo-message-font,15px);margin-block:calc(var(--covo-message-gap,16px)/4)}
+ [data-layout=standard] [data-thread] [data-mine],[data-layout=compact] [data-thread] [data-mine]{align-self:start!important;background:none!important;color:var(--dc-text-primary)!important;padding:0!important;max-width:100%!important}
+ [data-layout=compact] [data-thread] [data-mine]{margin:0;line-height:1.2}
+ [data-layout]:not([data-layout=bubbles]) [data-thread] [data-mine=true]::before{content:"自分　";font-weight:600}
+ 
+.covo-utility-dialog{position:fixed;inset:0;margin:auto;width:min(30rem,calc(100% - 2rem));max-height:85dvh;overflow:hidden auto;padding:1.25rem;border:1px solid var(--dc-border-strong,#464951);border-radius:16px;background:var(--dc-bg-floating,#25262b);color:var(--dc-text-primary,#f1f2f4);text-align:start;scrollbar-width:thin;scrollbar-color:var(--dc-scrollbar-thumb,#686b74) transparent}
+.covo-utility-dialog::backdrop{background:#0008}
+.covo-utility-dialog h2{margin:0 0 1rem;padding-inline-end:5rem;font-size:1.1rem}
+.covo-utility-dialog .covo-utility-close{position:absolute;inset-block-start:.5rem;inset-inline-end:.75rem;width:auto}
+.covo-utility-dialog details[open]{padding:0!important;max-height:none!important;overflow:visible!important}
+.covo-utility-dialog p{overflow-wrap:anywhere;margin:.6rem 0;color:var(--dc-text-secondary,#b9bbc1)}
+.covo-utility-dialog input{min-width:0;max-width:100%}
+*{scrollbar-width:thin;scrollbar-color:var(--dc-scrollbar-thumb,#747985) transparent}
+*::-webkit-scrollbar{width:6px;height:6px}
+*::-webkit-scrollbar-thumb{border-radius:999px;background:var(--dc-scrollbar-thumb,#747985)}
+*::-webkit-scrollbar-button{display:none;width:0;height:0}
+*::-webkit-scrollbar-corner{background:transparent}
+[slot="thread"]>article[hidden],.covo-utility-dialog:not([open]),.covo-utility-dialog summary[hidden]{display:none!important}
+[slot="thread"]>article:has([data-next-loading]){visibility:hidden}
+[slot="thread"]>article[data-dm-view]>:is(h2,div:nth-child(2)){display:none!important}
+[slot="thread"]:has([data-timeline]){padding:0!important;display:flex;flex-direction:column;height:100%}
+[slot="thread"]>article:has([data-timeline]),[slot="thread"]>article>div:has(>[data-timeline]){display:flex;flex-direction:column;min-height:0;flex:1;min-width:0}
+[slot="thread"]>article:has([data-timeline])>h2,[slot="thread"]>article:has([data-timeline])>div:nth-child(2)>:is(button,div,h3),[slot="thread"]>article:has([data-timeline])>p:empty,[data-legacy-pins]:has(~[data-timeline]){display:none!important}
+
+[slot="thread"]>article:has(>[data-next-server-panel]:not([hidden]))>h2 { display:none; }
+[data-next-server-panel] {
+ display:grid; width:min(100%,68rem); margin-inline:auto;
+ gap:18px; padding:clamp(8px,2vw,24px); grid-template-columns:minmax(0,1fr);
+ min-width:0; overflow-wrap:anywhere;
+ color:var(--dc-text-primary,#eceef2);
+}
+[data-next-server-panel][hidden], [data-next-server-panel] [hidden] { display:none!important; }
+[data-server-page-header], [data-server-row] { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+[data-server-page-header] {
+ justify-content:space-between; gap:12px; padding-block-end:14px;
+ border-bottom:1px solid var(--dc-border-subtle,#fff2);
+}
+[data-next-server-panel] h1 { font-size:1.5rem; }
+[data-next-server-panel] h2 { font-size:1rem; }
+[data-next-server-panel] :is(h1,h2) { margin-block:0!important; }
+[data-next-server-panel] :is(p,small) { color:var(--dc-text-secondary,#b9bdc7); }
+[data-server-page-header] > * { min-width:0; max-width:100%; }
+[data-server-page-header] p { margin-block:4px 0!important; }
+[data-server-directory-grid] { display:grid; grid-template-columns:minmax(0,1.5fr) minmax(0,1fr); gap:18px; align-items:start; }
+[data-next-server-panel] :is([data-server-section],[data-invite]) {
+ min-width:0; border:1px solid var(--dc-border-subtle,#fff2); border-radius:12px;
+ padding:16px; background:var(--dc-bg-sidebar,#25262b);
+}
+[data-server-section] > [data-server-row], [data-invite] > [data-server-row] {
+ margin-top:8px; padding-top:8px; border-top:1px solid var(--dc-border-subtle,#fff2);
+}
+[data-server-entry] > span {
+ display:grid; place-items:center; inline-size:36px; block-size:36px; flex:none;
+ border-radius:10px; background:var(--dc-bg-modifier-selected,#364558); font-weight:700;
+}
+[data-share-link] input { width:100%; min-width:0; }
+[data-server-entry] > button { flex:1; min-inline-size:0; text-align:start; }
+[data-next-server-panel] button { border-radius:8px; font-size:.875rem; }
+[data-next-server-panel] button.primary { background:var(--dc-brand,#3c5572); color:var(--dc-on-brand,#fff); }
+[data-next-server-panel] button:not(.primary) { background:var(--dc-bg-modifier-hover,#fff1); }
+[data-next-server-panel] button:hover:not(:disabled) { filter:brightness(1.13); }
+[data-next-server-panel] form { display:flex; flex-direction:column; gap:8px; margin-top:12px; }
+[data-next-server-panel] form input { min-width:0; background:var(--dc-bg-canvas,#2c2e33); }
+[data-next-server-panel] form button { margin:0; }
+[data-next-server-panel] [data-server-row] details button { margin-inline-end:6px!important; }
+@media (max-width:760px) { [data-server-directory-grid] { grid-template-columns:minmax(0,1fr); } }
+[slot="thread"]:has([data-timeline]) details{font-size:12px;margin:0;padding:3px 12px;max-height:32dvh;overflow:auto}
+[slot="thread"]:has([data-timeline]) details[open]{flex-shrink:0}
+
+@supports selector(::-webkit-scrollbar) {
+  * { scrollbar-width:auto!important; scrollbar-color:auto!important; }
+  *::-webkit-scrollbar-button, *::-webkit-scrollbar-button:single-button { display:none!important; width:0!important; height:0!important; background:none!important; }
+}
+/* Recovery is part of admission only. Keep secondary actions on one row. */
+section:has(>input[aria-label="復旧情報"]) > button:not(.primary){display:inline-block;width:50%;padding-inline:2px;font-size:.87rem;margin:0;vertical-align:middle}
+main:has(input[aria-label="復旧情報"]) [role=alert]{font-size:.84rem;margin:4px 0}
+@media(max-height:600px){main:has(input[aria-label="復旧情報"]){padding:12px}section:has(>input[aria-label="復旧情報"]) h1{margin-top:8px}}
+[data-reviewer-frame] button[slot] {width:auto;margin:0;min-height:44px;}
+[data-reviewer-frame] [data-review-address] button {width:auto;margin:0;min-height:44px;}
+[data-reviewer-frame] h1:not([slot]) {display:none}
+@media(max-width:540px){
+ [data-reviewer-frame] button[slot="reload-review"] {width:100%;}
+}
+
+.covo-admission-brand{color:var(--action);font-size:.92rem;letter-spacing:.01em;margin-bottom:16px}
+main[data-admission-step],main[data-device-view]{width:min(34rem,calc(100% - 28px));max-width:none;padding:clamp(20px,5vw,34px);text-align:start;border:1px solid color-mix(in srgb,var(--fg) 12%,transparent);border-radius:20px}
+main[data-admission-step] header.covo-admission-brand, main[data-device-view] header.covo-admission-brand{justify-content:start}
+main[data-admission-step] section > h1{font-size:clamp(1.25rem,4vw,1.65rem);line-height:1.35;margin:0 0 10px}
+main[data-admission-step] section > p{font-size:.92rem;line-height:1.6}
+main[data-admission-step] section > button{min-height:44px}
+main[data-device-view] {width:min(448px,calc(100% - 24px));padding:clamp(14px,4vw,24px);text-align:left}
+main[data-device-view] header {justify-content:center}
+main[data-device-view] nav:not([hidden]) {max-width:162px;margin:12px auto 16px}
+main[data-device-view] section > h1 {font-size:clamp(1.13rem,5vw,1.42rem);line-height:1.35;margin-block:0 8px}
+main[data-device-view] section > p {font-size:.86rem;line-height:1.55;margin:6px 0 10px}
+main[data-device-view] button {margin:5px 0}
+main[data-device-view] .primary {margin-top:10px}
+main[data-device-view] button:not(.primary) {border:1px solid color-mix(in srgb,var(--fg) 16%,transparent)}
+main[data-device-view] output {font-size:clamp(1.35rem,6vw,2rem);text-align:center;margin:10px 0}
+main[data-device-view] [role=alert]:not(:empty) {border:1px solid #d36c7799;border-radius:10px;padding:8px 12px}
+.device-replace-list {border:1px solid color-mix(in srgb,var(--fg) 20%,transparent);border-radius:12px;padding:0 10px;margin:8px 0}
+.device-replace-list summary {padding:10px 0;cursor:pointer;font-size:.875rem;font-weight:650}
+@media(max-height:600px) {
+ main[data-device-view] {padding:12px}
+ main[data-device-view] header img {width:30px;height:30px}
+ main[data-device-view] button {min-height:42px;padding-block:7px}
+ main[data-device-view] nav:not([hidden]) {margin:8px auto 10px}
+}
+html:has(> body > main[data-admission-step]:not([hidden])) body {
+ background: radial-gradient(ellipse at 22% 12%,#3d516d3d,transparent 54%),
+             radial-gradient(ellipse at 85% 90%,#25374e33,transparent 52%),#1b1d21;
+}
+main[data-admission-step]:not(:has([data-reviewer-frame],[data-next-server-panel],[data-friends-app])) {
+ color-scheme:dark;
+ --fg:#f5f6f8;
+ --muted:#b7bcc6;
+ --action:#afc6df;
+ width:min(32rem,calc(100% - 32px));
+ padding:clamp(20px,5vw,36px);
+ border:1px solid #ffffff1f;
+ border-radius:22px;
+ background:#22252b;
+ color:var(--fg);
+ box-shadow:0 20px 65px #0b10284d;
+}
+main[data-admission-step] > header.covo-admission-brand { justify-content:start; margin:0 0 12px; }
+main[data-admission-step] > nav:not([hidden]) { max-width:132px; margin:0 0 18px; }
+main[data-admission-step] > section > h1 { margin:0 0 8px; font-size:clamp(1.3rem,4vw,1.75rem); line-height:1.3; }
+main[data-admission-step] > section > p { font-size:.9rem; line-height:1.65; margin:0 0 18px; }
+main[data-admission-step] > section > button,main[data-admission-step] .admission-console-link {
+ min-height:44px; margin:8px 0 0; border-radius:10px; font-size:.875rem;
+}
+main[data-admission-step] > section > button.primary { background:#263d56; border-color:#55718f; color:#fff; }
+main[data-admission-step] > section > button:not(.primary),main[data-admission-step] .admission-console-link {
+ color:var(--fg); background:#ffffff06; border:1px solid #ffffff22;
+}
+main[data-admission-step] .admission-console-link { width:100%; max-width:none; padding:8px 12px; }
+main[data-admission-step] .admission-console-link[hidden] { display:none; }
+main[data-admission-step] > [role=alert]:not(:empty) { margin:12px 0 0; padding:9px 12px; border:1px solid #e97a83; border-radius:10px; }
+main[data-admission-step] > section > .admission-maintenance-notice { background:#263548; border-color:#4d6784; }
+</style>
+<div data-covo-splash role="status" aria-label="Covoを開いています"><img src="/covo-splash-mark.png" width="124" height="124" alt=""></div>
+<main><header class="covo-admission-brand">Covo</header>
+<nav hidden aria-label="登録の進み具合"></nav>
+<section aria-live="polite">読み込んでいます…</section><p role="alert"></p>
+<a href="https://covo-talk.pages.dev/">今のCovoを開く →</a></main><script type="module" src="/start.js"></script></html>

@@ -1,0 +1,19 @@
+:root { color-scheme: dark; --bg:#191b21; --fg:#f6f7fb; --muted:#bec4d1; --glow:#283654; --action:#b8d5ff; --ink:#152842 }
+@media(prefers-color-scheme:light) {
+  :root { color-scheme:light; --bg:#f8faff; --fg:#192334; --muted:#495b73; --glow:#dde9ff; --action:#295ca5; --ink:white }
+}
+* {box-sizing:border-box}
+body {margin:0; min-height:100svh; display:grid; place-items:center; background:radial-gradient(ellipse at top,var(--glow),transparent 68%),var(--bg); color:var(--fg); font-family:system-ui,'Yu Gothic UI',sans-serif}
+main {width:min(100%,30rem); padding:2rem 1.25rem; text-align:center}
+header {display:flex; align-items:center; gap:.55rem; justify-content:center; font-weight:800; font-size:1.6rem; letter-spacing:-.04em}
+h1 {font-size:clamp(1.7rem,7.5vw,2.45rem); letter-spacing:.01em; line-height:1.35; margin:1.6rem 0 1rem}
+p,small {color:var(--muted); line-height:1.9; font-size:clamp(.82rem,3.55vw,1rem)}
+a {display:flex; justify-content:center; align-items:center; gap:1rem; max-width:19rem; margin:2rem auto .7rem; min-height:3.35rem; padding:.7rem; border-radius:1rem; background:var(--action); color:var(--ink); font-weight:700; text-decoration:none}
+a:focus-visible {outline:3px solid var(--fg); outline-offset:4px}
+a:hover {filter:brightness(1.08)}
+small {font-size:.78rem}
+
+#go {display:block; margin:1.25rem auto; padding:.95rem 1.5rem; border:0; border-radius:1rem; color:var(--ink); background:var(--action); font:inherit; font-weight:700; cursor:pointer}
+#go[hidden]{display:none}
+#go:disabled{opacity:.65}
+#check{letter-spacing:.06em}

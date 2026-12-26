@@ -1,0 +1,683 @@
+import {paths,prepare} from './assets.mjs';
+prepare(false);
+import {style} from './auth-style.mjs';
+await style();
+import {friendsHost} from '../chat-lab/friends-host.mjs';
+const interactive=process.env.COVO_TRY==='1';
+const direct=interactive||process.env.COVO_DIRECT==='1';
+let friends,liveTest,liveRequests=0;
+const liveRoute=process.env.COVO_LIVE_CHECK==='yes'&&direct&&!interactive;
+import {labHost} from '../chat-lab/admitted-test.mjs';
+import {verifySetup} from './verify-setup.mjs';
+import {build} from 'esbuild';
+import {createServer} from 'node:http';
+import {readFileSync} from 'node:fs';
+import {chromium} from 'playwright';
+import assert from 'node:assert/strict';
+import {initializeTestEnvironment,assertFails} from '@firebase/rules-unit-testing';
+import {deleteDoc,getDoc,getDocs,doc,setDoc,updateDoc,collection,query,limit} from 'firebase/firestore';
+const projectId='demo-covo-40b';
+assert.equal(process.env.FIREBASE_AUTH_EMULATOR_HOST,'127.0.0.1:9097');
+assert.equal(process.env.FIRESTORE_EMULATOR_HOST,'127.0.0.1:8793');
+const base='http://127.0.0.1:9097';
+async function api(path,body){
+ const r=await fetch(base+path,{headers:{...(path.includes('?key=')?{}:{Authorization:'Bearer owner'}),'Content-Type':'application/json'},
+ ...(body?{method:'POST',body:JSON.stringify(body)}:{})});
+ const data=await r.json();assert.ok(r.ok,data.error?.message);return data;
+}
+const admin='/identitytoolkit.googleapis.com/v1/projects/'+projectId+'/accounts:';
+async function account(email){
+ return (await api(admin+'lookup',{email:[email]})).users[0].localId;
+}
+const env=await initializeTestEnvironment({projectId});
+const full=process.env.COVO_FULL==='1';
+if(full)assert.ok(direct&&!interactive&&!process.env.COVO_REMOTE);
+const shell=full?await import('../full-app/build.mjs'):null;
+const opts=shell?.options(true,true);
+const css=full?shell.shadowStyles(await shell.styles())+
+ ':host{display:block;text-align:left;color:var(--dc-text-primary)} ::slotted(p:empty){display:none}':'';
+const bundle=async pin=>(await build({jsx:'automatic',stdin:{contents:`import './start';import {getAuth,GoogleAuthProvider,signInWithCredential} from 'firebase/auth';globalThis.mockGoogle=async email=>{await signInWithCredential(getAuth(),GoogleAuthProvider.credential(JSON.stringify({sub:email,email,email_verified:true})))}`,resolveDir:process.cwd()},write:false,format:'esm',bundle:true,minify:true,
+ plugins:[...(opts?.plugins??[]),...(liveRoute?[(await import('../chat-lab/live-check.mjs')).plugin]:direct?[]:[{
+  name:'admission-local-worker',setup(b){
+   b.onLoad({filter:/start\.ts$/},({path})=>({contents:readFileSync(path,'utf8').replaceAll('https://covo-next-chat.astro-fray-server.workers.dev/direct','http://127.0.0.1:8795/direct'),loader:'ts',resolveDir:process.cwd()}));
+  }
+ }])],
+ define:{...opts?.define,LOCAL:'true',TRUSTED_PIN:JSON.stringify(pin)}})).outputFiles[0].contents;
+let js=await bundle('');
+let splitAssets;
+const protectedTest=process.env.COVO_PROTECTED_TEST==='1';
+if(protectedTest)assert.ok(full&&liveRoute);
+const setup=(await build({jsx:'automatic',entryPoints:['setup.ts'],format:'esm',bundle:true,write:false,define:{LOCAL:'true'}})).outputFiles[0].contents;
+const files={'/covo-splash-mark.png':['image/png','../site/covo-splash-mark.png'],'/account.css':['text/css','../site/account.css'],'/setup.html':['text/html; charset=utf-8','../site/setup.html'],'/':['text/html; charset=utf-8','index.html'],'/welcome.css':['text/css','../site/welcome.css'],'/covo.png':['image/png','../site/covo.png']};
+files['/login.css']=['text/css','../site/login.css'];
+for(const p of paths)files['/'+p]=[p.endsWith('.svg')?'image/svg+xml':p.endsWith('.png')?'image/png':'application/json','../site/'+p];
+const server=createServer((req,res)=>{
+ if(direct&&/^\/\?invite=[a-zA-Z0-9_-]{4,32}$/.test(req.url))req.url='/';
+ if(direct&&/^\/(?:admission\.html)?\?view=(?:chat|manage)$/.test(req.url))req.url='/friends';
+ if(full&&req.url==='/shell.css')return res.writeHead(200,{'Content-Type':'text/css'}).end(css);
+ if(req.url==='/direct'&&liveRoute)return res.writeHead(403).end();
+ if(req.url==='/direct'&&friends)return void friends.handle(req,res);
+ if(direct&&(req.url==='/friends'||req.url==='/')){
+  const html=readFileSync('index.html','utf8').replace(/<a href="https:\/\/covo-talk.pages.dev[^]*?<\/a>/,'<small>新環境のテスト用です。架空のアカウントを使ってください。</small>');
+  return res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'}).end(html);
+ }
+ if(req.url==='/friends')req.url='/';
+ if(req.url==='/setup.js')return res.writeHead(200,{'Content-Type':'application/javascript'}).end(setup);
+ if(req.url==='/start.js')return res.writeHead(200,{'Content-Type':'application/javascript'}).end(js);
+ if(splitAssets&&/^\/app-[A-Z0-9]{8}\.js$/.test(req.url)&&Object.hasOwn(splitAssets,req.url.slice(1)))
+  return res.writeHead(200,{'Content-Type':'application/javascript'}).end(splitAssets[req.url.slice(1)]);
+ const file=files[req.url];if(!file)return res.writeHead(404).end();
+ res.writeHead(200,{'Content-Type':file[0]}).end(readFileSync(file[1]));
+});
+await new Promise(done=>server.listen(0,'127.0.0.1',done));
+const origin='http://127.0.0.1:'+server.address().port;
+const host=direct?friends=await friendsHost(origin,()=>activePin):await labHost(env,origin);
+let activePin;
+const browser=await chromium.launch({headless:!interactive});
+const bad=[],pages=[];
+let firestoreRequests=0;
+async function open(width=390){
+ const page=await (await browser.newContext({viewport:{width,height:800}})).newPage();
+ pages.push(page);if(!direct)await host.attach(page,()=>activePin);
+ page.setDefaultTimeout(16000);
+ await page.context().route('**/*',r=>{
+  const url=new URL(r.request().url());
+  if(url.protocol==='blob:'&&url.origin===origin)return r.continue();
+  if(liveRoute&&url.port==='8795'&&r.request().method()==='POST')liveRequests++;
+  if(liveTest?.previous&&width===390&&url.hostname==='127.0.0.1'&&url.port==='8795'&&r.request().method()==='POST'&&r.request().postData()==='{"op":"app"}'){
+   void (async()=>{
+    const response=await r.fetch({maxRedirects:0});
+    if(response.status()!==200)return r.fulfill({response});
+    console.log('authenticated earlier chat module served');
+    return r.fulfill({response,body:liveTest.previous});
+   })().catch(()=>r.abort());
+   return;
+  }
+  if(url.port==='8793')firestoreRequests++;
+  if(url.hostname==='127.0.0.1'||(url.origin==='https://apis.google.com'&&r.request().resourceType()==='script'))return r.continue();
+  console.log("browser blocked",url.hostname);bad.push(url.hostname);return r.abort();
+ });
+ page.on('pageerror',e=>console.log('browser',e.name,e.message.slice(0,90)));
+ page.on('console',m=>{if(m.text().match(/^(verification|direct)/))console.log(m.text())});
+ await page.goto(origin+(direct?"/friends":""));return page;
+}
+const click=async(p,name)=>{
+ if(['端末の申請を確認','PCの紛失に備える','管理者用コードを再発行'].includes(name)){
+  const tools=p.locator('details.admission-tools');
+  if(name!=='端末の申請を確認')await tools.waitFor();
+  if(await tools.count()&&(await tools.getAttribute('open'))===null)await tools.locator('summary').click();
+ }
+ return p.getByRole('button',{name,exact:true}).first().click();
+};
+const see=(p,text)=>p.getByText(text,{exact:true}).first().waitFor();
+async function google(p,email){
+ await see(p,'ログイン');
+ await p.evaluate(email=>window.mockGoogle(email),email);
+ await p.reload();
+ await see(p,'利用を申請しますか？');
+}
+async function password(p,email,create=true){
+ if(create){await click(p,'アカウントを作成する');await p.fill('#covo-auth-name','Sora');await p.fill('#covo-auth-handle','sora')}
+ await p.fill('input[type=email]',email);await p.fill('input[type=password]','Only-for-local-test-352');
+ await click(p,create?'登録を進める':'ログイン');
+}
+walkthrough: try{
+ const reviewer=await open(1280);
+ await google(reviewer,'reviewer@example.com');
+ const localId=await account('reviewer@example.com');
+ await api(admin+'update',{localId,customAttributes:JSON.stringify({covoReviewer:true})});
+ await env.withSecurityRulesDisabled(async c=>setDoc(doc(c.firestore(),'reviewers/'+localId),{active:true,registrationSigner:true,deleteMessages:true,readReports:true,manageReports:true,manageOperations:true,inspectRecovery:true,listServers:true,manageServers:true,manageRoles:true,manageChannels:true,manageMembers:true,suspendServers:true,deleteServers:true,manageGrants:true,readAudit:true,manageAccounts:true,readStorage:true,openStorage:true,deleteStorage:true,readDiagnostics:true,manageDiagnostics:true,exportDiagnostics:true}));
+ await click(reviewer,'ログアウト');
+ await reviewer.evaluate(()=>window.mockGoogle('reviewer@example.com'));
+ await reviewer.reload();
+ await click(reviewer,'このブラウザーで署名鍵を準備');
+ const pin=await reviewer.locator('code').innerText();
+ assert.equal(pin.length,122);activePin=pin;
+ const liveRouteTools=(liveRoute||!direct)?await import('../chat-lab/live-check.mjs'):null;
+ let protectedUi;
+ if(protectedTest){
+  const {releaseCandidate}=await import('../full-app/candidate.mjs');
+  const {files,workspace,operator}=await releaseCandidate(pin,liveRouteTools.plugin);
+  splitAssets=files;
+  js=files['start.js'];
+  protectedUi={workspace,operator};
+ }else js=await bundle(pin);
+ if(liveRouteTools)liveTest=await liveRouteTools.testLive(origin,pin,protectedUi);
+ await reviewer.goto(origin+'/setup.html');
+ const signingPopup=reviewer.waitForEvent('popup');
+ const download=reviewer.waitForEvent('download');
+ await click(reviewer,'Googleで本人確認');
+ const dialog=await signingPopup;
+ dialog.setDefaultTimeout(7000);
+ await dialog.getByText('reviewer@example.com').first().click();
+ const proof=JSON.parse(readFileSync(await (await download).path(),'utf8'));
+ const code=await reviewer.locator('#check').innerText();
+ const scope=JSON.stringify([origin,projectId+'-(default)']);
+ assert.equal(await verifySetup(proof,scope,localId,code),pin);
+ await assert.rejects(verifySetup(proof,scope,'wrong',code));
+ await assert.rejects(verifySetup(proof,scope,localId,'bad'));
+ await reviewer.goto(origin+(direct?'/friends':''));
+ console.log('40C signer ready');
+ if(full&&process.env.COVO_ADMIN_TEST){
+  await reviewer.getByRole('navigation',{name:'運営メニュー'}).waitFor();
+  const oldLogin={email_verified:true,covoReviewer:true,auth_time:Math.floor(Date.now()/1000)-600,
+   firebase:{sign_in_provider:'google.com',identities:{}}};
+  const oldReviewer=env.authenticatedContext(localId,oldLogin).firestore();
+  assert.ok((await getDoc(doc(oldReviewer,'reviewers/'+localId))).exists());
+  await getDocs(query(collection(oldReviewer,'applications'),limit(30)));
+  await env.withSecurityRulesDisabled(async c=>setDoc(doc(c.firestore(),'applications/qa-old-grant'),{status:'pending'}));
+  await assertFails(deleteDoc(doc(oldReviewer,'applications/qa-old-grant')));
+  await env.withSecurityRulesDisabled(async c=>deleteDoc(doc(c.firestore(),'applications/qa-old-grant')));
+  const ordinary=env.authenticatedContext('qa-ordinary',{...oldLogin,covoReviewer:false}).firestore();
+  await assertFails(getDoc(doc(ordinary,'reviewers/'+localId)));
+  await assertFails(getDocs(query(collection(ordinary,'applications'),limit(30))));
+  console.log('stale reviewer can read, cannot approve/reject, ordinary denied');
+  const menu=reviewer.getByRole('navigation',{name:'運営メニュー'});
+  const queue=reviewer.locator('.admission-queue');
+  await queue.getByText('承認待ちの申請はありません。',{exact:true}).waitFor();
+  assert.equal(await reviewer.locator('details.admission-tools').getAttribute('open'),null);
+  const allTabs=['アカウント制限','診断情報','ストレージ','通報センター','復旧支援','サービス運用','サーバー','運営権限','監査ログ','登録申請'];
+  let popups=0;
+  const countPopup=()=>{popups++};
+  reviewer.on('popup',countPopup);
+  for(const width of [320,1280]){
+   await reviewer.setViewportSize({width,height:800});
+   for(const tab of allTabs){
+    await menu.getByRole('button',{name:tab,exact:true}).click();
+    await reviewer.locator('.next-control-panel').getByRole('heading',{name:tab,exact:true}).first().waitFor();
+    assert.ok(await reviewer.locator('.control-shell').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+   }
+  }
+  reviewer.off('popup',countPopup);
+  assert.equal(popups,0);
+  await reviewer.reload();
+  await menu.waitFor();
+  console.log('all ten operations tabs, width 320 and 1280, no popup passed');
+ }
+ const mail=await open(interactive?720:320),g=await open(interactive?720:390);
+ if(interactive){
+  console.log('ローカル体験版。テスト用アカウントだけでお試しください。管理者画面で一覧を更新し、申請を承認してください。管理者画面を閉じると終了します。');
+  await reviewer.waitForEvent('close',{timeout:0});
+ }else{
+ const email='member@example.com';
+ await password(mail,email);await see(mail,'メールアドレスの確認待ち');
+ const uid=await account(email);
+ await env.withSecurityRulesDisabled(async c=>assert.equal((await getDoc(doc(c.firestore(),'applications/'+uid))).exists(),false));
+ await click(mail,'確認メールを送る');await see(mail,'確認メールを送信しました。');
+ const codes=await api('/emulator/v1/projects/'+projectId+'/oobCodes');
+ await api('/identitytoolkit.googleapis.com/v1/accounts:update?key=demo-key',{oobCode:codes.oobCodes[0].oobCode});
+ await click(mail,'確認して続ける');
+ await see(mail,'利用を申請しますか？');
+ const pendingPopup=g.waitForEvent('popup');
+ await click(g,'Googleで続ける');
+ const w=await pendingPopup;
+ w.setDefaultTimeout(8500);
+ await w.getByText('Add new account').click();
+ await w.fill('#email-input','another@example.com');
+ await w.fill('#display-name-input','Test');
+ await w.click('#sign-in');
+ await see(g,'利用を申請しますか？');
+ if(liveRoute){
+  const googleUser=(await api(admin+'lookup',{email:['another@example.com']})).users[0];
+  if(!googleUser.validSince){
+   console.log('emulator Google validSince missing; set emulator cutoff');
+   await api(admin+'update',{localId:googleUser.localId,validSince:Math.floor(Number(googleUser.createdAt)/1000)-1});
+  }
+ }
+ await env.withSecurityRulesDisabled(async c=>setDoc(doc(c.firestore(),'serviceState/admission'),{revision:0,paused:true}));
+ await click(mail,'管理者に申請する');await see(mail,'現在、新規申請の受付を停止しています');
+ const setDeadline=until=>env.withSecurityRulesDisabled(async c=>setDoc(doc(c.firestore(),'serviceState/admission'),{revision:1,paused:true,until}));
+ await setDeadline(new Date(Date.now()+3600000));
+ await mail.reload();await see(mail,'利用を申請しますか？');
+ await click(mail,'管理者に申請する');await see(mail,'現在、新規申請の受付を停止しています');
+ await setDeadline(new Date(Date.now()-5000));
+ await mail.reload();await see(mail,'利用を申請しますか？');
+ const memberId=(await api(admin+'lookup',{email:['member@example.com']})).users[0].localId;
+ const setScope=(revision,audience)=>env.withSecurityRulesDisabled(async c=>{
+  await setDoc(doc(c.firestore(),'serviceState/admissionScope'),{revision,audience,accounts:[memberId]});
+  await setDoc(doc(c.firestore(),'serviceState/admission'),{revision,paused:true,scoped:true});
+ });
+ await setScope(2,'only');
+ await click(mail,'管理者に申請する');await see(mail,'現在、新規申請の受付を停止しています');
+ await setScope(3,'except');
+ await click(g,'管理者に申請する');await see(g,'現在、新規申請の受付を停止しています');
+ await setScope(4,'only');
+ await g.reload();await see(g,'利用を申請しますか？');
+ await click(g,'管理者に申請する');await see(g,'承認を待っています');
+ await setScope(5,'except');
+ await mail.reload();await see(mail,'利用を申請しますか？');
+ for(const p of [mail,g]){
+   if(p===mail)await click(p,'管理者に申請する');
+   await see(p,'承認を待っています');
+  assert.ok(await p.locator('main[data-auth-view=waiting] .admission-status').isVisible());
+  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ }
+ await env.withSecurityRulesDisabled(async c=>{
+  await deleteDoc(doc(c.firestore(),'serviceState/admission'));
+  await deleteDoc(doc(c.firestore(),'serviceState/admissionScope'));
+ });
+ console.log('Firestore registration denied before the deadline and allowed after it');
+ await new Promise(r=>setTimeout(r,850));
+ const before=firestoreRequests;
+ await new Promise(r=>setTimeout(r,3000));
+ console.log('40C waiting extra requests (3s)',firestoreRequests-before);
+ assert.equal(firestoreRequests,before);
+ await g.context().setOffline(true);await g.context().setOffline(false);
+ console.log('40C both pending');
+ const target='applications/'+uid;
+ const user=env.authenticatedContext(uid,{email,email_verified:true,firebase:{sign_in_provider:'password',identities:{}}}).firestore();
+ const own=doc(user,target);
+ assert.equal((await getDoc(own)).data().status,'pending');
+ await assertFails(deleteDoc(own));
+ await assertFails(updateDoc(own,{status:'approved'}));
+ await assertFails(updateDoc(own,{'keys.uid':'other'}));
+ await assertFails(setDoc(doc(user,'streamControl/generation'),{changed:new Date()}));
+ await assertFails(setDoc(doc(user,'keyRecovery/'+uid),{backup:'forged'}));
+ await assertFails(setDoc(doc(user,'messages/m'),{x:1}));
+ for(const ctx of [env.unauthenticatedContext(),env.authenticatedContext('other',{email_verified:true}),env.authenticatedContext(uid,{email_verified:false}),
+  env.authenticatedContext('reviewer',{email_verified:true,covoReviewer:true,auth_time:1,firebase:{sign_in_provider:'google.com',identities:{}}})]){
+  await assertFails(getDoc(doc(ctx.firestore(),target)));
+ }
+ await reviewer.reload();
+ await reviewer.locator('.control-shell').waitFor();
+ if(full){
+  await reviewer.setViewportSize({width:375,height:800});
+  await reviewer.getByText('申請一覧を更新',{exact:true}).click();
+  await reviewer.locator('.control-shell li').nth(1).waitFor();
+  if(await reviewer.locator('.control-content').evaluate(e=>e.scrollWidth>e.clientWidth+2))throw Error('review overflow');
+ }
+ if(full&&process.env.COVO_ADMISSION_LAYOUT){
+  for(const width of [320,1280,2560]){
+   await reviewer.setViewportSize({width,height:800});
+   const queue=reviewer.locator('.admission-queue');
+   assert.equal(await queue.getByRole('list',{name:'承認待ちの申請'}).getByRole('listitem').count(),2);
+   const fits=await queue.getByRole('listitem').evaluateAll(rows=>rows.every(row=>{
+    const bounds=row.getBoundingClientRect();
+    return [...row.querySelectorAll('slot')].flatMap(slot=>slot.assignedElements()).flatMap(node=>[...node.querySelectorAll('button')]).every(button=>{
+     const rect=button.getBoundingClientRect();
+     return rect.width>0&&rect.left>=bounds.left-1&&rect.right<=bounds.right+1;
+    });
+   }));
+   assert.ok(fits);
+  }
+  await reviewer.setViewportSize({width:320,height:800});
+ }
+ for(let i=0;i<2;i++)await click(reviewer,'承認');
+ if(full&&process.env.COVO_ADMISSION_LAYOUT){
+  await reviewer.getByText('承認待ちの申請はありません。',{exact:true}).waitFor();
+  console.log('pending request rows and actions at 320, 1280 and 2560; mobile approval passed');
+  await reviewer.setViewportSize({width:1280,height:800});
+ }
+ if(full){await reviewer.locator('.control-shell li').first().waitFor({state:'detached'});await reviewer.getByText('承認待ちの申請はありません。',{exact:true}).waitFor()}
+ for(const p of [mail,g]){
+  await see(p,direct?'あなたのIDを決めましょう':'承認と端末の確認が完了しました');
+  await p.reload();await see(p,direct?'あなたのIDを決めましょう':'承認と端末の確認が完了しました');
+ }
+ const selectGoogle=async(p,name,address)=>{
+   const opened=p.waitForEvent('popup');await click(p,name);
+   const popup=await opened;
+   await popup.getByText('Add new account').waitFor();
+   const existing=popup.getByText(address,{exact:false}).first();
+   if(await existing.count())await existing.click();
+   else{
+    await popup.getByText('Add new account').click();await popup.fill('#email-input',address);
+    await popup.fill('#display-name-input','Test');await popup.click('#sign-in');
+   }
+  };
+
+ if(full&&liveRoute){
+  const reviewerRecord=(await api(admin+'lookup',{email:['reviewer@example.com']})).users[0];
+  if(!reviewerRecord.validSince)await api(admin+'update',{localId,validSince:Math.floor(Number(reviewerRecord.createdAt)/1000)-1});
+  const link=reviewer.getByRole('link',{name:'チャットに戻る',exact:true});
+  assert.equal(await link.getAttribute('target'),null);
+  const mine=await reviewer.context().newPage();
+  await mine.goto(new URL(await link.getAttribute('href'),reviewer.url()).href);
+  mine.setDefaultTimeout(10000);
+  await click(mine,'チャットを始める');
+  await see(mine,'あなたのIDを決めましょう');
+  await mine.reload();await see(mine,'あなたのIDを決めましょう');
+  await mine.setViewportSize({width:1280,height:800});
+  await mine.getByLabel('ユーザーID',{exact:true}).fill('operator');
+  await click(mine,'このIDで始める');
+  await mine.locator('.covo-app-shell').first().waitFor();
+  await mine.locator('.covo-app-shell').getByLabel('ユーザー設定',{exact:true}).click();
+  const consoleLink=mine.getByRole('link',{name:'運営コンソールを開く'});
+  await consoleLink.waitFor();
+  await consoleLink.click();
+  await mine.getByRole('heading',{name:'運営コンソール'}).waitFor();
+  await mine.getByRole('link',{name:'チャットに戻る'}).click();
+  await mine.locator('.covo-app-shell').first().waitFor();
+  if(process.env.COVO_STANDBY_CHECK){
+   await click(reviewer,'PCの紛失に備える');
+   const obsolete=await reviewer.getByLabel('管理者用コード').inputValue();
+   await click(reviewer,'保存したので有効にする');
+   await see(reviewer,'復旧の準備ができました');
+   await click(reviewer,'戻る');await click(reviewer,'管理者用コードを再発行');
+   const code=await reviewer.getByLabel('管理者用コード').inputValue();
+   assert.notEqual(code,obsolete);await click(reviewer,'保存したので有効にする');await see(reviewer,'復旧の準備ができました');
+   const newPc=await open(1280);
+   await newPc.goto(origin+'/friends');await see(newPc,'ログイン');
+   await newPc.evaluate(()=>window.mockGoogle('reviewer@example.com'));
+   await newPc.reload();await click(newPc,'承認用のPCをなくした場合');await click(newPc,'管理者用コードで引き継ぐ');
+   await newPc.locator('main[data-device-view=code]').waitFor();
+   for(const width of [320,390,1280,2560]){
+    await newPc.setViewportSize({width,height:width===320?568:800});
+    assert.ok(await newPc.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    assert.ok(await newPc.getByRole('button',{name:'このPCに引き継ぐ',exact:true}).isVisible());
+   }
+   await newPc.setViewportSize({width:320,height:568});
+   await newPc.getByLabel('管理者用コード').fill(obsolete);
+   await click(newPc,'このPCに引き継ぐ');await see(newPc,'管理者用コードを確認してください。');
+   await newPc.getByLabel('管理者用コード').fill(code);
+   await click(newPc,'このPCに引き継ぐ');await see(newPc,'ログイン');
+   await newPc.waitForTimeout(1600);
+   await newPc.evaluate(()=>window.mockGoogle('reviewer@example.com'));
+   await newPc.reload();await newPc.waitForTimeout(1700);
+   await click(newPc,'申請一覧を更新');await see(newPc,'承認待ちの申請はありません。');
+   await click(newPc,'管理者用コードを再発行');
+   const again=await newPc.getByLabel('管理者用コード').inputValue();
+   await click(newPc,'保存したので有効にする');await see(newPc,'復旧の準備ができました');
+   const latest=await open(1280);await latest.goto(origin+'/friends#manage');await see(latest,'ログイン');
+   await latest.evaluate(()=>window.mockGoogle('reviewer@example.com'));await latest.reload();
+   await click(latest,'管理者用コードで引き継ぐ');
+   await latest.getByLabel('管理者用コード').fill(code);await click(latest,'このPCに引き継ぐ');
+   await see(latest,'管理者用コードを確認してください。');
+   await latest.getByLabel('管理者用コード').fill(again);await click(latest,'このPCに引き継ぐ');
+   await see(latest,'ログイン');await latest.waitForTimeout(1600);
+   await latest.evaluate(()=>window.mockGoogle('reviewer@example.com'));await latest.reload();
+   const extra=await open(375);await extra.goto(origin+'/friends');
+   await google(extra,'after@example.com');
+   const after=(await api(admin+'lookup',{email:['after@example.com']})).users[0];
+   if(!after.validSince)await api(admin+'update',{localId:after.localId,validSince:Math.floor(Number(after.createdAt)/1000)-1});
+   await click(extra,'管理者に申請する');await see(extra,'承認を待っています');
+   await click(latest,'申請一覧を更新');await see(latest,'after@example.com');await click(latest,'承認');
+   await extra.bringToFront();await see(extra,'あなたのIDを決めましょう');
+   await reviewer.reload();
+   await reviewer.waitForTimeout(1500);assert.equal(await reviewer.getByText('申請一覧を更新',{exact:true}).count(),0);
+   console.log('standby wrong code, activation, new console and old cutoff passed');
+   break walkthrough;
+  }
+  const adminPhone=async swap=>{
+   const phone=await open(375);
+   await see(phone,'ログイン');
+   await phone.evaluate(()=>window.mockGoogle('reviewer@example.com'));
+   await phone.reload();
+   if(swap)await phone.getByText('登録済みの端末を交換する').click();
+   await click(phone,swap?'2台目を交換・PCに入れ替えを申請':'PCに申請する');
+   const code=await phone.locator('output').innerText();
+   await click(reviewer,'端末の申請を確認');
+   assert.equal(await reviewer.locator('output').innerText(),code);
+   await click(reviewer,'許可する');
+   await click(reviewer,'戻る');
+   await phone.locator('.covo-app-shell').first().waitFor();
+   await phone.reload();await phone.locator('.covo-app-shell').first().waitFor();
+   return phone;
+  };
+  const oldPhone=await adminPhone(false),replacement=await adminPhone(true);
+  await oldPhone.locator('.covo-app-shell').first().waitFor({state:'detached'});
+  await mine.reload();await mine.locator('.covo-app-shell').first().waitFor();
+  if(process.env.COVO_FOLDER_CHECK){
+  await replacement.setViewportSize({width:1280,height:800});
+  for(const label of ['北','南']){
+   await click(mine,'サーバーを追加');
+   await mine.locator('input[name=serverName]').fill('試験'+label);
+   await click(mine,'新規作成');
+   const rail=mine.locator('button[aria-label="試験'+label+'"]').first();
+   await rail.click({button:'right'});
+   mine.once('dialog',d=>d.accept(label));
+   await mine.getByRole('menuitem',{name:'フォルダーを作成'}).click();
+   await mine.getByRole('button',{name:'フォルダー '+label,exact:true}).first().waitFor();
+  }
+  await replacement.reload();
+  const groups=p=>p.locator('button[aria-label^="フォルダー "]');
+  const first=async p=>groups(p).first().getAttribute('aria-label');
+  const top=await first(mine);
+  assert.equal(await first(replacement),top);
+  await groups(mine).first().press('Alt+ArrowDown');
+  const other=top==='フォルダー 北'?'フォルダー 南':'フォルダー 北';
+  await replacement.locator('button[aria-label^="フォルダー "]:visible').first().waitFor();
+  for(let i=0;i<40&&await first(replacement)!==other;i++)await replacement.waitForTimeout(125);
+  assert.equal(await first(replacement),other);
+  await replacement.reload();assert.equal(await first(replacement),other);
+  console.log('folder order on PC and second device, reload passed');
+  break walkthrough; // other scenarios assume an empty guild database
+  }
+  await replacement.close();await oldPhone.close();
+  console.log('admin phone, swap, reload, revocation and retained PC passed');
+  await mine.close();
+  console.log('signer chat and reload passed');
+  const another=reviewer.context().waitForEvent('page');
+  await reviewer.getByRole('link',{name:'別アカウントのチャット'}).click();
+  const chat=await another;
+  chat.setDefaultTimeout(9500);
+  await see(chat,'ログイン');
+  await selectGoogle(chat,'Googleで続ける','reviewer@example.com');
+  await chat.locator(".covo-app-shell").first().waitFor();
+  const activeHandle=async name=>chat.locator("[data-handle="+name+"] .covo-app-shell").first().waitFor();
+  await activeHandle("operator");
+  const logoutChat=async()=>{
+   await chat.setViewportSize({width:1280,height:800});
+   await chat.locator(".covo-app-shell").getByLabel("ユーザー設定",{exact:true}).click();
+   await chat.getByRole("navigation",{name:"設定項目"}).getByRole("button",{name:"ログアウト",exact:true}).click();
+   await chat.locator(".covo-dialog-backdrop").getByRole("button",{name:"ログアウト",exact:true}).click();
+   await see(chat,"ログイン");
+   await chat.locator(".covo-app-shell").first().waitFor({state:"detached"});
+   assert.equal(await chat.getByRole("log").count(),0);
+  };
+  await logoutChat();
+  await selectGoogle(chat,'Googleで続ける','personal@example.com');
+  await see(chat,'利用を申請しますか？');
+  const personalUser=(await api(admin+'lookup',{email:['personal@example.com']})).users[0];
+  if(!personalUser.validSince)await api(admin+'update',{localId:personalUser.localId,validSince:Math.floor(Number(personalUser.createdAt)/1000)-1});
+  await click(chat,'管理者に申請する');await see(chat,'承認を待っています');
+  await click(reviewer,'申請一覧を更新');
+  await see(reviewer,'personal@example.com');
+  await click(reviewer,'承認');
+  await chat.bringToFront();
+  await see(chat,'あなたのIDを決めましょう').catch(async e=>{console.log('personal test state', (await chat.locator('body').innerText()).slice(0,120));throw e});
+  await chat.reload();await see(chat,"あなたのIDを決めましょう");
+  await chat.getByLabel("ユーザーID",{exact:true}).fill("linkedtester");
+  await click(chat,"このIDで始める");
+  await activeHandle("linkedtester");
+  await logoutChat();
+  await selectGoogle(chat,"Googleで続ける","reviewer@example.com");
+  await activeHandle("operator");
+  await chat.reload();await activeHandle("operator");
+  console.log("admin → other account → admin in the same chat tab passed");
+  await chat.close();
+  await reviewer.bringToFront();
+  await see(reviewer,'運営コンソール');
+  console.log('personal and reviewer isolated, approval, reload passed');
+ }
+ if(liveRoute&&!full){
+  const manual=await open(375),address='unconfirmed@example.com';
+  await password(manual,address);
+  await click(manual,'確認メールなしで管理者に申請');
+  await see(manual,'承認を待っています');
+  assert.equal(await manual.getByText('このIDで始める').count(),0);
+  await reviewer.reload();await reviewer.getByText('メール未確認・本人を確認してから承認してください',{exact:true}).waitFor();
+  await click(reviewer,'承認');await see(manual,'あなたのIDを決めましょう');
+  await manual.reload();await see(manual,'あなたのIDを決めましょう');
+  assert.ok(!(await api('/emulator/v1/projects/'+projectId+'/oobCodes')).oobCodes.some(c=>c.email===address));
+  await manual.close();console.log('account signed manual admission passed');
+  const duplicate=await open(375);
+  const googleMail='another@example.com',googleId=await account(googleMail);
+  for(const width of [375,1280]){
+   await duplicate.setViewportSize({width,height:800});await see(duplicate,'Covoへようこそ');
+   const layout=await duplicate.locator('.covo-auth-shell').evaluate(el=>[el.scrollWidth<=el.clientWidth,getComputedStyle(el).display,getComputedStyle(el.querySelector('main')).maxWidth]);
+   console.log('account layout',width,layout);assert.ok(layout[0]&&layout[1]==='flex'&&layout[2]!=='none');
+  }
+  await password(duplicate,googleMail);
+  await duplicate.getByText(/すでに登録されています/).waitFor();
+  assert.equal(await account(googleMail),googleId);
+  await password(duplicate,googleMail,false);
+  await duplicate.getByText(/Googleで登録した方/).waitFor();
+  await duplicate.close();
+  console.log('account Google duplicate and password guidance passed');
+  await g.getByText('ユーザー設定',{exact:true}).click();
+  await click(g,'パスワードを追加');
+  await g.locator('input[name=password]').fill('Only-for-local-test-352');
+  await g.locator('input[name=confirm]').fill('wrong');
+  await click(g,'Googleで確認して保存');await g.getByText(/一致していません/).waitFor();
+  await g.locator('input[name=confirm]').fill('Only-for-local-test-352');
+  await selectGoogle(g,'Googleで確認して保存',googleMail);
+  await g.getByText(/連携しました/).waitFor();await click(g,'設定を閉じる');
+  await g.locator('summary').filter({hasText:'端末の確認・ログアウト'}).click();await click(g,'ログアウト');
+  await password(g,googleMail,false);await see(g,'あなたのIDを決めましょう');
+  assert.equal(await account(googleMail),googleId);
+  console.log('account Google plus password login passed');
+  await mail.getByText('ユーザー設定',{exact:true}).click();
+  await click(mail,'Googleを連携');
+  await mail.locator('input[name=password]').fill('Only-for-local-test-352');
+  await click(mail,'本人確認して次へ');
+  await selectGoogle(mail,'Googleアカウントを選択',email);
+  await mail.getByText(/連携しました/).waitFor();await click(mail,'設定を閉じる');
+  await mail.locator('summary').filter({hasText:'端末の確認・ログアウト'}).click();await click(mail,'ログアウト');
+  await selectGoogle(mail,'Googleで続ける',email);await see(mail,'あなたのIDを決めましょう');
+  assert.equal(await account(email),uid);
+  console.log('account password plus Google login passed');
+ }
+ if(direct){
+  const {exercise}=full?await import('../full-app/flow.mjs'):await import('../chat-lab/friends-check.mjs');
+  await env.withSecurityRulesDisabled(async c=>setDoc(doc(c.firestore(),'reviewers/qaDelegate'),{active:true,registrationSigner:true}));
+  const verifyReviewer=async enabled=>{
+   const delegated=env.authenticatedContext('qaDelegate',{email_verified:true,covoReviewer:true,auth_time:Math.floor(Date.now()/1000),firebase:{sign_in_provider:'google.com',identities:{}}}).firestore();
+   const read=getDoc(doc(delegated,target));
+   if(enabled)assert.equal((await read).data().status,'approved');
+   else await assertFails(read);
+   await assertFails(getDoc(doc(delegated,'keyRecovery/'+uid)));
+  };
+  if(full)await verifyReviewer(false);
+  await exercise({verifyReviewer,selectGoogle,count:()=>liveRequests,liveTest,mail,g,click,see,host,origin,open,password,email,reviewer});
+  if(liveRoute&&full&&process.env.COVO_SIX_TEST){console.log('six flow finished')}
+  else if(liveRoute&&full&&process.env.COVO_RECOVERY){
+   await liveTest.checkRotation(uid);
+  }else if(liveRoute&&full){
+   await env.withSecurityRulesDisabled(async c=>{
+    for(const col of ['applications','secondDevice','keyRecovery'])assert.equal((await getDoc(doc(c.firestore(),col,uid))).exists(),false);
+   });
+   assert.equal((await api(admin+'lookup',{email:[email]})).users?.length??0,0);
+   console.log('Auth and admission records absent');
+  }
+  if(liveRoute&&!full)await env.withSecurityRulesDisabled(async c=>assert.ok((await getDoc(doc(c.firestore(),'streamControl/generation'))).data().changed.toMillis()>0));
+ }else{
+ async function roundtrip(p){
+  for(const name of ['個チャ','サーバー']){
+   console.log('round',pages.indexOf(p),name);await click(p,name);
+   const text=name+crypto.randomUUID().slice(0,6);
+   await p.fill('input[aria-label=メッセージ]',text);await click(p,'送信');
+   await see(p,'受信 '+text);
+  }
+ }
+ await roundtrip(mail);await roundtrip(g);
+ const reviewerDb=env.authenticatedContext(localId,{email_verified:true,covoReviewer:true,auth_time:Math.floor(Date.now()/1000),firebase:{sign_in_provider:'google.com',identities:{}}}).firestore();
+ await assertFails(updateDoc(doc(reviewerDb,target),{status:'approved',signature:'B'.repeat(86),reviewed:new Date()}));
+ await getDoc(doc(reviewerDb,target));
+ const pendingReview='applications/reject-fixture';
+ await env.withSecurityRulesDisabled(async c=>setDoc(doc(c.firestore(),pendingReview),{status:'pending'}));
+ await deleteDoc(doc(reviewerDb,pendingReview));
+ assert.equal((await getDoc(doc(reviewerDb,pendingReview))).exists(),false);
+ await env.withSecurityRulesDisabled(async c=>updateDoc(doc(c.firestore(),'reviewers/'+localId),{active:false}));
+ await assertFails(getDoc(doc(reviewerDb,target)));
+ await assertFails(getDoc(own));
+ await env.withSecurityRulesDisabled(async c=>updateDoc(doc(c.firestore(),'reviewers/'+localId),{active:true}));
+ const tab=await mail.context().newPage();
+ await tab.goto(origin);await see(tab,'承認と端末の確認が完了しました');
+ await assertFails(deleteDoc(doc(reviewerDb,target)));
+ console.log('40C approved');
+ const second=await open();
+ await password(second,email,false);await see(second,'この端末でも使いますか？');
+ await click(second,'普段の端末に申請する');await see(second,'番号を確認してください');
+ await click(mail,'端末の申請を確認');await see(mail,'端末を追加しますか？');
+ assert.equal(await mail.locator('output').innerText(),await second.locator('output').innerText());
+ await click(mail,'心当たりがない・断る');await see(second,'この端末でも使いますか？');
+ await click(mail,'戻る');await see(mail,'承認と端末の確認が完了しました');
+ await click(second,'普段の端末に申請する');await see(second,'番号を確認してください');
+ await click(mail,'端末の申請を確認');await see(mail,'端末を追加しますか？');
+ await click(mail,'許可する');await see(mail,'許可しました');await click(mail,'戻る');
+ await see(second,'端末の確認が完了しました');
+ await second.reload();await see(second,'端末の確認が完了しました');await roundtrip(second);
+ await click(mail,'個チャ');await mail.locator('[data-room^="dm/"]').waitFor();
+ const room=await mail.locator('[data-room]').getAttribute('data-room');
+ await mail.evaluate(async room=>{
+  const db=await new Promise(resolve=>{const r=indexedDB.open('covo-40g');r.onsuccess=()=>resolve(r.result)});
+  const scope=await new Promise(resolve=>{const r=db.transaction('vault').objectStore('vault').getAllKeys();r.onsuccess=()=>resolve(r.result.find(k=>k.includes(room)))});
+  await window.lab.prepare(scope,'交換前の保留');db.close();
+ },room);
+ await click(mail,'サーバー');
+ await mail.locator('[data-room^="expiry/"]').waitFor();
+ const originals=await mail.evaluate(async()=>Promise.all(['red','blue','green','yellow','purple'].map(async color=>{
+  const c=document.createElement('canvas'),ctx=c.getContext('2d');ctx.fillStyle=color;ctx.fillRect(0,0,300,150);
+  const blob=await new Promise(resolve=>c.toBlob(resolve));
+  return [...new Uint8Array(await blob.arrayBuffer())];
+ })));
+ await mail.getByLabel('画像を選択').setInputFiles(originals.map((v,i)=>({name:'photo'+i+'.png',mimeType:'image/png',buffer:Buffer.from(v)})));
+ await see(mail,'画像を送信（5枚）');
+ await mail.context().setOffline(true);
+ await click(second,'個チャ');await second.fill('input[aria-label=メッセージ]','切断中');await click(second,'送信');await see(second,'受信 切断中');
+ const alternative=await open(360);await password(alternative,email,false);
+ await alternative.getByText('登録済みの端末を交換する').click();await click(alternative,'2台目を交換・管理者に入れ替えを申請');await see(alternative,'入れ替えの確認中です');
+ await alternative.setViewportSize({width:320,height:568});
+ assert.ok(await alternative.evaluate(()=>document.documentElement.scrollWidth<=innerWidth&&document.documentElement.scrollHeight<=innerHeight));
+ await click(reviewer,'端末の申請を確認');await see(reviewer,'2台目を入れ替えますか？');
+ assert.equal(await reviewer.locator('output').innerText(),await alternative.locator('output').innerText());
+ const visibility=state=>alternative.evaluate(value=>{
+  Object.defineProperty(document,'visibilityState',{value,configurable:true});
+  document.dispatchEvent(new Event('visibilitychange'));
+ },state);
+ await visibility('hidden');
+ await click(reviewer,'許可する');await see(reviewer,'許可しました');
+ await visibility('visible');
+ await see(alternative,'端末の確認が完了しました');
+ await alternative.reload();await see(alternative,'端末の確認が完了しました');
+ await roundtrip(alternative);
+ await mail.context().setOffline(false);await mail.reload();await see(mail,'確認して再送');await see(mail,'受信 切断中');
+ assert.equal(await mail.getByText('受信 切断中',{exact:true}).count(),1);
+ assert.equal(await mail.locator('[data-room]').getAttribute('data-room'),room);
+ assert.equal(await mail.getByText('受信 交換前の保留',{exact:true}).count(),0);
+ await click(mail,'確認して再送');await see(mail,'受信 交換前の保留');
+ await mail.reload();await see(mail,'受信 交換前の保留');
+ assert.equal(await mail.getByText('受信 交換前の保留',{exact:true}).count(),1);
+ await click(mail,'サーバー');host.interrupt();await click(mail,'添付を確認して再送（5枚）');
+ await mail.getByText(/画像の送信が中断/).waitFor();
+ await mail.reload();await see(mail,'受信 交換前の保留');await click(mail,'サーバー');await click(mail,'添付を確認して再送（5枚）');
+ await mail.waitForFunction(()=>!document.body.textContent.includes('添付を確認して再送')&&!document.querySelector('form button').disabled);
+ assert.equal(await mail.getByText(/会話を開けません/).count(),0);
+ await host.verifyAlbum(originals);
+ console.log('same room, offline gap, album and confirmed retry OK');
+ await roundtrip(mail);
+ await click(second,'個チャ');await second.getByText(/会話を開けません/).waitFor();
+ await second.reload();await see(second,'この端末の利用は終了しました');
+ assert.equal(await second.locator('[data-room]').count(),0);
+ await env.withSecurityRulesDisabled(async c=>updateDoc(doc(c.firestore(),'reviewers/'+localId),{active:false}));
+ await assertFails(getDoc(doc(user,'secondDevice/'+uid)));
+ await env.withSecurityRulesDisabled(async c=>updateDoc(doc(c.firestore(),'reviewers/'+localId),{active:true}));
+ console.log('trusted device and administrator pairing, reload and obsolete approval rejected');
+ await env.withSecurityRulesDisabled(async c=>updateDoc(doc(c.firestore(),target),{signature:'A'.repeat(86)}));
+ await mail.reload();await see(mail,'承認を確認できません');
+ await click(mail,'ログアウト');await see(tab,'ログイン');
+ await api(admin+'update',{localId:uid,disableUser:true});
+ const collision=await open();
+ await password(collision,email);await collision.getByText(/旧版で使われていました|すでに登録されています/).waitFor();
+ if(await collision.getByText('すでにアカウントをお持ちの方').count())await click(collision,'すでにアカウントをお持ちの方');await password(collision,email,false);
+ await collision.getByText(/旧版で使われていました|すでに登録されています/).waitFor();
+ const oldGoogleId=await account('another@example.com');
+ await api(admin+'update',{localId:oldGoogleId,disableUser:true});
+ const reused=await open();
+ await see(reused,'ログイン');
+ assert.equal(await reused.evaluate(()=>window.mockGoogle('another@example.com').then(()=>false,e=>e.code)),'auth/user-disabled');
+ await password(reused,'another@example.com');
+ await reused.getByText(/旧版で使われていました|すでに登録されています/).waitFor();
+ assert.equal(await account('another@example.com'),oldGoogleId);
+ console.log('40C disabled Google collision rejected');
+ }
+ }
+ const candidate=await build({jsx:'automatic',entryPoints:['start.ts'],write:false,format:'esm',bundle:true,minify:true,define:{LOCAL:'false',TRUSTED_PIN:JSON.stringify(pin)}});
+ assert.doesNotMatch(candidate.outputFiles[0].text,/mockGoogle|demo-covo-40b|ai-studio-applet|covo-security-api|127\.0\.0\.1:9097/);
+ console.log('40C dry build',candidate.outputFiles[0].contents.length);
+ console.log('40C checks passed',js.length,'bytes, blocked outside hosts',Array.from(new Set(bad)));
+} catch(e){
+ for(const p of pages)if(!p.isClosed())console.log('state',await p.locator('h1').allTextContents().catch(()=>[]),full?await p.locator('.covo-app-shell').first().textContent({timeout:500}).then(s=>s.slice(0,300)).catch(()=>''):'');
+ throw e;
+} finally{await liveTest?.close();await host.close();await browser.close();server.close();await env.cleanup()}

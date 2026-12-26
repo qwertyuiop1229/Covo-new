@@ -1,0 +1,47 @@
+import {reserve,enrollInTab} from './channel-enrollment.mjs';
+import {groupId} from './channel-mls.mjs';
+
+// Background preparation never sends a chat message or replaces a device.
+export async function prepareChannel(s,keys,sign,call,current,retry){
+ const {room,epoch,roster,local}=s;
+ if(!local||!current()||!roster?.length||s.running||(s.ready===epoch&&s.nextPool>Date.now()))return;
+ s.running=true;
+ const device={s:{uid:keys.uid,device:keys.deviceId},sign};
+ const send=async(kind,item)=>{
+  if(!current()||epoch!==s.epoch)throw Error('changed');
+  const response=await call('channel',{cmd:'keys',kind,item,room,epoch});
+  if(response.error)throw Error(response.error);
+  return response;
+ };
+ let commits;
+ const exchange=async(kind,item)=>{
+  if(!item&&commits?.[kind])return [commits[kind]];
+  const r=await send(kind,item);
+  if(r.steps)commits=r.steps;
+  return r.value;
+ };
+ const replenish=async()=>{
+  const pending=[];
+  await reserve(room,device,local,async(_,item)=>pending.push(item));
+  s.nextPool=Math.min(...pending.map(p=>p.value.expires-300))*1000;
+  const ids=pending.map(p=>p.value.join.packageId);
+  const marker='mls-upload/'+room;
+  if(JSON.stringify(await local.get(marker))!==JSON.stringify(ids)){
+   await send('pool',pending);await local.save(marker,ids);
+  }
+ };
+ try{
+  const already=await local.get('channel-mls/'+groupId(room,epoch));
+  if(!already?.ready)await replenish();
+  const ready=await enrollInTab(room,{epoch,roster},device,local,exchange);
+  await replenish();
+  if(ready){clearTimeout(s.recheck);s.ready=epoch;return}
+  if(s.role==='reader')return;
+  const r=await send('recover');
+  if(r.value)retry(true);
+  else if(r.delay>0){clearTimeout(s.recheck);s.recheck=setTimeout(()=>retry(false),r.delay)}
+ }finally{
+  s.running=false;
+  if(current()&&s.epoch!==epoch)retry(false);
+ }
+}
