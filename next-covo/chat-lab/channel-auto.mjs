@@ -9,15 +9,17 @@ export async function prepareChannel(s,keys,sign,call,current,retry){
  const device={s:{uid:keys.uid,device:keys.deviceId},sign};
  const send=async(kind,item)=>{
   if(!current()||epoch!==s.epoch)throw Error('changed');
-  const response=await call('channel',{cmd:'keys',kind,item,room,epoch});
+  const response=await call('channel',{cmd:'keys',kind,item,room,epoch,
+   ...(kind==='join'&&s.role!=='reader'?{recoverPending:true}:{})});
   if(response.error)throw Error(response.error);
   return response;
  };
- let commits;
+ let commits,recovery;
  const exchange=async(kind,item)=>{
   if(!item&&commits?.[kind])return [commits[kind]];
   const r=await send(kind,item);
   if(r.steps)commits=r.steps;
+  if(kind==='join')recovery=r.recovery;
   return r.value;
  };
  const replenish=async()=>{
@@ -36,8 +38,8 @@ export async function prepareChannel(s,keys,sign,call,current,retry){
   const ready=await enrollInTab(room,{epoch,roster},device,local,exchange);
   await replenish();
   if(ready){clearTimeout(s.recheck);s.ready=epoch;return}
-  if(s.role==='reader')return;
-  const r=await send('recover');
+  if(!current()||s.epoch!==epoch||s.role==='reader')return;
+  const r=recovery??await send('recover');
   if(r.value)retry(true);
   else if(r.delay>0){clearTimeout(s.recheck);s.recheck=setTimeout(()=>retry(false),r.delay)}
  }finally{

@@ -39,22 +39,26 @@ export async function channel(store,notify,s,p){
    return {ok:true};
   }
   if(typeof kind!=='string'||kind==='reserve')return denied;
-  const value=await relay(store,s,room,epoch,kind,item,async()=>{
+  const signal=async prefix=>{
    for(const x of await run("SELECT uid FROM members WHERE room=? AND role NOT IN ('out','ban')",room))
-    notify(x.uid,'starting/'+room);
-  });
+    notify(x.uid,prefix+room);
+  };
+  const recover=async()=>{
+   const value=await relay(store,s,room,epoch,'recover');
+   if(value){await signal('edit/');return {value}}
+   const [due]=await run(`SELECT 121+max(started,coalesce((SELECT max(created) FROM channel_relay WHERE room=?1 AND epoch=?2),0))-unixepoch() delay FROM channel_leaders WHERE room=?1 AND epoch=?2 AND device<>?`,room,epoch,device);
+   return {value,delay:(due?.delay??0)*1000};
+  };
+  if(kind==='recover')return recover();
+  const value=await relay(store,s,room,epoch,kind,item,()=>signal('starting/'));
   if(kind==='join'&&value.length){
    const steps=Object.fromEntries((await run(`SELECT kind,payload,device FROM channel_relay WHERE room=? AND epoch=? AND EXISTS(${access} AND epoch=?)`,room,epoch,...self,epoch)).map(x=>[x.kind,{...JSON.parse(x.payload),device:x.device}]));
    return {value,steps};
   }
-  if(kind==='recover'&&!value){
-   const [due]=await run(`SELECT 121+max(started,coalesce((SELECT max(created) FROM channel_relay WHERE room=?1 AND epoch=?2),0))-unixepoch() delay FROM channel_leaders WHERE room=?1 AND epoch=?2 AND device<>?`,room,epoch,device);
-   return {value,delay:(due?.delay??0)*1000};
-  }
-  if(kind==='recover'||(item&&value?.length&&Number(kind)+1===(await run('SELECT count(*) n FROM channel_roster WHERE room=? AND epoch=?',room,epoch))[0].n)){
-   for(const x of await run("SELECT uid FROM members WHERE room=? AND role NOT IN ('out','ban')",room))
-    notify(x.uid,(kind==='recover'?'edit/':'keys/')+room);
-  }
+  // With no join packets the client keeps its existing package stock and
+  // would check recovery next. Use the same conditional update in this reply.
+  if(kind==='join'&&p.recoverPending===true&&role!=='reader')return {value,recovery:await recover()};
+  if(item&&value?.length&&Number(kind)+1===(await run('SELECT count(*) n FROM channel_roster WHERE room=? AND epoch=?',room,epoch))[0].n)await signal('keys/');
   return {value};
  }
  const version=async()=> (await run('SELECT revision FROM channel_versions WHERE room=?',room))[0]?.revision??0;

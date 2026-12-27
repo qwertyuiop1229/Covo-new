@@ -1541,8 +1541,8 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
    const requests=[];
    const collect=request=>{
     if(request.method()!=='POST'||!request.url().endsWith(':8795/direct'))return;
-    const {op,cmd}=request.postDataJSON();
-    if(['list','pull','guild','channel'].includes(op))requests.push({request,op:cmd?op+'/'+cmd:op});
+    const {op,cmd,kind}=request.postDataJSON();
+    if(['list','pull','guild','channel'].includes(op))requests.push({request,op:[op,cmd,cmd==='keys'?kind:undefined].filter(Boolean).join('/')});
    };
    assert.equal(await marker.isVisible(),false);
    mail.on('request',collect);

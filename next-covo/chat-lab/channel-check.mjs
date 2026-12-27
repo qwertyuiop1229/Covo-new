@@ -691,6 +691,22 @@ await isolated(async(store,mf,restart)=>{
   };
   const resume=p=>enroll(room,renewed,p,vault(p),exchange(p));
   assert.equal(await resume(a),null);
+  const keyRequest=(p,kind,opts={})=>dispatch(store,()=>{},p.s,{op:'channel',cmd:'keys',room,epoch:renewed.epoch,kind,...opts});
+  store.reset();
+  const originalJoin=await keyRequest(a,'join');
+  const originalRecovery=await keyRequest(a,'recover');
+  const separate={reads:store.reads,writes:store.writes};
+  assert.deepEqual(originalJoin,{value:[]});
+  assert.deepEqual(originalRecovery,{value:null,delay:0});
+  store.reset();
+  assert.deepEqual(await keyRequest(a,'join',{recoverPending:true}),{...originalJoin,recovery:originalRecovery});
+  const combined={reads:store.reads,writes:store.writes};
+  assert.ok(combined.reads<separate.reads);
+  assert.equal(combined.writes,separate.writes);
+  console.log('pending join D1 rows outside the unchanged join batch',JSON.stringify({separate,combined}));
+  assert.deepEqual(await keyRequest(a,'join',{recoverPending:true,epoch:renewed.epoch-1}),{error:'changed'});
+  assert.deepEqual(await keyRequest(replacement,'join',{recoverPending:true}),{error:'membership'});
+  console.log('combined pending join matches separate recovery and rejects retired devices and stale epochs');
   await reserve(room,newPhone,vault(newPhone),exchange(newPhone));
   // Lose the elected sender after its first commit. Roll forward once,
   // even when two survivors request recovery together.
