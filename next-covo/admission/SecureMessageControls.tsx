@@ -226,12 +226,18 @@ export function SecureReplyDraft({ name, cancel }: { name?: string; cancel: () =
   </div>;
 }
 
-export function SecureReplyLink({ label, jump, removed, removing }: { label?: string; jump?: () => void; removed?: boolean; removing?: boolean }) {
-  if (!jump) return <p className="mb-1 text-xs text-[var(--dc-text-muted)]">
-    {removing ? '返信元の削除を確認中…' : removed ? '返信元のメッセージは削除されました' : '返信元はこの端末の履歴にありません'}
+export function SecureReplyLink({ author, preview, label, avatar, icon, jump, removed, removing }: {
+  author?: string; preview?: string; label?: string; avatar?: React.ReactNode; icon?: React.ReactNode;
+  jump?: () => void; removed?: boolean; removing?: boolean;
+}) {
+  if (!jump) return <p className="covo-reply-reference covo-reply-unavailable">
+    {removing ? '返信元の削除を確認中…' : removed ? '返信元のメッセージは削除されました' : '返信元のメッセージは削除されたか、この端末の履歴にありません'}
   </p>;
-  return <button type="button" className="covo-secure-reply max-w-full text-left" onClick={jump}>
-    <CornerUpLeft size={14} aria-hidden="true" /><span className="truncate"><ChatEmojiText text={label ?? ''} inline /></span>
+  return <button type="button" className="covo-reply-reference covo-secure-reply" onClick={jump}>
+    {avatar&&<span className="covo-reply-avatar" aria-hidden="true">{avatar}</span>}
+    {author&&<strong className="covo-reply-author"><ChatEmojiText text={author} inline /></strong>}
+    <span className="covo-reply-preview"><ChatEmojiText text={preview ?? label ?? ''} inline /></span>
+    {icon}
   </button>;
 }
 

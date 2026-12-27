@@ -212,6 +212,33 @@
 .covo-thread-surface :is(.covo-message[data-thread-row],.covo-thread-entry) { min-width:0; }
 .covo-thread-surface .covo-message[data-thread-row] { padding-block:0; align-items:flex-start; }
 .covo-message[data-thread-row][data-grouped] .covo-thread-avatar { visibility:hidden; height:0; }
+.covo-thread-surface .covo-message:has(> .covo-thread-quote) { flex-wrap:wrap; row-gap:.2rem; }
+.covo-thread-quote {
+ order:-1; flex:0 0 100%; min-width:0; display:flex; padding-inline-start:calc(var(--covo-message-font,15px) * 1.067);
+}
+.covo-thread-quote .covo-reply-reference {
+ position:relative; display:flex; align-items:center; gap:.36rem; min-width:0;
+ max-width:100%; min-height:1.6rem; padding:0 .4rem 0 1.35rem;
+ border:0; border-radius:.35rem; background:transparent;
+ color:var(--dc-text-secondary); font-size:calc(var(--covo-message-font,15px) * .8); text-align:start;
+}
+.covo-reply-reference::before {
+ content:""; position:absolute; inset:.8rem auto auto 0; width:1rem; height:.6rem;
+ border:solid var(--dc-border-strong); border-width:2px 0 0 2px; border-start-start-radius:.32rem;
+}
+.covo-reply-avatar { display:flex; flex:none; }
+.covo-reply-author,.covo-reply-preview { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.covo-reply-author { flex:0 1 auto; max-width:40%; color:var(--dc-text-primary); }
+button.covo-reply-reference:hover { background:var(--dc-bg-modifier-hover); }
+button.covo-reply-reference:focus-visible { outline:2px solid var(--dc-text-link); outline-offset:-2px; }
+[data-bubbles] [data-mine=true] > .covo-thread-quote {
+ justify-content:flex-end; padding-inline:0 calc(var(--covo-message-font,15px) * 1.067);
+}
+[data-bubbles] [data-mine=true] .covo-reply-reference { padding-inline:.4rem 1.35rem; }
+[data-bubbles] [data-mine=true] .covo-reply-reference::before {
+ inset-inline: auto 0; border-width:2px 2px 0 0; border-radius:0; border-start-end-radius:.32rem;
+}
+[data-bubbles] .covo-receipted-content [data-id] { border-radius:1rem; }
 .covo-message[data-reply-id] { touch-action:pan-y pinch-zoom; translate:var(--covo-swipe-x,none); }
 .covo-message[data-reply-id]:not([data-swiping]) { transition:translate 300ms cubic-bezier(.25,1.38,.42,1),background-color 140ms; }
 .covo-swipe-reply { display:none; }

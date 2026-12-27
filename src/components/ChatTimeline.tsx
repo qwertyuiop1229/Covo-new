@@ -214,7 +214,17 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
         viewport.scrollTop += row.getBoundingClientRect().top - top() - (destination.focus ? viewport.clientHeight * .28 : 10);
         if (destination.focus) {
           row.querySelector<HTMLElement>('article.covo-message, [data-chat-message], [tabindex="-1"]')?.focus({ preventScroll: true });
-          if (!list.closest('[data-reduce-motion="true"]') && !matchMedia('(prefers-reduced-motion: reduce)').matches)
+          const reduced = !!list.closest('[data-reduce-motion="true"]') || matchMedia('(prefers-reduced-motion: reduce)').matches;
+          const bubble = list.closest('[data-bubbles]') && row.querySelector<HTMLElement>('.covo-receipted-content [data-id]');
+          if (bubble) {
+            const ring = '0 0 0 2px color-mix(in srgb, var(--dc-text-link) 75%, transparent)';
+            bubble.getAnimations().filter(animation => animation.id === 'covo-bubble-jump').forEach(animation => animation.cancel());
+            bubble.animate(reduced ? [{ boxShadow: ring }, { boxShadow: ring }] : [
+              { boxShadow: ring, filter: 'brightness(1.24)' },
+              { boxShadow: ring, filter: 'brightness(1.15)', offset: .52 },
+              { boxShadow: '0 0 0 2px transparent', filter: 'brightness(1)' },
+            ], { duration: 1150 }).id = 'covo-bubble-jump';
+          } else if (!reduced)
             row.animate([{ backgroundColor: 'rgba(120,151,235,.28)' }, { backgroundColor: 'transparent' }], { duration: 1150 });
         }
       } else {

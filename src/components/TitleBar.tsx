@@ -53,8 +53,8 @@ export const TitleBar: React.FC<TitleBarProps> = ({ state, dispatch }) => {
         (t) => t.id === (state.dmSubView as { threadId: string }).threadId,
       );
       const user = thread ? state.users[thread.userId] : undefined;
-      titleText = user ? `@${user.displayName}` : 'ダイレクトメッセージ';
-      titleIcon = <AtSign className="w-3.5 h-3.5 text-[var(--dc-text-muted)]" />;
+      titleText = user?.displayName || 'ダイレクトメッセージ';
+      titleIcon = titleText.startsWith('@') ? null : <AtSign aria-hidden="true" className="w-3.5 h-3.5 text-[var(--dc-text-muted)]" />;
     }
   } else if (state.activeNav === 'server' && activeServer) {
     if (state.voiceChannelViewOpen && state.connectedVoiceChannelId) {

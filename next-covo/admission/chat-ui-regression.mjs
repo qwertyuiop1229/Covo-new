@@ -5,7 +5,7 @@ import {chromium,webkit} from "playwright";
 import {adapted} from "../full-app/original-view.mjs";
 const fixture=await build({
  plugins:[{name:"production-thread",setup(b){b.onLoad({filter:/thread\.tsx$/},()=>({contents:adapted(),resolveDir:import.meta.dirname,loader:"tsx"}))}}],
- stdin:{resolveDir:import.meta.dirname,loader:"tsx",contents:"import {renderThread} from \"./thread\";\nimport {load} from \"./display\";\nwindow.setFont=(fontSize,bottomSpacing=0)=>{const prefs=load(\"qa\");localStorage.setItem(\"next-display/qa\",JSON.stringify({...prefs,fontSize,appSettings:{...prefs.appSettings,bottomSpacing}}));window.dispatchEvent(new Event(\"next-display\"))};\nimport {bindNext} from \"../full-app/actions\";\nbindNext(async(op,data)=>{if(op===\"diagnostic\"){if(window.failReport){window.failReport=false;throw Error(\"offline\")}window.sent=data;}return {ok:true,expires:Date.now()+3600000}});\nwindow.draw=(direct,failed)=>renderThread(document.querySelector(\"#log\"),{direct,title:\"会話\",uid:\"qa\",me:\"qa\",room:String(direct),peer:{uid:'fixture-peer',name:'peer',profile:{avatarColor:'#324961',avatarUrl:window.fixtureAvatar}},waiting:false,locked:false,rows:[{id:\"row\",name:\"qa\",mine:true,body:\"hello\",seq:1,read:direct?['fixture-peer']:[],likes:[],react:async()=>new Promise(resolve=>window.finishReaction=resolve),remove:async()=>new Promise(resolve=>window.finishRecall=resolve)},...(direct?[{id:'incoming',name:'peer',mine:false,body:'peer body',posted:1766801100,seq:2,read:[],likes:[]}]:[])],observer:new IntersectionObserver(()=>{}),send:async(text,files,reply,id,progress)=>{if(window.pauseAttachment&&files.length){progress(files.length,files.length);await new Promise(resolve=>window.finishUpload=resolve)}window.message=text;window.attachments=await Promise.all(files.map(async f=>({name:f.name,type:f.type,size:f.size,sha:Array.from(new Uint8Array(await crypto.subtle.digest(\"SHA-256\",await f.arrayBuffer()))).join(\",\")})));window.files=files;if(window.failSend){await new Promise(resolve=>window.releaseSend=resolve);return false}return true},backup:direct?()=>{window.backup=true}:undefined,decryptFailed:failed});"},
+ stdin:{resolveDir:import.meta.dirname,loader:"tsx",contents:"import {renderThread} from \"./thread\";\nimport {load} from \"./display\";\nwindow.setFont=(fontSize,bottomSpacing=0,bubbleMessageMode)=>{const prefs=load(\"qa\");localStorage.setItem(\"next-display/qa\",JSON.stringify({...prefs,fontSize,appSettings:{...prefs.appSettings,bottomSpacing,bubbleMessageMode:bubbleMessageMode??prefs.appSettings.bubbleMessageMode}}));window.dispatchEvent(new Event(\"next-display\"))};\nimport {bindNext} from \"../full-app/actions\";\nbindNext(async(op,data)=>{if(op===\"diagnostic\"){if(window.failReport){window.failReport=false;throw Error(\"offline\")}window.sent=data;}return {ok:true,expires:Date.now()+3600000}});\nwindow.draw=(direct,failed)=>renderThread(document.querySelector(\"#log\"),{direct,title:\"会話\",uid:\"qa\",me:\"qa\",room:String(direct),peer:{uid:'fixture-peer',name:'peer',profile:{avatarColor:'#324961',avatarUrl:window.fixtureAvatar}},waiting:false,locked:false,rows:[{id:\"row\",name:\"qa\",mine:true,body:\"hello\",seq:1,read:direct?['fixture-peer']:[],likes:[],react:async()=>new Promise(resolve=>window.finishReaction=resolve),remove:async()=>new Promise(resolve=>window.finishRecall=resolve)},...(direct?[{id:'incoming',name:'peer',mine:false,body:'peer body',posted:1766801100,seq:2,read:[],likes:[]}]:[]),...(window.includeReply?[{id:'reference',name:'qa',mine:true,body:'quote target',seq:3,read:[],likes:[],pinned:true},{id:'answer',name:'peer',mine:false,body:'answer body',reply:'reference',seq:4,read:[],likes:[]}]:[])],observer:new IntersectionObserver(()=>{}),send:async(text,files,reply,id,progress)=>{if(window.pauseAttachment&&files.length){progress(files.length,files.length);await new Promise(resolve=>window.finishUpload=resolve)}window.message=text;window.attachments=await Promise.all(files.map(async f=>({name:f.name,type:f.type,size:f.size,sha:Array.from(new Uint8Array(await crypto.subtle.digest(\"SHA-256\",await f.arrayBuffer()))).join(\",\")})));window.files=files;if(window.failSend){await new Promise(resolve=>window.releaseSend=resolve);return false}return true},backup:direct?()=>{window.backup=true}:undefined,decryptFailed:failed});"},
  format:"iife",jsx:"automatic",bundle:true,write:false
 });
 let videoSource;
@@ -284,6 +284,23 @@ for(const engine of [chromium,webkit]){
    await getDay(3,days[0]);
    await getDay(15,days[1]);
    await page.locator('.covo-scroll-day[data-visible]').waitFor({state:'detached'});
+   await page.setViewportSize({width,height:800});
+   await page.evaluate(()=>{window.includeReply=true;window.draw(true,false)});
+   for(const bubble of [false,true]){
+    await page.evaluate(bubble=>window.setFont(15,0,bubble),bubble);
+    const layout=page.locator(bubble?'.covo-thread-surface[data-bubbles]':'.covo-thread-surface:not([data-bubbles])');
+    const quote=layout.locator('#next-answer button.covo-reply-reference');
+    const body=layout.locator('#next-answer .covo-message-body');
+    const [referenceRect,bodyRect]=await Promise.all([quote.boundingBox(),body.boundingBox()]);
+    assert.ok(referenceRect&&bodyRect&&referenceRect.y+referenceRect.height<=bodyRect.y);
+    assert.equal(await quote.locator('.covo-reply-author').textContent(),'qa');
+    assert.equal(await quote.locator('.covo-reply-preview').textContent(),'quote target');
+    await quote.click();
+    const target=layout.locator('#next-reference');
+    assert.ok(await target.evaluate(el=>el.getRootNode().activeElement===el));
+    if(bubble)assert.ok(await target.locator('[data-id="reference"]').evaluate(el=>
+     el.getAnimations().some(animation=>animation.id==='covo-bubble-jump')));
+   }
    await page.close();console.log(engine.name(),width,"safe area, timestamps, date overlay, swipe, composer and attachments");
 
   }

@@ -1,11 +1,11 @@
 import {dayLabel,messageDay,messageTime,useSwipeReply,useThreadDay} from './thread-gestures';
-import {CornerUpLeft} from 'lucide-react';
+import {CornerUpLeft,Sticker} from 'lucide-react';
 import {releaseAsset} from '../../src/utils/appRelease';
 import {LegacyHistoryView,type LegacyHistorySource} from '../full-app/legacy-history-view';
 import {ChatLoading} from './ChatLoading';
 import {showMentions} from '../full-app/mentions';
 import {ServerExpressionsSettings,ServerExpressionText} from './ServerExpressions';
-import type {ExpressionScope} from './artClient';
+import {parseExpressionToken,expressionKind,type ExpressionScope} from './artClient';
 import {SmilePlus,Settings2} from 'lucide-react';
 import {Fragment,useMemo} from 'react';
 import {Archive,ArrowLeft,AtSign,Hash,TriangleAlert,Users} from 'lucide-react';
@@ -376,6 +376,15 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
      if(!ok)warn('リアクションを更新できませんでした。');
     };
     const parent=r.reply?byId.get(r.reply):undefined;
+    const parentAuthor=parent&&((m.direct&&!parent.mine?peerProfile:undefined)
+     ??profile(parent.name,parent.mine?m.uid:parent.actor??parent.name));
+    const expression=parent&&parseExpressionToken(parent.body);
+    const stamp=expression&&expressionKind(expression.slot)==='sticker';
+    const quote=r.reply&&<SecureReplyLink author={parentAuthor?.displayName} removing={retracted.has(r.reply)}
+     preview={parent?.open?'添付ファイル':stamp?'スタンプ':parent?.body.replace(/\s+/g,' ').slice(0,180)}
+     icon={stamp?<Sticker size={13} aria-hidden="true"/>:undefined}
+     avatar={parentAuthor&&<AvatarWithStatus user={parentAuthor} size={16} showStatus={false}/>}
+     jump={parent?()=>jump(parent.id):undefined}/>;
     const sender=m.direct&&!r.mine?peerProfile:undefined;
     const author=sender??profile(r.name,r.mine?m.uid:r.actor??r.name);
     const authorId=!r.mine&&(sender?.id??r.actor);
@@ -395,8 +404,8 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
     </div>;
     return <article data-thread-row="" data-grouped={grouped||undefined} data-reply-id={!r.pending&&m.send?r.id:undefined} data-mine={r.mine} data-dm={m.direct?'':undefined} key={r.id} id={'next-'+r.id} tabIndex={-1} className="covo-message min-w-0" style={tile?{padding:0,margin:0}:undefined}>
      {tile?<span hidden/>:<span className="covo-thread-avatar">{avatarControl}</span>}
+     {quote&&<div className="covo-thread-quote">{quote}</div>}
      <div className="min-w-0 flex-1" style={tile?{width:"100%",maxWidth:"100%"}:undefined}>
-      {r.reply&&<SecureReplyLink removed={!parent} label={parent&&parent.name+' · '+parent.body} jump={parent?()=>jump(parent.id):undefined}/>}
       {(!m.direct||r.mine)&&!tile&&!grouped&&<header className="covo-message-heading"><span className="covo-message-author text-sm font-semibold"><ChatEmojiText text={r.name} inline/></span>{!!r.posted&&<time>{messageTime(r.posted)}</time>}</header>}
       {pinMarker}
       <div className="covo-receipted-content">
