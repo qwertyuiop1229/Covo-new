@@ -14,6 +14,17 @@ await isolated(async store=>{
  await run("INSERT INTO members VALUES(?,'a','member',1),(?,'b','member',1)",room,room);
  const post=(n,age=604801,target='')=>run("INSERT INTO events(seq,room,raw_id,actor,epoch,kind,target,wire,dm_posted) VALUES(?,?,?,'a',1,'post',?,'data',unixepoch()-?)",n,room,'id'+n,target,age);
  for(let n=1;n<=100;n++)await post(n,n===4?86400:604801);
+ store.dmRetention=true;
+ await run("INSERT INTO devices(id,uid,pub) VALUES('test-device','b','test-pub')");
+ const session={uid:'b',device:'test-device',pub:'test-pub',at:1};
+ const times=await store.dmTimes(session,room,['id2','id4']);
+ assert.equal(times.length,2);
+ assert.ok(times.every(entry=>entry.posted>0));
+ assert.deepEqual(await store.dmTimes({...session,pub:'wrong'},room,['id2']),[]);
+ await run("INSERT INTO blocks VALUES('a','b')");
+ assert.deepEqual(await store.dmTimes(session,room,['id2']),[]);
+ await run('DELETE FROM blocks');
+ console.log('cached DM timestamps use the existing membership and block checks');
  assert.equal(await expireDirect(store,room),0);
  await run("INSERT INTO next_dm_pins VALUES(?,'id1',1)",room);
  await run("INSERT INTO dm_transfer VALUES(?,'device','id3','cipher')",room);

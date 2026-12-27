@@ -25,6 +25,7 @@ export async function unread(db:any,room:string,seq:number,targets:string[]){
  const sql=dm?`SELECT a.uid,a.device,a.room server FROM access a
  JOIN events e ON e.room=a.room AND e.seq=? AND e.kind='post' AND e.wire<>'' AND e.actor<>a.uid
  WHERE NOT EXISTS(SELECT 1 FROM next_profiles p WHERE p.uid=a.uid AND json_extract(p.profile,'$.status')='dnd') AND a.room=? AND a.frozen=0 AND a.uid IN (SELECT value FROM json_each(?))
+ AND NOT EXISTS(SELECT 1 FROM next_mutes m WHERE m.uid=a.uid AND m.room=a.room)
  AND NOT EXISTS(SELECT 1 FROM dm_seen d WHERE d.room=a.room AND d.uid=a.uid AND d.seq>=e.seq)`:
  `SELECT a.uid,a.device,coalesce(c.server,a.room) server FROM channel_roster a
  JOIN channel_posts e ON e.room=a.room AND e.seq=? AND e.body<>'' AND e.epoch>=a.since
@@ -36,7 +37,7 @@ export async function unread(db:any,room:string,seq:number,targets:string[]){
 }
 export class NextPush {
  sql:Sql;
- constructor(private state:any,private db:any,private isForeground:(uid:string,device:string)=>boolean=()=>false,private presenceAlarm:()=>number=()=>Infinity){
+ constructor(private state:any,private db:any,private isForeground:(uid:string,device:string,room:string,seq:number)=>boolean=()=>false,private presenceAlarm:()=>number=()=>Infinity){
   this.sql=state.storage.sql;
   this.sql.exec('CREATE TABLE IF NOT EXISTS reminders(room TEXT,id TEXT,start INTEGER,PRIMARY KEY(room,id))');
   this.sql.exec('CREATE INDEX IF NOT EXISTS due ON reminders(start)');
@@ -201,7 +202,7 @@ export class NextPush {
   const now=Date.now(),event=room+'/'+seq;
   const work:Promise<boolean>[]=[];
   for(const {uid,device,server} of candidates){
-   if(this.isForeground(uid,device))continue;
+   if(this.isForeground(uid,device,room,seq))continue;
    for(const row of this.sql.exec('SELECT * FROM subscribers WHERE uid=? AND device=?',uid,device).toArray()){
     const p=JSON.parse(row.prefs);
     if(p.quiet||row.event===event||(!room.startsWith('dm/')&&row.last>now-5000&&row.event.slice(0,row.event.lastIndexOf('/'))===room)||!(room.startsWith('dm/')?p.dm:p.group&&!p.muted.includes(room)&&!p.muted.includes(server)))continue;

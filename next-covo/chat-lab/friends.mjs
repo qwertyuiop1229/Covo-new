@@ -259,9 +259,15 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   async function pull(){
    for(;;){
     const checkpoint=[s.after,s.epoch];
-    const page=await call('pull',{room,version:2,multi:true,prepareDevices:true,preparePeer:!background,after:s.after,epoch:s.epoch,resume:!background&&roomShown!==room&&firstPage});
+    const times=firstPage&&!background?(s.lines??[]).filter(line=>line.posted===undefined).slice(-200).map(line=>line.id):[];
+    const page=await call('pull',{room,...(times.length?{times}:{}),version:2,multi:true,prepareDevices:true,preparePeer:!background,after:s.after,epoch:s.epoch,resume:!background&&roomShown!==room&&firstPage});
     firstPage=false;
     s.pins=page.pins??[];s.reactions=page.reactions??[];s.reads=page.reads??[];
+    if(page.times){
+     const found=new Map(page.times.map(item=>[item.id,item.posted]));
+     const requested=new Set(times);
+     for(const line of s.lines??[])if(requested.has(line.id))line.posted=found.get(line.id)??null;
+    }
     const rows=page.events;
     const advance=async()=>{
      while(page.updates.length&&page.updates[0].cut===s.after){
@@ -299,9 +305,9 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
 
       s.state=r.state;body=r.line.text;
      }
-     s.lines.push({mine:e.actor===uid,body,id:e.id,seq:e.seq});s.after=e.seq;await advance();
+     s.lines.push({mine:e.actor===uid,body,id:e.id,seq:e.seq,posted:e.posted});s.after=e.seq;await advance();
     }
-    if(checkpoint[0]!==s.after||checkpoint[1]!==s.epoch)await local.save(room,s);
+    if(checkpoint[0]!==s.after||checkpoint[1]!==s.epoch||page.times)await local.save(room,s);
     if(rows.length===50||s.epoch<page.epoch){check(checkpoint[0]!==s.after||checkpoint[1]!==s.epoch);continue;}
     if(page.add||page.removed?.length){
      const pack=page.add;
@@ -1033,6 +1039,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   if(service.maintenance.all)window.dispatchEvent(new CustomEvent('next-maintenance',{detail:{uid,service}}));
   else if(me&&home){me.serviceStatus=service;home.show({...me,guilds:guilds??[]},servers.active?servers.room:current,false,servers.active&&!servers.room)}
  }
+ const displayedDm=new Map();
  let failures=0,reconnect;
  async function watch(){
   const c=stream=new AbortController();
@@ -1074,6 +1081,19 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
       if(dm&&event.room===current&&dm.room===current)dm.confirmed=Math.max(dm.confirmed??0,event.ownRead);
       rooms.delete(event);
       if(home)window.dispatchEvent(new CustomEvent('next-invalid',{detail:[event.room]}));
+      continue;
+     }
+     if(Number.isSafeInteger(event?.dmArrival)&&event.room?.startsWith('dm/')){
+      rooms.delete(event);rooms.add(event.room);
+      if(home&&!document.hidden&&document.hasFocus()){
+       if(event.dmArrival>(displayedDm.get(event.room)??0)){
+        if(displayedDm.size>=256)displayedDm.delete(displayedDm.keys().next().value);
+        displayedDm.set(event.room,event.dmArrival);
+        const title=me?.rows.find(row=>row.room===event.room)?.name;
+        window.dispatchEvent(new CustomEvent('covo-foreground-message',{detail:{account:uid,arrivals:[{room:event.room,title}]}}));
+       }
+       if(socket?.readyState===WebSocket.OPEN)socket.send('dm-shown:'+JSON.stringify([event.room,event.dmArrival]));
+      }
       continue;
      }
      if(event?.typing||event?.presence){

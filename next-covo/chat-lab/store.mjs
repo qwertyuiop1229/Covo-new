@@ -107,13 +107,20 @@ export class Store{
   if(!hit.length)throw Error('denied');
   return hit[0].seq;
  }
+ async dmTimes(s,room,ids){
+  if(!this.dmRetention)return [];
+  return this.run(`SELECT e.id,nullif(e.dm_posted,0) posted
+   FROM json_each(?) i JOIN events e INDEXED BY by_event ON e.room=? AND e.id=i.value AND e.grouped=0
+   JOIN access a ON a.room=e.room AND e.epoch>=a.since
+   WHERE e.kind='post' AND e.wire<>'' AND a.frozen=0 AND ${access}`,JSON.stringify(ids),room,...identity(s,room));
+ }
  async pull(s,room,after=0,expectedEpoch){
   if(!Number.isSafeInteger(after)||after<0)throw Error('cursor');
   // A new member can read a reply without learning a pre-join parent ID.
   const target=expiring(room)?`CASE WHEN e.kind IN ('post','remove') AND e.target<>''
    AND NOT EXISTS(SELECT 1 FROM events src INDEXED BY by_event WHERE src.room=e.room AND src.grouped=0
     AND src.id IN (e.target,unhex(replace(e.target,'-',''))) AND src.kind='post' AND src.epoch>=a.since) THEN '' ELSE e.target END`:'e.target';
-  const query=this.db.prepare(`SELECT a.since AS allowedSince,a.frozen AS locked,a.epoch AS currentEpoch,e.seq,e.id,e.actor,e.epoch,e.kind,${target} AS target,e.wire FROM access a
+  const query=this.db.prepare(`SELECT a.since AS allowedSince,a.frozen AS locked,a.epoch AS currentEpoch,e.seq,e.id,e.actor,e.epoch,e.kind,${target} AS target,e.wire,${this.dmRetention&&room.startsWith('dm/')?"nullif(e.dm_posted,0)":expiring(room)?"e.posted":'NULL'} AS posted FROM access a
     LEFT JOIN events e ON e.room=a.room AND e.seq>? AND ${readable}
     WHERE ${access} ORDER BY e.seq LIMIT 50`).bind(after,...identity(s,room));
   const responses=await this.db.batch([query,...(expiring(room)?[this.db.prepare(waveQuery(true)).bind(room,after,...identity(s,room))]:[])]);

@@ -1,6 +1,6 @@
 self.addEventListener('push',event=>{
  const raw=event.data?.text?.(),ticket=/^[a-f0-9-]{36}$/.test(raw)?raw:undefined;
- event.waitUntil(self.registration.showNotification('Covo',{body:'新しいお知らせがあります。',tag:'next-covo',data:{received:Date.now(),ticket}}));
+ event.waitUntil(self.registration.showNotification('Covo',{body:'新しいお知らせがあります。',tag:'next-covo',renotify:true,data:{received:Date.now(),ticket}}));
 });
 self.addEventListener('notificationclick',event=>{
  event.notification.close();

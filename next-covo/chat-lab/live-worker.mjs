@@ -44,10 +44,16 @@ export class DirectSignals{
   const next=await this.state.storage.getAlarm();
   if(next===null||deadline<next)await this.state.storage.setAlarm(deadline);
  }
- get inbox(){return this._inbox??=new NextPush(this.state,this.env.DIRECT,(uid,device)=>this.state.getWebSockets().some(ws=>{
+ dmForeground=new Map();
+ get inbox(){return this._inbox??=new NextPush(this.state,this.env.DIRECT,(uid,device,room,seq)=>{
+  // A browser can lose focus before its WebSocket state changes. Only suppress
+  // a direct-message push when this device handled that exact arrival.
+  if(room.startsWith('dm/'))return (this.dmForeground.get(JSON.stringify([uid,device,room,seq]))??0)>Date.now();
+  return this.state.getWebSockets().some(ws=>{
   const s=ws.deserializeAttachment();
   return ws.readyState===1&&s?.uid===uid&&s.device===device&&s.foreground===true&&(!s.presenceLease||s.presenceUntil>Date.now());
- }),()=>this.nextPresenceAlarm())}
+  });
+ },()=>this.nextPresenceAlarm())}
  presence(ws,closing=false){
   const a=ws.deserializeAttachment();
   if(!a?.friends)return;
@@ -171,6 +177,8 @@ export class DirectSignals{
      if(a.client!==skip)try{
       const delta=packet&&!packet.change&&a.push&&event===JSON.stringify(packet.room)&&(delivery(a,packet,Date.now())??{room:packet.room,resync:true});
       if(a.ownRead&&data.ack?.uid===a.uid&&event===JSON.stringify(data.ack.room))ws.send(JSON.stringify({ownRead:data.ack.seq,room:data.ack.room}));
+      else if(a.push&&data.alert?.room?.startsWith('dm/')&&data.alert.author!==a.uid&&event===JSON.stringify(data.alert.room))
+       ws.send(JSON.stringify({room:data.alert.room,dmArrival:data.alert.seq}));
       else ws.send(delta?JSON.stringify(delta):event)
      }catch{}
     }
@@ -190,6 +198,15 @@ export class DirectSignals{
     ws.serializeAttachment({...a,presenceStatus,presenceUntil,...(presenceStatus==='offline'?{foreground:false}:{})});
     if(a.presenceStatus!==presenceStatus)this.presence(ws);
     if(presenceUntil&&!a.presenceUntil)await this.armPresence(presenceUntil);
+    return;
+   }
+   if(a.uid&&typeof data==='string'&&data.startsWith('dm-shown:')&&data.length<280){
+    let room,seq;
+    try{[room,seq]=JSON.parse(data.slice(9))}catch{return}
+    if(typeof room!=='string'||!room.startsWith('dm/')||!Number.isSafeInteger(seq)||seq<1)return;
+    const key=JSON.stringify([a.uid,a.device,room,seq]);
+    if(this.dmForeground.size>=2048)this.dmForeground.delete(this.dmForeground.keys().next().value);
+    this.dmForeground.set(key,Date.now()+5000);
     return;
    }
    if(a.uid&&(data==='foreground'||data==='background')){

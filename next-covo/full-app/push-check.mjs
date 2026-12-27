@@ -12,7 +12,8 @@ const tasks=[];
 let lookups=0;
 const state={storage:{sql},waitUntil:task=>tasks.push(task)};
 const focused=new Set();
-const push=new NextPush(state,{prepare:q=>({bind:(...args)=>({all:()=>{lookups++;return {results:db.prepare(q).all(...args)}}})})},(uid,device)=>focused.has(uid+'/'+device));
+const shownDm=new Set();
+const push=new NextPush(state,{prepare:q=>({bind:(...args)=>({all:()=>{lookups++;return {results:db.prepare(q).all(...args)}}})})},(uid,device,room,seq)=>room.startsWith('dm/')?shownDm.has(JSON.stringify([uid,device,room,seq])):focused.has(uid+'/'+device));
 const sent=[];push.send=async endpoint=>{sent.push(endpoint);return true};
 db.exec(`
  INSERT INTO users(uid) VALUES('u'),('p');
@@ -69,7 +70,14 @@ db.exec("DELETE FROM next_mutes");
 db.exec("INSERT INTO dm_seen VALUES('dm/1','u',1)");
 await dm();assert.equal(sent.length,2);
 db.exec("DELETE FROM dm_seen; UPDATE devices SET revoked=1 WHERE id='phone';UPDATE rooms SET frozen=0");
+const ack=JSON.stringify(['u','pc','dm/1',1]);
+shownDm.add(ack);
+await dm();assert.equal(sent.length,2);
+shownDm.delete(ack);
+// Stale focus alone must not suppress delivery from a background tab.
+focused.add('u/pc');
 await dm();await dm();assert.equal(sent.length,3);assert.ok(sent.at(-1).endsWith('pc'));
+focused.clear();
 assert.deepEqual(await route(),{kind:'dm',thread:'dm/1'});
 db.exec("INSERT INTO dm_seen VALUES('dm/1','u',1)");
 assert.deepEqual(await route(),{});

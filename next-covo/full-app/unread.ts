@@ -133,7 +133,7 @@ export function useUnread(uid:string,handle:string,active?:string){
    if(!rooms||rooms.includes('guild'))set(blank);
    if(!document.hidden&&document.hasFocus())for(const entry of rooms??[]){
     const room=typeof entry==='string'?entry:entry?.row||entry?.resync?entry.room:undefined;
-    if(room&&room!==selected.current&&(/^(dm|srv|chn)\//.test(room)))pending.add(room);
+    if(room&&room!==selected.current&&(/^(srv|chn)\//.test(room)))pending.add(room);
    }
    // A live channel delta is an object. The visible thread already handles it.
    // Inactive rooms, permission changes and resync still invalidate immediately.
