@@ -1059,6 +1059,8 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   if(!live()||document.hidden||!navigator.onLine||accessDenied){stop();return}
   if(pendingResume&&!stream)retryVisible=true;
   if(!stream&&!pendingResume){
+   clearTimeout(reconnect);
+   reconnect=undefined;
    dirty=true;
    // Both hosts send null after authenticating watch. Read the directory
    // there, with presence already attached, to cover the offline gap once.
@@ -1066,7 +1068,9 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    else pendingResume=run(refresh).finally(finished);
   }
  };
- const online=()=>{failures=0;if(stream&&!stream.ready)return;stop();if(pendingResume)retryVisible=true;else resume()};
+ // Offline closes the old connection. The new one may already be ready when
+ // online arrives after pageshow or visibilitychange.
+ const online=()=>{failures=0;if(!stream)resume()};
  let lastTyped=0,typedRoom;
  const typing=e=>{
   if(e.detail.cancel&&e.detail.uid===uid){servers.cancelTyping(e.detail.room);return}

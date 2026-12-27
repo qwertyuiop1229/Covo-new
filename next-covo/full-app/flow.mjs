@@ -613,6 +613,34 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   console.log('three resume events, directory calls',lists);
   assert.equal(lists,1);
   if(liveTest){
+   let watchCount=0;
+   const capture=socket=>{
+    if(socket.url().endsWith('/watch'))watchCount++;
+   };
+   lists=0;
+   mail.on('websocket',capture);
+   mail.on('request',measure);
+   try{
+    await mail.context().setOffline(true);
+    await mail.evaluate(()=>window.dispatchEvent(new Event('offline')));
+    const fresh=mail.waitForRequest(r=>r.method()==='POST'&&r.url().endsWith('/direct')&&r.postDataJSON()?.op==='list');
+    await mail.context().setOffline(false);
+    await mail.evaluate(()=>window.dispatchEvent(new Event('online')));
+    const response=await (await fresh).response();
+    assert.ok(response?.ok());
+    await mail.evaluate(()=>{
+     window.dispatchEvent(new Event('pageshow'));
+     document.dispatchEvent(new Event('visibilitychange'));
+     window.dispatchEvent(new Event('online'));
+    });
+    await mail.waitForTimeout(700);
+    console.log('offline recovery and late online, watches',watchCount,'directory calls',lists);
+    assert.equal(watchCount,1);
+    assert.equal(lists,1);
+   }finally{
+    mail.off('websocket',capture);
+    mail.off('request',measure);
+   }
    const {room}=await liveTest.db.prepare('SELECT room FROM friends WHERE welcome IS NOT NULL').first();
    const messages=['復帰試験 1','復帰試験 2','復帰試験 3'];
    await resumeBurst(mail,room,async()=>{
