@@ -356,7 +356,7 @@ walkthrough: try{
   const endpoint='http://127.0.0.1:8795/direct';
   const startup=route=>{
    const request=route.request();
-   if(request.method()==='POST'&&request.postDataJSON()?.op==='app'&&++attempts===1){
+   if(request.method()==='POST'&&request.postDataJSON()?.op==='app'&&++attempts<=2){
     return route.fulfill({status:403,headers:{'Access-Control-Allow-Origin':origin}});
    }
    return route.fallback();
@@ -365,9 +365,20 @@ walkthrough: try{
   await mail.context().setOffline(false);
   const check=mail.getByRole('button',{name:'承認状況を確認',exact:true});
   if(await check.isVisible()&&await check.isEnabled())await check.evaluate(button=>button.click());
-  await see(mail,'あなたのIDを決めましょう');
+  await see(mail,'Covoを開けませんでした');
   assert.equal(attempts,2);
+  await mail.getByText('起動ログを表示',{exact:true}).click();
+  const localLog=mail.getByRole('textbox',{name:'Covo 起動ログ'});
+  const trace=await localLog.inputValue();
+  assert.equal(trace.match(/HTTP 403/g)?.length,2);
+  assert.match(trace,/ログイン情報を確認 · 再試行/);
+  assert.doesNotMatch(trace,/member@example\.com|https?:\/\/|Bearer|X-Device/);
+  assert.ok(await mail.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await mail.getByRole('button',{name:'起動ログをコピー',exact:true}).click();
+  await mail.getByText(/起動ログをコピーしました|選択したログを長押し/).waitFor();
   await mail.unroute(endpoint,startup);
+  await click(mail,'もう一度開く');
+  await see(mail,'あなたのIDを決めましょう');
   let entry;
   for(let i=0;i<40&&!entry;i++){
    const {results}=await liveTest.db.prepare('SELECT report FROM next_reports WHERE uid=?').bind(uid).all();

@@ -24,6 +24,7 @@ import {loadUi,type UiPackage} from '../full-app/ui-modules';
 import {clearDiagnostics,describeDiagnostic,nameDiagnosticModule,recordDiagnostic,recordFirestoreDiagnostic,startDiagnostics} from '../../src/security/diagnostics';
 import {watchReports} from '../../src/security/autoDiagnostics';
 import {withRequestDeadline} from '../../src/services/requestDeadline';
+import {startupLog} from './startup-log';
 
 declare const LOCAL:boolean, TRUSTED_PIN:string, PROTECTED_UI:boolean;
 startDiagnostics();
@@ -895,21 +896,25 @@ async function chat(u:User,keys:Entry['keys'],key:CryptoKey,agreement:CryptoKey,
   },{signal:listener.signal});
   let stage:'startup-request'|'startup-response'|'startup-modules'|'startup-workspace'='startup-request';
   let status:number|undefined;
+  const log=startupLog();
   try{
    const bundled=typeof PROTECTED_UI!=='undefined'&&PROTECTED_UI;
    const body=JSON.stringify({op:'app',...(bundled?{ui:true}:{})});
    const request=async(forceRefresh=false)=>withRequestDeadline(listener.signal,async signal=>{
-    const token=await u.getIdToken(forceRefresh);
-    const proof=await prove(key,JSON.stringify(['friends-v1',token,body]));
+    const token=await log.run('token',()=>u.getIdToken(forceRefresh));
+    const proof=await log.run('proof',()=>prove(key,JSON.stringify(['friends-v1',token,body])));
     if(!live())throw Error('changed');
     signal.throwIfAborted();
-    return fetch(chatEndpoint,{method:'POST',body,headers:{Authorization:'Bearer '+token,'X-Device':proof},
-     cache:'no-store',redirect:'error',signal});
+    return log.run('request',()=>fetch(chatEndpoint,{method:'POST',body,headers:{Authorization:'Bearer '+token,'X-Device':proof},
+     cache:'no-store',redirect:'error',signal}));
    },18000);
    let response=await request();
+   log.note('response',response.ok?'完了':'失敗','HTTP '+response.status);
    if(response.status===403&&live()){
     recordDiagnostic('javascript','startup-request',Date.now(),{status:403});
+    log.note('token','再試行');
     response=await request(true);
+    log.note('response',response.ok?'完了':'失敗','HTTP '+response.status);
    }
    status=response.status;
    stage='startup-response';
@@ -919,27 +924,40 @@ async function chat(u:User,keys:Entry['keys'],key:CryptoKey,agreement:CryptoKey,
     if(live()&&value?.error==='maintenance'&&value.service?.maintenance?.all){listener.abort();maintenanceScreen(u,value.service);return}
    }
    if(!response.ok)throw Error('access');
-   const payload=bundled?await response.json() as {transport:string;workspace:UiPackage}:null;
+   const payload=bundled?await log.run('response',async()=>{
+    const value=await response.json() as {transport?:string;workspace?:UiPackage}|null;
+    if(typeof value?.transport!=='string'||!value.transport||!value.workspace?.entry||!value.workspace.modules)throw new SyntaxError();
+    return {transport:value.transport,workspace:value.workspace};
+   }):null;
    const url=URL.createObjectURL(new Blob([payload?payload.transport:await response.arrayBuffer()],{type:'text/javascript'}));
    nameDiagnosticModule(url,'transport.js');
    try{
     if(!live())return;
     stage='startup-modules';
-    const [{enter},workspace]=await Promise.all([import(url),typeof PROTECTED_UI!=='undefined'&&PROTECTED_UI
-     ?loadUi<typeof import('../full-app/bridge')>(payload!.workspace):import('./workspace')]);
+    const [{enter},workspace]=await Promise.all([log.run('transport',()=>import(url)),
+     log.run<Pick<typeof import('../full-app/bridge'),'directory'>>('interface',()=>typeof PROTECTED_UI!=='undefined'&&PROTECTED_UI
+      ?loadUi<typeof import('../full-app/bridge')>(payload!.workspace):import('./workspace'))]);
     if(live()){
      stage='startup-workspace';
      delete box.closest('main')!.dataset.admissionStep;
      const {directory}=workspace;
-     await enter(u,keys,key,box,live,agreement,parent,directory,bindNext);
+     await log.run('workspace',async()=>{
+      if(!navigator.locks?.request)throw new Error('Web Locks unavailable');
+      await enter(u,keys,key,box,live,agreement,parent,directory,bindNext);
+     });
     }
    }finally{URL.revokeObjectURL(url)}
   }catch(error){
    if(live()){
     recordDiagnostic('javascript',stage,Date.now(),describeDiagnostic(error,status));
-    screen('Covoを開けませんでした','接続を確認し、もう一度お試しください。');
+    screen('Covoを開けませんでした',
+     stage==='startup-workspace'&&!navigator.locks?.request
+      ?'この環境では端末内のデータを安全に開く機能を利用できません。iPadOS・Safariの更新状況を確認してください。'
+      :'もう一度開いても進めない場合は、起動ログを開いて失敗した処理を確認できます。');
     box.closest('main')!.dataset.authView='connection';
-    button('もう一度開く',stage==='startup-modules'?async()=>{location.reload()}:refresh,true);leave();
+    button('もう一度開く',stage==='startup-modules'?async()=>{location.reload()}:refresh,true);
+    box.append(log.panel(error));
+    leave();
    }
   }
   return;
