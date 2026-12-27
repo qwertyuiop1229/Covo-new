@@ -59,7 +59,7 @@ export const AvatarWithStatus: React.FC<AvatarWithStatusProps> = ({
   speaking = false,
   decorationOverride,
 }) => {
-  const [imgFailed, setImgFailed] = React.useState(false);
+  const [failedUrl, setFailedUrl] = React.useState<string>();
   const safeName = (user?.displayName || user?.username || 'Covo').trim() || 'C';
   const initials = safeName.slice(0, 1).toUpperCase();
   const activeDeco = decorationOverride ?? user?.avatarDecoration;
@@ -69,7 +69,7 @@ export const AvatarWithStatus: React.FC<AvatarWithStatusProps> = ({
   const status: UserStatus = user?.status ?? 'offline';
 
   React.useEffect(() => {
-    setImgFailed(false);
+    setFailedUrl(undefined);
   }, [avatarUrl]);
 
   return (
@@ -81,12 +81,13 @@ export const AvatarWithStatus: React.FC<AvatarWithStatusProps> = ({
         boxShadow: speaking ? '0 0 0 2px var(--dc-green)' : undefined,
       }}
     >
-      {avatarUrl && !imgFailed ? (
+      {avatarUrl && avatarUrl !== failedUrl ? (
         <img
           src={avatarUrl}
           alt={safeName}
           referrerPolicy="no-referrer"
-          onError={() => setImgFailed(true)}
+          key={avatarUrl}
+          onError={() => setFailedUrl(avatarUrl)}
           className="w-full h-full rounded-full object-cover"
         />
       ) : (

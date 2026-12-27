@@ -15,7 +15,7 @@ import {SecureMessageSearch} from './SecureMessageSearch';
 import {attachTouchMenus} from './touchMenus';
 import {useLayoutEffect,useRef,useState,useEffect} from 'react';
 import {createRoot} from 'react-dom/client';
-import {Send,X,Download,Pin} from 'lucide-react';
+import {Send,X,Download} from 'lucide-react';
 import {ChatTimeline,type TimelineHandle} from './ChatTimeline';
 import {AvatarWithStatus} from '../../src/components/AvatarWithStatus';
 import {AttachmentBatchDraft,AttachmentBatchPicker} from '../../src/components/DmAttachmentDraft';
@@ -34,7 +34,7 @@ import {attributes,load,useDisplay} from './display';
 
 type Row={actor?:string,id:string,seq:number,mine:boolean,name:string,body:string,reply?:string,read:string[],likes:string[],pinned?:boolean,
  posted?:number,pending?:boolean,open?:(signal?:AbortSignal)=>Promise<Blob>,thumbnail?:(signal?:AbortSignal)=>Promise<Blob>,remove?:()=>Promise<boolean>,pin?:()=>void,batch?:string,album?:Row[],masks?:[string,number][],react?:(bit:number,on:boolean)=>Promise<boolean>};
-type Model={loadPins?:PinPageSource,archive?:LegacyHistorySource,backup?:()=>void,retry?:()=>void,decryptFailed?:boolean,recoveryNote?:string,rights?:number,manage?:boolean,epoch?:number,art?:ExpressionScope["call"],title?:string,nav?:(name:string)=>void,uid:string,room:string,direct:boolean,me:string,selfName?:string,peer?:{uid:string;name:string;profile?:Partial<User>},readThrough?:number,rows:Row[],locked:boolean,observer:IntersectionObserver,
+type Model={profiles?:Record<string,Partial<User>|undefined>,loadPins?:PinPageSource,archive?:LegacyHistorySource,backup?:()=>void,retry?:()=>void,decryptFailed?:boolean,recoveryNote?:string,rights?:number,manage?:boolean,epoch?:number,art?:ExpressionScope["call"],title?:string,nav?:(name:string)=>void,uid:string,room:string,direct:boolean,me:string,selfName?:string,peer?:{uid:string;name:string;profile?:Partial<User>},readThrough?:number,rows:Row[],locked:boolean,observer:IntersectionObserver,
  send?:(body:string,files:File[],reply?:string,id?:string,attachmentStatus?:true | ((position:number,total:number)=>void))=>Promise<boolean|'pending'|'attachments-sent'>,waiting:boolean};
 function createAutomaticPreviews(){
  const pending=new Set<()=>Promise<void>>();
@@ -355,6 +355,11 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
  const dateHeader=useThreadDay(scroll);
  const avatarSize=Math.round(prefs.fontSize*32/15);
  const swipe=useSwipeReply(id=>{answer(id);focusChatComposer(input.current)},!!m.send&&!disabled);
+ function authorFor(row:Row){
+  if(m.direct&&!row.mine&&peerProfile)return peerProfile;
+  const id=row.mine?m.uid:row.actor??row.name;
+  return {...profile(row.name,id),...m.profiles?.[id]};
+ }
  function renderRow(r:Row,tile=false,grouped=false,showTime=true):React.ReactElement{
     const reacts=new Map<string,Set<string>>();
     reactionChoices.forEach((emoji,i)=>{
@@ -376,8 +381,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
      if(!ok)warn('リアクションを更新できませんでした。');
     };
     const parent=r.reply?byId.get(r.reply):undefined;
-    const parentAuthor=parent&&((m.direct&&!parent.mine?peerProfile:undefined)
-     ??profile(parent.name,parent.mine?m.uid:parent.actor??parent.name));
+    const parentAuthor=parent&&authorFor(parent);
     const expression=parent&&parseExpressionToken(parent.body);
     const stamp=expression&&expressionKind(expression.slot)==='sticker';
     const quote=r.reply&&<SecureReplyLink author={parentAuthor?.displayName} removing={retracted.has(r.reply)}
@@ -385,14 +389,14 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
      icon={stamp?<Sticker size={13} aria-hidden="true"/>:undefined}
      avatar={parentAuthor&&<AvatarWithStatus user={parentAuthor} size={16} showStatus={false}/>}
      jump={parent?()=>jump(parent.id):undefined}/>;
-    const sender=m.direct&&!r.mine?peerProfile:undefined;
-    const author=sender??profile(r.name,r.mine?m.uid:r.actor??r.name);
-    const authorId=!r.mine&&(sender?.id??r.actor);
+    const author=authorFor(r);
+    const authorId=r.mine?m.uid:r.actor??(m.direct?m.peer?.uid:undefined);
+    const showProfile=(event:React.MouseEvent<HTMLButtonElement>)=>{
+     event.currentTarget.dispatchEvent(new CustomEvent('covo-thread-profile',{bubbles:true,composed:true,
+      detail:{uid:authorId,rect:event.currentTarget.getBoundingClientRect()}}));
+    };
     const avatar=<AvatarWithStatus user={author} size={avatarSize} showStatus={false}/>;
-    const avatarControl=authorId?<button type="button" className="covo-thread-profile-trigger" aria-label={author.displayName+'のプロフィールを表示'} onClick={event=>{
-     event.currentTarget.dispatchEvent(new CustomEvent('covo-thread-profile',{bubbles:true,composed:true,detail:{uid:authorId,rect:event.currentTarget.getBoundingClientRect()}}));
-    }}>{avatar}</button>:avatar;
-    const pinMarker=r.pinned&&<div className="covo-pin-marker"><Pin size={14} aria-label="ピン留め済み"/></div>;
+    const avatarControl=authorId?<button type="button" className="covo-thread-profile-trigger" aria-label={author.displayName+'のプロフィールを表示'} onClick={showProfile}>{avatar}</button>:avatar;
     if(r.album)return <div className="min-w-0">
      {m.direct&&!r.mine?<div data-dm="" data-mine="false" className="covo-message">
       {avatarControl}
@@ -406,8 +410,11 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
      {tile?<span hidden/>:<span className="covo-thread-avatar">{avatarControl}</span>}
      {quote&&<div className="covo-thread-quote">{quote}</div>}
      <div className="min-w-0 flex-1" style={tile?{width:"100%",maxWidth:"100%"}:undefined}>
-      {(!m.direct||r.mine)&&!tile&&!grouped&&<header className="covo-message-heading"><span className="covo-message-author text-sm font-semibold"><ChatEmojiText text={r.name} inline/></span>{!!r.posted&&<time>{messageTime(r.posted)}</time>}</header>}
-      {pinMarker}
+      {(!m.direct||r.mine)&&!tile&&!grouped&&<header className="covo-message-heading">
+       {authorId?<button type="button" className="covo-message-author covo-thread-author-trigger text-sm font-semibold" onClick={showProfile}><ChatEmojiText text={r.name} inline/></button>
+        :<span className="covo-message-author text-sm font-semibold"><ChatEmojiText text={r.name} inline/></span>}
+       {!!r.posted&&<time>{messageTime(r.posted)}</time>}
+      </header>}
       <div className="covo-receipted-content">
        <div ref={el=>{if(el&&!r.mine&&r.seq)m.observer.observe(el);return ()=>{if(el)m.observer.unobserve(el)}}} data-seq={r.seq} data-id={r.id}>
         {r.open?<Media row={r} queuePreview={queuePreview}/>:<p className="covo-message-body whitespace-pre-wrap break-words">{scope?<ServerExpressionText scope={scope} text={r.body}/>:<ChatEmojiText text={r.body}/>}</p>}

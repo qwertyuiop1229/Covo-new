@@ -1532,8 +1532,7 @@ export const UserProfilePopout: React.FC<{
   dispatch: React.Dispatch<CovoAction>;
   onClose: () => void;
   isExiting?: boolean;
-  compact?: boolean;
-}> = ({ userId, rect, state, dispatch, onClose, isExiting = false, compact = false }) => {
+}> = ({ userId, rect, state, dispatch, onClose, isExiting = false }) => {
   const user = state.users[userId];
   const [quickDm, setQuickDm] = useState('');
   const popoutRef = useRef<HTMLDivElement>(null);
@@ -1579,31 +1578,16 @@ export const UserProfilePopout: React.FC<{
   const displayName =
     activeServer ? user.serverNicknames?.[activeServer.id] || user.displayName : user.displayName;
 
-  if (compact) return (
-    <div className="fixed inset-0 z-40" onPointerDown={onClose}>
-      <div ref={popoutRef} role="dialog" aria-label={displayName + 'のプロフィール'}
-        className="covo-thread-profile-card animate-dc-pop" style={pos} onPointerDown={event => event.stopPropagation()}>
-        <div className="covo-thread-profile-head">
-          <AvatarWithStatus user={user} size={40} />
-          <div className="min-w-0 flex-1"><strong className="block truncate">{displayName}</strong><span className="block truncate text-xs text-[var(--dc-text-muted)]">@{user.username}</span></div>
-          {user.id !== state.currentUserId && state.friends.some(friend => friend.userId === user.id && friend.type === 'friend') &&
-            <button type="button" className="covo-icon" aria-label="ダイレクトメッセージを開く" title="ダイレクトメッセージを開く"
-              onClick={() => { onClose(); dispatch({type:'OPEN_DM_WITH_USER',userId:user.id}); }}><MessageCircle size={18} /></button>}
-        </div>
-        {user.customStatus && <p className="mt-2 text-xs text-[var(--dc-text-secondary)]">{user.customStatus}</p>}
-        {user.bio && <p className="mt-2 whitespace-pre-wrap break-words text-sm text-[var(--dc-text-secondary)]">{user.bio}</p>}
-      </div>
-    </div>
-  );
-
   return (
-    <div className="fixed inset-0 z-40" onMouseDown={onClose}>
+    <div className="fixed inset-0 z-40" onPointerDown={onClose}>
       <div
         ref={popoutRef}
-        onMouseDown={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-label={displayName + 'のプロフィール'}
+        onPointerDown={(e) => e.stopPropagation()}
         className={`${
           isExiting ? 'animate-dc-pop-out' : 'animate-dc-pop'
-        } fixed w-[316px] rounded-2xl p-[3px] overflow-hidden`}
+        } fixed w-[316px] max-w-[calc(100vw-24px)] max-h-[calc(100dvh-24px)] rounded-2xl p-[3px] overflow-auto`}
         style={{
           left: `${pos.left}px`,
           top: `${pos.top}px`,
@@ -1620,6 +1604,13 @@ export const UserProfilePopout: React.FC<{
           {/* Banner */}
           <div className="h-[84px] relative covo-profile-banner" style={{ backgroundColor: user.bannerColor }}>
             {user.bannerUrl && <img src={user.bannerUrl} alt="" />}
+            {user.id !== state.currentUserId && state.friends.some(friend => friend.userId === user.id && friend.type === 'friend') && (
+              <button type="button" aria-label="ダイレクトメッセージを開く" title="ダイレクトメッセージを開く"
+                className="absolute top-2.5 right-2.5 w-7 h-7 rounded-full bg-black/45 hover:bg-black/65 text-white flex items-center justify-center cursor-pointer"
+                onClick={() => { onClose(); dispatch({type:'OPEN_DM_WITH_USER',userId:user.id}); }}>
+                <MessageCircle size={16} />
+              </button>
+            )}
             {user.id === state.currentUserId && (
               <Tooltip label="プロフィールを編集" side="left">
                 <button

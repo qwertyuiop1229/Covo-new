@@ -441,7 +441,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   if(!/^[a-z0-9_]{3,24}$/.test(name))throw Error('name');
   return name;
  };
- const servers=guildUI({secondary:!!parent,local,leave:()=>{if(socket?.readyState===1)socket.send("leave")},uid,client,call,keys,agreement,sign,live,run,action,form,header,list,chat,hint,back:refresh,navigate:showServer,
+ const servers=guildUI({secondary:!!parent,profiles:()=>me.profiles,local,leave:()=>{if(socket?.readyState===1)socket.send("leave")},uid,client,call,keys,agreement,sign,live,run,action,form,header,list,chat,hint,back:refresh,navigate:showServer,
   connection:()=>stream?.ready&&!document.hidden&&navigator.onLine?stream:undefined});
  let serverButton,registeredForChannels=false;
  const entry=()=>{serverButton=action(list,'サーバー',()=>servers.open(me));};
@@ -940,7 +940,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    const render=()=>{
     if(!active()||store.lines!==s.lines)return;
     input.disabled=!!s.pending;
-    panel.renderThread(log,{uid,title:peer.name,room:peer.room,direct:true,me:uid,peer:{uid:peer.uid,name:peer.name,profile:me.profiles?.[peer.uid]?.value},readThrough:dm.confirmed??0,observer:reader,locked:!!s.pending,waiting:!!store.files.length,
+    panel.renderThread(log,{uid,title:peer.name,room:peer.room,direct:true,me:uid,profiles:{[uid]:me.profiles?.[uid]?.value},peer:{uid:peer.uid,name:peer.name,profile:me.profiles?.[peer.uid]?.value},readThrough:dm.confirmed??0,observer:reader,locked:!!s.pending,waiting:!!store.files.length,
      backup:store.backup,
      send:sender(store,active,run,()=>store.repaint?.()),
      rows:s.lines.map(line=>{

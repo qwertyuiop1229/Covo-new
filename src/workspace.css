@@ -110,8 +110,6 @@
 [data-bubbles] [data-mine=true] .bubble-meta { justify-content:flex-end }
 [data-bubbles] .covo-message .font-semibold { margin-bottom:3px }
 [data-bubbles] .covo-message[data-dm] .covo-message-author { display:none }
-.covo-pin-marker { display:flex; color:var(--dc-text-secondary); margin-block:2px; }
-[data-bubbles] [data-mine=true] .covo-pin-marker { justify-content:flex-end; }
 .covo-receipted-content > :first-child { min-width:0; }
 :not([data-bubbles]) > .covo-view .covo-message[data-mine=true] .covo-receipted-content:has(.covo-read-receipt) {
   display:flex; align-items:end; gap:.4rem; width:fit-content; max-width:100%;
@@ -210,7 +208,7 @@
 .covo-thread-surface .covo-history { overflow-x:hidden; }
 .covo-thread-surface [data-chat-row] { padding-block-end:var(--covo-message-gap,16px); }
 .covo-thread-surface :is(.covo-message[data-thread-row],.covo-thread-entry) { min-width:0; }
-.covo-thread-surface .covo-message[data-thread-row] { padding-block:0; align-items:flex-start; }
+.covo-thread-surface .covo-message[data-thread-row] { padding-block:0; align-items:flex-start; column-gap:.56rem; }
 .covo-message[data-thread-row][data-grouped] .covo-thread-avatar { visibility:hidden; height:0; }
 .covo-thread-surface .covo-message:has(> .covo-thread-quote) { flex-wrap:wrap; row-gap:.2rem; }
 .covo-thread-quote {
@@ -223,13 +221,16 @@
  color:var(--dc-text-secondary); font-size:calc(var(--covo-message-font,15px) * .8); text-align:start;
 }
 .covo-reply-reference::before {
- content:""; position:absolute; inset:.8rem auto auto 0; width:1rem; height:.6rem;
+ content:""; position:absolute; inset:calc(50% - 1px) auto auto 0; width:1rem; height:.6rem;
  border:solid var(--dc-border-strong); border-width:2px 0 0 2px; border-start-start-radius:.32rem;
 }
 .covo-reply-avatar { display:flex; flex:none; }
 .covo-reply-author,.covo-reply-preview { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .covo-reply-author { flex:0 1 auto; max-width:40%; color:var(--dc-text-primary); }
-button.covo-reply-reference:hover { background:var(--dc-bg-modifier-hover); }
+.covo-thread-quote button.covo-reply-reference:hover { background:transparent; }
+.covo-reply-reference:is(:hover,:focus-visible)::before { border-color:#fff; }
+.covo-thread-author-trigger { text-align:start; cursor:pointer; }
+.covo-thread-author-trigger:hover { text-decoration:underline; }
 button.covo-reply-reference:focus-visible { outline:2px solid var(--dc-text-link); outline-offset:-2px; }
 [data-bubbles] [data-mine=true] > .covo-thread-quote {
  justify-content:flex-end; padding-inline:0 calc(var(--covo-message-font,15px) * 1.067);
@@ -291,7 +292,3 @@ button.covo-reply-reference:focus-visible { outline:2px solid var(--dc-text-link
 
 .covo-thread-profile-trigger { display:flex; cursor:pointer; border-radius:50%; }
 .covo-thread-profile-trigger:focus-visible { outline:2px solid var(--dc-text-link); outline-offset:3px; }
-.covo-thread-profile-card { position:fixed; width:min(17rem,calc(100vw - 24px)); max-height:min(16rem,60dvh); overflow:auto;
- padding:.8rem; background:var(--dc-bg-elevated); color:var(--dc-text-primary);
- border:1px solid var(--dc-border-strong); border-radius:.85rem; box-shadow:var(--dc-shadow-floating); }
-.covo-thread-profile-head { display:flex; align-items:center; gap:.65rem; }

@@ -172,7 +172,6 @@ export default function App({ preview, serverDirectory }: { preview?: boolean; s
   const [profilePopout, setProfilePopout] = useState<{
     userId: string;
     rect: DOMRect;
-    compact?: boolean;
   } | null>(null);
 
   const modal = state.activeModal;
@@ -247,8 +246,8 @@ export default function App({ preview, serverDirectory }: { preview?: boolean; s
   }, [state.activeModal, profilePopout, dispatch]);
 
 
-  const handleOpenProfilePopout = (userId: string, rect: DOMRect, compact?: boolean) => {
-    setProfilePopout({ userId, rect, compact });
+  const handleOpenProfilePopout = (userId: string, rect: DOMRect) => {
+    setProfilePopout({ userId, rect });
     if (firebaseUser && !demoMode && userId !== firebaseUser.uid) void ensureUsersCached([userId], true);
   };
 
@@ -714,7 +713,6 @@ export default function App({ preview, serverDirectory }: { preview?: boolean; s
         <UserProfilePopout
           userId={renderedPopout.userId}
           rect={renderedPopout.rect}
-          compact={renderedPopout.compact}
           state={state}
           dispatch={dispatchFromOverlay}
           onClose={() => setProfilePopout(null)}
