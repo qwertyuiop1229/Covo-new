@@ -33,22 +33,38 @@ export function useUnread(uid:string,handle:string,active?:string){
  useLayoutEffect(()=>{
   let generation=0,timer=0,opened=false,history=false;
   let firstPage:ReturnType<typeof nextAction>|undefined;
+  let pendingFirstPage:typeof firstPage;
+  let reopenedWithPending=false;
   let scrollBox:HTMLElement|null=null;
   let previous:Map<string,number>|undefined;
   const pending=new Set<string>();
   let resume:(()=>void)|undefined;
   function nextPage(){resume?.()}
+  function readFirstPage(){
+   const request=nextAction('inbox',{details:true}).finally(()=>{
+    if(pendingFirstPage!==request)return;
+    pendingFirstPage=undefined;
+    if(!opened&&firstPage===request)firstPage=undefined;
+   });
+   pendingFirstPage=request;
+   return request;
+  }
   function refresh(event?:Event){
    const switching=event?.type==='next-inbox-open'&&!!firstPage;
-   if(!switching)firstPage=undefined;
+   if(!switching){
+    firstPage=pendingFirstPage=undefined;
+    reopenedWithPending=false;
+   }
    nextPage();
    const id=++generation;
    clearTimeout(timer);
    if(!switching)set(old=>({...old,messages:{}}));
    if(document.hidden)return;
    timer=window.setTimeout(async()=>{
+    let receivedFirstPage=false;
     try{
-     const first=await (opened?(firstPage??=nextAction('inbox',{details:true})):nextAction('inbox',{details:false}));
+     const first=await (opened?(firstPage??=readFirstPage()):nextAction('inbox',{details:false}));
+     receivedFirstPage=true;
      const {channels,dms,roles=[]}=first;
      let page=first;
      if(generation!==id||!channels||!dms)return;
@@ -91,11 +107,27 @@ export function useUnread(uid:string,handle:string,active?:string){
      page=await nextAction('inbox',{details:true,before:page.before});
      if(generation!==id)return;
      }
-    }catch{if(id===generation){firstPage=undefined;set(blank)}}
+    }catch{
+     if(id!==generation)return;
+     firstPage=undefined;
+     if(reopenedWithPending&&!receivedFirstPage){refresh();return}
+     set(blank);
+    }
    },opened?40:260);
   }
-  const open=(e:Event)=>{opened=true;const {el,tab}=(e as CustomEvent).detail;scrollBox=el;history=tab==='mentions';refresh(e)};
-  const close=()=>{clearTimeout(timer);firstPage=undefined;nextPage();scrollBox=null;opened=history=false;generation++;set(v=>({...v,messages:{}}))};
+  const open=(e:Event)=>{
+   if(!opened)reopenedWithPending=!!pendingFirstPage;
+   opened=true;
+   const {el,tab}=(e as CustomEvent).detail;
+   scrollBox=el;history=tab==='mentions';refresh(e);
+  };
+  const close=()=>{
+   clearTimeout(timer);
+   // A quick reopen can reuse only the request that is still in flight.
+   // Invalidations and foreground changes clear it through refresh.
+   if(firstPage!==pendingFirstPage)firstPage=undefined;
+   nextPage();scrollBox=null;opened=history=false;generation++;set(v=>({...v,messages:{}}));
+  };
   const invalidate=(e:Event)=>{
    const rooms=(e as CustomEvent<Array<string|null|{room?:string;row?:unknown;change?:unknown;resync?:boolean}>>).detail;
    if(!rooms||rooms.includes('guild'))set(blank);

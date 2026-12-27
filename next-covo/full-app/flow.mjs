@@ -1345,6 +1345,59 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await launch({kind:'dm',thread:direct});
  await see(mail,'返信です');
  console.log('click via mock destination restored server and DM');
+ if(process.env.COVO_INBOX_MEASURE==='1'){
+  const beforeChange=process.env.COVO_INBOX_BASELINE==='1';
+  for(const scenario of beforeChange?['reopen']:['reopen','invalidate','retry']){
+   const first=Promise.withResolvers(), release=Promise.withResolvers();
+   const transfers=[];
+   const intercept=async route=>{
+    const request=route.request();
+    const body=request.method()==='POST'?request.postDataJSON():null;
+    if(body?.op!=='inbox'||!body.data?.details||body.data.before)return route.fallback();
+    const entry={sent:request.postDataBuffer().length,received:0};
+    transfers.push(entry);
+    const fail=scenario==='retry'&&transfers.length===1;
+    const response=await route.fetch();
+    entry.received=(await response.body()).length;
+    first.resolve();
+    await release.promise;
+    if(fail)return route.fulfill({status:502,body:'Test interruption'});
+    await route.fulfill({response});
+   };
+   const endpoint='http://127.0.0.1:8795/direct';
+   const dialog=mail.getByRole('dialog',{name:'受信ボックス'});
+   await mail.route(endpoint,intercept);
+   try{
+    await inbox.click();
+    const deadline=AbortSignal.timeout(10000);
+    await Promise.race([first.promise,new Promise((_,reject)=>{
+     deadline.addEventListener('abort',()=>reject(Error('Inbox response did not reach the test gate')),{once:true});
+    })]);
+    await inbox.click();
+    await dialog.waitFor({state:'detached'});
+    if(scenario==='invalidate')await mail.evaluate(()=>window.dispatchEvent(new CustomEvent('next-invalid',{detail:['guild']})));
+    await inbox.click();
+    await dialog.getByText('メンション',{exact:true}).click();
+    await mail.waitForTimeout(220);
+    assert.equal(await dialog.getByText('@sora 確認',{exact:true}).count(),0);
+    const releasedAt=performance.now();
+    release.resolve();
+    await dialog.getByText('@sora 確認',{exact:true}).waitFor();
+    console.log('inbox reopen',JSON.stringify({scenario,
+     calls:transfers.length,
+     requestBytes:transfers.reduce((sum,x)=>sum+x.sent,0),
+     responseBytes:transfers.reduce((sum,x)=>sum+x.received,0),
+     visibleMs:Math.round(performance.now()-releasedAt)
+    }));
+    assert.equal(transfers.length,scenario==='reopen'&&!beforeChange?1:2);
+    await inbox.click();
+    await dialog.waitFor({state:'detached'});
+   }finally{
+    release.resolve();
+    await mail.unroute(endpoint,intercept);
+   }
+  }
+ }
  await inbox.click();
  await mail.getByText('メンション',{exact:true}).first().click();
  await mail.locator('[aria-label="受信ボックス"]').getByText('@sora 確認',{exact:true}).waitFor({timeout:5500});
