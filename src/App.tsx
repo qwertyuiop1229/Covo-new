@@ -158,7 +158,7 @@ export default function App({ preview, serverDirectory }: { preview?: boolean; s
   const openMobile = () => setMobileSection(state.activeNav === 'server' ? 'servers' : 'talks');
   const closeMobile = () => setMobileSection(null);
   const showJoinedServer = (server: string) => {
-    selectServerWhenReady(server);
+    selectServerWhenReady?.(server);
     closeMobile();
   };
   const showMobileWorkspace = compact && mobileSection !== null && !serverDirectory;

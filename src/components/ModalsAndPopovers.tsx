@@ -205,21 +205,20 @@ export const CreateServerModal: React.FC<{
     }
 
     setJoining(true);
+    let serverId: string;
     try {
-      const serverId = await joinServerViaInvite(state.currentUserId, code);
-      onServerJoined?.(serverId);
-      dispatch({ type: 'SET_MODAL', modal: null });
-      dispatch({ type: 'SHOW_TOAST', message: 'サーバーに参加しました！' });
+      serverId = await joinServerViaInvite(state.currentUserId, code);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      setJoinError(
-        msg === 'INVITE_NOT_FOUND'
-          ? '招待リンクが見つからないか無効です。コードをご確認ください。'
-          : '参加できませんでした。管理者に空き（定員30人）と招待リンクを確認してください。',
-      );
+      setJoinError(err instanceof Error && err.message === 'INVITE_NOT_FOUND'
+        ? '招待リンクが見つからないか無効です。コードをご確認ください。'
+        : '参加を確認できませんでした。接続や招待リンクを確認して、もう一度お試しください。');
+      return;
     } finally {
       setJoining(false);
     }
+    dispatch({ type: 'SET_MODAL', modal: null });
+    dispatch({ type: 'SHOW_TOAST', message: 'サーバーに参加しました。' });
+    onServerJoined?.(serverId);
   };
 
   return (
@@ -852,16 +851,18 @@ export const InvitePreviewModal: React.FC<{
 
   const handleAccept = async () => {
     setJoining(true);
+    let serverId: string;
     try {
-      const serverId = await joinServerViaInvite(state.currentUserId, code);
-      onServerJoined?.(serverId);
-      dispatch({ type: 'SET_MODAL', modal: null });
-      dispatch({ type: 'SHOW_TOAST', message: 'サーバーに参加しました！' });
+      serverId = await joinServerViaInvite(state.currentUserId, code);
     } catch {
-      setErrorMsg('参加できませんでした。管理者に空き（定員30人）と招待リンクを確認してください。');
+      setErrorMsg('参加を確認できませんでした。接続や招待リンクを確認して、もう一度お試しください。');
+      return;
     } finally {
       setJoining(false);
     }
+    dispatch({ type: 'SET_MODAL', modal: null });
+    dispatch({ type: 'SHOW_TOAST', message: 'サーバーに参加しました。' });
+    onServerJoined?.(serverId);
   };
 
   return (

@@ -177,7 +177,9 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    }
    if(!result.room)throw Error('invite');
    current=roomShown=null;dirty=true;chat.replaceChildren();
-   await servers.open(me,result.room,true,result.view);
+   void servers.open(me,result.room,true,result.view?.error?undefined:result.view).catch(error=>{
+    if(live())console.error('Could not open the joined server',error);
+   });
    return {room:result.room};
   }
   return call(op,{data,client},signal);

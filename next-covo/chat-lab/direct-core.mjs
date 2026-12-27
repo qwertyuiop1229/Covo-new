@@ -43,8 +43,14 @@ export async function dispatch(store,notify,s,p){
    const result=await guild(store,notify,s,p);
    if(!p.view||['index','show'].includes(p.cmd)||result.error)return result;
    const index=['decline','leave'].includes(p.cmd);
-   const view=await guild(store,notify,s,{cmd:index?'index':'show',room:result.room??p.room});
-   return {...result,view};
+   try{
+    const view=await guild(store,notify,s,{cmd:index?'index':'show',room:result.room??p.room});
+    return {...result,view};
+   }catch(error){
+    // Return the committed membership even if its optional overview cannot be prepared.
+    if(p.cmd==='joinShared'||p.cmd==='join')return result;
+    throw error;
+   }
   }
   if(['list','register'].includes(p.op)){
    if(p.channels&&s.agreement&&!await one('SELECT 1 FROM channel_keys WHERE uid=? AND device=? AND retired=0 AND pub=?',uid,device,pub))await registerChannelKey(store,s);

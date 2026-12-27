@@ -80,6 +80,16 @@ try{
   const race=await Promise.all(['guest','guest2'].map(uid=>call(uid,'joinShared',{code:inviteCode})));
   assert.equal(race.filter(r=>r.room===room).length,1);
   const guest=race[0].room?'guest':'guest2';
+  const outsider=guest==='guest'?'guest2':'guest';
+  assert.equal((await call(guest,'joinShared',{code:inviteCode})).room,room);
+  const withoutOverview=Object.create(store);
+  withoutOverview.readBatch=async()=>{throw Error('simulated overview outage')};
+  const joined=await dispatch(withoutOverview,()=>{},
+   {uid:guest,at:100,parent:guest,device:guest,pub:'test',parentPub:'test'},
+   {op:'guild',cmd:'joinShared',code:inviteCode,view:true});
+  assert.deepEqual(joined,{room});
+  assert.equal((await call(guest,'sharePreview',{code:inviteCode})).preview.serverId,room);
+  assert.ok((await call(outsider,'joinShared',{code:inviteCode})).error);
   assert.equal((await call(guest,'show')).channels.length,0);
   assert.ok((await call(guest,'audit')).error);
   const newLink=(await call('owner','shareCreate')).code;
@@ -88,7 +98,7 @@ try{
   assert.ok((await call('guest','sharePreview',{code:newLink})).error);
   const expired=(await call('owner','shareCreate')).code;
   await store.run('UPDATE guild_share_links SET expires=1 WHERE code=?',expired);
-  assert.ok((await call('guest','joinShared',{code:expired})).error);
+  assert.ok((await call(outsider,'joinShared',{code:expired})).error);
   const base={topic:'',category:'会話'};
   const forum=(await write('owner','channelAdd',{...base,title:'フォーラム',kind:'forum'})).created;
   assert.ok((await write('owner','channelAdd',{...base,title:'ボイス',kind:'voice'})).error);

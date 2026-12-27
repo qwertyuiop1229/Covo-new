@@ -11,9 +11,16 @@ export async function redeemShare({p,uid,q,one,guard,tx,run,signal,canInvite}){
   AND NOT EXISTS(SELECT 1 FROM blocks WHERE (uid=i.sender AND peer=?2) OR (uid=?2 AND peer=i.sender))
   AND NOT EXISTS(SELECT 1 FROM members WHERE room=i.room AND uid=?2 AND role='ban')`;
  const link=await one(lookup,p.code,uid);
- if(!link)return denied;
+ const preview=({room,title,accent})=>({preview:{serverId:room,serverName:title,serverAccentColor:accent}});
+ if(!link){
+  // The last invite use can already have been committed when the browser retries.
+  const membership=await one(`SELECT a.room,a.title,a.accent FROM guild_share_links i
+   JOIN guild_active a ON a.room=i.room AND a.uid=? WHERE i.code=?`,uid,p.code);
+  if(!membership)return denied;
+  return p.cmd==='sharePreview'?preview(membership):{room:membership.room};
+ }
  const room=link.room;
- if(p.cmd==='sharePreview')return {preview:{serverId:room,serverName:link.title,serverAccentColor:link.accent}};
+ if(p.cmd==='sharePreview')return preview(link);
  const already=()=>one('SELECT 1 FROM guild_active WHERE room=? AND uid=?',room,uid);
  if(await already())return {room};
  const ok=await tx([guard(lookup,p.code,uid),
