@@ -793,6 +793,8 @@ async function refresh(){
  }
 }
 const chatEndpoint='https://covo-next-chat.astro-fray-server.workers.dev/direct';
+const pagesStartup='https://covo-talk.pages.dev/_chat/startup';
+let reportsEndpoint=chatEndpoint;
 function maintenanceScreen(user:User,service: {serverNow:number; maintenanceUntil?:number|null; notice?:{title:string;text:string;start:number;end:number}|null}){
  screen('ただいまメンテナンス中です','サービスを一時停止しています。');
  const main=box.closest('main')!;
@@ -873,7 +875,7 @@ function bindStartupReports(user:User,device:string,key:CryptoKey){
   const proof=await prove(key,JSON.stringify(['friends-v1',token,body]));
   signal.throwIfAborted();
   if(auth.currentUser!==user)throw Error('changed');
-  const response=await fetch(chatEndpoint,{method:'POST',body,headers:{Authorization:'Bearer '+token,'X-Device':proof},signal,cache:'no-store',redirect:'error'});
+  const response=await fetch(reportsEndpoint,{method:'POST',body,headers:{Authorization:'Bearer '+token,'X-Device':proof},signal,cache:'no-store',redirect:'error'});
   if(!response.ok)throw Object.assign(new Error('diagnostic response'),{status:response.status});
   const result=await response.json();
   if(result.ok!==true||!Number.isFinite(result.expires))throw Error('diagnostic response');
@@ -908,7 +910,7 @@ async function chat(u:User,keys:Entry['keys'],key:CryptoKey,agreement:CryptoKey,
     signal.throwIfAborted();
     const standard=()=>fetch(chatEndpoint,{method:'POST',body,headers:{Authorization:'Bearer '+token,'X-Device':proof},
      cache:'no-store',redirect:'error',signal});
-    const fallback=()=>fetch(chatEndpoint.replace(/\/direct$/,'/startup'),{method:'POST',
+    const fallback=()=>fetch(pagesStartup,{method:'POST',
      body:JSON.stringify({token,proof}),credentials:'omit',redirect:'error',signal});
     if(alternate)return log.run('fallback',fallback);
     try{return await log.run('request',standard)}
@@ -934,6 +936,8 @@ async function chat(u:User,keys:Entry['keys'],key:CryptoKey,agreement:CryptoKey,
     if(live()&&value?.error==='maintenance'&&value.service?.maintenance?.all){listener.abort();maintenanceScreen(u,value.service);return}
    }
    if(!response.ok)throw Error('access');
+   const transportEndpoint=alternate?pagesStartup.replace(/\/startup$/,'/direct'):chatEndpoint;
+   if(live())reportsEndpoint=transportEndpoint;
    const payload=bundled?await log.run('response',async()=>{
     const value=await response.json() as {transport?:string;workspace?:UiPackage}|null;
     if(typeof value?.transport!=='string'||!value.transport||!value.workspace?.entry||!value.workspace.modules)throw new SyntaxError();
@@ -953,7 +957,7 @@ async function chat(u:User,keys:Entry['keys'],key:CryptoKey,agreement:CryptoKey,
      const {directory}=workspace;
      await log.run('workspace',async()=>{
       if(!navigator.locks?.request)throw new Error('Web Locks unavailable');
-      await enter(u,keys,key,box,live,agreement,parent,directory,bindNext);
+      await enter(u,keys,key,box,live,agreement,parent,directory,bindNext,transportEndpoint);
      });
     }
    }finally{URL.revokeObjectURL(url)}
@@ -967,7 +971,7 @@ async function chat(u:User,keys:Entry['keys'],key:CryptoKey,agreement:CryptoKey,
     box.closest('main')!.dataset.authView='connection';
     button('もう一度開く',stage==='startup-modules'?async()=>{location.reload()}:refresh,true);
     const connectionCheck=stage==='startup-request'&&error instanceof TypeError&&!status
-      ?new URL('/release',chatEndpoint):undefined;
+      ?new URL(pagesStartup.replace(/\/startup$/,'/release')):undefined;
     box.append(log.panel(error,connectionCheck));
     leave();
    }

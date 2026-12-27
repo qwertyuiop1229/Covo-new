@@ -72,7 +72,7 @@ export async function vault(scope){
   }
  };
 }
-export async function enter(user,keys,key,box,live,agreement,parent,directory,bindNext){
+export async function enter(user,keys,key,box,live,agreement,parent,directory,bindNext,endpoint){
  const client=crypto.randomUUID();
  const uid=user.uid,device=keys.deviceId,scope=JSON.stringify([uid,device]);
  const local=await navigator.locks.request(scope,()=>vault(scope));
@@ -90,7 +90,8 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   // Token refresh and signing can finish after the tab was closed or locked.
   if(signal?.aborted||!live())throw Error('channelChanged');
   if(production&&op==='watch'&&signal){
-   const ws=socket=new WebSocket('wss://covo-next-chat.astro-fray-server.workers.dev/watch');
+   const watch=endpoint?endpoint.replace(/^http/,'ws').replace(/\/direct$/,'/watch'):'wss://covo-next-chat.astro-fray-server.workers.dev/watch';
+   const ws=socket=new WebSocket(watch);
    return new ReadableStream({
     start(controller){
      const timeout=setTimeout(()=>ws.close(),15000);
@@ -101,7 +102,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
     }
    }).getReader();
   }
-  const r=await fetch(production?'https://covo-next-chat.astro-fray-server.workers.dev/direct':'/direct',{method:'POST',body:binary??body,signal:signal??AbortSignal.timeout(op==='file'?90000:15000),
+  const r=await fetch(endpoint??(production?'https://covo-next-chat.astro-fray-server.workers.dev/direct':'/direct'),{method:'POST',body:binary??body,signal:signal??AbortSignal.timeout(op==='file'?90000:15000),
    headers:{Authorization:'Bearer '+token,'X-Device':proof,...(binary?{'X-File':body}:{})},cache:'no-store',redirect:'error'});
   if(r.status===503){
    const denied=await r.json().catch(()=>null);

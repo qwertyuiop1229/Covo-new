@@ -12,7 +12,7 @@
         "headers": [
           {
             "key": "Content-Security-Policy",
-            "value": "default-src 'none'; manifest-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; worker-src 'self'; script-src 'self' blob: https://apis.google.com; connect-src 'self' https://firestore.googleapis.com https://covo-next-chat.astro-fray-server.workers.dev wss://covo-next-chat.astro-fray-server.workers.dev https://www.google.com/images/cleardot.gif https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://covo-talk.firebaseapp.com https://apis.google.com; frame-src https://covo-talk.firebaseapp.com https://accounts.google.com"
+            "value": "default-src 'none'; manifest-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; worker-src 'self'; script-src 'self' blob: https://apis.google.com; connect-src 'self' https://firestore.googleapis.com https://covo-next-chat.astro-fray-server.workers.dev wss://covo-next-chat.astro-fray-server.workers.dev https://covo-talk.pages.dev wss://covo-talk.pages.dev https://www.google.com/images/cleardot.gif https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://covo-talk.firebaseapp.com https://apis.google.com; frame-src https://covo-talk.firebaseapp.com https://accounts.google.com"
           },
           {
             "key": "X-Content-Type-Options",

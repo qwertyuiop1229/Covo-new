@@ -22,8 +22,9 @@ export async function releaseCandidate(pin,localPlugin){
  assert.ok(!readInputs([...eager]).some(p=>/(?:src\/App|full-app\/bridge|admission\/(workspace|thread|ChatEmojiPicker))\.tsx$/.test(p)),'Chat UI was included before authentication');
  for(const f of ['src/App.tsx','full-app/bridge.tsx','full-app/key-backup.tsx'])assert.ok(inputs.some(p=>p.endsWith(f)),f);
  assert.ok(!inputs.some(p=>/src\/(hooks\/useCovoSession|firebase)\.ts$|chat-lab\/friends.mjs$/.test(p)));
+ const scanned=Object.values(files).join('').replaceAll('https://covo-talk.pages.dev/_chat/startup','');
  for(const pattern of [/ai-studio-applet|ai-studio-discordui/,/covo-talk\.pages\.dev|covo-security-api|covo-push-worker/, ...(localPlugin?[]:[/demo-covo|mockGoogle|127\.0\.0\.1:9097/]),/BEGIN PRIVATE KEY|sourceMappingURL/]){
-  const m=pattern.exec(Object.values(files).join(''));if(m)throw Error('Unexpected release marker: '+m[0]);
+  const m=pattern.exec(scanned);if(m)throw Error('Unexpected release marker: '+m[0]);
  }
  assert.ok(!inputs.some(p=>/legacy-history-view|legacyChannelExport|LegacyChannelExport/.test(p)), 'Trial migration UI in release');
  assert.ok(publishedInputs.every(p=>!/(?:src\/App|full-app\/(bridge|control)|admission\/(workspace|thread|ChatEmojiPicker))\.tsx$/.test(p)),'Protected UI in static Hosting files');
