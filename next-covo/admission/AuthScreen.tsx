@@ -43,6 +43,40 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [recoveryOpen, setRecoveryOpen] = useState(false);
   const [resetFeedback, setResetFeedback] = useState('');
   const [resetError, setResetError] = useState('');
+  const checkingVerification = useRef<{user: FirebaseUser; promise: Promise<boolean>} | null>(null);
+
+  function checkVerification(user: FirebaseUser) {
+    const pending = checkingVerification.current;
+    if (pending?.user === user) return pending.promise;
+    const promise = (async () => {
+      await user.reload();
+      if (auth.currentUser !== user || !user.emailVerified) return false;
+      await onVerificationConfirmed();
+      return true;
+    })();
+    checkingVerification.current = {user, promise};
+    const clear = () => {
+      if (checkingVerification.current?.promise === promise) checkingVerification.current = null;
+    };
+    void promise.then(clear, clear);
+    return promise;
+  }
+
+  useEffect(() => {
+    if (!pendingVerificationUser) return;
+    let lastCheck = -Infinity;
+    const checkOnReturn = () => {
+      if (document.hidden || auth.currentUser !== pendingVerificationUser || performance.now() - lastCheck < 1000) return;
+      lastCheck = performance.now();
+      void checkVerification(pendingVerificationUser).catch(() => {});
+    };
+    window.addEventListener('focus', checkOnReturn);
+    document.addEventListener('visibilitychange', checkOnReturn);
+    return () => {
+      window.removeEventListener('focus', checkOnReturn);
+      document.removeEventListener('visibilitychange', checkOnReturn);
+    };
+  }, [pendingVerificationUser, onVerificationConfirmed]);
 
   async function resetPassword(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -141,10 +175,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     setErrorMsg(null);
     setBusy(true);
     try {
-      await pendingVerificationUser.reload();
-      if (auth.currentUser?.emailVerified) {
-        await onVerificationConfirmed();
-      } else {
+      if (!await checkVerification(pendingVerificationUser) && auth.currentUser === pendingVerificationUser) {
         setErrorMsg('まだメール認証が完了していません。受信トレイや迷惑メールフォルダをご確認ください。');
       }
     } catch {
@@ -186,7 +217,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 <h1 className="text-xl font-bold text-[var(--dc-text-primary)]">
                   メールアドレスの確認待ち
                 </h1>
-                <p>確認メールのリンクを開いてから、この画面で「確認して続ける」を押してください。</p>
+                <p>確認メールのリンクを開いて、この画面に戻ってください。自動で進まない場合は「確認して続ける」を押してください。</p>
               </div>
               <div className="covo-verification-address">
                 <Mail size={18} aria-hidden="true" />

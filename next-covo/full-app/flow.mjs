@@ -57,7 +57,7 @@ async function composerSettings(sender,receiver,label,tabLabel){
  await quick.waitFor({state:'hidden'});
  console.log(tabLabel+' composer, IME, motion and keyboard passed');
 }
-export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host,liveTest,count,reviewer,password,email,selectGoogle}){
+export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host,liveTest,count,reviewer,password,email,selectGoogle,expireDeviceRequest}){
  let requests=0;
  for(const p of [mail,g]){
   p.on('request',r=>{if(r.url().endsWith('/direct')||new URL(r.url()).port==='8795')requests++});
@@ -302,12 +302,27 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   const phone=await newBrowser(375);
   await password(phone,email,false);
   await click(phone,'手元にないので管理者に頼む');
+  await phone.locator('output').waitFor();
+  await expireDeviceRequest();
+  await phone.getByText('この端末でも使いますか？',{exact:true}).waitFor();
+  assert.equal(await phone.locator('output').count(),0);
+  assert.equal(await phone.locator('.covo-app-shell').count(),0);
+  await phone.waitForTimeout(1100);
+  await click(phone,'手元にないので管理者に頼む');
   const code=await phone.locator('output').innerText();
   assert.match(code,/^[0-9]{3} [0-9]{3}$/);
+  console.log('expired device request returned to choices automatically and could be sent again');
+  const other=await newBrowser(375);
+  await password(other,email,false);
+  await other.getByText('別の端末で確認中です',{exact:true}).waitFor();
+  assert.equal(await other.locator('output').count(),0);
   await click(reviewer,'端末の申請を確認');
   assert.equal(await reviewer.locator('output').innerText(),code);
   await click(reviewer,'許可する');
   await phone.locator('.covo-app-shell').first().waitFor();
+  await other.getByText('この端末を追加しますか？',{exact:true}).waitFor();
+  assert.equal(await other.locator('.covo-app-shell').count(),0);
+  await other.context().close();
   const read=()=>liveTest.db.prepare("SELECT l.joined,r.frozen FROM links l JOIN rooms r ON r.id=l.room WHERE l.uid=(SELECT uid FROM handles WHERE name='sora')").first();
   async function waitForState(predicate){
    for(let i=0;i<60;i++){
@@ -380,7 +395,7 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   assert.equal((await liveTest.db.prepare("SELECT count(*) n FROM devices WHERE uid=(SELECT uid FROM handles WHERE name='sora') AND revoked=0").first()).n,6);
   if(process.env.COVO_K){
    await mail.locator('.covo-app-shell').getByLabel('ユーザー設定',{exact:true}).click();
-   await click(mail,'セキュリティセンター');await click(mail,'端末一覧');await click(mail,'4台目の利用を停止');
+   await click(mail,'セキュリティセンター');await mail.locator('summary').filter({hasText:'端末一覧'}).click();await click(mail,'4台目の利用を停止');
    let tries=0;
    await mail.route('**/direct',async route=>{
     if(route.request().method()!=='POST'||route.request().postDataJSON()?.op!=='stopDevice'||++tries>1)return route.continue();

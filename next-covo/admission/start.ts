@@ -49,9 +49,9 @@ function add<K extends keyof HTMLElementTagNameMap>(tag:K,text=''){
  const el=document.createElement(tag);el.textContent=text;box.append(el);return el;
 }
 let endWait=()=>{};
-function followDecision(ref:ReturnType<typeof pairRef>,user:User,ms:number,hint:HTMLElement,swap=false){
- if(ms<=0)return;
+function followDecision(ref:ReturnType<typeof pairRef>,user:User,ms:number,hint:HTMLElement,device?:{request:Pair;swap?:boolean}){
  endWait();
+ if(ms<=0){if(device)refreshDecision(user,hint);return;}
  const stop=()=>{
   unsubscribe();clearTimeout(timer);
   document.removeEventListener('visibilitychange',visible);
@@ -63,16 +63,23 @@ function followDecision(ref:ReturnType<typeof pairRef>,user:User,ms:number,hint:
   const back=()=>{
    if(document.visibilityState!=='visible')return;
    endWait();
-   if(auth.currentUser===user)void run(refresh);
+   refreshDecision(user,hint);
   };
   document.addEventListener('visibilitychange',back);
   endWait=()=>{document.removeEventListener('visibilitychange',back);endWait=()=>{}};
  };
- const timer=setTimeout(()=>{stop();hint.textContent='自動確認を終了しました。下のボタンで最新の状況を確認できます。'},ms);
- const unsubscribe=onSnapshot(ref,snap=>{
+ const timer=setTimeout(()=>{
+  stop();
+  if(device)refreshDecision(user,hint);
+  else hint.textContent='自動確認を終了しました。下のボタンで最新の状況を確認できます。';
+ },ms);
+ const unsubscribe=onSnapshot(ref,{includeMetadataChanges:true},snap=>{
   if(auth.currentUser!==user){stop();return}
-  if(snap.metadata.fromCache||snap.metadata.hasPendingWrites||(swap?snap.data()?.swap:snap.data())?.status==='pending')return;
-  stop();void run(refresh);
+  if(snap.metadata.fromCache||snap.metadata.hasPendingWrites)return;
+  const current=device?.swap?snap.data()?.swap:snap.data();
+  if(current?.status==='pending'&&(!device||
+   current.keys?.deviceId===device.request.keys.deviceId&&current.created?.isEqual(device.request.created)))return;
+  stop();refreshDecision(user,hint);
  },()=>{stop();hint.textContent='下のボタンで最新の状況を確認できます。'});
  document.addEventListener('visibilitychange',visible);
  endWait=stop;
@@ -96,6 +103,11 @@ function screen(title:string,hint='',view?:DeviceView){
  box.replaceChildren();alert.textContent='';add('h1',title);if(hint)add('p',hint);
 }
 let busy=false;
+let pendingDecision:(()=>void)|undefined;
+function refreshDecision(user:User,hint:HTMLElement){
+ const update=()=>{if(auth.currentUser===user&&box.contains(hint))void run(refresh)};
+ if(busy)pendingDecision=update;else update();
+}
 let displayedUid:string|null=null;
 let consoleUid:string|undefined;
 async function run(fn:()=>Promise<unknown>){
@@ -119,7 +131,9 @@ async function run(fn:()=>Promise<unknown>){
    if(!box.querySelector('button'))button('もう一度確認',refresh);
  }finally{
    buttons.forEach(b=>b.disabled=false);busy=false;
+   const decision=pendingDecision;pendingDecision=undefined;
    if((auth.currentUser?.uid??null)!==displayedUid){screen('ログインを確認しています');void run(refresh)}
+   else decision?.();
  }
 }
 function button(text:string,fn:()=>Promise<unknown>,primary=false){
@@ -139,8 +153,14 @@ function login(){
  showLogin(null,refresh);
 }
 function verification(user:User,apply?:()=>Promise<void>){
+ endWait();
  displayedUid=user.uid;
- showLogin(user,async()=>{await user.getIdToken(true);await run(refresh)},apply);
+ showLogin(user,async()=>{
+  await user.getIdToken(true);
+  if(auth.currentUser!==user)return;
+  if(busy)pendingDecision=()=>{if(auth.currentUser===user)void run(refresh)};
+  else await run(refresh);
+ },apply);
 }
 type Pair=Entry & {retired?:string[],extras?:Record<string,Pair>,slot?:string,prior?:string,primary?:boolean,swap?:Pair,old?:string,method:'admin'|'device',parentId:string,reviewer?:string};
 function pairScope(p:Pair){
@@ -309,9 +329,10 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
    const swap=request.swap;
    if(swap?.status==='pending'&&Date.now()-swap.created.toMillis()<600000){
     screen(swap.slot&&!swap.prior?'端末を追加しています':'入れ替えの確認中です','','waiting');
-    if(local&&deviceKeysEqual(local.publicKeys,swap.keys))add('output',await numberFor(u.uid,swap));
-    const hint=add('p',own?instructions:'管理者に番号を伝えてください。承認されると自動で進みます。');
-    followDecision(ref,u,600000,hint,true);button('結果を確認',refresh,true);leave();return;
+    const ownRequest=local&&deviceKeysEqual(local.publicKeys,swap.keys);
+    if(ownRequest)add('output',await numberFor(u.uid,swap));
+    const hint=add('p',ownRequest?(own?instructions:'管理者に番号を伝えてください。承認されると自動で進みます。'):'別の端末から申請されています。結果が出ると自動で切り替わります。');
+    followDecision(ref,u,swap.created.toMillis()+600000-Date.now(),hint,{request:swap,swap:true});button('結果を確認',refresh,true);leave();return;
    }
    const recovered=local&&local.publicKeys.accountSigningPublicKey===parent.keys.accountSigningPublicKey&&parent.provider===provider;
    if(recovered){
@@ -336,6 +357,7 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
     box.querySelector('p')!.textContent=available?'登録済み '+(1+[request,...Object.values(request.extras??{})].filter(r=>!request.retired?.includes(r.keys.deviceId)).length)+' / 6台。追加すると、今の端末も使い続けられます。':'使わなくなった端末を選んでください。ほかの端末はそのまま使えます。';
    }
    if(available)button('この端末を追加する',()=>extra(available),!recovered);
+   if(!recovered)add('p',own?'追加・交換は登録済みのPCで承認してください。':'この画面からの追加・交換には管理者の承認が必要です。');
    const choose=add('details','');choose.className='device-replace-list';const heading=document.createElement('summary');heading.textContent='登録済みの端末を交換する';choose.append(heading);
    choose.open=!available;
    for(const [k,v] of Object.entries(request.extras??{})){
@@ -365,7 +387,7 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
 
   if(!LOCAL||location.pathname==='/friends'){
    const title=box.querySelector('h1');
-   const stop=onSnapshot(ref,snap=>{
+   const stop=onSnapshot(ref,{includeMetadataChanges:true},snap=>{
     if(snap.metadata.fromCache||snap.metadata.hasPendingWrites)return;
     const pair=request.slot?snap.data()?.extras?.[request.slot]:snap.data();
     if(snap.data()?.retired?.includes(local?.publicKeys.deviceId)||pair?.status!=='approved'||pair.keys?.deviceId!==local?.publicKeys.deviceId)revoke();
@@ -382,12 +404,15 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
  }
  if(request?.status==='pending'&&Date.now()-request.created.toMillis()<600000){
   if(!local||!deviceKeysEqual(local.publicKeys,request.keys)){
-   screen('別の端末で確認中です','自分の申請でなければ、普段の端末で断ってください。申請は10分で切れます。','waiting');button('結果を確認',refresh,true);leave();return;
+   screen('別の端末で確認中です',request.method==='admin'?'心当たりがなければ管理者に連絡してください。申請は10分で切れます。':'心当たりがなければ普段の端末で断ってください。申請は10分で切れます。','waiting');
+   const hint=add('p','結果が出ると自動で切り替わります。');
+   followDecision(ref,u,request.created.toMillis()+600000-Date.now(),hint,{request});
+   button('結果を確認',refresh,true);leave();return;
   }
   screen('番号を確認してください',request.primary?'最初の端末を交換します。管理者にこの番号を伝えてください。':own&&request.method==='admin'?instructions:request.method==='admin'?'管理者に普段の連絡手段でこの番号を伝えてください。':'普段の端末で「端末の申請を確認」を開き、同じ番号なら「許可する」を押してください。','approval');
   add('output',await numberFor(u.uid,request));
   const hint=add('p','申請は10分間有効です。画面が変わらないときは「結果を確認」を押してください。');
-  followDecision(ref,u,Math.min(600000,request.created.toMillis()+600000-Date.now()),hint);
+  followDecision(ref,u,Math.min(600000,request.created.toMillis()+600000-Date.now()),hint,{request});
   button('結果を確認',refresh,true);leave();return;
  }
  async function ask(method:'admin'|'device',primary=false){

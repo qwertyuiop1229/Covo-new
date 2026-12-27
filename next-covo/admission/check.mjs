@@ -205,9 +205,37 @@ walkthrough: try{
  await env.withSecurityRulesDisabled(async c=>assert.equal((await getDoc(doc(c.firestore(),'applications/'+uid))).exists(),false));
  await click(mail,'確認メールを送る');await see(mail,'確認メールを送信しました。');
  const codes=await api('/emulator/v1/projects/'+projectId+'/oobCodes');
+ await click(mail,'確認して続ける');await see(mail,'まだメール認証が完了していません。受信トレイや迷惑メールフォルダをご確認ください。');
  await api('/identitytoolkit.googleapis.com/v1/accounts:update?key=demo-key',{oobCode:codes.oobCodes[0].oobCode});
- await click(mail,'確認して続ける');
+ await mail.evaluate(()=>window.dispatchEvent(new Event('focus')));
  await see(mail,'利用を申請しますか？');
+ console.log('unverified email remains gated, verified email resumes on focus');
+ if(process.env.COVO_DEVICE_SYNC_CHECK==='1'){
+  const reset=await open(320),address='reset@example.com';
+  await password(reset,address);
+  await see(reset,'メールアドレスの確認待ち');
+  await click(reset,'別のアカウントでログイン');
+  await click(reset,'ログインできない場合');
+  const resetAddress=reset.getByLabel('登録したメールアドレス',{exact:true});
+  await resetAddress.fill(address);
+  await click(reset,'パスワード再設定メールを送る');
+  const feedback=reset.getByRole('status').filter({hasText:'再設定できるアカウント'});
+  const expected=await feedback.innerText();
+  const code=(await api('/emulator/v1/projects/'+projectId+'/oobCodes')).oobCodes.find(code=>code.email===address);
+  assert.ok(code?.oobCode);
+  await resetAddress.fill('unknown-reset@example.com');
+  await click(reset,'パスワード再設定メールを送る');
+  assert.equal(await feedback.innerText(),expected);
+  await api('/identitytoolkit.googleapis.com/v1/accounts:resetPassword?key=demo-key',{oobCode:code.oobCode,newPassword:'Only-for-reset-test-452'});
+  await click(reset,'ログインできない場合');
+  await password(reset,address,false);
+  await reset.getByRole('alert').filter({hasText:'メールアドレスまたはパスワードを確認してください。'}).waitFor();
+  await reset.fill('input[type=password]','Only-for-reset-test-452');
+  await click(reset,'ログイン');await see(reset,'利用を申請しますか？');
+  assert.equal(await reset.locator('.covo-app-shell').count(),0);
+  await reset.context().close();
+  console.log('password reset, generic response, old password rejected, new password still requires admission');
+ }
  const pendingPopup=g.waitForEvent('popup');
  await click(g,'Googleで続ける');
  const w=await pendingPopup;
@@ -554,7 +582,9 @@ walkthrough: try{
    await assertFails(getDoc(doc(delegated,'keyRecovery/'+uid)));
   };
   if(full)await verifyReviewer(false);
-  await exercise({verifyReviewer,selectGoogle,count:()=>liveRequests,liveTest,mail,g,click,see,host,origin,open,password,email,reviewer});
+  const expireDeviceRequest=()=>env.withSecurityRulesDisabled(async context=>
+   updateDoc(doc(context.firestore(),'secondDevice',uid),{created:new Date(Date.now()-599000)}));
+  await exercise({verifyReviewer,selectGoogle,count:()=>liveRequests,liveTest,mail,g,click,see,host,origin,open,password,email,reviewer,expireDeviceRequest});
   if(liveRoute&&full&&process.env.COVO_DEVICE_SYNC_CHECK==='1'){console.log('device sync flow finished')}
   else if(liveRoute&&full&&process.env.COVO_SIX_TEST){console.log('six flow finished')}
   else if(liveRoute&&full&&process.env.COVO_RECOVERY){
