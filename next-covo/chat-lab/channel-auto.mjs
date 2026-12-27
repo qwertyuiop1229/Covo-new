@@ -25,17 +25,20 @@ export async function prepareChannel(s,keys,sign,call,current,retry){
  const replenish=async()=>{
   const pending=[];
   await reserve(room,device,local,async(_,item)=>pending.push(item));
-  s.nextPool=Math.min(...pending.map(p=>p.value.expires-300))*1000;
   const ids=pending.map(p=>p.value.join.packageId);
   const marker='mls-upload/'+room;
   if(JSON.stringify(await local.get(marker))!==JSON.stringify(ids)){
    await send('pool',pending);await local.save(marker,ids);
   }
+  s.nextPool=Math.min(...pending.map(p=>p.value.expires-300))*1000;
  };
  try{
   const already=await local.get('channel-mls/'+groupId(room,epoch));
   if(!already?.ready)await replenish();
-  const ready=await enrollInTab(room,{epoch,roster},device,local,exchange);
+  if(!current()||s.epoch!==epoch)return;
+  // Ready state for this authorized epoch needs maintenance only.
+  const ready=already?.ready??await enrollInTab(room,{epoch,roster},device,local,exchange);
+  if(!current()||s.epoch!==epoch)return;
   await replenish();
   if(ready){clearTimeout(s.recheck);s.ready=epoch;return}
   if(!current()||s.epoch!==epoch||s.role==='reader')return;

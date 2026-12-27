@@ -3,6 +3,7 @@ import {encodeFile,openFile,openThumb} from './media-file.mjs';
 import {downloadFor} from './channel-file-ui.mjs';
 import {relay} from './channel-relay.mjs';
 import {reserve,enroll,recoverEnrollment} from './channel-enrollment.mjs';
+import {prepareChannel} from './channel-auto.mjs';
 import {chromium} from 'playwright';
 import {build} from 'esbuild';
 import {channel as createGroup} from './fixture.mjs';
@@ -16,6 +17,30 @@ import {sealPost,openPost} from './channel-crypto.mjs';
 import {encode} from '../../src/crypto/deviceKeys.ts';
 const src=name=>readFileSync(name+'.sql','utf8');
 const room='srv/'+crypto.randomUUID();
+{
+ const now=Math.floor(Date.now()/1000);
+ const packages=['ready-1','ready-2'].map(packageId=>({
+  expires:now+3600,item:{value:{expires:now+3600,join:{packageId}}}
+ }));
+ const device='fixture-device';
+ const channel={room,epoch:1,role:'member',roster:[{uid:'member',device}],
+  local:{get:async key=>key.startsWith('channel-mls/')?{ready:{}}:
+   key.startsWith('mls-pool/')?packages:undefined,save:async()=>{writes++}}};
+ let writes=0,calls=0;
+ const open=()=>prepareChannel(channel,{uid:'member',deviceId:device},async()=>'',async(_,request)=>{
+  calls++;assert.equal(request.kind,'pool');
+  if(calls===1)throw Error('fixture network interruption');
+  return {};
+ },()=>true,()=>{});
+ await assert.rejects(open(),/fixture network interruption/);
+ assert.equal(channel.nextPool,undefined);
+ await open();
+ assert.equal(writes,1);
+ await open();
+ assert.equal(calls,2);
+ assert.ok(channel.nextPool>Date.now());
+ console.log('ready reopen uses no join; unchanged package pool has no vault write; failed upload retries');
+}
 {
  const file=new File([new Uint8Array(25*1024*1024)],'preview.png');
  const encoded=await encodeFile(room,0,file);

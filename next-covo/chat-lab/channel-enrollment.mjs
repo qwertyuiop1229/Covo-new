@@ -23,7 +23,7 @@ async function prepare(room,device,vault,exchange){
   const sig=await device.sign(bytes([context(room,'join'),'join',value]));
   current.push({pack,expires:value.expires,item:{value,sig}});
  }
- await vault.save(key,current);
+ if(current.length!==pool.length||current.some((p,index)=>p!==pool[index]))await vault.save(key,current);
  for(const p of current.filter(p=>p.expires>now+300))await exchange('reserve',p.item);
 }
 export async function enroll(room,view,device,vault,exchange){
