@@ -77,28 +77,13 @@ try{
   }
   await page.close();
  }
- const demo=await browser.newPage({viewport:{width:320,height:568}});
- const demoRequests=[];
- await demo.route('**/*',route=>{
-  const url=new URL(route.request().url());
-  demoRequests.push(url.pathname);
-  if(url.origin!==origin||!/^\/(?:test-ui\.(?:html|css|js)|pwa-192x192\.png)$/.test(url.pathname))return route.abort();
-  const extension=url.pathname.split('.').at(-1);
-  const type={html:'text/html; charset=utf-8',css:'text/css',js:'text/javascript',png:'image/png'}[extension];
-  return route.fulfill({headers,contentType:type,body:read('site'+url.pathname)});
- });
- await demo.goto(origin+'/test-ui.html');
- await demo.getByLabel('テーマ').selectOption('light');
- await demo.getByLabel('表示',{exact:true}).selectOption('bubbles');
- assert.equal(await demo.locator('html').getAttribute('data-theme'),'light');
- assert.equal(await demo.getByRole('log').getAttribute('data-layout'),'bubbles');
- await demo.getByLabel('メッセージを入力',{exact:true}).fill('テスト専用');
- const countBefore=demoRequests.length;
- await demo.getByRole('button',{name:'テスト送信'}).click();
- await demo.getByRole('log').getByText('テスト専用',{exact:true}).waitFor();
- assert.equal(demoRequests.length,countBefore);
- assert.ok(await demo.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
- await demo.close();
+ for(const file of ['test-ui.html','test-ui.css','test-ui.js']){
+  const response=await fetch(origin+'/'+file,{cache:'no-store',signal:AbortSignal.timeout(10000)});
+  assert.equal(response.status,404,file);
+ }
+ const release=await fetch(origin+'/release.json',{cache:'no-store',signal:AbortSignal.timeout(10000)});
+ assert.equal(release.status,200);
+ assert.deepEqual(await release.json(),{version:JSON.parse(read('../package.json')).version});
  const appearance=await browser.newPage({viewport:{width:320,height:568}});
  await appearance.setContent('<div id="host"></div>');
  const preview=await appearance.evaluate(css=>{

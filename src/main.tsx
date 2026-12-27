@@ -247,7 +247,7 @@ function Entry() {
     const timer = window.setTimeout(() => launch.remove(), matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 420);
     return () => { clearTimeout(timer); launch.remove(); };
   }, [verified, account, checking]);
-  if (verified) return <Suspense fallback={null}><App key={account?.uid} preview={DEMO_ONLY || new URLSearchParams(location.search).get('preview') === 'ui'}/></Suspense>;
+  if (verified) return <Suspense fallback={null}><App key={account?.uid} preview={DEMO_ONLY}/></Suspense>;
   if (account === undefined) return null;
   if(account && gate?.status?.restrictions.deleting)return <DeletionResumeGate key={account.uid} user={account}/>;
   if(account && gate?.offline)return <main className="grid min-h-[100dvh] place-items-center bg-[var(--dc-bg-frame)] p-4 text-[var(--dc-text-primary)]">

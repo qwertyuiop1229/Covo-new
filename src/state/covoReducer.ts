@@ -209,7 +209,7 @@ export type CovoAction =
   | { type: 'ADD_CHANNEL'; serverId: string; categoryId: string | null; name: string; channelType: ChannelType }
   | { type: 'UPDATE_CHANNEL'; serverId: string; channelId: string; name: string; topic: string }
   | { type: 'DELETE_CHANNEL'; serverId: string; channelId: string }
-  | { type: 'SET_SERVER_NICKNAME'; serverId: string; nickname: string }
+  | { type: 'SET_SERVER_NICKNAME'; serverId: string; nickname: string; done?: (ok: boolean) => void }
   | { type: 'UPSERT_SERVER_NICKNAMES'; serverId: string; nicknames: Record<string, string> }
   | {
       type: 'ADD_SERVER_EVENT';

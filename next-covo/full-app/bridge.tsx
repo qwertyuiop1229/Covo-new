@@ -257,8 +257,12 @@ export function useCovoSession(){
   if(a.type==='SET_SERVER_NICKNAME'||a.type==='UPDATE_MY_PROFILE_FULL'&&a.payload.serverId){
    const room=a.type==='SET_SERVER_NICKNAME'?a.serverId:a.payload.serverId;
    const nickname=a.type==='SET_SERVER_NICKNAME'?a.nickname:a.payload.serverNickname;
-   void nextAction('nickname',{room,nickname:nickname??''}).then(()=>raw({type:'SET_SERVER_NICKNAME',serverId:room!,nickname:nickname??''}))
-    .catch(()=>raw({type:'SHOW_TOAST',message:'ニックネームを保存できませんでした。'}));return;
+   void nextAction('nickname',{room,nickname:nickname??''}).then(result=>{
+    if(!result||result.error)throw Error('nickname');
+    raw({type:'SET_SERVER_NICKNAME',serverId:room!,nickname:nickname??''});
+    a.done?.(true);
+   }).catch(()=>{a.done?.(false);raw({type:'SHOW_TOAST',message:'ニックネームを保存できませんでした。'})});
+   return;
   }
   if(a.type==='UPDATE_MY_PROFILE_FULL'||a.type==='UPDATE_MY_PROFILE'||a.type==='SET_CUSTOM_STATUS'||a.type==='SET_USER_STATUS'){
    const version=own?.version??0;

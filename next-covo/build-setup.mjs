@@ -44,7 +44,9 @@ if(process.argv.includes('--check'))assert.deepEqual(await readFile('site/covo-s
 else await writeFile('site/covo-splash-mark.png',mark);
 
 if(complete){
- const files={};
+ const {version}=JSON.parse(await readFile('../package.json','utf8'));
+ assert.match(version,/^\d+\.\d+\.\d+$/);
+ const files={'release.json':JSON.stringify({version})};
  const icons=[];
  for(const size of ['192x192','512x512','maskable-512x512']){
   const file='pwa-'+size+'.png';

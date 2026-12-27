@@ -185,3 +185,6 @@
 .avatar-editor[data-image-kind="banner"] .crop-panel canvas { width:min(100%,320px); aspect-ratio:20/7; border-radius:.65rem; }
 .avatar-editor[data-image-kind="server"] .crop-panel canvas { border-radius:1rem; }
 .covo-reset-image { font-size:.75rem; }
+
+.covo-profile-save { bottom:calc(12px + env(safe-area-inset-bottom, 0px)); padding-inline:clamp(12px, 3vw, 24px); }
+.covo-profile-save-surface { background:var(--dc-bg-floating); border-color:var(--dc-border-strong); box-shadow:0 5px 16px #0003; }

@@ -262,6 +262,33 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
   const settingsContent = useRef<HTMLDivElement>(null);
   const settingsNavigation = useRef<HTMLElement>(null);
   const mobileBack = useRef<HTMLButtonElement>(null);
+  const discardProfile = useRef<HTMLDialogElement>(null);
+  const licenses = useRef<HTMLDialogElement>(null);
+  const closeSettings = useRef<() => void>(() => {});
+  const [updateStatus, setUpdateStatus] = useState<'idle' | 'checking' | 'latest' | 'available' | 'failed'>('idle');
+  const updateRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => updateRequest.current?.abort(), []);
+
+  async function checkForUpdate() {
+    if (updateRequest.current) return;
+    const controller = new AbortController();
+    updateRequest.current = controller;
+    setUpdateStatus('checking');
+    try {
+      const response = await fetch('/release.json', {
+        cache: 'no-store',
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
+      });
+      if (!response.ok) throw Error('release');
+      const release = await response.json();
+      if (typeof release?.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(release.version)) throw Error('version');
+      if (!controller.signal.aborted) setUpdateStatus(release.version === version ? 'latest' : 'available');
+    } catch {
+      if (!controller.signal.aborted) setUpdateStatus('failed');
+    } finally {
+      updateRequest.current = null;
+    }
+  }
 
   useEffect(() => {
     settingsContent.current?.scrollTo({ top: 0 });
@@ -399,7 +426,8 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        if (discardProfile.current?.open || licenses.current?.open) return;
         if (editingField) {
           setEditingField(null);
         } else if (accountActionConfirm) {
@@ -407,7 +435,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
         } else if (logoutConfirmOpen) {
           setLogoutConfirmOpen(false);
         } else {
-          dispatch({ type: 'SET_MODAL', modal: null });
+          closeSettings.current();
         }
       }
     };
@@ -439,9 +467,8 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
 
   const blockedUsers = state.friends.filter((relation) => relation.type === 'blocked');
   const savedThemeColors = me.profileThemeColors ?? ['#292E49', '#536976'];
-  const hasProfileChanges = profileScope === 'server'
-    ? Boolean(selectedServerId && serverNickname.trim() !== savedServerNickname)
-    : (
+  const serverProfileDirty = Boolean(selectedServerId && serverNickname.trim() !== savedServerNickname);
+  const userProfileDirty = (
     displayName !== me.displayName ||
     pronouns !== (me.pronouns ?? '') ||
     bio !== me.bio ||
@@ -453,6 +480,15 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
     profileThemeColors[0] !== savedThemeColors[0] ||
     profileThemeColors[1] !== savedThemeColors[1] ||
     customStatus !== (me.customStatus ?? ''));
+  const hasProfileChanges = profileScope === 'server' ? serverProfileDirty : userProfileDirty;
+  closeSettings.current = () => {
+    if (profileSaving) return;
+    if (serverProfileDirty || userProfileDirty) {
+      if (!discardProfile.current?.open) discardProfile.current?.showModal();
+      return;
+    }
+    dispatch({ type: 'SET_MODAL', modal: null });
+  };
 
   const resetProfileDraft = () => {
     if (profileScope === 'server') {
@@ -475,7 +511,11 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
   const saveProfileDraft = () => {
     if (profileSaving) return;
     if (profileScope === 'server') {
-      if (selectedServerId) dispatch({ type: 'SET_SERVER_NICKNAME', serverId: selectedServerId, nickname: serverNickname.trim() });
+      if (selectedServerId) {
+        if (extendedProfile) setProfileSaving(true);
+        dispatch({ type: 'SET_SERVER_NICKNAME', serverId: selectedServerId, nickname: serverNickname.trim(),
+          ...(extendedProfile ? { done: () => setProfileSaving(false) } : {}) });
+      }
       return;
     }
     if (extendedProfile) setProfileSaving(true);
@@ -560,7 +600,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
             <span className={mobileSection ? 'hidden md:inline' : ''}>ユーザー設定</span>
             {mobileSection && <span className="md:hidden">{currentSection?.label}</span>}
           </h1>
-          <button type="button" onClick={() => dispatch({ type: 'SET_MODAL', modal: null })}
+          <button type="button" disabled={profileSaving} onClick={() => closeSettings.current()}
             aria-label="設定を閉じる" title="設定を閉じる (Esc)" className="covo-icon shrink-0"><X size={22} /></button>
         </div>
       </header>
@@ -1264,19 +1304,27 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
             <div className="flex items-center gap-4"><img src="/pwa-192x192.png" alt="" className="size-12 rounded-xl"/>
               <div><h2 className="font-semibold">Covo</h2><p className="text-sm text-[var(--dc-text-secondary)]">バージョン {version}</p></div>
             </div>
-            <details className="rounded-xl border border-[var(--dc-border-subtle)] p-3">
-              <summary className="covo-safety-summary">素材とライセンス</summary>
+            <div className="flex flex-wrap items-center gap-3">
+              <button type="button" className="covo-primary" disabled={updateStatus === 'checking'} onClick={() => void checkForUpdate()}>更新を確認する</button>
+              <p role="status" className="text-sm text-[var(--dc-text-secondary)]">
+                {updateStatus === 'checking' ? '確認しています…' : updateStatus === 'latest' ? '最新バージョンです。' : updateStatus === 'available' ? '利用できる更新があります。' : updateStatus === 'failed' ? '更新を確認できませんでした。通信状況を確認してください。' : ''}
+              </p>
+              {updateStatus === 'available' && <button type="button" className="covo-secondary" onClick={() => { if (window.confirm(serverProfileDirty || userProfileDirty ? '未保存のプロフィール変更を破棄して、更新しますか？' : '更新のため画面を再読み込みしますか？')) window.location.reload(); }}>再読み込みして更新</button>}
+            </div>
+            <div className="border-t border-[var(--dc-border-subtle)] pt-4">
+              <button type="button" className="covo-secondary" onClick={() => licenses.current?.showModal()}>素材とライセンス</button>
+            </div>
+            <dialog ref={licenses} className="covo-history-dialog" aria-label="素材とライセンス">
+              <header><h2>素材とライセンス</h2><button type="button" className="covo-icon" aria-label="ライセンス一覧を閉じる" onClick={() => licenses.current?.close()}><X size={18}/></button></header>
+              <div className="covo-history-body">
               <ul className="mt-3 space-y-3 text-sm text-[var(--dc-text-secondary)]">
                 <li><strong>Covoのロゴ</strong><br/>Covoのオリジナル素材</li>
                 <li><strong>絵文字イラスト</strong><br/><a className="underline" href="https://github.com/jdecked/twemoji" target="_blank" rel="noopener noreferrer">Twemoji</a> · <a className="underline" href={extendedProfile ? '/twemoji-LICENSE.txt' : '/twemoji-17/LICENSE.txt'} target="_blank" rel="noopener">CC BY 4.0</a></li>
                 <li><strong>絵文字の名称と分類</strong><br/><a className="underline" href={extendedProfile ? '/twemoji-UNICODE-LICENSE.txt' : '/twemoji-17/UNICODE-LICENSE.txt'} target="_blank" rel="noopener">Unicode / CLDR</a></li>
                 <li><strong>操作アイコン</strong><br/><a className="underline" href={extendedProfile ? '/lucide-LICENSE.txt' : 'https://lucide.dev/license'} target="_blank" rel="noopener">Lucideのライセンス</a></li>
               </ul>
-            </details>
-            {isFirebaseMode && <div className="space-y-2 border-t border-[var(--dc-border-subtle)] pt-4">
-              <p className="text-sm text-[var(--dc-text-secondary)]">サンプルの会話で表示や操作を試せます。</p>
-              <a href={extendedProfile ? '/test-ui.html' : '/?preview=ui'} target="_blank" rel="noopener" className="covo-secondary min-h-11">テストUIを開く</a>
-            </div>}
+              </div>
+            </dialog>
           </section>}
           {tab === 'diagnostics' && <DiagnosticPreview account={firebaseUser?.uid} key={firebaseUser?.uid ?? state.currentUserId} onSubmit={isFirebaseMode && lifecycleConfigured && hasLoginProof(firebaseUser)
               ? (submission, signal) => sendDiagnostic(firebaseUser, submission, signal) : undefined} />}
@@ -1682,9 +1730,9 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
             <div
               className={`${
                 saveBarExiting ? 'animate-dc-savebar-out' : 'animate-dc-savebar'
-              } sticky bottom-4 z-10 mx-auto mt-6 max-w-3xl`}
+              } covo-profile-save sticky z-10 mx-auto mt-4 max-w-3xl`}
             >
-              <div className="dc-floating-surface px-4 py-2.5 rounded-xl border flex flex-wrap items-center justify-between gap-3">
+              <div className="covo-profile-save-surface px-4 py-2.5 rounded-xl border flex flex-wrap items-center justify-between gap-3">
                 <span className="text-xs font-semibold text-[var(--dc-text-primary)]">
                   変更内容を保存しますか？
                 </span>
@@ -1713,6 +1761,20 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
 
         </div>
       </div>
+
+        <dialog ref={discardProfile} className="covo-history-dialog" aria-label="未保存のプロフィール変更">
+          <header><h2>プロフィールの変更を破棄しますか？</h2></header>
+          <div className="covo-history-body space-y-4">
+            <p className="text-sm text-[var(--dc-text-secondary)]">保存していない変更があります。</p>
+            <div className="flex flex-wrap justify-end gap-2">
+              <button type="button" autoFocus className="covo-secondary" onClick={() => discardProfile.current?.close()}>編集に戻る</button>
+              <button type="button" className="covo-secondary text-[var(--dc-danger-fg)]" onClick={() => {
+                discardProfile.current?.close();
+                dispatch({ type: 'SET_MODAL', modal: null });
+              }}>破棄して閉じる</button>
+            </div>
+          </div>
+        </dialog>
 
         {/* Inline Account Field Edit Dialog */}
         {renderedEditingField && (
