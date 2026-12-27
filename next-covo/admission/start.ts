@@ -175,10 +175,12 @@ function pairRef(uid:string){return doc(db,'secondDevice',uid)}
 async function review(user:User,key:CryptoKey,uid:string,p:Pair){
  const code=await numberFor(uid,p);
  if(auth.currentUser!==user)return;
- if(p.primary)screen('最初の端末を交換しますか？',p.email+' の最初の端末は使えなくなります。'+(p.old?'ほかの端末はそのまま使えます。':'')+'本人と番号を確認してください。','approval');
- else if(p.slot)screen(p.prior?'端末を交換しますか？':'端末を追加しますか？',p.email+' の'+(Number(p.slot)+1)+'台目です。'+(p.prior?'以前の登録は使えなくなります。':'')+'本人と番号を確認してください。');
- else screen(p.old?'2台目を入れ替えますか？':'端末を追加しますか？',(p.old?'以前の2台目は使えなくなります。':'')+p.email+' の申請です。'+(p.method==='device'?'もう一方の画面と同じ番号なら許可してください。':'本人に直接、または普段の連絡手段で番号を確認してください。'),'approval');
- add('output',code);
+ const compare=uid===user.uid?'新しく使う端末に表示された6桁の番号と、下の番号が同じなら許可してください。':'申請した本人に6桁の番号を聞き、下の番号と同じなら許可してください。';
+ const applicant=p.email+' の申請です。';
+ if(p.primary)screen('最初の端末を交換しますか？',applicant+'交換すると、以前の最初の端末では利用できなくなります。'+compare,'approval');
+ else if(p.slot)screen(p.prior?'端末を交換しますか？':'端末を追加しますか？',p.email+' の'+(Number(p.slot)+1)+'台目です。'+(p.prior?'交換すると、以前の端末では利用できなくなります。':'')+compare,'approval');
+ else screen(p.old?'2台目を入れ替えますか？':'端末を追加しますか？',applicant+(p.old?'交換すると、以前の2台目では利用できなくなります。':'')+compare,'approval');
+ add('output',code).setAttribute('aria-label','6桁の確認番号');
  async function answer(ok:boolean){
   if(p.method==='admin')await confirmReviewer(user);
   const signature=await sign(key,ok&&p.primary?scope:ok?pairScope(p):'decline:'+pairScope(p),uid,p);
@@ -258,7 +260,7 @@ async function review(user:User,key:CryptoKey,uid:string,p:Pair){
   screen(ok?'許可しました':'申請を断りました',ok?'新しい端末に戻ってください。画面が変わらないときは「結果を確認」を押してください。':'端末は追加されていません。');
   button('戻る',refresh,true);
  }
- button('許可する',()=>answer(true),true);button('心当たりがない・断る',()=>answer(false));leave();
+ button('許可する',()=>answer(true),true);button('心当たりがない・断る',()=>answer(false));button('戻る',refresh);leave();
 }
 async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnType<typeof store.read>>){
  const ref=pairRef(u.uid);
@@ -268,10 +270,35 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
  }
  const request=Object.values(directory?.extras??{}).find(x=>x.keys.deviceId===initial?.publicKeys.deviceId)??directory;
  const own=box.dataset.reviewer===u.uid&&(parent as Entry&{reviewer?:string}).reviewer===u.uid;
- const lostPC=()=>{if(own)button('承認用のPCをなくした場合',async()=>{location.hash='manage';await refresh()})};
- const instructions='管理者登録をしたPCで運営コンソールの「端末の申請を確認」を押し、同じ番号なら許可してください。';
+ const lostApprovalDevice=()=>{if(own)button('承認に使っていた端末が手元にない場合',async()=>{location.hash='manage';await refresh()})};
+ const instructions='運営コンソールを使っている端末で「端末の申請を確認」を開き、6桁の番号が同じなら「許可する」を押してください。';
  let local=initial;
  if(auth.currentUser!==u)return;
+ async function showPending(request:Pair,swap=false){
+  const thisDevice=!!local&&deviceKeysEqual(local.publicKeys,request.keys);
+  const code=thisDevice?await numberFor(u.uid,request):'';
+  if(auth.currentUser!==u)return;
+  const title=swap?(request.slot&&!request.prior?'端末を追加しています':'入れ替えの確認中です'):'番号を確認してください';
+  const guide=request.method==='device'
+   ?'いつも使っている端末で「端末の申請を確認」を開き、6桁の番号が同じなら「許可する」を押してください。'
+   :own?instructions:'管理者に、この画面の6桁の番号を普段の連絡手段で伝えてください。';
+  const draw=(showNumber:boolean)=>{
+   if(showNumber){
+    screen(title,(request.primary?'最初の端末を交換する申請です。':'')+guide,'approval');
+    add('output',code).setAttribute('aria-label','6桁の確認番号');
+   }else if(thisDevice)screen('端末の承認を待っています','申請はそのままです。承認待ちの間は番号をもう一度表示できます。','waiting');
+   else screen(swap?title:'別の端末で確認中です',request.method==='admin'
+    ?'別の端末から申請されています。心当たりがなければ管理者に連絡してください。'
+    :'別の端末から申請されています。心当たりがなければ、いつも使っている端末で断ってください。','waiting');
+   const hint=add('p','申請は10分間有効です。結果が出ると自動で切り替わります。');
+   followDecision(ref,u,Math.min(600000,request.created.toMillis()+600000-Date.now()),hint,{request,swap});
+   if(thisDevice&&!showNumber)button('確認番号を表示',async()=>draw(true),true);
+   button('結果を確認',refresh,showNumber);
+   if(showNumber)button('戻る',async()=>draw(false));
+   leave();
+  };
+  draw(thisDevice);
+ }
  function recovery(){
   if(local)return;
   button('バックアップから再開',async()=>{
@@ -327,13 +354,7 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
  if(request?.status==='approved'){
   if(!local||!deviceKeysEqual(local.publicKeys,request.keys)){
    const swap=request.swap;
-   if(swap?.status==='pending'&&Date.now()-swap.created.toMillis()<600000){
-    screen(swap.slot&&!swap.prior?'端末を追加しています':'入れ替えの確認中です','','waiting');
-    const ownRequest=local&&deviceKeysEqual(local.publicKeys,swap.keys);
-    if(ownRequest)add('output',await numberFor(u.uid,swap));
-    const hint=add('p',ownRequest?(own?instructions:'管理者に番号を伝えてください。承認されると自動で進みます。'):'別の端末から申請されています。結果が出ると自動で切り替わります。');
-    followDecision(ref,u,swap.created.toMillis()+600000-Date.now(),hint,{request:swap,swap:true});button('結果を確認',refresh,true);leave();return;
-   }
+   if(swap?.status==='pending'&&Date.now()-swap.created.toMillis()<600000)return showPending(swap,true);
    const recovered=local&&local.publicKeys.accountSigningPublicKey===parent.keys.accountSigningPublicKey&&parent.provider===provider;
    if(recovered){
     screen('端末をどう使いますか？','使わなくなった端末を選んでください。管理者が許可すると、選んだ端末だけが使えなくなります。','choose');
@@ -342,7 +363,7 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
      await updateDoc(ref,{swap:{primary:true,email:u.email,keys:local.publicKeys,created:serverTimestamp(),provider,method:'admin',status:'pending',parentId:parent.keys.deviceId,old:request.keys.deviceId}});
      await refresh();
     },true);
-   }else screen('2台目を入れ替えますか？',own?'PCで許可すると以前のスマホは使えなくなります。PCはそのまま使えます。':'管理者が許可すると、以前の2台目は使えなくなります。最初の端末はそのまま使えます。','choose');
+   }
    const slots=['2','3','4','5'];
    const available=request.retired?.includes(request.keys.deviceId)?'1':slots.find(k=>!request.extras?.[k]||request.retired?.includes(request.extras[k].keys.deviceId));
    async function extra(slot:string){
@@ -353,11 +374,11 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
     await refresh();
    }
    if(!recovered){
-    box.querySelector('h1')!.textContent=available?'この端末を追加しますか？':'交換する端末を選んでください';
-    box.querySelector('p')!.textContent=available?'登録済み '+(1+[request,...Object.values(request.extras??{})].filter(r=>!request.retired?.includes(r.keys.deviceId)).length)+' / 6台。追加すると、今の端末も使い続けられます。':'使わなくなった端末を選んでください。ほかの端末はそのまま使えます。';
+    screen(available?'この端末を追加しますか？':'交換する端末を選んでください',
+     available?'登録済み '+(1+[request,...Object.values(request.extras??{})].filter(r=>!request.retired?.includes(r.keys.deviceId)).length)+' / 6台。追加すると、今の端末も使い続けられます。':'使わなくなった端末を選んでください。ほかの端末はそのまま使えます。','choose');
    }
    if(available)button('この端末を追加する',()=>extra(available),!recovered);
-   if(!recovered)add('p',own?'追加・交換は登録済みのPCで承認してください。':'この画面からの追加・交換には管理者の承認が必要です。');
+   if(!recovered)add('p',own?'追加・交換の申請は、運営コンソールを使っている端末で確認してください。':'追加・交換の申請は管理者が確認します。');
    const choose=add('details','');choose.className='device-replace-list';const heading=document.createElement('summary');heading.textContent='登録済みの端末を交換する';choose.append(heading);
    choose.open=!available;
    for(const [k,v] of Object.entries(request.extras??{})){
@@ -366,7 +387,7 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
     choose.append(box.lastElementChild!);
    }
    if(available!=='1'){
-   button(recovered?'2台目を交換する':own?'2台目を交換・PCに入れ替えを申請':'2台目を交換・管理者に入れ替えを申請',async()=>{
+   button(recovered?'2台目を交換する':own?'2台目の交換を申請する':'2台目を交換・管理者に入れ替えを申請',async()=>{
     if(!local){local=await createGeneratedDeviceVault(namespace,u.uid);await store.add({...local,firstRegistrationPending:true})}
     if(auth.currentUser!==u)return;
     await updateDoc(ref,{swap:{email:u.email,keys:local.publicKeys,created:serverTimestamp(),provider,method:'admin',status:'pending',parentId:parent.keys.deviceId,old:request.keys.deviceId}});
@@ -374,7 +395,7 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
    });choose.append(box.lastElementChild!);
    }
    if(!choose.querySelector('button'))choose.remove();
-   lostPC();recovery();leave();return;
+   lostApprovalDevice();recovery();leave();return;
   }
   const pin=request.method==='admin'?TRUSTED_PIN:parent.keys.deviceSigningPublicKey;
   if(request.parentId!==parent.keys.deviceId||request.email!==u.email||!local||!deviceKeysEqual(local.publicKeys,request.keys)
@@ -402,19 +423,7 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
   }
   await chat(u,local.publicKeys,unlocked.deviceSigningKey,unlocked.agreementKey,parent);return;
  }
- if(request?.status==='pending'&&Date.now()-request.created.toMillis()<600000){
-  if(!local||!deviceKeysEqual(local.publicKeys,request.keys)){
-   screen('別の端末で確認中です',request.method==='admin'?'心当たりがなければ管理者に連絡してください。申請は10分で切れます。':'心当たりがなければ普段の端末で断ってください。申請は10分で切れます。','waiting');
-   const hint=add('p','結果が出ると自動で切り替わります。');
-   followDecision(ref,u,request.created.toMillis()+600000-Date.now(),hint,{request});
-   button('結果を確認',refresh,true);leave();return;
-  }
-  screen('番号を確認してください',request.primary?'最初の端末を交換します。管理者にこの番号を伝えてください。':own&&request.method==='admin'?instructions:request.method==='admin'?'管理者に普段の連絡手段でこの番号を伝えてください。':'普段の端末で「端末の申請を確認」を開き、同じ番号なら「許可する」を押してください。','approval');
-  add('output',await numberFor(u.uid,request));
-  const hint=add('p','申請は10分間有効です。画面が変わらないときは「結果を確認」を押してください。');
-  followDecision(ref,u,Math.min(600000,request.created.toMillis()+600000-Date.now()),hint,{request});
-  button('結果を確認',refresh,true);leave();return;
- }
+ if(request?.status==='pending'&&Date.now()-request.created.toMillis()<600000)return showPending(request);
  async function ask(method:'admin'|'device',primary=false){
   if(!local){local=await createGeneratedDeviceVault(namespace,u.uid);await store.add({...local,firstRegistrationPending:true})}
   if(auth.currentUser!==u)return;
@@ -424,13 +433,13 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
  if(local&&local.publicKeys.accountSigningPublicKey===parent.keys.accountSigningPublicKey&&local.publicKeys.deviceId!==parent.keys.deviceId&&parent.provider===provider){
   screen('端末をどう使いますか？','今の端末を残すなら追加、使わなくなった端末があるなら交換を選んでください。どちらも承認が必要です。','choose');
   button('最初の端末を交換する',()=>ask('admin',true),true);
-  button(own?'PCに申請する':'手元にないので管理者に頼む',()=>ask('admin'));
+  button(own?'運営コンソールに申請する':'手元にないので管理者に頼む',()=>ask('admin'));
   if(!own)button('普段の端末に申請する',()=>ask('device'));
-  lostPC();leave();return;
+  lostApprovalDevice();leave();return;
  }
  if(own){
-  screen('この端末でも使いますか？','PCとこの画面に出る番号を確認するだけです。次回から確認は不要です。','choose');
-  button('PCに申請する',()=>ask('admin'),true);lostPC();recovery();leave();return;
+  screen('この端末でも使いますか？','運営コンソールを使っている端末で、この端末の追加を許可してください。登録後は、この端末で番号を確認する必要はありません。','choose');
+  button('運営コンソールに申請する',()=>ask('admin'),true);lostApprovalDevice();recovery();leave();return;
  }
  screen('この端末でも使いますか？','普段使う端末から許可できます。手元になければ、管理者に頼んでください。','choose');
  button('普段の端末に申請する',()=>ask('device'),true);
@@ -450,22 +459,22 @@ async function createStandby(user:User,key:CryptoKey,chain:string,previous?:stri
  if(chain.length>1470){alert.textContent='署名端末の再登録が必要です。';return}
  const {backup,code}=await prepare(key,user.uid,chain);
  if(auth.currentUser!==user||locked(user))return;
- screen('管理者用コードを保存',(previous?'有効にすると前のコードは使えなくなります。':'')+'PCを失ったときに必要です。チャット用の回復コードとは別に、パスワード管理アプリなどへ保存してください。','code');
+ screen('管理者用コードを保存',(previous?'有効にすると前のコードは使えなくなります。':'')+'承認に使っている端末が手元になくなったときに必要です。チャット用の回復コードとは別に、パスワード管理アプリなどへ保存してください。','code');
  const field=add('input');field.readOnly=true;field.value=code;field.setAttribute('aria-label','管理者用コード');field.onclick=()=>field.select();
  button('コピー',async()=>{await navigator.clipboard.writeText(code);alert.textContent='コピーしました。'});
  button('保存したので有効にする',async()=>{
   if(!box.contains(field))return;
   try{await updateStandby(user,key,'save',backup,previous)}
   catch{alert.textContent='保存を確認できません。同じコードを保管したまま再試行してください。';return}
-  field.value='';screen('復旧の準備ができました','新しいPCで運営コンソールを開き、同じGoogleアカウントと管理者用コードを使います。','complete');
+  field.value='';screen('復旧の準備ができました','新しい端末で運営コンソールを開き、同じGoogleアカウントと管理者用コードを使います。','complete');
   button('戻る',refresh,true);
  },true);
  button('キャンセル',refresh);
 }
 function restoreStandby(user:User,b:Standby){
- screen('管理者のPCを引き継ぐ','保存した管理者用コードを入力してください。引き継ぐと全端末からログアウトし、このPCで登録申請を承認できるようになります。','code');
+ screen('管理者の承認をこの端末に引き継ぐ','保存した管理者用コードを入力してください。引き継ぐと全端末からログアウトし、この端末で登録申請を承認できるようになります。','code');
  const field=add('input');field.type='password';field.autocomplete='off';field.placeholder='管理者用コード';field.setAttribute('aria-label','管理者用コード');
- button('このPCに引き継ぐ',async()=>{
+ button('この端末に引き継ぐ',async()=>{
   const pair=await recover(TRUSTED_PIN,user.uid,b,field.value.trim()).catch(()=>null);
   field.value='';
   if(!pair){alert.textContent='管理者用コードを確認してください。';return}
@@ -507,17 +516,17 @@ async function admin(user:User){
  const signer=await reviewerKey(scope,user.uid).catch(()=>null);
  if(!signer||signer.pin!==(adminDoc.activePin??TRUSTED_PIN)){
   if(adminDoc.standby){
-   screen('管理者のPCを変更しますか？','以前のPCをなくした場合は、保存した管理者用コードで引き継げます。普段のスマホではチャットを開いてください。','choose');
+   screen('承認に使う端末を変更しますか？','承認に使っていた端末が手元になければ、保存した管理者用コードで引き継げます。チャットを使いたい場合は「チャットを開く」を選んでください。','choose');
    button('管理者用コードで引き継ぐ',async()=>restoreStandby(user,adminDoc.standby),true);
    button('チャットを開く',async()=>{location.assign('/#talk')});leave();return reviewerPanel(box,alert,false);
   }
   if(location.hash==='#manage'){
-   screen('このPCには承認の登録がありません','管理者用コードの準備がまだです。登録済みのPCが使える場合は、運営コンソールで「PCの紛失に備える」を選んでください。使えない場合は署名端末の再登録が必要です。','choose');
+   screen('この端末では申請を承認できません','管理者用コードの準備がまだです。承認に使っている端末が手元にある場合は、運営コンソールで「承認用の端末の紛失に備える」を選んでください。使えない場合は署名端末の再登録が必要です。','choose');
    button('チャットに戻る',async()=>{location.hash='talk';await refresh()},true);leave();return;
   }
   return restricted();
  }
- button(adminDoc.standby?'管理者用コードを再発行':'PCの紛失に備える',async()=>{await confirmReviewer(user);await createStandby(user,signer.key,signer.chain,adminDoc.standby?.iv)});
+ button(adminDoc.standby?'管理者用コードを再発行':'承認用の端末の紛失に備える',async()=>{await confirmReviewer(user);await createStandby(user,signer.key,signer.chain,adminDoc.standby?.iv)});
  const pending=await getDocsFromServer(query(collection(db,'applications'),where('status','==','pending'),limit(30)));
  if(auth.currentUser!==user)return;
 

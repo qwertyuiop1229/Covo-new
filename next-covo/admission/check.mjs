@@ -102,7 +102,7 @@ async function open(width=390){
  await page.goto(origin+(direct?"/friends":""));return page;
 }
 const click=async(p,name)=>{
- if(['端末の申請を確認','PCの紛失に備える','管理者用コードを再発行'].includes(name)){
+ if(['端末の申請を確認','承認用の端末の紛失に備える','管理者用コードを再発行'].includes(name)){
   const tools=p.locator('details.admission-tools');
   if(name!=='端末の申請を確認')await tools.waitFor();
   if(await tools.count()&&(await tools.getAttribute('open'))===null)await tools.locator('summary').click();
@@ -377,7 +377,7 @@ walkthrough: try{
   await mine.getByRole('link',{name:'チャットに戻る'}).click();
   await mine.locator('.covo-app-shell').first().waitFor();
   if(process.env.COVO_STANDBY_CHECK){
-   await click(reviewer,'PCの紛失に備える');
+   await click(reviewer,'承認用の端末の紛失に備える');
    const obsolete=await reviewer.getByLabel('管理者用コード').inputValue();
    await click(reviewer,'保存したので有効にする');
    await see(reviewer,'復旧の準備ができました');
@@ -387,18 +387,18 @@ walkthrough: try{
    const newPc=await open(1280);
    await newPc.goto(origin+'/friends');await see(newPc,'ログイン');
    await newPc.evaluate(()=>window.mockGoogle('reviewer@example.com'));
-   await newPc.reload();await click(newPc,'承認用のPCをなくした場合');await click(newPc,'管理者用コードで引き継ぐ');
+   await newPc.reload();await click(newPc,'承認に使っていた端末が手元にない場合');await click(newPc,'管理者用コードで引き継ぐ');
    await newPc.locator('main[data-device-view=code]').waitFor();
    for(const width of [320,390,1280,2560]){
     await newPc.setViewportSize({width,height:width===320?568:800});
     assert.ok(await newPc.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-    assert.ok(await newPc.getByRole('button',{name:'このPCに引き継ぐ',exact:true}).isVisible());
+    assert.ok(await newPc.getByRole('button',{name:'この端末に引き継ぐ',exact:true}).isVisible());
    }
    await newPc.setViewportSize({width:320,height:568});
    await newPc.getByLabel('管理者用コード').fill(obsolete);
-   await click(newPc,'このPCに引き継ぐ');await see(newPc,'管理者用コードを確認してください。');
+   await click(newPc,'この端末に引き継ぐ');await see(newPc,'管理者用コードを確認してください。');
    await newPc.getByLabel('管理者用コード').fill(code);
-   await click(newPc,'このPCに引き継ぐ');await see(newPc,'ログイン');
+   await click(newPc,'この端末に引き継ぐ');await see(newPc,'ログイン');
    await newPc.waitForTimeout(1600);
    await newPc.evaluate(()=>window.mockGoogle('reviewer@example.com'));
    await newPc.reload();await newPc.waitForTimeout(1700);
@@ -409,9 +409,9 @@ walkthrough: try{
    const latest=await open(1280);await latest.goto(origin+'/friends#manage');await see(latest,'ログイン');
    await latest.evaluate(()=>window.mockGoogle('reviewer@example.com'));await latest.reload();
    await click(latest,'管理者用コードで引き継ぐ');
-   await latest.getByLabel('管理者用コード').fill(code);await click(latest,'このPCに引き継ぐ');
+   await latest.getByLabel('管理者用コード').fill(code);await click(latest,'この端末に引き継ぐ');
    await see(latest,'管理者用コードを確認してください。');
-   await latest.getByLabel('管理者用コード').fill(again);await click(latest,'このPCに引き継ぐ');
+   await latest.getByLabel('管理者用コード').fill(again);await click(latest,'この端末に引き継ぐ');
    await see(latest,'ログイン');await latest.waitForTimeout(1600);
    await latest.evaluate(()=>window.mockGoogle('reviewer@example.com'));await latest.reload();
    const extra=await open(375);await extra.goto(origin+'/friends');
@@ -427,15 +427,37 @@ walkthrough: try{
    break walkthrough;
   }
   const adminPhone=async swap=>{
-   const phone=await open(375);
+   const phone=await open(swap?1280:375);
+   await reviewer.setViewportSize({width:swap?375:1280,height:800});
    await see(phone,'ログイン');
    await phone.evaluate(()=>window.mockGoogle('reviewer@example.com'));
    await phone.reload();
    if(swap)await phone.getByText('登録済みの端末を交換する').click();
-   await click(phone,swap?'2台目を交換・PCに入れ替えを申請':'PCに申請する');
+   await click(phone,swap?'2台目の交換を申請する':'運営コンソールに申請する');
    const code=await phone.locator('output').innerText();
+   async function pending(){
+    let state;
+    await env.withSecurityRulesDisabled(async context=>{
+     const record=(await getDoc(doc(context.firestore(),'secondDevice',localId))).data();
+     const item=swap?record.swap:record;
+     state=[item.status,item.created.toMillis(),item.keys.deviceId];
+    });
+    return state;
+   }
+   const original=await pending();
+   assert.equal(original[0],'pending');
+   await click(phone,'戻る');await see(phone,'端末の承認を待っています');
+   assert.equal(await phone.locator('output').count(),0);
+   await click(phone,'確認番号を表示');assert.equal(await phone.locator('output').innerText(),code);
+   await click(phone,'戻る');
    await click(reviewer,'端末の申請を確認');
    assert.equal(await reviewer.locator('output').innerText(),code);
+   await click(reviewer,'戻る');await see(reviewer,'運営コンソール');
+   assert.equal(await reviewer.locator('output').count(),0);
+   assert.deepEqual(await pending(),original);
+   await click(reviewer,'端末の申請を確認');
+   assert.equal(await reviewer.locator('output').innerText(),code);
+   assert.ok(await reviewer.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
    await click(reviewer,'許可する');
    if(swap)await click(reviewer,'戻る');
    else{
@@ -448,6 +470,7 @@ walkthrough: try{
    return phone;
   };
   const oldPhone=await adminPhone(false),replacement=await adminPhone(true);
+  await reviewer.setViewportSize({width:1280,height:800});
   await oldPhone.locator('.covo-app-shell').first().waitFor({state:'detached'});
   await mine.reload();await mine.locator('.covo-app-shell').first().waitFor();
   if(process.env.COVO_FOLDER_CHECK){

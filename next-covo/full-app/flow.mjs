@@ -316,6 +316,8 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   await password(other,email,false);
   await other.getByText('別の端末で確認中です',{exact:true}).waitFor();
   assert.equal(await other.locator('output').count(),0);
+  await click(phone,'戻る');
+  await phone.getByText('端末の承認を待っています',{exact:true}).waitFor();
   await click(reviewer,'端末の申請を確認');
   assert.equal(await reviewer.locator('output').innerText(),code);
   await click(reviewer,'許可する');
