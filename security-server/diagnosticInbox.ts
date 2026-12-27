@@ -62,6 +62,7 @@ export class DiagnosticInbox {
     if (new URL(request.url).pathname === '/manage') {
       const operation = await request.json() as DiagnosticOperation;
       if (operation.op === 'status') return this.updateStatus(operation);
+      if (operation.op === 'delete') return new Response(null, {status:403});
       return operation.op === 'export' ? this.export(operation.targets) : this.read(operation);
     }
     const { uid, submission } = await request.json() as { uid: string; submission: DiagnosticSubmission };

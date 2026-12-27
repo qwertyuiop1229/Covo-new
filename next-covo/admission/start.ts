@@ -15,13 +15,18 @@ import {signInWithPopup,GoogleAuthProvider,createUserWithEmailAndPassword,
  signInWithEmailAndPassword,sendEmailVerification,signOut,reauthenticateWithPopup,type User} from 'firebase/auth';
 import {getFirestore,connectFirestoreEmulator,doc,onSnapshot,getDocFromServer,setDoc,runTransaction,updateDoc,serverTimestamp,
  query,collection,where,limit,getDocsFromServer} from 'firebase/firestore';
+import {getFirestore as getReadDatabase,connectFirestoreEmulator as connectReadEmulator,doc as readDoc,getDoc as readServer} from 'firebase/firestore/lite';
 import {createGeneratedDeviceVault,openGeneratedDeviceSecret} from '../../src/crypto/generatedDeviceVault';
 import {openDeviceVaultStore} from '../../src/crypto/deviceStore';
 import {deviceKeysEqual,unlockDeviceVault} from '../../src/crypto/deviceKeys';
 import {reviewerKey,sign,valid,type Entry} from './approval';
 import {loadUi,type UiPackage} from '../full-app/ui-modules';
+import {clearDiagnostics,describeDiagnostic,nameDiagnosticModule,recordDiagnostic,recordFirestoreDiagnostic,startDiagnostics} from '../../src/security/diagnostics';
+import {watchReports} from '../../src/security/autoDiagnostics';
+import {withRequestDeadline} from '../../src/services/requestDeadline';
 
 declare const LOCAL:boolean, TRUSTED_PIN:string, PROTECTED_UI:boolean;
+startDiagnostics();
 const {app,auth,projectId}=await authSession();
 const noticeKey='next-notice';
 function queueNotice(received:number,ticket?:string){
@@ -41,7 +46,9 @@ navigator.serviceWorker?.addEventListener('message',e=>{
  if(e.source===navigator.serviceWorker.controller&&e.data?.type==='covo-notice')queueNotice(e.data.received,e.data.ticket);
 });
 const db=getFirestore(app);
+const readDb=getReadDatabase(app);
 if(LOCAL)connectFirestoreEmulator(db,'127.0.0.1',8793);
+if(LOCAL)connectReadEmulator(readDb,'127.0.0.1',8793);
 const namespace=projectId+'-(default)',scope=JSON.stringify([location.origin,namespace]);
 const store=openDeviceVaultStore(namespace),google=new GoogleAuthProvider();
 google.setCustomParameters({prompt:'select_account'});
@@ -56,10 +63,10 @@ function followDecision(ref:ReturnType<typeof pairRef>,user:User,ms:number,hint:
  const stop=()=>{
   unsubscribe();clearTimeout(timer);
   document.removeEventListener('visibilitychange',visible);
+  window.removeEventListener('pagehide',suspend);
   endWait=()=>{};
  };
- const visible=()=>{
-  if(document.visibilityState!=='hidden')return;
+ const suspend=()=>{
   stop();
   const back=()=>{
    if(document.visibilityState!=='visible')return;
@@ -67,8 +74,14 @@ function followDecision(ref:ReturnType<typeof pairRef>,user:User,ms:number,hint:
    refreshDecision(user,hint);
   };
   document.addEventListener('visibilitychange',back);
-  endWait=()=>{document.removeEventListener('visibilitychange',back);endWait=()=>{}};
+  window.addEventListener('pageshow',back);
+  endWait=()=>{
+   document.removeEventListener('visibilitychange',back);
+   window.removeEventListener('pageshow',back);
+   endWait=()=>{};
+  };
  };
+ const visible=()=>{if(document.visibilityState==='hidden')suspend()};
  const timer=setTimeout(()=>{
   stop();
   if(device)refreshDecision(user,hint);
@@ -83,6 +96,7 @@ function followDecision(ref:ReturnType<typeof pairRef>,user:User,ms:number,hint:
   stop();refreshDecision(user,hint);
  },()=>{stop();hint.textContent='下のボタンで最新の状況を確認できます。'});
  document.addEventListener('visibilitychange',visible);
+ window.addEventListener('pagehide',suspend);
  endWait=stop;
  visible();
 }
@@ -626,6 +640,7 @@ function locked(u:User){
 }
 async function refresh(){
  const u=auth.currentUser;
+ selectDiagnosticUser(u);
  displayedUid=u?.uid??null;
  if(!u)return login();
  if(locked(u))return;
@@ -669,9 +684,14 @@ async function refresh(){
  }
  if(reviewer&&!personal)box.dataset.reviewer=u.uid;else delete box.dataset.reviewer;
  const ref=doc(db,'applications',u.uid);
- const snapshot=await getDocFromServer(ref).catch(error=>{
+ // A one-shot server read after waking the tab must not wait for the old
+ // Firestore watch stream to recover.
+ const snapshot=await withRequestDeadline(new AbortController().signal,
+  ()=>readServer(readDoc(readDb,'applications',u.uid)),10000).catch(error=>{
   // Earlier deployed rules require email verification even for an own-document read.
   if(manual&&error?.code==='permission-denied')return null;
+   recordFirestoreDiagnostic(error?.name==='TimeoutError'?'deadline-exceeded':error?.code,describeDiagnostic(error));
+   if(u.emailVerified)void bindReportsFromVault(u);
   throw error;
  });
  if(auth.currentUser!==u||locked(u))return;
@@ -822,12 +842,50 @@ function maintenanceScreen(user:User,service: {serverNow:number; maintenanceUnti
  update();
 }
 let maintenanceListener:AbortController|undefined;
+let stopStartupReports:(()=>void)|undefined;
+let diagnosticBinding:{user:User;device:string}|undefined;
+let diagnosticUser:User|null=null;
+function selectDiagnosticUser(user:User|null){
+ if(diagnosticUser===user)return;
+ diagnosticUser=user;
+ stopStartupReports?.();
+ stopStartupReports=undefined;
+ diagnosticBinding=undefined;
+ clearDiagnostics();
+}
+async function bindReportsFromVault(user:User){
+ try{
+  const vault=await store.read(user.uid);
+  if(!vault?.localUnlock||auth.currentUser!==user||diagnosticBinding?.user===user)return;
+  const unlocked=await unlockDeviceVault(vault,await openGeneratedDeviceSecret(namespace,vault));
+  if(auth.currentUser===user)bindStartupReports(user,vault.publicKeys.deviceId,unlocked.deviceSigningKey);
+ }catch{ /* A diagnostic cannot open a device vault that this browser lost. */ }
+}
+function bindStartupReports(user:User,device:string,key:CryptoKey){
+ if(diagnosticBinding?.user===user&&diagnosticBinding.device===device)return;
+ stopStartupReports?.();
+ diagnosticBinding={user,device};
+ stopStartupReports=watchReports(user.uid,async(data,signal)=>{
+  if(auth.currentUser!==user)throw Error('changed');
+  const body=JSON.stringify({op:'diagnostic',data});
+  const token=await user.getIdToken();
+  const proof=await prove(key,JSON.stringify(['friends-v1',token,body]));
+  signal.throwIfAborted();
+  if(auth.currentUser!==user)throw Error('changed');
+  const response=await fetch(chatEndpoint,{method:'POST',body,headers:{Authorization:'Bearer '+token,'X-Device':proof},signal,cache:'no-store',redirect:'error'});
+  if(!response.ok)throw Object.assign(new Error('diagnostic response'),{status:response.status});
+  const result=await response.json();
+  if(result.ok!==true||!Number.isFinite(result.expires))throw Error('diagnostic response');
+ },device);
+}
+
 async function chat(u:User,keys:Entry['keys'],key:CryptoKey,agreement:CryptoKey,parent?:Entry){
  if(auth.currentUser!==u||locked(u))return;
  if(box.dataset.reviewer===u.uid)localStorage.setItem('next-use-chat/'+u.uid,'1');
  settings(u,box);
  if(!LOCAL){
   const title=box.querySelector('h1');
+  bindStartupReports(u,keys.deviceId,key);
   const live=()=>auth.currentUser===u&&box.querySelector('h1')===title&&!locked(u);
   maintenanceListener?.abort();
   const listener=maintenanceListener=new AbortController();
@@ -835,13 +893,26 @@ async function chat(u:User,keys:Entry['keys'],key:CryptoKey,agreement:CryptoKey,
    const {uid,service}=(event as CustomEvent).detail;
    if(live()&&uid===u.uid&&service?.maintenance?.all){listener.abort();maintenanceScreen(u,service)}
   },{signal:listener.signal});
+  let stage:'startup-request'|'startup-response'|'startup-modules'|'startup-workspace'='startup-request';
+  let status:number|undefined;
   try{
    const bundled=typeof PROTECTED_UI!=='undefined'&&PROTECTED_UI;
-   const token=await u.getIdToken(),body=JSON.stringify({op:'app',...(bundled?{ui:true}:{})});
-   const proof=await prove(key,JSON.stringify(['friends-v1',token,body]));
-   if(!live())return;
-   const response=await fetch(chatEndpoint,{method:'POST',body,
-    headers:{Authorization:'Bearer '+token,'X-Device':proof},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(18000)});
+   const body=JSON.stringify({op:'app',...(bundled?{ui:true}:{})});
+   const request=async(forceRefresh=false)=>withRequestDeadline(listener.signal,async signal=>{
+    const token=await u.getIdToken(forceRefresh);
+    const proof=await prove(key,JSON.stringify(['friends-v1',token,body]));
+    if(!live())throw Error('changed');
+    signal.throwIfAborted();
+    return fetch(chatEndpoint,{method:'POST',body,headers:{Authorization:'Bearer '+token,'X-Device':proof},
+     cache:'no-store',redirect:'error',signal});
+   },18000);
+   let response=await request();
+   if(response.status===403&&live()){
+    recordDiagnostic('javascript','startup-request',Date.now(),{status:403});
+    response=await request(true);
+   }
+   status=response.status;
+   stage='startup-response';
    if(response.status===401&&auth.currentUser===u){await auth.signOut();return}
    if(response.status===503){
     const value=await response.json().catch(()=>null);
@@ -850,21 +921,25 @@ async function chat(u:User,keys:Entry['keys'],key:CryptoKey,agreement:CryptoKey,
    if(!response.ok)throw Error('access');
    const payload=bundled?await response.json() as {transport:string;workspace:UiPackage}:null;
    const url=URL.createObjectURL(new Blob([payload?payload.transport:await response.arrayBuffer()],{type:'text/javascript'}));
+   nameDiagnosticModule(url,'transport.js');
    try{
     if(!live())return;
+    stage='startup-modules';
     const [{enter},workspace]=await Promise.all([import(url),typeof PROTECTED_UI!=='undefined'&&PROTECTED_UI
      ?loadUi<typeof import('../full-app/bridge')>(payload!.workspace):import('./workspace')]);
     if(live()){
+     stage='startup-workspace';
      delete box.closest('main')!.dataset.admissionStep;
      const {directory}=workspace;
      await enter(u,keys,key,box,live,agreement,parent,directory,bindNext);
     }
    }finally{URL.revokeObjectURL(url)}
-  }catch{
+  }catch(error){
    if(live()){
+    recordDiagnostic('javascript',stage,Date.now(),describeDiagnostic(error,status));
     screen('Covoを開けませんでした','接続を確認し、もう一度お試しください。');
     box.closest('main')!.dataset.authView='connection';
-    button('もう一度開く',refresh,true);leave();
+    button('もう一度開く',stage==='startup-modules'?async()=>{location.reload()}:refresh,true);leave();
    }
   }
   return;
@@ -897,6 +972,7 @@ function waiting(){
 try{
  await auth.authStateReady();
  auth.onAuthStateChanged(u=>{
+  selectDiagnosticUser(u);
   if(!busy && (u?.uid??null)!==displayedUid){
    screen('ログインを確認しています');void run(refresh);
   }

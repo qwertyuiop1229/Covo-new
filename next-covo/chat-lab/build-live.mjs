@@ -14,6 +14,7 @@ const ui=JSON.stringify({workspace,operator});
 writeFileSync('ui.generated.json',ui);
 writeFileSync('wrangler.live.generated.json',JSON.stringify({
  name:'covo-next-chat',compatibility_date:'2026-01-01',main:'live-worker.mjs',workers_dev:true,preview_urls:false,
+ triggers:{crons:['0 * * * *']},
  vars:{FIREBASE_WEB_KEY:apiKey,PUBLIC_KEY:pin,PRIVATE_CHAT_REV:createHash("sha256").update(bundle).digest("hex"),
   PRIVATE_UI_REV:createHash('sha256').update(ui).digest('hex')},observability:{enabled:false},
  kv_namespaces:[{binding:'CHANNEL_MEDIA',id:'714453df75b74450b7ac26d01111a17a'}],

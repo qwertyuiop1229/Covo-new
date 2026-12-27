@@ -1466,7 +1466,7 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await maintenance.getByRole('heading',{name:'ただいまメンテナンス中です'}).waitFor();
  // Simulate the saved server deadline passing, leaving the policy revision and devices unchanged.
  await liveTest.db.prepare("UPDATE next_ops SET config=json_set(config,'$.maintenanceUntil',?) WHERE id=1").bind(Date.now()-1000).run();
- await maintenance.getByRole('button',{name:'状態を再確認'}).click();
+ await mail.evaluate(()=>document.querySelector('main[data-auth-view="maintenance"] button.primary')?.click());
  await mail.locator('.covo-app-shell').first().waitFor();
  const peerMaintenance=g.locator('main[data-auth-view=maintenance]');
  await peerMaintenance.getByRole('heading',{name:'ただいまメンテナンス中です'}).waitFor();

@@ -8,12 +8,14 @@ import type {
 } from '../types/platformDiagnostics';
 import { withDiagnosticDeadline } from '../services/diagnosticsClient';
 import { summarizeDiagnostics } from '../types/platformDiagnostics';
-import { diagnosticSourceLabels } from './DiagnosticPreview';
+import { diagnosticDetailText, diagnosticSourceLabels } from './DiagnosticPreview';
 
 const diagnosticCodeLabels: Record<string, string> = {
   warn:'コンソールの警告', assert:'動作チェックに失敗', resource:'画像やファイルの読み込みに失敗',
   'csp-connect': 'ブラウザーが通信をブロック', 'csp-block': 'ページの安全設定で読み込みを制限',
   'popup-policy': '認証ウィンドウの状態確認を制限', 'popup-failed': '認証ウィンドウを開けないか通信に失敗',
+  'startup-request':'起動時の通信に失敗', 'startup-response':'起動データを取得できない',
+  'startup-modules':'画面の読み込みに失敗', 'startup-workspace':'チャットの起動に失敗',
   error: 'コンソールでエラーを検出',
   exception: 'JavaScript の例外', rejection: '非同期処理の失敗',
   'render-failed': '画面表示に失敗', permission: 'アクセスが拒否された',
@@ -36,7 +38,7 @@ function readFilters(element: HTMLFormElement) {
     .filter(([, value]) => value)) as DiagnosticFilters;
 }
 
-export function PlatformDiagnostics({ user, canExport, canManage }: { user: User; canExport: boolean; canManage: boolean }) {
+export function PlatformDiagnostics({ user, canExport, canManage, canDelete=false }: { user: User; canExport: boolean; canManage: boolean; canDelete?:boolean }) {
   const [query, setQuery] = useState<Query>({ filters: {} });
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [clock, setClock] = useState(0);
@@ -45,6 +47,7 @@ export function PlatformDiagnostics({ user, canExport, canManage }: { user: User
   const [notice, setNotice] = useState('');
   const [denied, setDenied] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [confirmDelete,setConfirmDelete]=useState<string>();
   const loading = !snapshot && !failure;
   const operation = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => operation.current?.abort(), []);
@@ -100,6 +103,7 @@ export function PlatformDiagnostics({ user, canExport, canManage }: { user: User
     setSnapshot(undefined);
     setFailure('');
     setNotice('');
+    setConfirmDelete(undefined);
     setQuery(next);
   }
 
@@ -110,7 +114,7 @@ export function PlatformDiagnostics({ user, canExport, canManage }: { user: User
     navigate({ filters: readFilters(event.currentTarget) });
   }
 
-  async function perform(action: DiagnosticOperation) {
+  async function perform(action: DiagnosticOperation, output:'file'|'text'|'json'='file') {
     if (!snapshot || operation.current || denied || dirty) return;
     const controller = new AbortController();
     const started = mark();
@@ -120,13 +124,32 @@ export function PlatformDiagnostics({ user, canExport, canManage }: { user: User
     setNotice('');
     try {
       if (action.op === 'export') {
-        const result = await withDiagnosticDeadline(controller.signal, (signal) =>
-          requestPlatform<DiagnosticExport>(user, 'diagnostics', signal, action));
-        if (controller.signal.aborted) return;
-        const now = result.asOf + elapsed(started);
-        const reports = result.entries.filter((entry) => entry.expiresAt > now);
-        if (!reports.length) { setNotice('出力できる診断がありません。'); return; }
-        const file = URL.createObjectURL(new Blob([JSON.stringify({ entries: reports }, null, 2)], { type: 'application/json' }));
+        const prepared=withDiagnosticDeadline(controller.signal, (signal) =>
+          requestPlatform<DiagnosticExport>(user, 'diagnostics', signal, action)).then(result=>{
+          controller.signal.throwIfAborted();
+          const reports=result.entries.filter(entry=>entry.expiresAt>result.asOf+elapsed(started));
+          if(!reports.length)throw Error('empty-diagnostics');
+          if(output!=='text')return JSON.stringify({entries:reports},null,2);
+          return reports.map(({report,expiresAt,status})=>[
+            'Covo 診断 · '+labels[status], '閲覧期限 '+format.format(expiresAt),
+            'バージョン '+report.appVersion, '環境 '+JSON.stringify(report.environment),
+            ...report.errors.map(error=>[
+              diagnosticSourceLabels[error.source], diagnosticCodeLabels[error.code]??error.code,
+              format.format(Date.parse(error.firstMinute))+' 〜 '+format.format(Date.parse(error.lastMinute)),
+              error.count+'回', diagnosticDetailText(error.detail),
+            ].filter(Boolean).join(' · ')),
+          ].join('\n')).join('\n\n');
+        });
+        if(output!=='file'){
+          // Safari requires requesting clipboard access during the click.
+          const clipboard=typeof ClipboardItem==='function'&&navigator.clipboard?.write
+            ?navigator.clipboard.write([new ClipboardItem({'text/plain':prepared.then(text=>new Blob([text],{type:'text/plain'}))})])
+            :prepared.then(text=>navigator.clipboard.writeText(text));
+          await Promise.all([prepared,clipboard]);
+          setNotice('診断情報をコピーしました。');return;
+        }
+        const text=await prepared;
+        const file = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
         const link = document.createElement('a');
         link.href = file;
         link.download = 'covo-diagnostics.json';
@@ -141,7 +164,7 @@ export function PlatformDiagnostics({ user, canExport, canManage }: { user: User
           requestPlatform<void>(user, 'diagnostics', signal, action));
         if (controller.signal.aborted) return;
         navigate({ ...query });
-        setNotice('対応状況を更新しました。');
+        setNotice(action.op==='delete'?'確認済みとして削除しました。':'対応状況を更新しました。');
       }
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -153,11 +176,14 @@ export function PlatformDiagnostics({ user, canExport, canManage }: { user: User
           setFailure('操作の権限を確認できませんでした。「更新」で閲覧権限を再確認できます。');
           return;
         }
-        if (action.op === 'status' && [404, 409].includes(error.status)) {
+        if (action.op !== 'export' && [404, 409].includes(error.status)) {
           navigate({ ...query });
           setNotice('診断の期限が切れたか、別の運営者が対応状況を変更しました。');
           return;
         }
+      }
+      if(error instanceof Error&&error.message==='empty-diagnostics'){
+        setNotice('出力できる診断がありません。');return;
       }
       setFailure(action.op === 'status' ? '変更結果を確認できません。「更新」で対応状況を確認してください。'
         : '診断の操作を完了できませんでした。接続を確認してお試しください。');
@@ -170,6 +196,16 @@ export function PlatformDiagnostics({ user, canExport, canManage }: { user: User
   function updateStatus(entry: PlatformDiagnostic) {
     const { uid, id, expiresAt, status } = entry;
     void perform({ op: 'status', target: { uid, id, expiresAt }, expected: status, status: status === 'new' ? 'reviewed' : 'new' });
+  }
+
+  function exportButtons(reports:PlatformDiagnostic[], label:string){
+    if(!canExport||!reports.length)return null;
+    const targets=reports.map(({uid,id,expiresAt})=>({uid,id,expiresAt}));
+    return <div className="flex flex-wrap gap-2">
+      <button type="button" className="covo-secondary min-h-11" disabled={busy||dirty} onClick={()=>void perform({op:'export',targets},'text')}>{label}を文章コピー</button>
+      <button type="button" className="covo-secondary min-h-11" disabled={busy||dirty} onClick={()=>void perform({op:'export',targets},'json')}>{label}のJSONをコピー</button>
+      <button type="button" className="covo-secondary min-h-11" disabled={busy||dirty} onClick={()=>void perform({op:'export',targets})}>{label}を出力</button>
+    </div>;
   }
 
   return <section className="covo-section min-w-0 space-y-4" aria-labelledby="platform-diagnostics">
@@ -228,6 +264,14 @@ export function PlatformDiagnostics({ user, canExport, canManage }: { user: User
             {canManage && <button type="button" className="covo-secondary min-h-11 text-sm" disabled={busy || dirty}
               onClick={() => updateStatus(entry)}>{entry.status === 'new' ? '確認済みにする' : '未確認に戻す'}</button>}
           </div>
+          {canDelete&&(confirmDelete===entry.uid+':'+entry.id
+            ?<div className="flex flex-wrap items-center gap-2"><p className="text-sm">この診断を削除しますか？</p>
+              <button type="button" className="covo-secondary min-h-11" disabled={busy||dirty} onClick={()=>{
+                const {uid,id,expiresAt}=entry;void perform({op:'delete',target:{uid,id,expiresAt}});
+              }}>削除する</button>
+              <button type="button" className="covo-secondary min-h-11" disabled={busy} onClick={()=>setConfirmDelete(undefined)}>キャンセル</button>
+            </div>
+            :<button type="button" className="covo-secondary min-h-11" disabled={busy||dirty} onClick={()=>setConfirmDelete(entry.uid+':'+entry.id)}>確認済みにして削除</button>)}
           <p className="break-all text-sm text-[var(--dc-text-secondary)]">アカウント {entry.uid} · バージョン {entry.report.appVersion} · {entry.report.environment.browser}</p>
           <p className="text-xs text-[var(--dc-text-secondary)]">閲覧期限 {format.format(entry.expiresAt)}</p>
           <details>
@@ -237,9 +281,11 @@ export function PlatformDiagnostics({ user, canExport, canManage }: { user: User
                 <p className="break-words">{diagnosticSourceLabels[error.source]} · {diagnosticCodeLabels[error.code] ?? error.code} · {error.count.toLocaleString('ja-JP')} 回</p>
                 <p className="text-xs text-[var(--dc-text-secondary)]">{format.format(Date.parse(error.firstMinute))}
                   {error.firstMinute !== error.lastMinute && ' 〜 ' + format.format(Date.parse(error.lastMinute))}</p>
+                {error.detail&&<p className="break-all font-mono text-xs">{diagnosticDetailText(error.detail)}</p>}
               </li>)}
             </ul> : <p className="mt-1 text-sm">エラー記録がありません。</p>}
           </details>
+          {exportButtons([entry],'この診断')}
         </li>)}
       </ul> : <p className="next-control-empty text-sm">このページに閲覧できる診断はありません。</p>}
       <div className="flex flex-wrap gap-2">
@@ -247,8 +293,7 @@ export function PlatformDiagnostics({ user, canExport, canManage }: { user: User
           onClick={() => navigate({ filters: query.filters })}>最初のページ</button>}
         {snapshot.page.next && <button type="button" className="covo-secondary min-h-11" disabled={busy || dirty}
           onClick={() => navigate({ filters: query.filters, after: snapshot.page.next! })}>次のページ</button>}
-        {canExport && entries.length > 0 && <button type="button" className="covo-secondary min-h-11" disabled={busy || dirty}
-          onClick={() => void perform({ op: 'export', targets: entries.map(({ uid, id, expiresAt }) => ({ uid, id, expiresAt })) })}>このページを出力</button>}
+        {exportButtons(entries,'このページ')}
       </div>
     </>}
   </section>;

@@ -140,5 +140,5 @@ export function Management({children,canSign}:{children:React.ReactNode,canSign:
  {active==='監査ログ'&&auth.currentUser&&<PlatformAudit user={auth.currentUser}/>}
  {active==='アカウント制限'&&<Accounts/>}
  {active==='ストレージ'&&rights.readStorage===true&&auth.currentUser&&<PlatformStorage user={auth.currentUser} categorized/>}
- {active==='診断情報'&&auth.currentUser&&<PlatformDiagnostics user={auth.currentUser} canExport={rights.exportDiagnostics===true} canManage={rights.manageDiagnostics===true}/>}</section>{user&&<AppNotifications key={user.uid} account={user.uid} systemMessages={messages} clearSystemMessages={clearMessages}/>}</div>
+ {active==='診断情報'&&auth.currentUser&&<PlatformDiagnostics user={auth.currentUser} canExport={rights.exportDiagnostics===true} canManage={rights.manageDiagnostics===true} canDelete={rights.manageDiagnostics===true}/>}</section>{user&&<AppNotifications key={user.uid} account={user.uid} systemMessages={messages} clearSystemMessages={clearMessages}/>}</div>
 }

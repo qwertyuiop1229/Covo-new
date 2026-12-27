@@ -9,7 +9,7 @@ import {moderate,submitCase,config,permitted,statusFor} from './moderator.mjs';
 import {authorize,authority} from './authority.mjs';
 import {erase} from './erase.mjs';
 import {NextPush} from './next-push.ts';
-import {control,report,blocked,revoke} from './control.mjs';
+import {control,report,pruneDiagnostics,blocked,revoke} from './control.mjs';
 import {channelFiles} from './channel-files.mjs';
 import {inspectStorage} from './storage-inspection.mjs';
 import {storageAction} from './storage-actions.mjs';
@@ -175,6 +175,7 @@ export class DirectSignals{
  webSocketClose(ws){this.presence(ws,true);ws.close(1000)}
 }
 export default {
+ scheduled(_event,env,ctx){ctx.waitUntil(pruneDiagnostics(env.DIRECT))},
  async fetch(req,env,ctx){
   if(req.headers.get('Origin')!==origin)return reject();
   const path=new URL(req.url).pathname;
@@ -425,6 +426,6 @@ export default {
     {room:p.room,id:p.cmd==='destroy'?'':p.id,start:p.cmd==='eventAdd'?Date.parse(p.startAt):0}:undefined;
    if(notices.length||bind||reminder)ctx.waitUntil(signals.fetch('https://signals.internal/',{method:'POST',body:JSON.stringify({notices:notices.map(n=>n.slice(0,3)),ack,bind,packet,alert,reminder,token:packet?token:undefined})}));
    return Response.json(result,{headers});
-  }catch(e){if(e.message?.includes('feature restricted'))return Response.json({error:e.service?.maintenance.all?'maintenance':'limited',...(e.service?.maintenance.all?{service:e.service}:{})},{headers});return reject(e.message==='reauth'?428:e.message==='grant-target-missing'?404:e.message==='grant-target-offline'?503:e.message==='media-limit'?429:e.message?.startsWith('D1_')?503:403)}
+  }catch(e){if(e.message?.includes('feature restricted'))return Response.json({error:e.service?.maintenance.all?'maintenance':'limited',...(e.service?.maintenance.all?{service:e.service}:{})},{headers});return reject(e.message==='reauth'?428:e.message==='grant-target-missing'?404:e.message==='grant-target-offline'?503:e.message==='diagnostic-changed'?409:['media-limit','diagnostic-limit'].includes(e.message)?429:e.message?.startsWith('D1_')?503:403)}
  }
 };

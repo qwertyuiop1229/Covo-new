@@ -20,9 +20,10 @@ export async function authorize(db,uid,at,fields,p){
  const flags={...base,manageGrants:root||base.delegateGrants,grantRoot:root};
  const canOpenConsole=['registrationAllowed','manageAccounts','readDiagnostics','readStorage','readReports','inspectRecovery','manageOperations','listServers','manageGrants','readAudit'].some(key=>flags[key]);
  const need=({messageDelete:'deleteMessages',reports:p.data?.op==='update'?'manageReports':'readReports',operations:'manageOperations',recovery:'inspectRecovery',servers:'listServers',serverEdit:p.data?.change?.type==='suspension'?'suspendServers':'manageServers',serverDelete:'deleteServers',serverAdmin:'listServers',accounts:'manageAccounts',limit:'manageAccounts',restrict:'manageAccounts',storage:p.data?.op==='open'?'openStorage':p.data?.op==='delete'?'deleteStorage':'readStorage',audit:'readAudit',grants:'manageGrants',
- diagnostics:p.data?.op==='export'?'exportDiagnostics':p.data?.op==='status'?'manageDiagnostics':'readDiagnostics'})[p.cmd];
+ diagnostics:p.data?.op==='export'?'exportDiagnostics':['status','delete'].includes(p.data?.op)?'manageDiagnostics':'readDiagnostics'})[p.cmd];
  if(['messageDelete','serverAdmin','serverDelete','serverEdit'].includes(p.cmd)&&!flags.listServers||p.cmd==='reports'&&!flags.readReports)throw Error('access');
  if(p.cmd==='storage'&&!flags.readStorage)throw Error('access');
+ if(p.cmd==='diagnostics'&&!flags.readDiagnostics)throw Error('access');
  if(p.cmd!=='rights'&&(!Object.hasOwn(flags,need)||flags[need]!==true))throw Error('access');
  return {uid,flags:{...flags,canOpenConsole},version:row.revision,recent:Date.now()-at*1000<300000};
 }

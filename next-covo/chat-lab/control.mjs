@@ -1,14 +1,30 @@
 import {inspectStorage} from './storage-inspection.mjs';
 import {audit} from './authority.mjs';
-import {parseDiagnosticSubmission,DIAGNOSTIC_RETENTION_MS} from '../../src/security/diagnosticSchema.ts';
+import {parseDiagnosticSubmission,DIAGNOSTIC_MAX_BYTES,DIAGNOSTIC_RETENTION_MS} from '../../src/security/diagnosticSchema.ts';
 import {summarizeDiagnostics} from '../../src/types/platformDiagnostics.ts';
+const reportDay=24*60*60*1000;
+const reportsPerDay=288;
 export async function report(db,uid,value){
  const x=parseDiagnosticSubmission(value);
  if(!x)throw Error('invalid');
+ const data=JSON.stringify(x.report);
+ if(new TextEncoder().encode(data).length>DIAGNOSTIC_MAX_BYTES)throw Error('invalid');
  const q=(sql,...a)=>db.prepare(sql).bind(...a);
- await db.batch([q('DELETE FROM next_reports WHERE (uid,id) IN (SELECT uid,id FROM next_reports WHERE expires<=? LIMIT 10)',Date.now()),
- q('INSERT OR IGNORE INTO next_reports(uid,id,expires,report) VALUES(?,?,?,?)',uid,x.id,Date.now()+DIAGNOSTIC_RETENTION_MS,JSON.stringify(x.report))]);
- return {ok:true,expires:(await q("SELECT expires FROM next_reports WHERE uid=? AND id=?",uid,x.id).first()).expires};
+ const now=Date.now(),expires=now+DIAGNOSTIC_RETENTION_MS;
+ const [,lookup]=await db.batch([
+  q('INSERT OR IGNORE INTO next_reports(uid,id,expires,report) SELECT ?,?,?,? WHERE (SELECT COUNT(*) FROM next_reports WHERE uid=? AND expires>?)<?',
+   uid,x.id,expires,data,uid,expires-reportDay,reportsPerDay),
+  q('SELECT expires FROM next_reports WHERE uid=? AND id=? AND expires>?',uid,x.id,now),
+ ]);
+ const row=lookup.results[0];
+ if(!row)throw Error('diagnostic-limit');
+ return {ok:true,expires:row.expires};
+}
+export async function pruneDiagnostics(db,now=Date.now()){
+ for(let batch=0;batch<5;batch++){
+  const result=await db.prepare('DELETE FROM next_reports WHERE (uid,id) IN (SELECT uid,id FROM next_reports WHERE expires<=? ORDER BY expires LIMIT 100)').bind(now).run();
+  if(result.meta.changes<100)return;
+ }
 }
 // No polling. Only a stopped account needs the expiry check.
 export async function revoke(db,s){
@@ -72,20 +88,27 @@ export async function control(db,actor,p,disconnect){
  if(p.cmd!=='diagnostics')throw Error('access');
  const {op,filters={},after,target,expected,status}=p.data;
  const asOf=Date.now();
+ if(op==='delete'){
+  if(!target||typeof target.uid!=='string'||typeof target.id!=='string'||!Number.isSafeInteger(target.expiresAt))throw Error('invalid');
+  const row=await q("UPDATE next_reports SET status='deleted',report='{}' WHERE uid=? AND id=? AND expires=? AND expires>? AND status IN ('new','reviewed') AND (SELECT revision FROM next_grants WHERE uid=?) IS ? RETURNING id",
+   target.uid,target.id,target.expiresAt,asOf,actor,p.version??null).first();
+  if(!row)throw Error('diagnostic-changed');
+  return {ok:true};
+ }
  if(op==='status'&&['new','reviewed'].includes(status)){
   const row=await q('UPDATE next_reports SET status=? WHERE uid=? AND id=? AND expires=? AND expires>? AND status=? AND (SELECT revision FROM next_grants WHERE uid=?) IS ? RETURNING id',status,target.uid,target.id,target.expiresAt,asOf,expected,actor,p.version??null).first();
-  if(!row)throw Error('changed');
+  if(!row)throw Error('diagnostic-changed');
   return {ok:true};
  }
  if(op==='export'){
   const targets=p.data.targets;
   if(!Array.isArray(targets)||!targets.length||targets.length>30)throw Error('invalid');
   const {results}=await q(`SELECT expires expiresAt,status,report FROM next_reports
-   WHERE expires>? AND (uid,id,expires) IN (SELECT value->>'$.uid',value->>'$.id',value->>'$.expiresAt' FROM json_each(?))`,asOf,JSON.stringify(targets)).all();
+   WHERE expires>? AND status IN ('new','reviewed') AND (uid,id,expires) IN (SELECT value->>'$.uid',value->>'$.id',value->>'$.expiresAt' FROM json_each(?))`,asOf,JSON.stringify(targets)).all();
   return {asOf,entries:results.map(x=>({...x,report:JSON.parse(x.report)}))};
  }
  if(op!=='list')throw Error('access');
- const args=[asOf],where=['expires>?'];
+ const args=[asOf],where=['expires>?',"status IN ('new','reviewed')"];
  if(after){where.push('(expires,uid,id)<(?,?,?)');args.push(after.expiresAt,after.uid,after.id)}
  for(const [key,column] of Object.entries({uid:'uid',status:'status',version:"json_extract(report,'$.appVersion')"})){
   if(filters[key]){where.push(column+'=?');args.push(filters[key])}

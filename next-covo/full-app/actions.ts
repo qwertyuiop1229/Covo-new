@@ -1,12 +1,7 @@
-import {watchReports} from '../../src/security/autoDiagnostics';
-import {startDiagnostics,clearDiagnostics} from '../../src/security/diagnostics';
 import type {DiagnosticSubmission} from '../../src/security/diagnosticSchema';
 let send:((op:string,data:object,signal?:AbortSignal)=>Promise<any>)|undefined;
-let stop:(()=>void)|undefined;
-export function bindNext(action:typeof send,uid?:string){
- stop?.();stop=undefined;send=action;
- clearDiagnostics();
- if(action&&uid){startDiagnostics();stop=watchReports(uid,submitNextReport)}
+export function bindNext(action:typeof send,_uid?:string){
+ send=action;
  return ()=>{if(action===send)bindNext(undefined)};
 }
 export async function submitNextReport(data:DiagnosticSubmission,signal:AbortSignal){

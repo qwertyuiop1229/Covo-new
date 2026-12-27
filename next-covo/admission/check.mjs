@@ -12,7 +12,7 @@ import {verifySetup} from './verify-setup.mjs';
 import {build} from 'esbuild';
 import {createServer} from 'node:http';
 import {readFileSync} from 'node:fs';
-import {chromium} from 'playwright';
+import {chromium,devices,webkit} from 'playwright';
 import assert from 'node:assert/strict';
 import {initializeTestEnvironment,assertFails} from '@firebase/rules-unit-testing';
 import {deleteDoc,getDoc,getDocs,doc,setDoc,updateDoc,collection,query,limit} from 'firebase/firestore';
@@ -74,10 +74,11 @@ const origin='http://127.0.0.1:'+server.address().port;
 const host=direct?friends=await friendsHost(origin,()=>activePin):await labHost(env,origin);
 let activePin;
 const browser=await chromium.launch({headless:!interactive});
+const ipad=process.env.COVO_IPAD_APPROVAL==='1'?await webkit.launch():null;
 const bad=[],pages=[];
 let firestoreRequests=0;
-async function open(width=390){
- const page=await (await browser.newContext({viewport:{width,height:800}})).newPage();
+async function open(width=390,tablet=false){
+ const page=await (await (tablet?ipad:browser).newContext(tablet?devices['iPad (gen 7)']:{viewport:{width,height:800}})).newPage();
  pages.push(page);if(!direct)await host.attach(page,()=>activePin);
  page.setDefaultTimeout(16000);
  await page.context().route('**/*',r=>{
@@ -194,7 +195,7 @@ walkthrough: try{
   await menu.waitFor();
   console.log('all ten operations tabs, width 320 and 1280, no popup passed');
  }
- const mail=await open(interactive?720:320),g=await open(interactive?720:390);
+ const mail=await open(interactive?720:320,!!ipad),g=await open(interactive?720:390);
  if(interactive){
   console.log('ローカル体験版。テスト用アカウントだけでお試しください。管理者画面で一覧を更新し、申請を承認してください。管理者画面を閉じると終了します。');
   await reviewer.waitForEvent('close',{timeout:0});
@@ -252,6 +253,7 @@ walkthrough: try{
    await api(admin+'update',{localId:googleUser.localId,validSince:Math.floor(Number(googleUser.createdAt)/1000)-1});
   }
  }
+ if(!ipad){
  await env.withSecurityRulesDisabled(async c=>setDoc(doc(c.firestore(),'serviceState/admission'),{revision:0,paused:true}));
  await click(mail,'管理者に申請する');await see(mail,'現在、新規申請の受付を停止しています');
  const setDeadline=until=>env.withSecurityRulesDisabled(async c=>setDoc(doc(c.firestore(),'serviceState/admission'),{revision:1,paused:true,until}));
@@ -274,6 +276,7 @@ walkthrough: try{
  await click(g,'管理者に申請する');await see(g,'承認を待っています');
  await setScope(5,'except');
  await mail.reload();await see(mail,'利用を申請しますか？');
+ }else await click(g,'管理者に申請する');
  for(const p of [mail,g]){
    if(p===mail)await click(p,'管理者に申請する');
    await see(p,'承認を待っています');
@@ -285,12 +288,12 @@ walkthrough: try{
   await deleteDoc(doc(c.firestore(),'serviceState/admission'));
   await deleteDoc(doc(c.firestore(),'serviceState/admissionScope'));
  });
- console.log('Firestore registration denied before the deadline and allowed after it');
+ if(!ipad)console.log('Firestore registration denied before the deadline and allowed after it');
  await new Promise(r=>setTimeout(r,850));
  const before=firestoreRequests;
  await new Promise(r=>setTimeout(r,3000));
  console.log('40C waiting extra requests (3s)',firestoreRequests-before);
- assert.equal(firestoreRequests,before);
+ if(!ipad)assert.equal(firestoreRequests,before);
  await g.context().setOffline(true);await g.context().setOffline(false);
  console.log('40C both pending');
  const target='applications/'+uid;
@@ -331,6 +334,14 @@ walkthrough: try{
   }
   await reviewer.setViewportSize({width:320,height:800});
  }
+ if(ipad){
+  await mail.context().setOffline(true);
+  await env.withSecurityRulesDisabled(async c=>updateDoc(doc(c.firestore(),target),{created:new Date(Date.now()-30*60000)}));
+  await mail.clock.setFixedTime(new Date(Date.now()+30*60000));
+  await mail.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
+  await reviewer.reload();
+  await reviewer.locator('.control-shell').waitFor();
+ }
  for(let i=0;i<2;i++)await click(reviewer,'承認');
  if(full&&process.env.COVO_ADMISSION_LAYOUT){
   await reviewer.getByText('承認待ちの申請はありません。',{exact:true}).waitFor();
@@ -338,6 +349,57 @@ walkthrough: try{
   await reviewer.setViewportSize({width:1280,height:800});
  }
  if(full){await reviewer.locator('.control-shell li').first().waitFor({state:'detached'});await reviewer.getByText('承認待ちの申請はありません。',{exact:true}).waitFor()}
+ if(ipad){
+  await mail.clock.setFixedTime(new Date());
+  await mail.evaluate(key=>localStorage.setItem(key,'0'),'covo:auto-diagnostic:'+uid);
+  let attempts=0;
+  const endpoint='http://127.0.0.1:8795/direct';
+  const startup=route=>{
+   const request=route.request();
+   if(request.method()==='POST'&&request.postDataJSON()?.op==='app'&&++attempts===1){
+    return route.fulfill({status:403,headers:{'Access-Control-Allow-Origin':origin}});
+   }
+   return route.fallback();
+  };
+  await mail.route(endpoint,startup);
+  await mail.context().setOffline(false);
+  const check=mail.getByRole('button',{name:'承認状況を確認',exact:true});
+  if(await check.isVisible()&&await check.isEnabled())await check.evaluate(button=>button.click());
+  await see(mail,'あなたのIDを決めましょう');
+  assert.equal(attempts,2);
+  await mail.unroute(endpoint,startup);
+  let entry;
+  for(let i=0;i<40&&!entry;i++){
+   const {results}=await liveTest.db.prepare('SELECT report FROM next_reports WHERE uid=?').bind(uid).all();
+   entry=results.map(row=>JSON.parse(row.report)).find(report=>report.errors.some(e=>e.code==='startup-request'&&e.detail?.status===403));
+   if(!entry)await new Promise(resolve=>setTimeout(resolve,250));
+  }
+  assert.equal(entry?.environment.os,'ios-ipados');
+  await click(reviewer,'診断情報');
+  const diagnostic=reviewer.locator('.control-diagnostic').filter({hasText:'HTTP 403'}).filter({hasText:uid}).first();
+  await diagnostic.locator('summary').click();
+  await diagnostic.getByText('HTTP 403',{exact:true}).waitFor();
+  await reviewer.context().grantPermissions(['clipboard-read','clipboard-write']);
+  await diagnostic.getByRole('button',{name:'この診断を文章コピー'}).click();
+  await see(reviewer,'診断情報をコピーしました。');
+  assert.match(await reviewer.evaluate(()=>navigator.clipboard.readText()),/HTTP 403/);
+  await click(reviewer,'このページのJSONをコピー');
+  await see(reviewer,'診断情報をコピーしました。');
+  assert.ok(JSON.parse(await reviewer.evaluate(()=>navigator.clipboard.readText())).entries.some(e=>e.report.errors.some(d=>d.detail?.status===403)));
+  const download=reviewer.waitForEvent('download');
+  await diagnostic.getByRole('button',{name:'この診断を出力'}).click();
+  const file=await download;
+  assert.ok(JSON.parse(readFileSync(await file.path(),'utf8')).entries[0].report.errors.some(e=>e.detail?.status===403));
+  await file.delete();
+  await diagnostic.getByRole('button',{name:'確認済みにして削除'}).click();
+  await diagnostic.getByRole('button',{name:'削除する',exact:true}).click();
+  await diagnostic.waitFor({state:'hidden'});
+  await mail.getByLabel('ユーザーID',{exact:true}).fill('ipad_user');
+  await click(mail,'このIDで始める');
+  await mail.locator('.covo-app-shell').first().waitFor();
+  console.log('iPad WebKit resumed approval, retried startup and sent the HTTP diagnostic before chat opened');
+  console.log('console diagnostic detail, per-report text and export, page JSON and deletion passed');
+ }else{
  for(const p of [mail,g]){
   await see(p,direct?'あなたのIDを決めましょう':'承認と端末の確認が完了しました');
   await p.reload();await see(p,direct?'あなたのIDを決めましょう':'承認と端末の確認が完了しました');
@@ -762,11 +824,12 @@ walkthrough: try{
  console.log('40C disabled Google collision rejected');
  }
  }
+ }
  const candidate=await build({jsx:'automatic',entryPoints:['start.ts'],write:false,format:'esm',bundle:true,minify:true,define:{LOCAL:'false',TRUSTED_PIN:JSON.stringify(pin)}});
  assert.doesNotMatch(candidate.outputFiles[0].text,/mockGoogle|demo-covo-40b|ai-studio-applet|covo-security-api|127\.0\.0\.1:9097/);
  console.log('40C dry build',candidate.outputFiles[0].contents.length);
  console.log('40C checks passed',js.length,'bytes, blocked outside hosts',Array.from(new Set(bad)));
 } catch(e){
- for(const p of pages)if(!p.isClosed())console.log('state',await p.locator('h1').allTextContents().catch(()=>[]),full?await p.locator('.covo-app-shell').first().textContent({timeout:500}).then(s=>s.slice(0,300)).catch(()=>''):'');
+ for(const p of pages)if(!p.isClosed())console.log('state',await p.locator('h1,[role=alert]').allTextContents().catch(()=>[]),full?await p.locator('.covo-app-shell').first().textContent({timeout:500}).then(s=>s.slice(0,300)).catch(()=>''):'');
  throw e;
-} finally{await liveTest?.close();await host.close();await browser.close();server.close();await env.cleanup()}
+} finally{await liveTest?.close();await host.close();await ipad?.close();await browser.close();server.close();await env.cleanup()}

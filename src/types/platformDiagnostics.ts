@@ -4,6 +4,7 @@ export const diagnosticPermissions = {
   list: 'global.diagnostics.read',
   export: 'global.diagnostics.export',
   status: 'global.diagnostics.manage',
+  delete: 'global.diagnostics.manage',
 } as const;
 
 export type DiagnosticStatus = 'new' | 'reviewed';
@@ -14,7 +15,7 @@ export type DiagnosticQuery = {
   filters: DiagnosticFilters;
   after?: DiagnosticPosition;
 };
-export type DiagnosticOperation = DiagnosticQuery | { op: 'export'; targets: DiagnosticPosition[] } | {
+export type DiagnosticOperation = DiagnosticQuery | { op: 'export'; targets: DiagnosticPosition[] } | {op:'delete';target:DiagnosticPosition} | {
   op: 'status'; target: DiagnosticPosition; expected: DiagnosticStatus; status: DiagnosticStatus;
 };
 export type PlatformDiagnostic = DiagnosticPosition & { report: DiagnosticReport; status: DiagnosticStatus };

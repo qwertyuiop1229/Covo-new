@@ -1,3 +1,5 @@
+import {nameDiagnosticModule} from '../../src/security/diagnostics';
+
 export type UiPackage={entry:string;revision:string;modules:Record<string,{code:string;dependencies:string[]}>};
 const loaded=new Map<string,Promise<unknown>>();
 
@@ -30,6 +32,7 @@ async function install(bundle:UiPackage){
    return url;
   });
   const url=URL.createObjectURL(new Blob([source],{type:'text/javascript'}));
+  nameDiagnosticModule(url,name);
   urls.set(name,url);
   pending.delete(name);
   return url;

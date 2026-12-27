@@ -9,6 +9,11 @@ export const diagnosticSourceLabels = {
   console: 'ブラウザーコンソール', javascript: 'アプリの処理', react: '画面表示', firestore: 'データベース',
   worker: 'APIへの接続', crypto: '暗号化', storage: '端末内の保存', pwa: 'インストール版',
 };
+export function diagnosticDetailText(detail: ReturnType<typeof createDiagnosticReport>['errors'][number]['detail']) {
+  if(!detail)return '';
+  return [detail.status&&'HTTP '+detail.status,detail.failure,
+    detail.module&&[detail.module,detail.line,detail.column].filter(Boolean).join(':')].filter(Boolean).join(' · ');
+}
 const environmentLabels: Record<string, string> = {
   'ios-ipados': 'iOS・iPadOS', android: 'Android', windows: 'Windows', macos: 'macOS', linux: 'Linux', other: 'その他',
   edge: 'Edge', firefox: 'Firefox', chrome: 'Chrome', safari: 'Safari', standalone: 'インストール版', browser: 'ブラウザー',
@@ -16,8 +21,8 @@ const environmentLabels: Record<string, string> = {
 
 type SendState = { state: 'sending' } | { state: 'sent' | 'failed'; message: string };
 
-export function DiagnosticPreview({ compact = false, account, onSubmit }: {
-  compact?: boolean; account?:string;
+export function DiagnosticPreview({ compact = false, account, onSubmit, automaticRequired=false }: {
+  compact?: boolean; account?:string; automaticRequired?:boolean;
   onSubmit?: (submission: DiagnosticSubmission, signal: AbortSignal) => Promise<number>;
 }) {
   const [auto,setAuto]=useState(()=>!!account && enabled(account));
@@ -64,7 +69,8 @@ export function DiagnosticPreview({ compact = false, account, onSubmit }: {
   return <section className={compact ? 'min-w-0 space-y-3 text-left' : 'covo-section min-w-0 space-y-4'} aria-label="診断情報">
     {!compact && <div className="flex items-center gap-2"><Activity size={19} aria-hidden="true" />
       <h2 className="font-semibold">診断情報</h2></div>}
-    {account && onSubmit && <label className="flex items-start gap-3 rounded-xl bg-[var(--dc-bg-input)] p-4 text-sm">
+    {automaticRequired&&<p className="rounded-xl bg-[var(--dc-bg-input)] p-4 text-sm">エラーが起きたときは、エラーの種類・時刻・認識できた原因や発生場所と動作環境を運営に自動送信します。通信が戻ると再試行します。閲覧期限は最大3日です。</p>}
+    {!automaticRequired && account && onSubmit && <label className="flex items-start gap-3 rounded-xl bg-[var(--dc-bg-input)] p-4 text-sm">
       <input className="mt-1" type="checkbox" checked={auto} onChange={e=>{
         if(setEnabled(account,e.currentTarget.checked)) setAuto(enabled(account));
         else setSend({state:'failed',message:'このブラウザーでは設定を保存できません。'});
@@ -91,7 +97,7 @@ export function DiagnosticPreview({ compact = false, account, onSubmit }: {
       </dl>
       {report.errors.length > 0 && <ul className="divide-y divide-[var(--dc-border-subtle)]">
         {report.errors.map((entry) => <li key={entry.source + entry.code} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-          <span>{diagnosticSourceLabels[entry.source]} <span className="text-xs text-[var(--dc-text-secondary)]">{entry.code}</span></span>
+          <span>{diagnosticSourceLabels[entry.source]} <span className="text-xs text-[var(--dc-text-secondary)]">{entry.code} {diagnosticDetailText(entry.detail)}</span></span>
           <span className="tabular-nums">{entry.count === 9999 ? '9,999件以上' : entry.count + '件'}</span>
         </li>)}
       </ul>}

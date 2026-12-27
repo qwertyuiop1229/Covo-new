@@ -131,7 +131,7 @@ export async function reviewerIdentity(token:string,cmd:string,op?:string,author
  const result=authorize?await authorize(uid,claims.auth_time,fields):undefined;
  if(requireRecent&&(!Number.isSafeInteger(claims.auth_time)||Date.now()-claims.auth_time*1000>=300000))throw Error('reauth');
  if(authorize)return result;
- const permission=cmd==='storage'?'readStorage':cmd==='diagnostics'?(op==='export'?'exportDiagnostics':op==='status'?'manageDiagnostics':'readDiagnostics'):'manageAccounts';
+ const permission=cmd==='storage'?'readStorage':cmd==='diagnostics'?(op==='export'?'exportDiagnostics':['status','delete'].includes(op??'')?'manageDiagnostics':'readDiagnostics'):'manageAccounts';
  if(fields?.active?.booleanValue!==true||fields[permission]?.booleanValue!==true)throw Error('access');
  return uid;
 }
