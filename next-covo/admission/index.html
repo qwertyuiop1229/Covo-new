@@ -3,7 +3,8 @@
 <style>
 html[data-covo-chat-private] body{opacity:0;pointer-events:none}
 [data-covo-splash]{display:none}
-html[data-covo-starting] main{visibility:hidden}
+html[data-covo-starting] body > :not([data-covo-splash]){visibility:hidden}
+html[data-covo-chat-private][data-covo-starting] body{opacity:1}
 html[data-covo-starting] [data-covo-splash]{
  display:grid;place-items:center;position:fixed;inset:0;z-index:9999;
  background:var(--bg); isolation:isolate;overflow:hidden;pointer-events:auto;

@@ -43,7 +43,8 @@ const authErrors=`
 `;
 const file=p=>new URL(p,import.meta.url);
 export async function style(check=false){
- const src=authErrors+'\n'+await readFile(file('../../src/index.css'),'utf8')+'\n'+await readFile(file('../../src/internal.css'),'utf8')+'\n'+await readFile(file('../../src/workspace.css'),'utf8')+'\n'+await readFile(file('../../src/components/platformConsole.css'),'utf8');
+ const switchStyles=await readFile(file('account-switch.css'),'utf8');
+ const src=switchStyles+'\n'+authErrors+'\n'+await readFile(file('../../src/index.css'),'utf8')+'\n'+await readFile(file('../../src/internal.css'),'utf8')+'\n'+await readFile(file('../../src/workspace.css'),'utf8')+'\n'+await readFile(file('../../src/components/platformConsole.css'),'utf8');
  const tw=await compile(src.replace('@import "tailwindcss";','@import "tailwindcss" source(none);'),{base:fileURLToPath(file('../../src/')),onDependency(){}});
  const classes=[];
  for(const f of ['AuthScreen','LoginMethods','auth-ui','workspace','display','ChatEmojiPicker','SecureMessageControls','thread','ServerExpressions','ExpressionCrop','ServerExpressionImage','SecureMessageSearch','ReadReceipt',...['AttachmentZoomImage','DmAttachmentDraft','ChatTimeline','FriendsView','UserDock','ServerRail','TitleBar','InboxPopover','MobileWorkspace','ChannelSidebar','Tooltip','AnimatedPresence','AvatarWithStatus'].map(x=>'../../src/components/'+x)]){
@@ -56,7 +57,7 @@ export async function style(check=false){
  const out=file('../site/account.css');
  if(check)assert.equal(await readFile(out,'utf8'),css);else await writeFile(out,css);
  const base=fileURLToPath(file('../../src/'));
- const login=await compile('@import "tailwindcss" source(none);\n'+authErrors+'\n'+await readFile(file('login.css'),'utf8'),{base,onDependency(){}});
+ const login=await compile('@import "tailwindcss" source(none);\n'+authErrors+'\n'+switchStyles+'\n'+await readFile(file('login.css'),'utf8'),{base,onDependency(){}});
  const authScreen=await readFile(file('AuthScreen.tsx'),'utf8');
  const loginCss=shadowCss(login.build(authScreen.split(/[\s'"{}`]+/).filter(c=>c.length<120)));
  const loginOut=file('../site/login.css');

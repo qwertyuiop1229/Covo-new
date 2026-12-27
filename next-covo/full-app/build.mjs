@@ -16,7 +16,7 @@ export function shadowStyles(css){
   + '\n:host([data-reduce-motion="true"]) *, :host([data-reduce-motion="true"]) *::before, :host([data-reduce-motion="true"]) *::after {animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}';
 }
 export async function styles(){
- const css=['index.css','internal.css','workspace.css','components/platformConsole.css'].map(read).join('\n').replace('@import "tailwindcss";','@import "tailwindcss" source(none);');
+ const css=['index.css','internal.css','workspace.css','components/platformConsole.css','../next-covo/admission/account-switch.css'].map(read).join('\n').replace('@import "tailwindcss";','@import "tailwindcss" source(none);');
  const compiler=await compile(css,{base,onDependency(){}});
  return compiler.build(components.flatMap(f=>read(f).split(/[\s'"`{}]+/).filter(x=>x.length<130)))+
   '\n.dc-pill{top:50%;translate:none;transform:translateY(-50%)}';
@@ -170,7 +170,8 @@ export function AccountDeletionPanel`)
       .replace(/isFirebaseMode && firebaseUser && <LoginMethods [^\n]+?\/>/,"isFirebaseMode && <LinkedMethods uid={state.currentUserId} onLinked={()=>refreshMethods(n=>n+1)}/>");
      const withDeviceName=next.replace('<section className="covo-account-danger" aria-labelledby="covo-account-removal-heading">','{isFirebaseMode && nextAuth.currentUser && <DeviceNameSettings key={nextAuth.currentUser.uid} user={nextAuth.currentUser}/>}<section className="covo-account-danger" aria-labelledby="covo-account-removal-heading">');
      assert.ok(withDeviceName.includes('<LinkedMethods uid=')&&withDeviceName.includes('<DeviceNameSettings key='));
-     return {contents:"import {KeyBackup} from '../../next-covo/full-app/key-backup';\nimport {DeviceNameSettings} from '../../next-covo/full-app/device-name-settings';\nimport {auth as nextAuth} from '../../next-covo/admission/auth-bridge';import {updatePassword,sendPasswordResetEmail} from 'firebase/auth';import {submitNextReport,nextAction} from '../../next-covo/full-app/actions';\n"+withDeviceName,loader:'tsx'};
+     const accountSwitch=withDeviceName.replace('<section className="covo-account-danger"','{isFirebaseMode && nextAuth.currentUser && <AccountSwitcher/>}<section className="covo-account-danger"');
+     return {contents:"import {AccountSwitcher} from '../../next-covo/admission/AccountSwitcher';\nimport {KeyBackup} from '../../next-covo/full-app/key-backup';\nimport {DeviceNameSettings} from '../../next-covo/full-app/device-name-settings';\nimport {auth as nextAuth} from '../../next-covo/admission/auth-bridge';import {updatePassword,sendPasswordResetEmail} from 'firebase/auth';import {submitNextReport,nextAction} from '../../next-covo/full-app/actions';\n"+accountSwitch,loader:'tsx'};
     });
     b.onResolve({filter:/^\.\/workspace$/},a=>a.importer.endsWith('start.ts')?{path:resolve(here,'bridge.tsx')}:undefined);
     b.onResolve({filter:/^\.\/components\/ChatArea$/},()=>({path:resolve(here,'bridge.tsx')}));

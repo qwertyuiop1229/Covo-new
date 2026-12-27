@@ -52,6 +52,7 @@ const files={'/covo-splash-mark.png':['image/png','../site/covo-splash-mark.png'
 files['/login.css']=['text/css','../site/login.css'];
 for(const p of paths)files['/'+p]=[p.endsWith('.svg')?'image/svg+xml':p.endsWith('.png')?'image/png':'application/json','../site/'+p];
 const server=createServer((req,res)=>{
+ if(direct&&/^\/\?accountSlot=[012](?:&notice=\d+)?$/.test(req.url))req.url='/';
  if(direct&&/^\/\?invite=[a-zA-Z0-9_-]{4,32}$/.test(req.url))req.url='/';
  if(direct&&/^\/(?:admission\.html)?\?view=(?:chat|manage)(?:&session=personal)?$/.test(req.url))req.url='/friends';
  if(full&&req.url==='/shell.css')return res.writeHead(200,{'Content-Type':'text/css'}).end(css);
@@ -168,6 +169,57 @@ walkthrough: try{
  await assert.rejects(verifySetup(proof,scope,localId,'bad'));
  await reviewer.goto(origin+(direct?'/friends':''));
  console.log('40C signer ready');
+ if(process.env.COVO_ACCOUNT_SLOTS==='1'){
+  const tab=await open(1100);
+  const names=['first_account','second_account','third_account'];
+  for(const [slot,name] of names.entries()){
+   const email=name+'@example.com';
+   await password(tab,email);await see(tab,'メールアドレスの確認待ち');
+   await click(tab,'確認メールを送る');await see(tab,'確認メールを送信しました。');
+   const code=(await api('/emulator/v1/projects/'+projectId+'/oobCodes')).oobCodes.find(x=>x.email===email);
+   await api('/identitytoolkit.googleapis.com/v1/accounts:update?key=demo-key',{oobCode:code.oobCode});
+   await tab.evaluate(()=>window.dispatchEvent(new Event('focus')));
+   await see(tab,'利用を申請しますか？');
+   await click(tab,'管理者に申請する');await see(tab,'承認を待っています');
+   await reviewer.reload();await click(reviewer,'承認');
+   await tab.bringToFront();await see(tab,'あなたのIDを決めましょう');
+   await tab.getByLabel('ユーザーID',{exact:true}).fill(name);await click(tab,'このIDで始める');
+   await tab.locator('.covo-app-shell').getByLabel('ユーザー設定',{exact:true}).click();
+   await click(tab,'アカウントを切り替える');
+   const chooser=tab.getByRole('dialog',{name:'アカウントを切り替える'});
+   await chooser.getByText((slot+1)+' / 3 アカウント').waitFor();
+   if(slot<2)await chooser.getByRole('button',{name:'アカウントを追加'}).click();
+   else assert.equal(await chooser.getByRole('button',{name:'アカウントを追加'}).count(),0);
+  }
+  const settings=tab.locator('.covo-app-shell').getByLabel('ユーザー設定',{exact:true});
+  let releaseStartup;
+  const holdStartup=new Promise(resolve=>{releaseStartup=resolve});
+  let opening;
+  const started=new Promise(resolve=>{opening=resolve});
+  const intercept=async route=>{
+   if(route.request().method()!=='POST'||route.request().postDataJSON()?.op!=='app')return route.fallback();
+   opening();await holdStartup;return route.continue();
+  };
+  await tab.route('http://127.0.0.1:8795/direct',intercept);
+  for(const [round,slot] of [0,1,2,0].entries()){
+   await tab.getByRole('dialog',{name:'アカウントを切り替える'}).locator('button[data-account-slot="'+slot+'"]').click({noWaitAfter:true});
+   if(round===0){
+    try{
+     await Promise.race([started,new Promise((_,reject)=>setTimeout(()=>reject(Error('No authenticated startup request')),8000))]);
+     await tab.getByRole('status',{name:'Covoを開いています'}).waitFor();
+     assert.equal(await tab.locator('body > main').isVisible(),false);
+    }finally{releaseStartup()}
+   }
+   await settings.click();
+   if(round===0)await tab.unroute('http://127.0.0.1:8795/direct',intercept);
+   await click(tab,'アカウントを切り替える');
+   const active=tab.getByRole('dialog',{name:'アカウントを切り替える'}).locator('button[data-account-slot="'+slot+'"]');
+   assert.ok(await active.isDisabled());assert.match(await active.innerText(),new RegExp(names[slot]+'@example.com'));
+   assert.equal(await tab.getByRole('button',{name:'ログイン',exact:true}).count(),0);
+  }
+  console.log('three real Firebase sessions switched through the interface without signing in again');
+  break walkthrough;
+ }
  if(full&&process.env.COVO_ADMIN_TEST){
   await reviewer.getByRole('navigation',{name:'運営メニュー'}).waitFor();
   const oldLogin={email_verified:true,covoReviewer:true,auth_time:Math.floor(Date.now()/1000)-600,

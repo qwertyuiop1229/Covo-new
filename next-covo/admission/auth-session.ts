@@ -1,5 +1,6 @@
-import {initializeApp} from 'firebase/app';
-import {connectAuthEmulator,getAuth} from 'firebase/auth';
+import {accountSlots,rememberAccount,rememberAccountSelection,savedAccount,selectedAccount,switchAccount,type AccountSlot} from './account-slots';
+import {getApps,initializeApp,type FirebaseOptions} from 'firebase/app';
+import {connectAuthEmulator,getAuth,signOut,type Auth} from 'firebase/auth';
 import {bindAuth} from './auth-bridge';
 
 declare const LOCAL:boolean;
@@ -7,6 +8,7 @@ const url=new URL(location.href);
 export const consoleRequested=(route:URL)=>route.hash==='#manage'||route.searchParams.get('view')==='manage';
 export const personalConsole=url.pathname==='/admission.html'&&consoleRequested(url)&&url.searchParams.get('session')==='personal';
 export const personal=url.hash==='#chat'||personalConsole;
+export const beginStartup=()=>document.documentElement.setAttribute('data-covo-starting','');
 export const finishStartup=()=>document.documentElement.removeAttribute('data-covo-starting');
 
 export function startupError(){
@@ -24,6 +26,28 @@ export function startupError(){
  finishStartup();
 }
 
+function authForSlot(config:FirebaseOptions,slot:AccountSlot){
+ const name=slot===0?'[DEFAULT]':slot===1?'covo-personal':'covo-account-3';
+ const existing=getApps().find(app=>app.name===name);
+ const app=existing??(slot===0?initializeApp(config):initializeApp(config,name));
+ const auth=getAuth(app);
+ if(LOCAL&&!existing)connectAuthEmulator(auth,'http://127.0.0.1:9097',{disableWarnings:true});
+ return {auth,app};
+}
+export async function reuseAccount(auth:Auth){
+ if(!url.searchParams.has('accountSlot'))return false;
+ const user=auth.currentUser,slot=selectedAccount(url,personal);
+ if(!user)return false;
+ const other=accountSlots.find(candidate=>candidate!==slot&&savedAccount(candidate)?.uid===user.uid);
+ if(other===undefined)return false;
+ const existing=authForSlot(auth.app.options,other).auth;
+ await existing.authStateReady();
+ if(auth.currentUser!==user||existing.currentUser?.uid!==user.uid)return false;
+ await signOut(auth);
+ switchAccount(other);
+ return true;
+}
+
 async function connect(){
  if(LOCAL?location.hostname!=='127.0.0.1':location.origin!=='https://covo-talk.web.app')throw Error('origin');
  const config=LOCAL?{projectId:'demo-covo-40b',apiKey:'demo-key',authDomain:'demo-covo-40b.firebaseapp.com'}:
@@ -34,10 +58,12 @@ async function connect(){
    if(project.projectId!=='covo-talk'||project.authDomain!=='covo-talk.firebaseapp.com')throw Error('configuration');
    return project;
   })();
- const app=personal?initializeApp(config,'covo-personal'):initializeApp(config),auth=getAuth(app);
- if(LOCAL)connectAuthEmulator(auth,'http://127.0.0.1:9097',{disableWarnings:true});
+ const slot=selectedAccount(url,personal);
+ if(url.searchParams.has('accountSlot'))rememberAccountSelection(slot);
+ const {auth,app}=authForSlot(config,slot);
  bindAuth(auth);
  auth.languageCode='ja';
+ auth.onAuthStateChanged(user=>rememberAccount(slot,user));
  return {app,auth,projectId:config.projectId as string};
 }
 let connection:ReturnType<typeof connect>|undefined;

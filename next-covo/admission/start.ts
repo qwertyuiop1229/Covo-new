@@ -1,3 +1,4 @@
+import {notificationAccount,selectedAccount,switchAccount} from './account-slots';
 import {openDeviceDialog} from './device-dialog';
 import {retryFinish} from './retry-finish';
 import {deviceLabel,deviceNameLimit,registrationDeviceName,sameDeviceName,suggestedDeviceName} from './device-name';
@@ -8,7 +9,7 @@ import {openRecoveryBackup} from '../../src/crypto/deviceLifecycle';
 import {unsubscribeFromWebPush,savedPush} from '../full-app/push';
 import {bindNext} from '../full-app/actions';
 import {lockGate} from './auth-bridge';
-import {authSession,consoleRequested,finishStartup,personal,personalConsole} from './auth-session';
+import {authSession,beginStartup,consoleRequested,finishStartup,personal,personalConsole,reuseAccount} from './auth-session';
 import {showLogin,waitForLoginStyle} from './login-ui';
 import {reviewerPanel,clearUI,settings} from './auth-ui';
 import {prove} from './device-proof';
@@ -33,7 +34,10 @@ const {app,auth,projectId}=await authSession();
 const noticeKey='next-notice';
 function queueNotice(received:number,ticket?:string){
  if(!Number.isSafeInteger(received)||received>Date.now()+5000||Date.now()-received>86400000)return;
- if(ticket&&/^[a-f0-9-]{36}$/.test(ticket))sessionStorage.setItem('next-ticket',ticket);
+ if(ticket&&!/^[a-f0-9-]{36}$/.test(ticket))ticket=undefined;
+ const owner=notificationAccount();
+ if(owner!==undefined&&owner!==selectedAccount()){switchAccount(owner,{received,ticket});return}
+ if(ticket)sessionStorage.setItem('next-ticket',ticket);
  else sessionStorage.removeItem('next-ticket');
  sessionStorage.setItem(noticeKey,String(received));
  window.dispatchEvent(new Event('next-notice'));
@@ -154,7 +158,7 @@ async function run(fn:()=>Promise<unknown>){
    buttons.forEach(b=>b.disabled=false);busy=false;
    window.dispatchEvent(new Event('covo-admission-idle'));
    const decision=pendingDecision;pendingDecision=undefined;
-   if((auth.currentUser?.uid??null)!==displayedUid){screen('ログインを確認しています');void run(refresh)}
+   if((auth.currentUser?.uid??null)!==displayedUid)void refreshSession();
    else decision?.();
  }
 }
@@ -1108,12 +1112,19 @@ function waiting(){
  if(auth.currentUser)followDecision(doc(db,'applications',auth.currentUser.uid),auth.currentUser,600000,hint);
  button('承認状況を確認',refresh,true);leave();
 }
+async function refreshSession(){
+ if(auth.currentUser)beginStartup();
+ screen('ログインを確認しています');
+ let redirecting=false;
+ try{redirecting=await reuseAccount(auth);if(!redirecting){await run(refresh);await waitForLoginStyle()}}
+ finally{if(!redirecting)finishStartup()}
+}
 try{
  await auth.authStateReady();
  auth.onAuthStateChanged(u=>{
   selectDiagnosticUser(u);
   if(!busy && (u?.uid??null)!==displayedUid){
-   screen('ログインを確認しています');void run(refresh);
+   void refreshSession();
   }
  });
  await run(refresh);

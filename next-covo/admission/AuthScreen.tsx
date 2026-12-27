@@ -1,3 +1,4 @@
+import {AccountSwitcher} from './AccountSwitcher';
 // UI from src/components/AuthScreen.tsx. Keep Firebase scoped to this deployment.
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -497,6 +498,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         </div>
       </main>
 
+      <AccountSwitcher login/>
       <footer className="text-center text-[11px] text-[var(--dc-text-muted)] py-1">
         Covo
       </footer>

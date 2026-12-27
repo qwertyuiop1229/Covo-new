@@ -389,7 +389,10 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
       setChoices(next);
       setPushSubscribed(action!=='disable');
       dispatch({type:'SHOW_TOAST',message:action==='test'?'テスト通知を送信しました。':action==='disable'?'通知を解除しました。':'この端末の通知設定を保存しました。'});
-    } catch {
+    } catch(error) {
+      if(error instanceof Error&&error.message==='push-owned-by-other-account'){
+        setPushStatusNote('このブラウザーでは別のアカウントの通知が有効です。そのアカウントの通知設定から解除できます。');return;
+      }
       setPushStatusNote(Notification.permission==='denied'?'ブラウザーのサイト設定から通知を許可してください。':'通知の設定や送信ができませんでした。接続を確認し、少し待ってから再試行してください。');
     } finally { setPushBusy(false); }
   }

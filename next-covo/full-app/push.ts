@@ -46,6 +46,7 @@ export async function registeredPush(user:User) {
 }
 export async function enablePush(user:User,prefs:Preferences) {
   requireCurrent(user);
+  if(localStorage.getItem(storage)&&!savedPush(user))throw Error('push-owned-by-other-account');
   const permission=await Notification.requestPermission();
   if(permission!=='granted') throw Error('Permission denied');
   const {key}=await (await call(user,{op:'key'})).json();
