@@ -109,7 +109,10 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  const syncFocus=()=>{
   if(stream?.ready&&socket?.readyState===WebSocket.OPEN)socket.send(!document.hidden&&document.hasFocus()?'foreground':'background');
   updatePresence();
-  if(!document.hidden&&document.hasFocus())checkDmReceipt();
+  if(!document.hidden&&document.hasFocus()){
+   if(servers.active)servers.resumeReceipts();
+   else checkDmReceipt();
+  }
  };
  async function call(op,fields={},signal,binary){
   const token=await user.getIdToken(),body=JSON.stringify({op,...fields,...(['channel','watch','list','pull','dmAction','send','guild','typing'].includes(op)&&parent?{certificate:{keys:parent.keys,status:parent.status,email:parent.email,provider:parent.provider,signature:parent.signature,created:{seconds:parent.created.seconds,nanoseconds:parent.created.nanoseconds}}}:{})});
@@ -919,7 +922,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    const render=()=>{
     if(!active()||store.lines!==s.lines)return;
     input.disabled=!!s.pending;
-    panel.renderThread(log,{uid,title:peer.name,room:peer.room,direct:true,me:uid,peer:{uid:peer.uid,name:peer.name,profile:me.profiles?.[peer.uid]?.value},observer:reader,locked:!!s.pending,waiting:!!store.files.length,
+    panel.renderThread(log,{uid,title:peer.name,room:peer.room,direct:true,me:uid,peer:{uid:peer.uid,name:peer.name,profile:me.profiles?.[peer.uid]?.value},readThrough:dm.confirmed??0,observer:reader,locked:!!s.pending,waiting:!!store.files.length,
      backup:store.backup,
      send:sender(store,active,run,()=>store.repaint?.()),
      rows:s.lines.map(line=>{

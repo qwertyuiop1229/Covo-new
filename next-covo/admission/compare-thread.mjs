@@ -12,6 +12,7 @@ const plugins=full?[{name:'original-view',setup(b){if(album)b.onLoad({filter:/fu
 const code=(await build({plugins,stdin:{contents:`import {renderThread} from './thread';
 ${album?"import {bindAuth} from './auth-bridge';bindAuth({currentUser:{uid:'test'}});":""}
 const log=document.getElementById('log');
+window.openUnread=(direct,readThrough)=>renderThread(log,{direct,readThrough,room:crypto.randomUUID(),uid:'test',title:'sora',observer:new IntersectionObserver(()=>{}),me:'test',send:async()=>true,rows:Array.from({length:80},(_,i)=>({id:'msg'+(i+1),name:'peer',body:'本文 '+(i+1),seq:i+1,mine:i===36,likes:[],read:[]}))});
 window.openRoom=(direct,bubbles)=>{
  localStorage.setItem('next-display/test',JSON.stringify({theme:'ash',density:'default',fontSize:15,appSettings:{messageGroupSpacing:16,zoomLevel:100,bubbleMessageMode:bubbles}}));
  renderThread(log,{direct,art:direct?undefined:async()=>{},room:crypto.randomUUID(),uid:'test',title:'sora',observer:new IntersectionObserver(()=>{}),me:'me',send:async()=>true,rows:[{name:'sora',mine:false,id:'one',body:'おはよう',likes:[],read:[],seq:1},${album?`...[2,3,4].map(seq=>({id:'tile'+seq,actor:'peer',name:'sora',body:'private.png',seq,batch:'a'.repeat(36),open:async()=>new Blob([Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='),c=>c.charCodeAt(0))],{type:'image/png'}),mine:false,likes:[],read:[]}))`:''}]})
@@ -22,7 +23,35 @@ try{
  p.on('pageerror',err=>{console.log(err.message);process.exitCode=1});
  await p.route('**/*',r=>r.request().url()==='http://localhost/'?r.fulfill({contentType:'text/html',body:'<!doctype html><body style="margin:0"><article style="height:100vh"><h2></h2><div></div><div id="log"></div></article>'}):r.request().url()==='http://localhost/account.css'?r.fulfill({contentType:'text/css',body:source('../site/account.css')}):r.abort());
  await p.goto('http://localhost/');await p.addScriptTag({content:code});
- for(const width of [375,1280])for(const direct of [true,false])for(const bubble of [false,true]){
+ if(process.argv.includes('--unread')){
+  p.setDefaultTimeout(5000);
+  for(const width of [375,1280])for(const direct of [true,false]){
+   await p.setViewportSize({width,height:640});
+   await p.evaluate(([direct,seq])=>window.openUnread(direct,seq),[direct,36]);
+   const separator=p.getByRole('separator',{name:'新規メッセージ'});
+   await p.locator('.covo-history').waitFor({timeout:6000});
+   await separator.waitFor({timeout:6000});
+   const position=await separator.evaluate(marker=>{
+    const log=marker.closest('[role=log]');
+    return {id:marker.closest('[data-chat-row]').dataset.chatRow,top:marker.getBoundingClientRect().top-log.getBoundingClientRect().top,
+     tail:log.scrollHeight-log.scrollTop-log.clientHeight};
+   });
+   assert.equal(position.id,'msg38');
+   assert.ok(position.top>=0&&position.top<140&&position.tail>300,JSON.stringify(position));
+   assert.ok(await separator.evaluate(el=>{
+    const label=el.querySelector('span').getBoundingClientRect(),line=el.getBoundingClientRect();
+    return Math.abs(label.left+label.width/2-line.left-line.width/2)<1;
+   }));
+   await p.evaluate(direct=>window.openUnread(direct,80),direct);
+   await p.getByRole('log').getByText('本文 80',{exact:true}).waitFor();
+   await p.waitForFunction(()=>{
+    const log=document.querySelector('[data-timeline]').shadowRoot.querySelector('[role=log]');
+    return log.scrollHeight-log.scrollTop-log.clientHeight<20;
+   });
+   assert.equal(await separator.count(),0);
+   console.log('unread anchor, centered separator and read-only opening',width,direct?'DM':'channel');
+  }
+ }else for(const width of [375,1280])for(const direct of [true,false])for(const bubble of [false,true]){
   await p.setViewportSize({width,height:800});
   const original=source('../../src/components/'+(direct?'SecureDm':'SecureGroupChat')+'.tsx');
   const classes=[...original.matchAll(/className="([^"]+)"/g)].map(m=>m[1]);

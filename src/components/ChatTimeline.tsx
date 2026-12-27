@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
 const buffer = 20;
 const estimate = 68;
-type Line = { id: string; confirmedAt?: number };
+type Line = { id: string; seq?: number; confirmedAt?: number };
 type WindowState = { start: number; end: number; before: number; after: number };
 type Position = { id: string; top: number };
 export type TimelineHandle = { jump(id: string): void; latest(): void };
@@ -20,7 +20,8 @@ function lastRead(key: string, lines: readonly Line[]) {
 }
 
 // Only ids are persisted. Row heights, decrypted content and search stay in memory.
-export function ChatTimeline<T extends Line>({ lines, own, onVisible, onReadReceipts, roomKey, handle, render, scroll, prefix }: {
+export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, onVisible, onReadReceipts, roomKey, handle, render, scroll, prefix }: {
+  initialReadThrough?: number;
   onVisible?:(lines:T[])=>void;
   onReadReceipts?:(lines:T[])=>void;
   lines: readonly T[]; own(line: T): boolean; roomKey: string; prefix: string;
@@ -29,8 +30,13 @@ export function ChatTimeline<T extends Line>({ lines, own, onVisible, onReadRece
 }) {
   const key = 'covo.read.v1.' + roomKey;
   const [initial] = useState(() => {
-    const seen = roomKey ? lastRead(key, lines) : -1;
-    const first = seen < 0 ? -1 : lines.findIndex((line, i) => i > seen && !own(line));
+    const authoritative = initialReadThrough !== undefined;
+    const seen = authoritative
+      ? lines.findLastIndex(line => (line.seq ?? 0) > 0 && line.seq! <= initialReadThrough)
+      : roomKey ? lastRead(key, lines) : -1;
+    const first = authoritative
+      ? lines.findIndex(line => (line.seq ?? 0) > initialReadThrough && !own(line))
+      : seen < 0 ? -1 : lines.findIndex((line, i) => i > seen && !own(line));
     return { seen, first };
   });
   const root = useRef<HTMLDivElement>(null);
@@ -42,7 +48,7 @@ export function ChatTimeline<T extends Line>({ lines, own, onVisible, onReadRece
   const follow = useRef(initial.first < 0);
   const previous = useRef(lines);
   const anchor = useRef<Position | undefined>(undefined);
-  const target = useRef<{ id?: string; focus?: boolean } | null>({ id: lines[initial.first]?.id });
+  const target = useRef<{ id?: string; focus?: boolean; measured?: boolean } | null>({ id: lines[initial.first]?.id });
   const [range, setRange] = useState<WindowState>(() => {
     const index = initial.first < 0 ? lines.length : initial.first;
     const start = Math.max(0, index - buffer - 10);
@@ -57,16 +63,16 @@ export function ChatTimeline<T extends Line>({ lines, own, onVisible, onReadRece
     previous.current = lines;
     const tail = lines.at(-1);
     const added = tail && old.at(-1)?.id !== tail.id && !old.some((item) => item.id === tail.id);
-    if (added && ((follow.current && !document.hidden) || own(tail))) target.current = {};
+    if (added && ((follow.current && !document.hidden && document.hasFocus()) || own(tail))) target.current = {};
     if (marker && !lines.some((line) => line.id === marker)) {
       const index = old.findIndex((line) => line.id === marker);
       setMarker(lines.find((line, i) => i >= index && !own(line))?.id);
-    } else if (added && (!follow.current || document.hidden) && !marker) {
+    } else if (added && (!follow.current || document.hidden || !document.hasFocus()) && !marker) {
       const previousTail = lines.findIndex((item) => item.id === old.at(-1)?.id);
       const first = lines.find((line, i) => i > previousTail && !own(line));
       if (first) {
         setMarker(first.id);
-        if (document.hidden && follow.current) {
+        if ((document.hidden || !document.hasFocus()) && follow.current) {
           follow.current = false;
           target.current = { id: first.id };
         }
@@ -198,6 +204,11 @@ export function ChatTimeline<T extends Line>({ lines, own, onVisible, onReadRece
         center(index);
         return;
       }
+      if (row && !destination.focus && !destination.measured) {
+        target.current = { ...destination, measured: true };
+        center(index, true);
+        return;
+      }
       target.current = null;
       if (row) {
         viewport.scrollTop += row.getBoundingClientRect().top - top() - (destination.focus ? viewport.clientHeight * .28 : 10);
@@ -224,7 +235,7 @@ export function ChatTimeline<T extends Line>({ lines, own, onVisible, onReadRece
     }
     const observer = new ResizeObserver(() => {
       measure();
-      if (follow.current && !target.current && !document.hidden) viewport.scrollTop = viewport.scrollHeight;
+      if (follow.current && !target.current && !document.hidden && document.hasFocus()) viewport.scrollTop = viewport.scrollHeight;
       schedule();
     });
     observer.observe(viewport);

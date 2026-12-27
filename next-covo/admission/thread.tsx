@@ -31,7 +31,7 @@ import {attributes,load,useDisplay} from './display';
 
 type Row={id:string,seq:number,mine:boolean,name:string,body:string,reply?:string,read:string[],likes:string[],pinned?:boolean,
  pending?:boolean,open?:(signal?:AbortSignal)=>Promise<Blob>,thumbnail?:(signal?:AbortSignal)=>Promise<Blob>,remove?:()=>Promise<boolean>,pin?:()=>void,batch?:string,album?:Row[],masks?:[string,number][],react?:(bit:number,on:boolean)=>Promise<boolean>};
-type Model={loadPins?:PinPageSource,archive?:LegacyHistorySource,backup?:()=>void,retry?:()=>void,decryptFailed?:boolean,recoveryNote?:string,rights?:number,manage?:boolean,epoch?:number,art?:ExpressionScope["call"],title?:string,nav?:(name:string)=>void,uid:string,room:string,direct:boolean,me:string,selfName?:string,peer?:{uid:string;name:string;profile?:Partial<User>},rows:Row[],locked:boolean,observer:IntersectionObserver,
+type Model={loadPins?:PinPageSource,archive?:LegacyHistorySource,backup?:()=>void,retry?:()=>void,decryptFailed?:boolean,recoveryNote?:string,rights?:number,manage?:boolean,epoch?:number,art?:ExpressionScope["call"],title?:string,nav?:(name:string)=>void,uid:string,room:string,direct:boolean,me:string,selfName?:string,peer?:{uid:string;name:string;profile?:Partial<User>},readThrough?:number,rows:Row[],locked:boolean,observer:IntersectionObserver,
  send?:(body:string,files:File[],reply?:string,id?:string,attachmentStatus?:true | ((position:number,total:number)=>void))=>Promise<boolean|'pending'|'attachments-sent'>,waiting:boolean};
 function createAutomaticPreviews(){
  const pending=new Set<()=>Promise<void>>();
@@ -232,6 +232,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
  const {files,original}=attachmentDraft;
  useEffect(()=>()=>abort.current.abort(),[]);
  const canonical=new Set(m.rows.map(row=>row.id));
+ const openingRead=useRef(m.readThrough);
  const rows=[...m.rows,...outgoing.filter(row=>!canonical.has(row.id))].filter(row=>!retracted.has(row.id)).map(row=>{
   const a=m.direct&&!row.open?decodeSecureMessageAction(row.body):undefined;
   return a?.type==='reply'?{...row,reply:a.target,body:a.text}:row;
@@ -245,7 +246,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
  for(const row of rows){
   const prev=display.at(-1);
   const image=(x:Row)=>x.open&&attachmentPreviewType(x.body)?.kind==='image';
-  if(prev&&typeof row.batch==='string'&&row.batch.length===36&&prev.batch===row.batch&&prev.name===row.name&&prev.mine===row.mine&&image(row)&&image(prev)&&(prev.album?.length??1)<5){
+  if(prev&&typeof row.batch==='string'&&row.batch.length===36&&prev.batch===row.batch&&prev.name===row.name&&prev.mine===row.mine&&(openingRead.current===undefined||(prev.seq<=openingRead.current)===(row.seq<=openingRead.current))&&image(row)&&image(prev)&&(prev.album?.length??1)<5){
    (prev.album??=[{...prev}]).push(row);albumIds.set(row.id,prev.id);
   }else display.push({...row});
  }
@@ -427,7 +428,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
   </header>
   <div className="relative min-h-0 flex-1"><div ref={scroll} role="log" className={m.direct?"covo-history covo-message-list flex h-full w-full flex-col overflow-y-auto p-4":"covo-history h-full overflow-y-auto px-4 py-5 sm:px-7"}>
    <List {...(m.direct?{}:{className:"covo-message-list flex flex-col"})}>
-   {!!rows.length&&<ChatTimeline lines={display} scroll={scroll} handle={timeline} prefix="next-" roomKey={JSON.stringify([m.uid,m.room])} own={r=>r.mine} render={r=>{
+   {!!rows.length&&<ChatTimeline lines={display} scroll={scroll} handle={timeline} prefix="next-" initialReadThrough={openingRead.current} roomKey={JSON.stringify([m.uid,m.room])} own={r=>r.mine} render={r=>{
     return renderRow(r);
    }}/>}
    </List>
@@ -468,7 +469,8 @@ export function renderThread(log:HTMLElement,m:Model){
  const reveal=()=>{if(styled&&mounted){el.style.visibility="";delete host.dataset.timelinePending;placeholder.render(null);loader.hidden=true}};
  const painted=()=>{mounted=true;reveal()};
  el.style.cssText="height:100%;visibility:hidden";
- link.onload=()=>{styled=true;reveal()};
+ let latest=m;
+ link.onload=()=>{styled=true;existing.renderThread?.(latest)};
  link.onerror=()=>{
   delete host.dataset.timelinePending;
   placeholder.render(<div role="alert" style={{padding:16}}>画面を読み込めませんでした。<button type="button" onClick={()=>location.reload()}>再読み込み</button></div>);
@@ -481,6 +483,9 @@ export function renderThread(log:HTMLElement,m:Model){
  const cleanup=new MutationObserver(()=>{if(!host.isConnected){cleanup.disconnect();root.unmount();placeholder.unmount();delete existing.viewport;delete existing.renderThread}});
  cleanup.observe(document.body,{subtree:true,childList:true});
  existing.viewport=()=>shadow.querySelector('[role="log"]');
- existing.renderThread=model=>root.render(<Thread key={JSON.stringify([model.room,model.epoch])} m={{...model,nav}} painted={painted}/>);
+ existing.renderThread=model=>{
+  latest=model;
+  if(styled)root.render(<Thread key={JSON.stringify([model.room,model.epoch])} m={{...model,nav}} painted={painted}/>);
+ };
  existing.renderThread(m);
 }

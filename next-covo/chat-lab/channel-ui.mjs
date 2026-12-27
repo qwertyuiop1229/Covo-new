@@ -9,6 +9,15 @@ export function channelUI({secondary,nickname=()=>undefined,local,leave,call:req
  const call=(op,p,...args)=>request(op,op==="channel"?carry(state,p,Date.now()):p,...args);
  const queue=changes(run,()=>state&&live()&&!document.hidden?load(state.room):undefined);
  function close(){clearTimeout(state?.tail);clearTimeout(state?.typingTimer);clearTimeout(state?.timeoutEnd);clearTimeout(state?.recheck);clearTimeout(state?.flush);state?.observer?.disconnect();if(state)leave();queue.reset();state=null;chat.replaceChildren()}
+ function resumeReceipts(){
+  const s=state,viewport=s?.log?.viewport?.()??s?.log;
+  if(!s?.observer||!viewport?.isConnected||document.hidden||!document.hasFocus())return;
+  for(const row of viewport.querySelectorAll('[data-seq]')){
+   if(row.closest('[data-mine=true]')||Number(row.dataset.seq)<=Math.max(s.sent,s.seen))continue;
+   s.observer.unobserve(row);
+   s.observer.observe(row);
+  }
+ }
  function starting(){
   const s=state;
   if(!s||s.ready===s.epoch)return;
@@ -160,7 +169,7 @@ export function channelUI({secondary,nickname=()=>undefined,local,leave,call:req
   if(state?.room!==room){close();state={room,local,lines:[],after:0,seen:0,sent:0}}
   const s=state;
   const seen=(!edit&&!before&&!delta)?pending(s):undefined;
-  const result=initialHistory??(delta?{revision:s.revision,epoch:s.epoch,since:s.since,role:s.role,page:[delta.row],last:delta.row.seq}:await call('channel',{room,push:true,seen,cursors:Date.now()>=(s.nextCursors??0),cmd:post?'publish':'history',client,post,...edit,revision:s.revision,epoch:s.epoch,since:s.since,after:before?0:s.after,before}));
+  let result=initialHistory??(delta?{revision:s.revision,epoch:s.epoch,since:s.since,role:s.role,page:[delta.row],last:delta.row.seq}:await call('channel',{room,push:true,seen,cursors:Date.now()>=(s.nextCursors??0),cmd:post?'publish':'history',client,post,...edit,revision:s.revision,epoch:s.epoch,since:s.since,after:before?0:s.after,before}));
   if(!live()||state!==s)return;
   if(result.error){
    if(result.error==='changed'){
@@ -168,6 +177,22 @@ export function channelUI({secondary,nickname=()=>undefined,local,leave,call:req
     if(post||edit){s.epoch=null;await load(room);return false}
    }
    close();throw Error('membership');
+  }
+  if(!s.after&&!s.log&&!before&&!post&&!edit&&!delta&&result.more){
+   const cursor=Math.max(0,...(result.cursors??[]).filter(c=>c.uid===keys.uid).map(c=>c.seq));
+   // New unread history may start before the latest page. Load the retained
+   // recent window only when the current page cannot contain the boundary.
+   for(let pages=1;pages<4&&result.more&&result.first>cursor+1;pages++){
+    const older=await call('channel',{room,cmd:'history',client,push:true,cursors:false,
+     revision:result.revision,epoch:result.epoch,since:result.since,before:result.first});
+    if(!live()||state!==s)return;
+    if(older.error||older.reset||older.since!==result.since||older.epoch!==result.epoch||older.role!==result.role||older.revision!==result.revision){
+     if(older.error==='membership'){close();throw Error('membership')}
+     break;
+    }
+    if(!older.first||older.first>=result.first)break;
+    result={...result,page:[...older.page,...result.page],first:older.first,more:older.more};
+   }
   }
   if(seen)s.sent=Math.max(s.sent,seen);
   if(s.since!==result.since||s.epoch!==result.epoch){clearTimeout(s.flush);s.flush=null;clearTimeout(s.tail);s.sent=s.seen=s.nextAck=s.burst=s.typingUntil=0;s.lastAckDevice=null;s.typists?.clear()}
@@ -222,7 +247,7 @@ export function channelUI({secondary,nickname=()=>undefined,local,leave,call:req
    s.more=action(chat,'以前の投稿を表示',()=>load(room,{before:s.first}));
    s.observer?.disconnect();
    s.observer=new IntersectionObserver(entries=>{
-    if(!live()||state!==s||document.hidden)return;
+    if(!live()||state!==s||document.hidden||!document.hasFocus())return;
     for(const e of entries)if(e.isIntersecting&&e.intersectionRatio>=0.75&&e.target.isConnected)mark(s,Number(e.target.dataset.seq));
    },{threshold:0.75});
    s.log=document.createElement('div');s.log.setAttribute('role','log');
@@ -274,7 +299,7 @@ export function channelUI({secondary,nickname=()=>undefined,local,leave,call:req
    s.repaint=()=>{
     if(!valid())return;
     const me=panel.closest('[data-handle]')?.dataset.handle;
-    panel.renderThread(s.log,{uid:keys.uid,me,selfName:me,room,title:chat.dataset.channelName,direct:false,manage:!!s.rights,rights:s.rights,epoch,art:async data=>{if(!valid()||epoch!==s.epoch)throw Error("changed");const r=await call("channel",{...data,room,epoch,cmd:"art",client});if(!valid()||epoch!==s.epoch||r.error)throw Error("changed");return r},observer:s.observer,locked:false,
+    panel.renderThread(s.log,{uid:keys.uid,me,selfName:me,room,title:chat.dataset.channelName,direct:false,readThrough:s.sent,manage:!!s.rights,rights:s.rights,epoch,art:async data=>{if(!valid()||epoch!==s.epoch)throw Error("changed");const r=await call("channel",{...data,room,epoch,cmd:"art",client});if(!valid()||epoch!==s.epoch||r.error)throw Error("changed");return r},observer:s.observer,locked:false,
      loadPins:async before=>{
       const result=await readPins(s,before);
       const entries=await Promise.all(result.page.map(async row=>{
@@ -368,6 +393,6 @@ export function channelUI({secondary,nickname=()=>undefined,local,leave,call:req
    }
   },1250);
   return true;
- },cancelTyping:room=>{if(state?.room===room){clearTimeout(state.typingTimer);state.typingUntil=0}},starting,prepare,push,load,close,changed:queue.changed};
+ },cancelTyping:room=>{if(state?.room===room){clearTimeout(state.typingTimer);state.typingUntil=0}},resumeReceipts,starting,prepare,push,load,close,changed:queue.changed};
 }
 function sameColor(mine){return mine?'color-mix(in srgb,#8692ff 65%,currentColor)':'var(--muted)'}
