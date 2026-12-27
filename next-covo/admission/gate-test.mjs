@@ -44,11 +44,14 @@ for(const method of ['admin','device']){
   signature:{stringValue:await sign(signer,purpose,uid,child)}};
  const opts={childDoc,device,policy:{allowLinked:true}};
  await check(200,opts);
+ const loggedOut={...childDoc,signedOutAt:{integerValue:String(now)}};
+ await check(403,{...opts,childDoc:loggedOut});
+ await check(200,{...opts,childDoc:loggedOut,token:{auth_time:now+1}});
  await check(403,{...opts,policy:{}});
  await check(403,{...opts,doc:{status:{stringValue:'revoked'}}});
  for(const change of [{method:{stringValue:method==='admin'?'device':'admin'}},{status:{stringValue:'pending'}},
   {parentId:{stringValue:'stale'}},{signature:{stringValue:await sign(signer,'decline:'+purpose,uid,child)}}])
    await check(403,{...opts,childDoc:{...childDoc,...change}});
 }
-assert.equal(reads,3);
-console.log('40K-8 linked gate, denial, obsolete parent and opt-in checks passed');
+assert.equal(reads,5);
+console.log('40K-8 linked gate, denial, obsolete parent, per-device logout and fresh login passed');

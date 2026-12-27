@@ -1,6 +1,10 @@
 import {prepareHistory,rememberHistory} from './history-key';
 import {getFirestore,getDocFromServer,doc} from 'firebase/firestore';
-import {useState} from 'react';
+import {useEffect,useState,type FormEvent} from 'react';
+import {MonitorSmartphone} from 'lucide-react';
+import {loadDeviceDirectory,saveDeviceName} from './device-directory';
+import {deviceNameLimit} from '../admission/device-name';
+import {savedPush,unsubscribeFromWebPush} from './push';
 import {auth} from '../admission/auth-bridge';
 import {nextAction} from './actions';
 import {openDeviceVaultStore} from '../../src/crypto/deviceStore';
@@ -13,62 +17,97 @@ function notify(message:string){
  if(uid)window.dispatchEvent(new CustomEvent('next-system-notice',{detail:{uid,message}}));
 }
 
-function LinkedDevices(){
- const [rows,setRows]=useState<{id:string,label:string,stopped:boolean}[]>([]);
- const [opened,open]=useState(false),[loaded,setLoaded]=useState(false);
- const [selected,select]=useState(''),[busy,setBusy]=useState(false),[note,setNote]=useState('');
- async function show(){
-  const u=auth.currentUser;if(!u||busy)return;
-  setBusy(true);setNote('');select('');setRows([]);
+function LinkedDevices({onPrimary}:{onPrimary:(primary:boolean)=>void}){
+ const user=auth.currentUser;
+ const [rows,setRows]=useState<Awaited<ReturnType<typeof loadDeviceDirectory>>>();
+ const [reload,setReload]=useState(0),[busy,setBusy]=useState(false),[note,setNote]=useState('');
+ const [selected,select]=useState<{id:string;action:'name'|'logout'|'remove'}>();
+ const [draft,setDraft]=useState('');
+ useEffect(()=>{
+  if(!user)return;
+  let mounted=true;
+  setRows(undefined);setNote('');select(undefined);onPrimary(false);
+  void loadDeviceDirectory(user).then(list=>{if(mounted){setRows(list);onPrimary(list.some(row=>row.current&&row.primary))}},()=>{
+   if(mounted)setNote('端末一覧を読み込めませんでした。接続を確認してください。');
+  });
+  return ()=>{mounted=false};
+ },[user,reload,onPrimary]);
+ const canManage=rows?.some(row=>row.current&&row.primary)??false;
+ async function change(event:FormEvent<HTMLFormElement>){
+  event.preventDefault();
+  const row=rows?.find(entry=>entry.id===selected?.id);
+  if(!user||auth.currentUser!==user||!row||!selected||busy)return;
+  const {action}=selected;
+  if((action==='remove'&&(row.primary||(!row.current&&!canManage)))||(action==='logout'&&!row.current&&!canManage))return;
+  setBusy(true);setNote('');
   try{
-   const vault=await openDeviceVaultStore(auth.app.options.projectId+'-(default)').read(u.uid);
-   const row=(await getDocFromServer(doc(getFirestore(auth.app),'secondDevice',u.uid))).data();
-   if(auth.currentUser!==u)return;
-   setLoaded(true);
-   if(row?.status!=='approved'){setNote('ほかの端末は登録されていません。');return}
-   if(row.parentId!==vault?.publicKeys.deviceId){setNote('最初に登録した端末から操作してください。');return}
-   setRows([row,...Object.values<any>(row.extras??{})].map(r=>({
-    id:r.keys.deviceId,label:(Number(r.slot??1)+1)+'台目・'+r.created.toDate().toLocaleString('ja-JP')+' 登録',
-    stopped:!!row.retired?.includes(r.keys.deviceId)
-   })));
-  }catch{setNote('接続を確認してもう一度お試しください。')}
-  finally{setBusy(false)}
+   if(action==='name'){
+    const name=await saveDeviceName(user,row.id,draft);
+    setRows(list=>list?.map(entry=>entry.id===row.id?{...entry,name,label:name}:entry));
+    notify('端末名を保存しました。');
+   }else if(action==='logout'&&row.current){
+    if(savedPush(user))await Promise.race([unsubscribeFromWebPush(user).catch(()=>{}),new Promise(resolve=>setTimeout(resolve,1800))]);
+    if(auth.currentUser===user)await auth.signOut();
+    return;
+   }else{
+    if(!(await nextAction(action==='remove'?'stopDevice':'logoutDevice',{old:row.id}))?.ok)throw Error('changed');
+    if(action==='remove'&&row.current){if(auth.currentUser===user)await auth.signOut();return}
+    if(action==='remove')setRows(list=>list?.filter(entry=>entry.id!==row.id));
+    notify(action==='remove'?'端末の登録を削除しました。':'選んだ端末からログアウトしました。');
+   }
+   select(undefined);
+  }catch(error){
+   if(auth.currentUser===user)setNote(error instanceof Error&&error.message==='duplicate'?'同じ名前の端末があります。別の名前を入力してください。':'操作の完了を確認できませんでした。接続を確認して、必要なら一覧を更新してください。');
+  }finally{setBusy(false)}
  }
- async function stop(id:string){
-  if(busy)return;
-  setBusy(true);
-  try{
-   if(!(await nextAction('stopDevice',{old:id}))?.ok)throw Error();
-   setRows(old=>old.map(r=>r.id===id?{...r,stopped:true}:r));select('');setNote('');notify('選んだ端末の利用を停止しました。');
-  }catch{setNote('停止を確認できませんでした。同じ端末を選んでもう一度お試しください。')}
-  finally{setBusy(false)}
+ function choose(row:NonNullable<typeof rows>[number],action:NonNullable<typeof selected>['action']){
+  select({id:row.id,action});setDraft(row.name);setNote('');
  }
- return <section className="covo-section space-y-3">
-  <h3 className="font-semibold">使える端末</h3>
-  <p className="text-sm text-[var(--dc-text-secondary)]">紛失した端末は、最初に登録した端末から利用を止められます。</p>
-  <details onToggle={event=>{
-   const visible=event.currentTarget.open;
-   open(visible);
-   if(visible&&!loaded&&!busy)void show();
-  }}>
-   <summary className="covo-safety-summary">端末一覧</summary>
-   {opened&&<div className="grid gap-3 pt-3">
-    <p className="text-sm">この端末で利用中</p>
-    {busy&&<p role="status">端末を確認しています…</p>}
-    <button type="button" disabled={busy} className="covo-secondary min-h-11 justify-self-start" onClick={show}>一覧を更新</button>
-  {rows.map(r=><div key={r.id} className="space-y-1 text-sm">
-   <p>{r.label} {r.stopped?'停止済み':''}</p>
-   {selected===r.id?<><p>この端末での利用を停止します。ほかの端末は使い続けられます。</p>
-   <button className="covo-primary min-h-11" disabled={busy} onClick={()=>stop(r.id)}>この端末を停止する</button>
-   <button className="covo-secondary min-h-11" disabled={busy} onClick={()=>select('')}>戻る</button></>:
-   <button className="covo-secondary min-h-11" disabled={busy} onClick={()=>select(r.id)}>{r.stopped?r.label.split('・')[0]+'の停止を再確認':r.label.split('・')[0]+'の利用を停止'}</button>}
-  </div>)}
-  {note&&<p role="status">{note}</p>}
-   </div>}
-  </details>
- </section>
+ const secondary='covo-secondary min-h-11';
+ const stamp=(created:number)=>new Date(created).toLocaleDateString('ja-JP');
+ return <section aria-labelledby="registered-devices-heading" className="covo-section space-y-3">
+  <div className="flex flex-wrap items-start justify-between gap-2">
+   <div>
+    <h3 id="registered-devices-heading" className="font-semibold">使える端末</h3>
+    <p className="text-sm text-[var(--dc-text-secondary)]">このアカウントで利用を許可した端末です。</p>
+   </div>
+   <button type="button" disabled={busy} className={secondary} onClick={()=>setReload(n=>n+1)}>一覧を更新</button>
+  </div>
+  {!rows&&!note&&<p role="status" className="text-sm">端末を確認しています…</p>}
+  {rows?.length===0&&<p className="text-sm">登録済みの端末が見つかりませんでした。</p>}
+  {rows?.length&&!canManage?<p className="text-xs text-[var(--dc-text-secondary)]">ほかの端末からログアウトしたり、登録を削除したりする操作は、最初に登録した端末から行えます。</p>:null}
+  <ul className="space-y-2">
+   {rows?.map(row=>{
+    const title='device-title-'+row.id;
+    const action=selected?.id===row.id?selected.action:undefined;
+    return <li key={row.id} aria-labelledby={title} className="space-y-3 rounded-lg border border-[var(--dc-border-subtle)] bg-[var(--dc-bg-sidebar)] p-3">
+     <div className="flex min-w-0 gap-3">
+      <MonitorSmartphone className="mt-0.5 size-5 shrink-0 text-[var(--dc-text-secondary)]" aria-hidden="true"/>
+      <div className="min-w-0">
+       <h4 id={title} className="break-words font-semibold">{row.label}</h4>
+       <p className="text-xs text-[var(--dc-text-secondary)]">{[row.current?'この端末':'',row.primary?'最初に登録した端末':'',stamp(row.created)+'に登録'].filter(Boolean).join(' · ')}</p>
+      </div>
+     </div>
+     {action?<form onSubmit={change} className="space-y-2 border-t border-[var(--dc-border-subtle)] pt-3">
+      {action==='name'?<label className="grid gap-1 text-sm">端末名<input autoFocus className="covo-field w-full" value={draft} onChange={event=>setDraft(event.target.value)} maxLength={deviceNameLimit} placeholder={row.label} disabled={busy}/></label>
+       :<p className="text-sm">{action==='remove'?'この端末の利用を停止します。次に使うには、端末の追加申請が必要です。':'この端末だけをログアウトします。同じ端末でまたログインできます。'}</p>}
+      <div className="flex flex-wrap gap-2">
+       <button type="submit" disabled={busy} className="covo-primary min-h-11">{action==='name'?'端末名を保存':action==='remove'?'登録を削除する':'ログアウトする'}</button>
+       <button type="button" disabled={busy} className={secondary} onClick={()=>{select(undefined);setNote('')}}>キャンセル</button>
+      </div>
+     </form>:<div className="flex flex-wrap gap-2">
+      <button type="button" className={secondary} onClick={()=>choose(row,'name')} disabled={busy}>名前を変更</button>
+      {(row.current||canManage)&&<button type="button" className={secondary} onClick={()=>choose(row,'logout')} disabled={busy}>ログアウト</button>}
+      {(canManage||row.current)&&!row.primary&&<button type="button" className={secondary+' text-[var(--dc-danger)]'} onClick={()=>choose(row,'remove')} disabled={busy}>登録を削除</button>}
+     </div>}
+    </li>;
+   })}
+  </ul>
+  {note&&<p role="alert" className="text-sm">{note}</p>}
+ </section>;
 }
 export function KeyBackup(){
+ const [primary,setPrimary]=useState(false);
  const [busy,setBusy]=useState(false),[code,setCode]=useState(''),[note,setNote]=useState('');
  const [pending,stage]=useState<{uid:string,device:string,history:CryptoKey,previous:string|null,backup:Awaited<ReturnType<typeof createRecoveryBackup>>['backup']}>();
  const user=auth.currentUser;
@@ -106,17 +145,17 @@ export function KeyBackup(){
   }catch{setNote('更新を確認できません。新旧のコードを保管し、再度お試しください。別の端末で変更した場合は作り直してください。')}
   finally{setBusy(false)}
  }
- const primary='covo-primary min-h-11',field='covo-field mt-1 w-full';
- return <><LinkedDevices/><section className="covo-section space-y-3">
+ const primaryButton='covo-primary min-h-11',field='covo-field mt-1 w-full';
+ return <><LinkedDevices onPrimary={setPrimary}/><section className="covo-section space-y-3">
   <h3 className="font-semibold">回復コード</h3>
-  <p className="text-sm text-[var(--dc-text-secondary)]">端末を入れ直したときに、チャットを引き継ぐためのコードです。</p>
+  <p className="text-sm text-[var(--dc-text-secondary)]">端末を交換・紛失したときに、保存済みの個チャを引き継ぐためのコードです。最初に登録した端末で作成できます。</p>
   {code&&pending?.uid===user.uid?<div className="space-y-3 animate-dc-pop">
    <p>保存後、この端末で開いた個チャを最大200件ずつ暗号化して保存します。以前に別のコードで保存した会話には、そのコードが必要です。</p><p>自分だけが見られる場所に保管してください。保存を確認すると、前のコードが使えなくなります。</p>
    <textarea aria-label="新しい回復コード" className={field} readOnly value={code} spellCheck={false}/>
    <button className="covo-secondary min-h-11" onClick={()=>navigator.clipboard.writeText(code).then(()=>{setNote('');notify('回復コードをコピーしました。')},()=>setNote('コードを選択してコピーしてください。'))}>回復コードをコピー</button>
-   <button className={primary} disabled={busy} onClick={commit}>回復コードを保存しました</button>
+   <button className={primaryButton} disabled={busy} onClick={commit}>回復コードを保存しました</button>
      <button className="covo-secondary min-h-11" disabled={busy} onClick={()=>{stage(undefined);setCode('');setNote('');}}>キャンセル</button>
-  </div>:<button className={primary} disabled={busy} onClick={save}>{busy?'コードを準備しています…':'回復コードを作成'}</button>}
+  </div>:<button className={primaryButton} disabled={busy||!primary} onClick={save}>{busy?'コードを準備しています…':'回復コードを作成'}</button>}
   {note&&<p role="status">{note}</p>}
  </section></>
 }

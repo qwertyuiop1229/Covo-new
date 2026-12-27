@@ -61,6 +61,15 @@ export class DirectSignals{
     }
     return new Response(null,{status:204});
    }
+   if(data.deviceLogout){
+    const {uid,device,cutoff}=data.deviceLogout;
+    this.inbox.sql.exec('DELETE FROM subscribers WHERE uid=? AND device=?',uid,device);
+    for(const ws of this.state.getWebSockets()){
+     const a=ws.deserializeAttachment();
+     if((a?.uid===uid||a?.pending===uid)&&a?.device===device&&a.at<=cutoff)ws.close(4004,'access');
+    }
+    return new Response(null,{status:204});
+   }
    if(data.retired){
     const {uid,device}=data.retired;
     this.inbox.sql.exec('DELETE FROM subscribers WHERE uid=? AND device=?',uid,device);
@@ -155,7 +164,8 @@ export class DirectSignals{
    ws.serializeAttachment({pending:true});
    const s=await session(token,proof,policy(this.env),fetch,body);
    if(!s)throw Error();
-   ws.serializeAttachment({pending:s.uid,at:s.at});
+   if(s.signedOut)return ws.close(4004,'access');
+   ws.serializeAttachment({pending:s.uid,device:s.device,at:s.at});
    if(await blocked(this.env.DIRECT,s.uid,s.at))return ws.close(4004,"access");
    if(ws.deserializeAttachment()?.pending!==s.uid)return;
    ws.serializeAttachment({uid:s.uid,at:s.at,...(social?{friends:[]}:{}),device:s.device,client,ownRead:ownRead===true,push:push===true,linked:s.parent!==s.device});
@@ -282,12 +292,20 @@ export default {
    const fast=p.op==='channel'&&p.push===true;
    const s=await session(token,req.headers.get('X-Device'),policy(env),fetch,body);
    if(!s)return reject();
+   if(s.signedOut)return reject(401);
    if(fileHeader&&p.op!=='file')return reject();
-   if(p.op==='stopDevice'){
+   if(p.op==='stopDevice'||p.op==='logoutDevice'){
     const {uid,device}=s,old=p.old;
-    if(!env.NEXT_AUTH_ADMIN||s.parent!==device||typeof old!=='string'||!/^[-\w]{22}$/.test(old)||old===device||await blocked(env.DIRECT,uid,s.at))return reject();
-    const ack=await env.NEXT_AUTH_ADMIN.fetch('https://auth.internal/stopDevice',{method:'POST',body:JSON.stringify({uid,device,old})});
+    const managed=s.parent===device&&old!==device;
+    const ownLinked=p.op==='stopDevice'&&s.link===device&&old===device;
+    if(!env.NEXT_AUTH_ADMIN||(!managed&&!ownLinked)||typeof old!=='string'||!/^[-\w]{22}$/.test(old)||await blocked(env.DIRECT,uid,s.at))return reject();
+    const ack=await env.NEXT_AUTH_ADMIN.fetch('https://auth.internal/'+p.op,{method:'POST',body:JSON.stringify({uid,device,old})});
     if(!ack.ok)return reject(503);
+    if(p.op==='logoutDevice'){
+     const {signedOutAt:cutoff}=await ack.json();
+     const done=await signals.fetch('https://signals.internal/',{method:'POST',body:JSON.stringify({deviceLogout:{uid,device:old,cutoff}})});
+     return done.ok?Response.json({ok:true},{headers}):reject(503);
+    }
     await retireDevice(env.DIRECT,uid,old);
     const notices=(await new Store(env.DIRECT).run('SELECT DISTINCT uid FROM members WHERE room IN (SELECT room FROM members WHERE uid=?)',uid)).map(a=>[a.uid,null]);
     const done=await signals.fetch('https://signals.internal/',{method:'POST',body:JSON.stringify({retired:{uid,device:old},notices})});

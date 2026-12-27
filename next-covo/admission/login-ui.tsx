@@ -12,7 +12,7 @@ export function clearLogin(){
  view?.host.remove();
  view=undefined;
 }
-export function showLogin(user:User|null,confirmed:()=>Promise<void>,applyManually?:()=>Promise<void>){
+export function showLogin(user:User|null,confirmed:()=>Promise<void>,applyManually?:(deviceName:string)=>Promise<void>){
  const shell=document.querySelector('body > main')!;
  shell.setAttribute('hidden','');
  if(!view){

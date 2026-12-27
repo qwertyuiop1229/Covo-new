@@ -57,8 +57,17 @@ export function adapter(call){
   const {transaction}=await call(root+':beginTransaction',{options:{readWrite:{}}});
   if(!transaction)throw Error();
   const writes=[];
-  const set=(ref,data,merge=false)=>writes.push({update:{name:prefix+'/'+ref.path,fields:map(data,encode)},
-   ...(merge?{updateMask:{fieldPaths:Object.keys(data)},currentDocument:{exists:true}}:{})});
+  const set=(ref,data,merge=false)=>{
+   const fields={};
+   for(const [key,value] of Object.entries(data)){
+    const path=merge?key.split('.').map(part=>part.replace(/^`|`$/g,'')):[key];
+    let target=fields;
+    for(const segment of path.slice(0,-1))target=(target[segment]??={mapValue:{fields:{}}}).mapValue.fields;
+    target[path.at(-1)]=encode(value);
+   }
+   writes.push({update:{name:prefix+'/'+ref.path,fields},
+    ...(merge?{updateMask:{fieldPaths:Object.keys(data).map(key=>key.split('.').map(part=>/^[0-9]+$/.test(part)?String.fromCharCode(96)+part+String.fromCharCode(96):part).join('.'))},currentDocument:{exists:true}}:{})});
+  };
   try{
    await fn({get:ref=>ref.get(transaction),set,update:(ref,data)=>set(ref,data,true),
     delete:ref=>writes.push({delete:prefix+'/'+ref.path})});

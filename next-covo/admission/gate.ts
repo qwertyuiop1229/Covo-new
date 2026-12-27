@@ -23,7 +23,8 @@ function unpack(fields:any){
  return {status:fields.status.stringValue,created,keys,email:fields.email.stringValue,provider:fields.provider.stringValue,signature:fields.signature.stringValue} as Entry;
 }
 export async function authorize(token:string,proof:string,policy:Policy,transport:typeof fetch=fetch){
- return !!await session(token,proof,policy,transport);
+ const identity=await session(token,proof,policy,transport);
+ return !!identity&&!identity.signedOut;
 }
 export async function session(token:string,proof:string,policy:Policy,transport:typeof fetch=fetch,body?:string){
  try{
@@ -65,7 +66,7 @@ export async function session(token:string,proof:string,policy:Policy,transport:
   const main=await checkDevice(proof,message,parent.keys.deviceSigningPublicKey);
   if(certificate&&main)return false;
   const base={uid:account.localId,at:claims.auth_time,parent:parent.keys.deviceId,parentPub:parent.keys.deviceSigningPublicKey};
-  const first={...base,...(replaced?{replaced}:{}),agreement:parent.keys.agreementPublicKey,device:base.parent,pub:base.parentPub};
+  const first={...base,signedOut:false,...(replaced?{replaced}:{}),agreement:parent.keys.agreementPublicKey,device:base.parent,pub:base.parentPub};
   // DM membership and pending additions are checked per device in D1.
   // The primary no longer needs the secondary directory on each pull.
   if(main)return first;
@@ -105,7 +106,8 @@ export async function session(token:string,proof:string,policy:Policy,transport:
   const link=child.keys.deviceId;
   if(directory.retired?.arrayValue?.values?.some((x:any)=>x.stringValue===link))return false;
   if(approvedSlot===1&&!await checkDevice(proof,message,child.keys.deviceSigningPublicKey))return false;
-  return {...base,link,checked:snapshot?.readTime,approvedSlot,previous:approvedSlot>1?row.prior?.stringValue:old,agreement:child.keys.agreementPublicKey,device:link,pub:child.keys.deviceSigningPublicKey};
+  const signedOut=claims.auth_time<=Number(row.signedOutAt?.integerValue??0);
+  return {...base,link,signedOut,checked:snapshot?.readTime,approvedSlot,previous:approvedSlot>1?row.prior?.stringValue:old,agreement:child.keys.agreementPublicKey,device:link,pub:child.keys.deviceSigningPublicKey};
  }catch{return false}
 }
 export async function deliver(request:Request,policy:Policy,asset:()=>Promise<Uint8Array>,transport:typeof fetch=fetch){

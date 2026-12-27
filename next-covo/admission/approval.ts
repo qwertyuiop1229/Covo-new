@@ -9,7 +9,7 @@ import {openDB} from 'idb';
 import type {Timestamp} from 'firebase/firestore';
 
 export type Entry={keys:DevicePublicKeys, email:string, provider:string, created:Timestamp,
-  status:'pending'|'approved', signature?:string};
+  status:'pending'|'approved', signature?:string, deviceName?:string};
 const algorithm={name:'ECDSA',namedCurve:'P-256'};
 const signing={name:'ECDSA',hash:'SHA-256'};
 

@@ -98,6 +98,8 @@ function mountUpdates(){
       .replace("{ requestId: receipt.current.requestId, reason, operation }","{ requestId: receipt.current.requestId, reason, operation, version:details?.revision }")
       .replace("{ action: 'start', confirmation: server, reason }","{ action: 'start', confirmation: server, reason, version:job.revision }")}));
     b.onLoad({filter:/SessionRevocationPanel\.tsx$/},a=>({loader:'tsx',contents:read(a.path)
+     .replace('ログイン中の端末','すべての端末からログアウト')
+     .replace('すべての端末とブラウザーからログアウトできます。再ログインすると、登録済み端末の鍵を引き続き使えます。','この端末を含むすべての端末からログアウトします。登録済みの端末は、再ログインすると引き続き使えます。')
       .replace("../firebase","../../next-covo/admission/auth-bridge")
       .replace("platformReauthentication } from '../services/platformControlClient'","providerFor as platformReauthentication } from '../../next-covo/full-app/removal'")
       .replace("import { requestWithTimeout } from '../services/securityApiClient';","import {nextAction} from '../../next-covo/full-app/actions';")
@@ -143,6 +145,8 @@ export function AccountDeletionPanel`)
     b.onLoad({filter:/[\\/]src[\\/]components[\\/]UserSettingsModal\.tsx$/},a=>{
      const source=read(a.path);
      const next=source.replace(/\{isFirebaseMode && hasLoginProof\(firebaseUser\) && \(chatLock[^]*?<\/details>\)\}/,m=>m.replace('hasLoginProof(firebaseUser)','nextAuth.currentUser').replaceAll('firebaseUser','nextAuth.currentUser'))
+      .replace('使える端末、機種変更に備える回復コード、このブラウザーのチャットロックを管理できます。','使っている端末を確認し、紛失や機種変更に備えられます。')
+      .replace(/<p className="text-sm text-\[var\(--dc-text-secondary\)\]">\s*端末鍵の登録と確認は、メールを確認済みのアカウントで利用できます。\s*<\/p>/,'null')
       .replace('useChatLock(firebaseUser?.uid)','useChatLock(nextAuth.currentUser?.uid)')
       .replace(/\{!chatLock && isFirebaseMode && firebaseUser && lifecycleConfigured && directoryOwner[^\n]+DeviceLifecyclePanel[^\n]+/,"{!chatLock && isFirebaseMode && nextAuth.currentUser && <><KeyBackup/><section className=\"covo-section\"><h3>この端末</h3><p>端末追加の申請確認や、この端末からのログアウトができます。</p><button type=\"button\" className=\"covo-secondary\" onClick={()=>window.dispatchEvent(new Event('covo-open-device-tools'))}>端末の操作を開く</button></section></>}")
       .replace("isFirebaseMode && lifecycleConfigured && hasLoginProof(firebaseUser) && <SessionRevocationPanel user={firebaseUser}", "isFirebaseMode && nextAuth.currentUser && <SessionRevocationPanel user={nextAuth.currentUser}")
@@ -163,8 +167,9 @@ export function AccountDeletionPanel`)
       .replace('!isFirebaseMode || !firebaseUser ? <p>ログイン後に設定できます。','!isFirebaseMode || !nextAuth.currentUser ? <p>ログイン後に設定できます。')
       .replace(/onSubmit=\{isFirebaseMode && lifecycleConfigured && hasLoginProof\(firebaseUser\)[^]*? : undefined\}/,"onSubmit={submitNextReport}").replace('account={firebaseUser?.uid}', 'account={state.currentUserId}').replace("import {LoginMethods} from './LoginMethods';","import {LinkedMethods} from '../../next-covo/full-app/linked';")
       .replace(/isFirebaseMode && firebaseUser && <LoginMethods [^\n]+?\/>/,"isFirebaseMode && <LinkedMethods uid={state.currentUserId} onLinked={()=>refreshMethods(n=>n+1)}/>");
-     assert.ok(next.includes('<LinkedMethods uid='));
-     return {contents:"import {KeyBackup} from '../../next-covo/full-app/key-backup';\nimport {auth as nextAuth} from '../../next-covo/admission/auth-bridge';import {updatePassword,sendPasswordResetEmail} from 'firebase/auth';import {submitNextReport,nextAction} from '../../next-covo/full-app/actions';\n"+next,loader:'tsx'};
+     const withDeviceName=next.replace('<section className="covo-account-danger" aria-labelledby="covo-account-removal-heading">','{isFirebaseMode && nextAuth.currentUser && <DeviceNameSettings key={nextAuth.currentUser.uid} user={nextAuth.currentUser}/>}<section className="covo-account-danger" aria-labelledby="covo-account-removal-heading">');
+     assert.ok(withDeviceName.includes('<LinkedMethods uid=')&&withDeviceName.includes('<DeviceNameSettings key='));
+     return {contents:"import {KeyBackup} from '../../next-covo/full-app/key-backup';\nimport {DeviceNameSettings} from '../../next-covo/full-app/device-name-settings';\nimport {auth as nextAuth} from '../../next-covo/admission/auth-bridge';import {updatePassword,sendPasswordResetEmail} from 'firebase/auth';import {submitNextReport,nextAction} from '../../next-covo/full-app/actions';\n"+withDeviceName,loader:'tsx'};
     });
     b.onResolve({filter:/^\.\/workspace$/},a=>a.importer.endsWith('start.ts')?{path:resolve(here,'bridge.tsx')}:undefined);
     b.onResolve({filter:/^\.\/components\/ChatArea$/},()=>({path:resolve(here,'bridge.tsx')}));

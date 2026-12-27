@@ -11,6 +11,7 @@ import {
 } from 'firebase/auth';
 import { Mail, Lock, User as UserIcon, AtSign, ArrowRight, RefreshCw, CheckCircle2, LogOut, Sparkles } from 'lucide-react';
 import { auth, googleProvider, sendCovoVerificationEmail } from './auth-bridge';
+import {deviceNameLimit,suggestedDeviceName} from './device-name';
 import { formatFirebaseAuthErrorJa, HANDLE_MIN, HANDLE_MAX, isValidHandle, normalizeHandle } from '../../src/utils/authFields';
 
 function loginError(code:string){
@@ -19,7 +20,7 @@ function loginError(code:string){
  return formatFirebaseAuthErrorJa(code);
 }
 interface AuthScreenProps {
-  applyManually?:()=>Promise<void>;
+  applyManually?:(deviceName:string)=>Promise<void>;
   pendingVerificationUser: FirebaseUser | null;
   onVerificationConfirmed: () => Promise<void>;
   onPrepareSignupHandle: (displayName: string, handle: string) => void;
@@ -35,6 +36,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [handle, setHandle] = useState('');
+  const [deviceName,setDeviceName]=useState(()=>suggestedDeviceName());
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const errorNotice=useRef<HTMLDivElement>(null);
   useEffect(()=>{if(errorMsg)errorNotice.current?.scrollIntoView({block:'nearest'})},[errorMsg]);
@@ -258,7 +260,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   <RefreshCw className="w-3.5 h-3.5" />
                   <span>確認メールを送る</span>
                 </button>
-                {applyManually && <button type="button" className="covo-secondary" disabled={busy} onClick={()=>void applyManually()}>確認メールなしで管理者に申請</button>}
+                {applyManually && <>
+                  <label className="grid gap-1 text-sm">この端末の名前（任意）<input name="deviceName" className="covo-field w-full" value={deviceName} onChange={event=>setDeviceName(event.target.value)} maxLength={deviceNameLimit} placeholder="例 自宅の端末" disabled={busy}/></label>
+                  <button type="button" className="covo-secondary" disabled={busy} onClick={()=>void applyManually(deviceName)}>確認メールなしで管理者に申請</button>
+                </>}
                 <button
                   type="button"
                   disabled={busy}

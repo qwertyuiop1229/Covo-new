@@ -433,7 +433,8 @@ walkthrough: try{
    await phone.evaluate(()=>window.mockGoogle('reviewer@example.com'));
    await phone.reload();
    if(swap)await phone.getByText('登録済みの端末を交換する').click();
-   await click(phone,swap?'2台目の交換を申請する':'運営コンソールに申請する');
+   if(swap)await phone.locator('[data-replace-device-slot="1"]').click();
+   else await click(phone,'運営コンソールに申請する');
    const code=await phone.locator('output').innerText();
    async function pending(){
     let state;
@@ -676,10 +677,10 @@ walkthrough: try{
  await mail.context().setOffline(true);
  await click(second,'個チャ');await second.fill('input[aria-label=メッセージ]','切断中');await click(second,'送信');await see(second,'受信 切断中');
  const alternative=await open(360);await password(alternative,email,false);
- await alternative.getByText('登録済みの端末を交換する').click();await click(alternative,'2台目を交換・管理者に入れ替えを申請');await see(alternative,'入れ替えの確認中です');
+ await alternative.getByText('登録済みの端末を交換する').click();await alternative.locator('[data-replace-device-slot="1"]').click();await see(alternative,'入れ替えの確認中です');
  await alternative.setViewportSize({width:320,height:568});
  assert.ok(await alternative.evaluate(()=>document.documentElement.scrollWidth<=innerWidth&&document.documentElement.scrollHeight<=innerHeight));
- await click(reviewer,'端末の申請を確認');await see(reviewer,'2台目を入れ替えますか？');
+ await click(reviewer,'端末の申請を確認');await see(reviewer,'端末を交換しますか？');
  assert.equal(await reviewer.locator('output').innerText(),await alternative.locator('output').innerText());
  const visibility=state=>alternative.evaluate(value=>{
   Object.defineProperty(document,'visibilityState',{value,configurable:true});

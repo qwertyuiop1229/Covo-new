@@ -336,8 +336,8 @@ export async function exercise({count,liveTest,mail,g,click:press,see:waitText,h
   await click(phone,'フレンドに戻る');await click(phone,'サーバー');await click(phone,'放課後の部屋');await click(phone,'# 一般');await see(phone,'追加した端末から');
  }
  let replacement=await open(390);await password(replacement,email,false);
- await click(replacement,'管理者に入れ替えを申請');await see(replacement,'入れ替えの確認中です');
- await click(reviewer,'端末の申請を確認');await see(reviewer,'2台目を入れ替えますか？');
+ await replacement.locator('[data-replace-device-slot="1"]').click();await see(replacement,'入れ替えの確認中です');
+ await click(reviewer,'端末の申請を確認');await see(reviewer,'端末を交換しますか？');
  assert.equal(await reviewer.locator('output').innerText(),await replacement.locator('output').innerText());
  await click(reviewer,'許可する');
  await see(phone,'この端末の利用は終了しました');
@@ -379,7 +379,7 @@ export async function exercise({count,liveTest,mail,g,click:press,see:waitText,h
  assert.equal(await replacement.getByText('届いたよ！',{exact:true}).count(),0);
  console.log('direct offline primary, encrypted history, retraction after restore passed');
 assert.equal(await phone.getByRole('log').count(),0);
- await phone.reload();await see(phone,'2台目を入れ替えますか？');
+ await phone.reload();await see(phone,'端末を交換しますか？');
  console.log('direct replacement and revoked passed',liveTest?count():JSON.stringify(host.metrics()));
  if(liveTest){
   const backup=(await liveTest.db.prepare('SELECT * FROM dm_archive').all()).results;

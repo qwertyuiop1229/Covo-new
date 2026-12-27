@@ -110,6 +110,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   }
   if(op==='file'&&r.status===429)throw Error('media-limit');
   if(op==='stopDevice'&&r.status>=500)throw Error('temporary');
+  if(r.status===401&&live()&&user.auth.currentUser===user){await user.auth.signOut();throw Error('channelChanged')}
   if(r.status===403)throw Error('access');check(live()&&r.ok);
   if(op==='watch')return r.body.getReader();
   if(op==='file'&&fields.cmd==='get')return r.arrayBuffer();
@@ -122,6 +123,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  const unbind=bindNext?.(async(op,data,signal)=>{
   check(live());
   if(op==='stopDevice')return retryFinish(()=>live()&&user.auth.currentUser===user,()=>call(op,{old:data.old}));
+  if(op==='logoutDevice')return call(op,{old:data.old});
   if(op==='keyBackup')return call(op,{backup:data.backup,previous:data.previous});
   if(op==='revoke')return call(op,{});
   if(op==='rename'||op==='moveFolder'){

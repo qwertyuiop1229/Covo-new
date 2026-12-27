@@ -44,6 +44,14 @@ service cloud.firestore {
         && k.accountSigningPublicKey.size() == 122 && k.deviceSigningPublicKey.size() == 122
         && k.agreementPublicKey.size() == 122 && k.accountSignature.size() == 86 && k.deviceSignature.size() == 86;
     }
+    function validDeviceName(row) {
+      return !('deviceName' in row) ||
+        (row.deviceName is string && row.deviceName.size() <= 48 && row.deviceName.matches('^.{1,48}$'));
+    }
+    function renamedDevice(before,after) {
+      return before.status=='approved' && after.diff(before).affectedKeys().hasOnly(['deviceName'])
+        && 'deviceName' in after && validDeviceName(after);
+    }
     match /reviewers/{uid} {
       allow get: if reviewer() && (request.auth.uid == uid || recentReviewer() &&
         get(/databases/$(database)/documents/reviewers/$(request.auth.uid)).data.manageGrants == true);
@@ -89,7 +97,7 @@ service cloud.firestore {
       return signer() && p.primary==true && p.method=='admin' && p.status=='pending' && a.status=='approved'
         && request.time.toMillis()-p.created.toMillis()<600000 && p.parentId==a.keys.deviceId
         && p.keys.accountSigningPublicKey==a.keys.accountSigningPublicKey
-        && n.keys==p.keys && n.created==p.created && n.provider==p.provider && n.provider==a.provider
+        && n.keys==p.keys && n.get('deviceName','')==p.get('deviceName','') && n.created==p.created && n.provider==p.provider && n.provider==a.provider
         && n.email==a.email && n.status=='approved' && n.replaced==p.parentId
         && n.retired==a.get('retired',[]).concat([p.parentId]) && !(n.keys.deviceId in n.retired)
         && n.reviewer==request.auth.uid && n.reviewed==request.time && signatureFormat(n.signature)
@@ -101,11 +109,12 @@ service cloud.firestore {
       return link.keys.deviceId==link.swap.old && link.parentId==n.replaced && k.parentId==n.keys.deviceId
        && k.get('retired',[])==link.get('retired',[])
        && k.get('extras',{}).keys()==link.get('extras',{}).keys()
-       && k.keys==link.keys && k.email==link.email && k.created==link.created && k.provider==link.provider
+       && k.keys==link.keys && k.get('deviceName','')==link.get('deviceName','') && k.get('signedOutAt',0)==link.get('signedOutAt',0) && k.email==link.email && k.created==link.created && k.provider==link.provider
        && k.status=='approved' && k.method=='admin' && !('swap' in k) && !('old' in k)
        && k.reviewer==request.auth.uid && k.reviewed==request.time && signatureFormat(k.signature);
     }
     match /applications/{uid} {
+      allow update: if renamedDevice(resource.data,request.resource.data) && owner(uid);
       allow update: if primaryChange(uid) && getAfter(/databases/$(database)/documents/keyRecovery/$(uid)).data.device==request.resource.data.keys.deviceId;
       allow delete: if ownRemoval(uid) && resource.data.status=='approved'
         && !existsAfter(/databases/$(database)/documents/secondDevice/$(uid));
@@ -113,7 +122,7 @@ service cloud.firestore {
         || resource.data.status == 'pending'
         || (resource.data.status == 'approved' && get(/databases/$(database)/documents/reviewers/$(resource.data.reviewer)).data.active == true)));
       allow list: if signerReader() && request.query.limit <= 30;
-      allow create: if applicant(uid) && accepting() && request.resource.data.keys().hasOnly(['keys','email','created','status','provider'])
+      allow create: if applicant(uid) && accepting() && request.resource.data.keys().hasOnly(['keys','email','created','status','provider','deviceName']) && validDeviceName(request.resource.data)
         && request.resource.data.created == request.time
         && request.resource.data.email == request.auth.token.email
         && request.resource.data.provider == (unconfirmed() ? 'password-manual' : request.auth.token.firebase.sign_in_provider)
@@ -132,6 +141,20 @@ service cloud.firestore {
         && request.resource.data.changed == request.time;
     }
     match /secondDevice/{uid} {
+      function activeName(row) {
+        return !(row.keys.deviceId in resource.data.get('retired',[]));
+      }
+      function renamedSlot(slot) {
+        let old = resource.data.extras;
+        let next = request.resource.data.extras;
+        return slot in old && slot in next && next.diff(old).affectedKeys().hasOnly([slot])
+          && activeName(old[slot]) && renamedDevice(old[slot],next[slot]);
+      }
+      allow update: if resource.data.status=='approved'
+        && ((renamedDevice(resource.data,request.resource.data) && activeName(resource.data))
+          || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['extras'])
+            && (renamedSlot('2') || renamedSlot('3') || renamedSlot('4') || renamedSlot('5'))))
+        && owner(uid) && eligible();
       allow delete: if resource.data.status=='pending' && primaryChange(uid);
       allow update: if resource.data.status=='approved' && resource.data.get('swap',{}).get('primary',false) && primaryChange(uid);
       allow delete: if ownRemoval(uid) && !existsAfter(/databases/$(database)/documents/applications/$(uid));
@@ -142,7 +165,7 @@ service cloud.firestore {
       }
       function fresh(){
         let n=request.resource.data;
-        return owner(uid) && eligible() && n.keys().hasOnly(['keys','email','created','provider','status','method','parentId','primary'])
+        return owner(uid) && eligible() && n.keys().hasOnly(['keys','email','created','provider','status','method','parentId','primary','deviceName']) && validDeviceName(n)
          && (!('primary' in n) || (n.primary==true && n.method=='admin' && n.keys.accountSigningPublicKey==parent().keys.accountSigningPublicKey && n.provider==parent().provider))
          && n.email==request.auth.token.email && n.email==parent().email && n.parentId==parent().keys.deviceId
          && n.created==request.time && n.provider==request.auth.token.firebase.sign_in_provider
@@ -167,8 +190,9 @@ service cloud.firestore {
           && s.old==resource.data.keys.deviceId && s.parentId==parent().keys.deviceId
           && request.time.toMillis()-s.created.toMillis()<600000;
       }
-      allow update: if owner(uid) && eligible() && resource.data.status=='approved'
+      allow update: if resource.data.status=='approved'
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['swap'])
+        && owner(uid) && eligible()
         && (!('swap' in resource.data)||resource.data.swap.status=='denied'||request.time.toMillis()-resource.data.swap.created.toMillis()>=600000)
         && validSwap(request.resource.data.swap);
       function slotValid(s) {
@@ -197,7 +221,7 @@ service cloud.firestore {
         ('4' in m && m['4'].keys.deviceId==id)||('5' in m && m['5'].keys.deviceId==id);
       }
       function validSwap(s){
-       return s.keys().hasOnly(['email','keys','created','provider','method','status','parentId','old','primary','slot','prior']) && slotValid(s)
+       return s.keys().hasOnly(['email','keys','created','provider','method','status','parentId','old','primary','slot','prior','deviceName']) && validDeviceName(s) && slotValid(s)
         && (!('primary' in s)||(s.primary==true && s.provider==parent().provider && s.keys.accountSigningPublicKey==parent().keys.accountSigningPublicKey))
         && s.email==parent().email && s.email==request.auth.token.email && s.provider==request.auth.token.firebase.sign_in_provider
         && !(s.keys.deviceId in resource.data.get('retired',[]))
@@ -205,7 +229,7 @@ service cloud.firestore {
         && s.created==request.time && s.status=='pending' && s.method=='admin' && s.old==resource.data.keys.deviceId
         && s.parentId==parent().keys.deviceId && validKeys(s.keys,uid) && s.keys.deviceId!=s.old && !(s.keys.deviceId in parent().get('retired',[])) && s.keys.deviceId!=s.parentId;
       }
-      allow update: if changing() && ((!resource.data.swap.get('primary',false) && !('slot' in resource.data.swap)
+      allow update: if resource.data.status=='approved' && changing() && ((!resource.data.swap.get('primary',false) && !('slot' in resource.data.swap)
        && request.resource.data.get('extras',{})==resource.data.get('extras',{})
        && request.resource.data.diff(resource.data.swap).affectedKeys().hasOnly(['status','signature','reviewed','reviewer','extras','retired'])
        && request.resource.data.retired==resource.data.get('retired',[]).concat([resource.data.keys.deviceId])

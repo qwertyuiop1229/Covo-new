@@ -1,4 +1,5 @@
 import {retryFinish} from './retry-finish';
+import {deviceLabel,deviceNameLimit,registrationDeviceName,sameDeviceName,suggestedDeviceName} from './device-name';
 import {prepareHistory,rememberHistory} from '../full-app/history-key';
 import {prepare,recover,authorizeChange,type Standby} from './standby';
 import {installStandby} from './approval';
@@ -152,7 +153,7 @@ function login(){
  alert.textContent="";
  showLogin(null,refresh);
 }
-function verification(user:User,apply?:()=>Promise<void>){
+function verification(user:User,apply?:(deviceName:string)=>Promise<void>){
  endWait();
  displayedUid=user.uid;
  showLogin(user,async()=>{
@@ -162,7 +163,7 @@ function verification(user:User,apply?:()=>Promise<void>){
   else await run(refresh);
  },apply);
 }
-type Pair=Entry & {retired?:string[],extras?:Record<string,Pair>,slot?:string,prior?:string,primary?:boolean,swap?:Pair,old?:string,method:'admin'|'device',parentId:string,reviewer?:string};
+type Pair=Entry & {retired?:string[],extras?:Record<string,Pair>,slot?:string,prior?:string,signedOutAt?:number,primary?:boolean,swap?:Pair,old?:string,method:'admin'|'device',parentId:string,reviewer?:string};
 function pairScope(p:Pair){
  return JSON.stringify(['Covo link v1',scope,p.method,p.parentId,...(p.old?[p.old]:[]),...(p.slot?[p.slot,p.prior??'']:[])]);
 }
@@ -172,14 +173,25 @@ async function numberFor(uid:string,p:Pair){
  return String(new DataView(bytes).getUint32(0)%1000000).padStart(6,'0').replace(/^(...)/,'$1 ');
 }
 function pairRef(uid:string){return doc(db,'secondDevice',uid)}
+function deviceNameField(existing:Entry[]=[]){
+ const suggested=suggestedDeviceName(),duplicate=existing.some(device=>sameDeviceName(device.deviceName,suggested));
+ const label=add('label','この端末の名前（任意）');
+ const field=document.createElement('input');
+ label.append(field);
+ field.type='text';field.name='deviceName';field.maxLength=deviceNameLimit;
+ field.autocomplete='off';field.placeholder='例 自宅の端末';field.value=duplicate?'':suggested;
+ if(!suggested||duplicate)add('p',duplicate?'同じ名前の端末があります。見分けやすい名前を入力してください。空欄でも登録できます。':'端末の名前を入力してください。空欄でも登録できます。');
+ return (id:string)=>registrationDeviceName(field.value,id,existing);
+}
 async function review(user:User,key:CryptoKey,uid:string,p:Pair){
  const code=await numberFor(uid,p);
  if(auth.currentUser!==user)return;
  const compare=uid===user.uid?'新しく使う端末に表示された6桁の番号と、下の番号が同じなら許可してください。':'申請した本人に6桁の番号を聞き、下の番号と同じなら許可してください。';
  const applicant=p.email+' の申請です。';
  if(p.primary)screen('最初の端末を交換しますか？',applicant+'交換すると、以前の最初の端末では利用できなくなります。'+compare,'approval');
- else if(p.slot)screen(p.prior?'端末を交換しますか？':'端末を追加しますか？',p.email+' の'+(Number(p.slot)+1)+'台目です。'+(p.prior?'交換すると、以前の端末では利用できなくなります。':'')+compare,'approval');
- else screen(p.old?'2台目を入れ替えますか？':'端末を追加しますか？',applicant+(p.old?'交換すると、以前の2台目では利用できなくなります。':'')+compare,'approval');
+ else if(p.slot)screen(p.prior?'端末を交換しますか？':'端末を追加しますか？',applicant+(p.prior?'交換すると、以前の端末では利用できなくなります。':'')+compare,'approval');
+ else screen(p.old?'端末を交換しますか？':'端末を追加しますか？',applicant+(p.old?'交換すると、選んだ端末では利用できなくなります。':'')+compare,'approval');
+ add('p','新しく使う端末 '+deviceLabel(p));
  add('output',code).setAttribute('aria-label','6桁の確認番号');
  async function answer(ok:boolean){
   if(p.method==='admin')await confirmReviewer(user);
@@ -191,17 +203,17 @@ async function review(user:User,key:CryptoKey,uid:string,p:Pair){
    if(p.old&&(row?.keys.deviceId!==p.old||now?.slot!==p.slot||now?.prior!==p.prior))throw Error("changed");
    if(auth.currentUser!==user||!now||now.status!=='pending'||!now.created.isEqual(p.created)||
       now.primary!==p.primary||now.method!==p.method||now.parentId!==p.parentId||now.provider!==p.provider||
-      now.email!==p.email||!deviceKeysEqual(now.keys,p.keys))throw Error('changed');
+      now.email!==p.email||now.deviceName!==p.deviceName||!deviceKeysEqual(now.keys,p.keys))throw Error('changed');
    if(ok&&p.primary){
     const app=doc(db,'applications',uid),prior=(await tx.get(app)).data();
     if(prior?.keys.deviceId!==p.parentId||prior.keys.accountSigningPublicKey!==p.keys.accountSigningPublicKey||p.method!=='admin')throw Error('changed');
     tx.update(doc(db,'keyRecovery',uid),{device:p.keys.deviceId});
-    tx.set(app,{keys:p.keys,email:p.email,provider:p.provider,created:p.created,status:'approved',signature,reviewer:user.uid,reviewed:serverTimestamp(),replaced:p.parentId,retired:[...(prior.retired??[]),p.parentId]});
+    tx.set(app,{keys:p.keys,...(p.deviceName?{deviceName:p.deviceName}:{}),email:p.email,provider:p.provider,created:p.created,status:'approved',signature,reviewer:user.uid,reviewed:serverTimestamp(),replaced:p.parentId,retired:[...(prior.retired??[]),p.parentId]});
     tx.set(doc(db,'streamControl','generation'),{changed:serverTimestamp()});
     if(p.old&&row){
      if(row.status!=='approved'||row.parentId!==prior.keys.deviceId||row.email!==prior.email||
        !await valid(row.method==='admin'?TRUSTED_PIN:prior.keys.deviceSigningPublicKey,pairScope(row),uid,row))throw Error('changed');
-     const retained:Pair={keys:row.keys,email:row.email,provider:row.provider,created:row.created,status:'approved',method:'admin',parentId:p.keys.deviceId};
+     const retained:Pair={keys:row.keys,...(row.deviceName?{deviceName:row.deviceName}:{}),...(row.signedOutAt?{signedOutAt:row.signedOutAt}:{}),email:row.email,provider:row.provider,created:row.created,status:'approved',method:'admin',parentId:p.keys.deviceId};
      const extras:Record<string,Pair>={};
      for(const [slot,old] of Object.entries(row.extras??{})){
       if(old.slot!==slot||old.parentId!==prior.keys.deviceId||old.method!=='admin'||!await valid(TRUSTED_PIN,pairScope(old),uid,old))throw Error('changed');
@@ -262,18 +274,28 @@ async function review(user:User,key:CryptoKey,uid:string,p:Pair){
  }
  button('許可する',()=>answer(true),true);button('心当たりがない・断る',()=>answer(false));button('戻る',refresh);leave();
 }
+function retiredLinkedDevice(u:User,initial:NonNullable<Awaited<ReturnType<typeof store.read>>>){
+  screen('この端末の利用は終了しました','チャットを使うには、この端末をもう一度登録してください。');
+  button('この端末を登録し直す',async()=>{
+   if(auth.currentUser!==u||!store.replaceRevoked)return;
+   const next=await createGeneratedDeviceVault(namespace,u.uid);
+   await store.markRegistered(u.uid,initial.publicKeys.deviceId);
+   await store.replaceRevoked(initial,next);
+   await refresh();
+  },true);leave();
+}
 async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnType<typeof store.read>>){
  const ref=pairRef(u.uid);
  const directory=(await getDocFromServer(ref)).data() as Pair|undefined;
- if(initial&&directory?.retired?.includes(initial.publicKeys.deviceId)){
-  screen("この端末の利用は終了しました","交換前の登録ではチャットを開けません。新しく登録した端末を使ってください。");leave();return;
- }
+ if(initial&&directory?.retired?.includes(initial.publicKeys.deviceId))return retiredLinkedDevice(u,initial);
  const request=Object.values(directory?.extras??{}).find(x=>x.keys.deviceId===initial?.publicKeys.deviceId)??directory;
  const own=box.dataset.reviewer===u.uid&&(parent as Entry&{reviewer?:string}).reviewer===u.uid;
  const lostApprovalDevice=()=>{if(own)button('承認に使っていた端末が手元にない場合',async()=>{location.hash='manage';await refresh()})};
  const instructions='運営コンソールを使っている端末で「端末の申請を確認」を開き、6桁の番号が同じなら「許可する」を押してください。';
  let local=initial;
  if(auth.currentUser!==u)return;
+ const existing=[parent,...(directory?.status==='approved'?[directory,...Object.values(directory.extras??{})].filter(entry=>!directory.retired?.includes(entry.keys.deviceId)):[])];
+ let nameFor=(id:string)=>registrationDeviceName(suggestedDeviceName(),id,existing);
  async function showPending(request:Pair,swap=false){
   const thisDevice=!!local&&deviceKeysEqual(local.publicKeys,request.keys);
   const code=thisDevice?await numberFor(u.uid,request):'';
@@ -358,11 +380,12 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
    const recovered=local&&local.publicKeys.accountSigningPublicKey===parent.keys.accountSigningPublicKey&&parent.provider===provider;
    if(recovered){
     screen('端末をどう使いますか？','使わなくなった端末を選んでください。管理者が許可すると、選んだ端末だけが使えなくなります。','choose');
-    button('最初の端末を交換する',async()=>{
+    nameFor=deviceNameField(existing);
+    button(deviceLabel(parent,existing)+'を交換する',async()=>{
      if(!local||auth.currentUser!==u)return;
-     await updateDoc(ref,{swap:{primary:true,email:u.email,keys:local.publicKeys,created:serverTimestamp(),provider,method:'admin',status:'pending',parentId:parent.keys.deviceId,old:request.keys.deviceId}});
+     await updateDoc(ref,{swap:{primary:true,email:u.email,keys:local.publicKeys,deviceName:nameFor(local.publicKeys.deviceId),created:serverTimestamp(),provider,method:'admin',status:'pending',parentId:parent.keys.deviceId,old:request.keys.deviceId}});
      await refresh();
-    },true);
+    },true).dataset.replaceDeviceSlot='primary';
    }
    const slots=['2','3','4','5'];
    const available=request.retired?.includes(request.keys.deviceId)?'1':slots.find(k=>!request.extras?.[k]||request.retired?.includes(request.extras[k].keys.deviceId));
@@ -370,29 +393,30 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
     if(!local){local=await createGeneratedDeviceVault(namespace,u.uid);await store.add({...local,firstRegistrationPending:true})}
     if(auth.currentUser!==u||!request)return;
     const prior=request.extras?.[slot]?.keys.deviceId;
-    await updateDoc(ref,{swap:{...(slot==='1'?{}:{slot}),...(prior?{prior}:{}),email:u.email,keys:local.publicKeys,created:serverTimestamp(),provider,method:'admin',status:'pending',parentId:parent.keys.deviceId,old:request.keys.deviceId}});
+    await updateDoc(ref,{swap:{...(slot==='1'?{}:{slot}),...(prior?{prior}:{}),email:u.email,keys:local.publicKeys,deviceName:nameFor(local.publicKeys.deviceId),created:serverTimestamp(),provider,method:'admin',status:'pending',parentId:parent.keys.deviceId,old:request.keys.deviceId}});
     await refresh();
    }
    if(!recovered){
     screen(available?'この端末を追加しますか？':'交換する端末を選んでください',
      available?'登録済み '+(1+[request,...Object.values(request.extras??{})].filter(r=>!request.retired?.includes(r.keys.deviceId)).length)+' / 6台。追加すると、今の端末も使い続けられます。':'使わなくなった端末を選んでください。ほかの端末はそのまま使えます。','choose');
    }
+   if(!recovered)nameFor=deviceNameField(existing);
    if(available)button('この端末を追加する',()=>extra(available),!recovered);
    if(!recovered)add('p',own?'追加・交換の申請は、運営コンソールを使っている端末で確認してください。':'追加・交換の申請は管理者が確認します。');
    const choose=add('details','');choose.className='device-replace-list';const heading=document.createElement('summary');heading.textContent='登録済みの端末を交換する';choose.append(heading);
    choose.open=!available;
    for(const [k,v] of Object.entries(request.extras??{})){
     if(request.retired?.includes(v.keys.deviceId))continue;
-    button((Number(k)+1)+'台目を交換・'+new Date(v.created.toMillis()).toLocaleDateString('ja-JP'),()=>extra(k));
+    button(deviceLabel(v,existing)+'を交換する',()=>extra(k)).dataset.replaceDeviceSlot=k;
     choose.append(box.lastElementChild!);
    }
    if(available!=='1'){
-   button(recovered?'2台目を交換する':own?'2台目の交換を申請する':'2台目を交換・管理者に入れ替えを申請',async()=>{
+   button(deviceLabel(request,existing)+'を交換する',async()=>{
     if(!local){local=await createGeneratedDeviceVault(namespace,u.uid);await store.add({...local,firstRegistrationPending:true})}
     if(auth.currentUser!==u)return;
-    await updateDoc(ref,{swap:{email:u.email,keys:local.publicKeys,created:serverTimestamp(),provider,method:'admin',status:'pending',parentId:parent.keys.deviceId,old:request.keys.deviceId}});
+    await updateDoc(ref,{swap:{email:u.email,keys:local.publicKeys,deviceName:nameFor(local.publicKeys.deviceId),created:serverTimestamp(),provider,method:'admin',status:'pending',parentId:parent.keys.deviceId,old:request.keys.deviceId}});
     await refresh();
-   });choose.append(box.lastElementChild!);
+   }).dataset.replaceDeviceSlot='1';choose.append(box.lastElementChild!);
    }
    if(!choose.querySelector('button'))choose.remove();
    lostApprovalDevice();recovery();leave();return;
@@ -408,10 +432,16 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
 
   if(!LOCAL||location.pathname==='/friends'){
    const title=box.querySelector('h1');
+   const signedInAt=Number((await u.getIdTokenResult()).claims.auth_time);
+   if(auth.currentUser!==u||title!==box.querySelector('h1'))return;
    const stop=onSnapshot(ref,{includeMetadataChanges:true},snap=>{
     if(snap.metadata.fromCache||snap.metadata.hasPendingWrites)return;
     const pair=request.slot?snap.data()?.extras?.[request.slot]:snap.data();
-    if(snap.data()?.retired?.includes(local?.publicKeys.deviceId)||pair?.status!=='approved'||pair.keys?.deviceId!==local?.publicKeys.deviceId)revoke();
+    if(Number(pair?.signedOutAt??0)>=signedInAt&&auth.currentUser===u&&box.querySelector('h1')===title){void signOut(auth);return}
+    if(snap.data()?.retired?.includes(local?.publicKeys.deviceId)&&local&&auth.currentUser===u&&box.querySelector('h1')===title){
+     retiredLinkedDevice(u,local);return;
+    }
+    if(pair?.status!=='approved'||pair.keys?.deviceId!==local?.publicKeys.deviceId)revoke();
    },()=>revoke());
    function revoke(){
     if(auth.currentUser!==u||box.querySelector('h1')!==title)return;
@@ -427,21 +457,24 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
  async function ask(method:'admin'|'device',primary=false){
   if(!local){local=await createGeneratedDeviceVault(namespace,u.uid);await store.add({...local,firstRegistrationPending:true})}
   if(auth.currentUser!==u)return;
-  await setDoc(ref,{...(primary?{primary:true}:{}),email:u.email,keys:local.publicKeys,created:serverTimestamp(),provider,method,status:'pending',parentId:parent.keys.deviceId});
+  await setDoc(ref,{...(primary?{primary:true}:{}),email:u.email,keys:local.publicKeys,deviceName:nameFor(local.publicKeys.deviceId),created:serverTimestamp(),provider,method,status:'pending',parentId:parent.keys.deviceId});
   await refresh();
  }
  if(local&&local.publicKeys.accountSigningPublicKey===parent.keys.accountSigningPublicKey&&local.publicKeys.deviceId!==parent.keys.deviceId&&parent.provider===provider){
   screen('端末をどう使いますか？','今の端末を残すなら追加、使わなくなった端末があるなら交換を選んでください。どちらも承認が必要です。','choose');
-  button('最初の端末を交換する',()=>ask('admin',true),true);
+  nameFor=deviceNameField(existing);
+  button(deviceLabel(parent,existing)+'を交換する',()=>ask('admin',true),true).dataset.replaceDeviceSlot='primary';
   button(own?'運営コンソールに申請する':'手元にないので管理者に頼む',()=>ask('admin'));
   if(!own)button('普段の端末に申請する',()=>ask('device'));
   lostApprovalDevice();leave();return;
  }
  if(own){
   screen('この端末でも使いますか？','運営コンソールを使っている端末で、この端末の追加を許可してください。登録後は、この端末で番号を確認する必要はありません。','choose');
+  nameFor=deviceNameField(existing);
   button('運営コンソールに申請する',()=>ask('admin'),true);lostApprovalDevice();recovery();leave();return;
  }
  screen('この端末でも使いますか？','普段使う端末から許可できます。手元になければ、管理者に頼んでください。','choose');
+ nameFor=deviceNameField(existing);
  button('普段の端末に申請する',()=>ask('device'),true);
  button('手元にないので管理者に頼む',()=>ask('admin'));recovery();leave();
 }
@@ -629,6 +662,7 @@ async function refresh(){
    screen('最初は管理者登録をしたブラウザーで開いてください','そこでチャットを始めると、この端末も追加できます。');button('もう一度確認',refresh);leave();return;
   }
   screen('このアカウントでチャットを始めますか？',u.email+' を使います。次回からこの端末の登録は不要です。');
+  const nameFor=snapshot.exists()?null:deviceNameField();
   button('チャットを始める',async()=>{
    let v=await store.read(u.uid);
    if(!v&&!snapshot.exists()){
@@ -637,7 +671,7 @@ async function refresh(){
    }
    if(!v||!v.localUnlock||auth.currentUser!==u||locked(u))throw Error('vault');
    const keys=v.publicKeys;
-   if(!snapshot.exists())await setDoc(ref,{keys,email:u.email,created:serverTimestamp(),status:'pending',provider:'google.com'});
+   if(nameFor)await setDoc(ref,{keys,email:u.email,deviceName:nameFor(keys.deviceId),created:serverTimestamp(),status:'pending',provider:'google.com'});
    await runTransaction(db,async tx=>{
     const a=(await tx.get(ref)).data() as Entry;
     if(!a||a.provider!=='google.com'||a.email!==u.email||!deviceKeysEqual(keys,a.keys))throw Error('changed');
@@ -650,7 +684,7 @@ async function refresh(){
   },true);leave();return;
  }
  if(!snapshot.exists()){
-  const apply=async()=>{
+  const apply=async(nameFor:(id:string)=>string)=>{
    let vault=await store.read(u.uid);
    if(!vault){
     vault=await createGeneratedDeviceVault(namespace,u.uid);
@@ -658,7 +692,7 @@ async function refresh(){
    }
    if(auth.currentUser!==u) return;
    if(vault.registered || !vault.localUnlock)throw Error('vault');
-   try{   await setDoc(ref,{keys:vault.publicKeys,email:u.email,created:serverTimestamp(),status:'pending',provider:manual?'password-manual':token.signInProvider});}
+   try{   await setDoc(ref,{keys:vault.publicKeys,email:u.email,deviceName:nameFor(vault.publicKeys.deviceId),created:serverTimestamp(),status:'pending',provider:manual?'password-manual':token.signInProvider});}
    catch(error){
     if((error as {code?:string}).code==='permission-denied'&&(await getDocFromServer(doc(db,'serviceState','admission'))).data()?.paused){
      screen('現在、新規申請の受付を停止しています','しばらくしてからもう一度お試しください。');leave();return;
@@ -667,9 +701,10 @@ async function refresh(){
    }
    waiting();
   };
-  if(manual)return verification(u,()=>run(apply));
+  if(manual)return verification(u,(name)=>run(()=>apply(id=>registrationDeviceName(name,id))));
   screen('利用を申請しますか？',u.email+(personal?' で申請します。元の管理画面で「申請一覧を更新」を押して承認してください。':' で申請します。許可されたら、この画面に戻ってください。'));
-  button('管理者に申請する',apply,true);leave();return;
+  const nameFor=deviceNameField();
+  button('管理者に申請する',()=>apply(nameFor),true);leave();return;
  }
  const entry=snapshot.data() as Entry;
  if(manual&&entry.provider!=='password-manual')return verification(u);

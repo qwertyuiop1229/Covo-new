@@ -1,19 +1,30 @@
 export function adminService(auth,db){
  return async req=>{
-  if(req.method==='POST'&&req.url==='https://auth.internal/stopDevice'){
+  const logout=req.url==='https://auth.internal/logoutDevice';
+  if(req.method==='POST'&&(logout||req.url==='https://auth.internal/stopDevice')){
    const {uid,device,old}=await req.json();
-   if(!/^[\w-]{1,128}$/.test(uid)||!/^[-\w]{22}$/.test(old)||old===device)return new Response(null,{status:400});
+   if(!/^[\w-]{1,128}$/.test(uid)||!/^[-\w]{22}$/.test(old)||!/^[-\w]{22}$/.test(device)||(logout&&old===device))return new Response(null,{status:400});
    const ref=db.doc('secondDevice/'+uid);
+   const signedOutAt=Math.floor(Date.now()/1000);
    await db.runTransaction(async t=>{
     const app=(await t.get(db.doc('applications/'+uid))).data();
     const row=(await t.get(ref)).data();
-    if(!app||app.status!=='approved'||app.keys.deviceId!==device||row?.parentId!==device||row.status!=='approved')throw Error('access');
-    if(row.retired?.includes(old))return;
-    if(![row,...Object.values(row.extras??{})].some(x=>x.keys.deviceId===old&&x.status==='approved'))throw Error('changed');
-    t.update(ref,{retired:[...(row.retired??[]),old]});
+    if(!app||app.status!=='approved'||row?.parentId!==app.keys.deviceId||row.status!=='approved'||old===app.keys.deviceId||
+     (app.keys.deviceId!==device&&(logout||old!==device)))throw Error('access');
+    if(row.retired?.includes(old)){if(logout)throw Error('changed');return}
+    const slot=Object.keys(row.extras??{}).find(key=>row.extras[key].keys.deviceId===old);
+    const target=slot?row.extras[slot]:row;
+    if(target.keys.deviceId!==old||target.status!=='approved')throw Error('changed');
+    if(logout){
+     if(slot){
+      if(!/^[2-5]$/.test(slot))throw Error('changed');
+      t.update(ref,{['extras.'+slot+'.signedOutAt']:signedOutAt});
+     }
+     else t.update(ref,{signedOutAt});
+    }else t.update(ref,{retired:[...(row.retired??[]),old]});
     t.set(db.doc('streamControl/generation'),{changed:new Date()});
    });
-   return new Response(null,{status:204});
+   return logout?Response.json({signedOutAt}):new Response(null,{status:204});
   }
   if(req.method==='POST'&&req.url==='https://auth.internal/standby'){
    const {uid,at,mode,backup,previous,active,cutoff}=await req.json();

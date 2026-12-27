@@ -345,6 +345,46 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   await g.context().setOffline(false);
   await send(phone,g,'自動で準備した端末から');
   console.log('DM device prepared without opening either thread, offline did not freeze the room, existing history and new send passed');
+  const settings=async(page,section)=>{
+   await page.locator('.covo-app-shell').getByLabel('ユーザー設定',{exact:true}).click();
+   if(section!=='マイアカウント')await click(page,section);
+  };
+  const close=page=>page.getByLabel('設定を閉じる',{exact:true}).click();
+  await phone.setViewportSize({width:1280,height:800});
+  await settings(phone,'マイアカウント');
+  await phone.getByLabel('端末名',{exact:true}).fill('持ち歩き用');
+  await click(phone,'端末名を保存');
+  await phone.locator('.covo-notice-card').getByText('端末名を保存しました。',{exact:true}).waitFor();
+  await close(phone);
+  await settings(mail,'マイアカウント');
+  await mail.getByLabel('端末名',{exact:true}).fill('持ち歩き用');
+  await click(mail,'端末名を保存');
+  await mail.getByText('同じ名前の端末があります。別の名前を入力してください。',{exact:true}).waitFor();
+  await click(mail,'セキュリティセンター');
+  let item=mail.getByRole('listitem',{name:'持ち歩き用',exact:true});
+  await item.getByRole('button',{name:'名前を変更',exact:true}).click();
+  await item.getByLabel('端末名',{exact:true}).fill('出先用');
+  await item.getByRole('button',{name:'端末名を保存',exact:true}).click();
+  item=mail.getByRole('listitem',{name:'出先用',exact:true});
+  await item.getByRole('button',{name:'ログアウト',exact:true}).click();
+  await item.getByRole('button',{name:'ログアウトする',exact:true}).click();
+  await mail.locator('.covo-notice-card').getByText('選んだ端末からログアウトしました。',{exact:true}).waitFor();
+  await phone.getByRole('button',{name:'ログイン',exact:true}).waitFor();
+  await new Promise(resolve=>setTimeout(resolve,1100));
+  await password(phone,email,false);
+  await phone.locator('.covo-app-shell').first().waitFor();
+  await item.getByRole('button',{name:'登録を削除',exact:true}).click();
+  await item.getByRole('button',{name:'登録を削除する',exact:true}).click();
+  await item.waitFor({state:'detached'});
+  await phone.locator('.covo-app-shell').first().waitFor({state:'detached'});
+  if(await phone.getByRole('button',{name:'ログイン',exact:true}).count())await password(phone,email,false);
+  await phone.getByRole('button',{name:'この端末を登録し直す',exact:true}).click();
+  await phone.getByRole('button',{name:'この端末を追加する',exact:true}).waitFor();
+  assert.equal(await phone.locator('.covo-app-shell').count(),0);
+  await close(mail);
+  await open(mail,'dev');
+  await send(mail,g,'元の端末は利用可能');
+  console.log('current name, remote rename, per-device logout, login without re-enrollment, device removal, and primary unaffected passed');
   return;
  }
  if(process.env.COVO_SIX_TEST){
@@ -355,7 +395,7 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
    if(n>=7){
     await fresh.getByText('交換する端末を選んでください').waitFor();
     assert.equal(await fresh.getByText('この端末を追加する',{exact:true}).count(),0);
-    await fresh.getByRole('button',{name:n===7?/3台目を交換/:/2台目を交換/}).click();
+    await fresh.locator('[data-replace-device-slot="'+(n===7?'2':'1')+'"]').click();
    }else await click(fresh,n===2?'手元にないので管理者に頼む':'この端末を追加する');
    const code=await fresh.locator('output').innerText();
    await click(reviewer,'端末の申請を確認');
@@ -397,14 +437,14 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   assert.equal((await liveTest.db.prepare("SELECT count(*) n FROM devices WHERE uid=(SELECT uid FROM handles WHERE name='sora') AND revoked=0").first()).n,6);
   if(process.env.COVO_K){
    await mail.locator('.covo-app-shell').getByLabel('ユーザー設定',{exact:true}).click();
-   await click(mail,'セキュリティセンター');await mail.locator('summary').filter({hasText:'端末一覧'}).click();await click(mail,'4台目の利用を停止');
+   await click(mail,'セキュリティセンター');await mail.getByRole('listitem').filter({has:mail.getByRole('button',{name:'登録を削除',exact:true})}).nth(2).getByRole('button',{name:'登録を削除',exact:true}).click();
    let tries=0;
    await mail.route('**/direct',async route=>{
     if(route.request().method()!=='POST'||route.request().postDataJSON()?.op!=='stopDevice'||++tries>1)return route.continue();
     const result=await route.fetch();if(process.env.COVO_K_INTERRUPT)assert.equal(result.status(),503);else assert.ok(result.ok());await route.abort();
    });
-   await click(mail,'この端末を停止する');
-   await mail.locator('.covo-notice-card').getByText('選んだ端末の利用を停止しました。').waitFor({timeout:14000});
+   await click(mail,'登録を削除する');
+   await mail.locator('.covo-notice-card').getByText('端末の登録を削除しました。').waitFor({timeout:14000});
    assert.equal(tries,2);await mail.unroute('**/direct');
    await family[3].reload();await family[3].getByText('この端末の利用は終了しました').waitFor();
    await send(family[4],g,'after stop');await send(g,family[5],'still here');
@@ -1077,7 +1117,8 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
   await click(mail,'セキュリティセンター');
   const restored=await restore();
   const primary=!!process.env.COVO_FIRST_CHECK;
-  await click(restored,primary?'最初の端末を交換する':'手元にないので管理者に頼む');
+  if(primary)await restored.locator('[data-replace-device-slot="primary"]').click();
+  else await click(restored,'手元にないので管理者に頼む');
   await restored.locator('output').waitFor();
   await click(reviewer,'端末の申請を確認');await see(reviewer,primary?'最初の端末を交換しますか？':'端末を追加しますか？');
   assert.ok(await reviewer.locator('output').innerText()===await restored.locator('output').innerText());

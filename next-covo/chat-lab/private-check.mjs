@@ -67,22 +67,36 @@ try{
  assert.ok(fields.active.booleanValue&&!fields.registrationAllowed.booleanValue);
  const parent=root.split('/v1/')[1]+'/applications/'+uid;
  const record=root.split('/v1/')[1]+'/keyRecovery/'+uid;
- await call(root+':commit',{writes:[{update:{name:parent,fields:{status:{stringValue:'approved'},keys:{mapValue:{fields:{deviceId:{stringValue:'registered'}}}}}}}]});
+ const primary='p'.repeat(22);
+ const idKey=id=>({mapValue:{fields:{deviceId:{stringValue:id}}}});
+ await call(root+':commit',{writes:[{update:{name:parent,fields:{status:{stringValue:'approved'},keys:idKey(primary)}}}]});
  try{
   const ref=root.split('/v1/')[1]+'/secondDevice/'+uid;
-  const old='a'.repeat(22),prior='b'.repeat(22);
-  const stop=(device,id=old)=>run(new Request('https://auth.internal/stopDevice',{method:'POST',body:JSON.stringify({uid,device,old:id})}));
-  await call(root+':commit',{writes:[{update:{name:ref,fields:{status:{stringValue:'approved'},parentId:{stringValue:'registered'},keys:{mapValue:{fields:{deviceId:{stringValue:old}}}},retired:{arrayValue:{values:[{stringValue:prior}]}}}}}]});
+  const old='a'.repeat(22),prior='b'.repeat(22),other='c'.repeat(22);
+  const timestamp='2026-01-01T00:00:00.123456Z';
+  const request=(op,device,id=old)=>run(new Request('https://auth.internal/'+op,{method:'POST',body:JSON.stringify({uid,device,old:id})}));
+  const stop=(device,id=old)=>request('stopDevice',device,id);
+  await call(root+':commit',{writes:[{update:{name:ref,fields:{
+   status:{stringValue:'approved'},parentId:{stringValue:primary},keys:idKey(old),retired:{arrayValue:{values:[{stringValue:prior}]}},
+   extras:{mapValue:{fields:{'2':{mapValue:{fields:{keys:idKey(other),status:{stringValue:'approved'},created:{timestampValue:timestamp}}}}}}}
+  }}}]});
   try{
-   await assert.rejects(stop('other'),/access/);
-   await assert.rejects(stop('registered','c'.repeat(22)),/changed/);
-   assert.equal((await stop('registered')).status,204);
-   assert.equal((await stop('registered')).status,204);
+   await assert.rejects(stop('x'.repeat(22)),/access/);
+   await assert.rejects(stop(primary,'z'.repeat(22)),/changed/);
+   await assert.rejects(request('logoutDevice',old,other),/access/);
+   const signedOut=(await (await request('logoutDevice',primary,other)).json()).signedOutAt;
+   const row=(await call(root+'/secondDevice/'+uid)).fields;
+   const extra=row.extras.mapValue.fields['2'].mapValue.fields;
+   assert.equal(extra.signedOutAt.integerValue,String(signedOut));
+   assert.equal(extra.created.timestampValue,timestamp);
+   assert.ok(!row.signedOutAt);
+   assert.equal((await stop(old)).status,204);
+   assert.equal((await stop(primary)).status,204);
    assert.deepEqual((await call(root+'/secondDevice/'+uid)).fields.retired.arrayValue.values.map(x=>x.stringValue),[prior,old]);
    assert.ok((await call(root+'/streamControl/generation')).fields.changed.timestampValue);
-   console.log('REST remote stop, existing retirement, timestamp and retry passed');
+   console.log('REST linked logout, preservation of signed timestamp, self removal and retry passed');
   }finally{await call(root+':commit',{writes:[{delete:ref}]})}
-  const save=(id,previous,device='registered')=>run(new Request('https://auth.internal/backup',{method:'POST',body:JSON.stringify({uid,device,previous,backup:{id,version:1,code:{iv:'test',ciphertext:'fixture'}}})}));
+  const save=(id,previous,device=primary)=>run(new Request('https://auth.internal/backup',{method:'POST',body:JSON.stringify({uid,device,previous,backup:{id,version:1,code:{iv:'test',ciphertext:'fixture'}}})}));
   await assert.rejects(save('a',null,'other'),/access/);
   assert.equal((await save('a',null)).status,204);
   assert.equal((await save('a',null)).status,204);
