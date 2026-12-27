@@ -1374,7 +1374,12 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await dialog.getByLabel(/サーバーニックネーム/).fill('そらさん');
  await dialog.getByRole('button',{name:'変更を保存',exact:true}).click();
  await dialog.getByRole('button',{name:'変更を保存',exact:true}).waitFor({state:'hidden'});
- if(await dialog.isVisible())await dialog.getByLabel('設定を閉じる',{exact:true}).click();
+ await mail.waitForFunction(()=>{
+  const close=document.querySelector('[data-next-workspace]')?.shadowRoot?.querySelector('button[aria-label="設定を閉じる"]');
+  return !close||!close.disabled;
+ });
+ await mail.evaluate(()=>document.querySelector('[data-next-workspace]')?.shadowRoot?.querySelector('button[aria-label="設定を閉じる"]')?.click());
+ await dialog.waitFor({state:'hidden'});
  const unchanged=await liveTest.db.prepare("SELECT profile FROM next_profiles WHERE profile LIKE '%新環境でプロフィールを確認%'").first('profile');
  assert.equal(JSON.parse(unchanged).bio,'新環境でプロフィールを確認');
  assert.equal(JSON.parse(unchanged).avatarDecoration,'frost');
