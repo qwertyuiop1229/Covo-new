@@ -38,7 +38,7 @@ const socket=session=>({
  close(){this.readyState=3},
 });
 const clock=Date.now();
-const recipient=socket({uid:'friend',friends:['person']});
+const recipient=socket({uid:'friend',client:'observer',friends:['person']});
 const stranger=socket({uid:'stranger',friends:['person']});
 const tablet=socket({uid:'person',device:'tablet',friends:['friend'],presenceLease:true,presenceStatus:'online',presenceUntil:clock-1});
 const phone=socket({uid:'person',device:'phone',friends:['friend'],presenceLease:true,presenceStatus:'idle',presenceUntil:clock+60000});
@@ -70,4 +70,9 @@ await signals.webSocketMessage(phone,'presence:online');
 assert.equal(phone.messages.length,phoneMessages+1);
 assert.equal(recipient.messages.length,received);
 assert.equal(stranger.messages.length,0);
+const roster=await signals.fetch(new Request('https://signals.internal/',{method:'POST',
+ body:JSON.stringify({roster:{uid:'friend',client:'observer',friends:[],hidden:false}})}));
+assert.equal(roster.status,204);
+assert.deepEqual(recipient.messages.at(-1).presence,[]);
+assert.deepEqual(phone.messages.at(-1).presence,[]);
 console.log('Silent disconnect, 1-hour cap, multiple devices, and a snapshot only on the existing heartbeat after 45 minutes verified');

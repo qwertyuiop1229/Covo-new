@@ -5,7 +5,7 @@ export async function team({p,actor,uid,q,guard,tx,run,signal}){
  const {cmd,room,rev,id,title,topic='',gate=null,target}=p;
  const delegated=actor.role!=='owner';
  const forumTopic=cmd==='channelAdd'&&p.forumTopic===true;
- if(p.administrator)return denied;
+ if(p.administrator!==undefined&&(typeof p.administrator!=='boolean'||cmd!=='roleSave'))return denied;
  const roleTask=['roleSave','roleDrop','grant'].includes(cmd);
  if(forumTopic&&(typeof p.parent!=='string'||actor.role==='reader'))return denied;
  if(rev!==actor.rev||delegated&&!forumTopic&&!roleTask&&(!['channelAdd','channelEdit','channelArrange','channelDrop'].includes(cmd)||gate!==null||actor.role==='reader'))return denied;
@@ -14,16 +14,16 @@ export async function team({p,actor,uid,q,guard,tx,run,signal}){
   if(actor.role!=='member'||p.manageRoles||p.administrator)return denied;
   // The revision guard below covers role/grant changes made after these reads.
   const roles=await run(`SELECT r.id,r.writable,NOT EXISTS(SELECT 1 FROM next_invite_flags f WHERE f.server=r.server AND f.id=r.id) createInvites,coalesce(t.position,0) position,t.moderate,b.createArt,b.manageArt,
-   w.kick,w.events,o.manageServer,d.id IS NOT NULL manageRoles,g.uid IS NOT NULL mine
+   w.kick,w.events,o.manageServer,d.id IS NOT NULL manageRoles,x.id IS NOT NULL administrator,g.uid IS NOT NULL mine
    FROM team_roles r LEFT JOIN team_detail t USING(server,id) LEFT JOIN team_art b USING(server,id)
    LEFT JOIN guild_power w USING(server,id) LEFT JOIN guild_overview o USING(server,id)
-   LEFT JOIN guild_delegation d USING(server,id) LEFT JOIN team_grants g ON g.server=r.server AND g.role=r.id AND g.uid=?
+   LEFT JOIN guild_administrator x USING(server,id) LEFT JOIN guild_delegation d USING(server,id) LEFT JOIN team_grants g ON g.server=r.server AND g.role=r.id AND g.uid=?
    WHERE r.server=?`,uid,room);
   const mine=roles.filter(r=>r.mine);
   // Removing the last restrictive role restores default invitation rights too.
   if(!mine.some(m=>m.createInvites)&&(cmd!=='roleSave'||p.createInvites!==false))return denied;
   const rank=Math.max(0,...mine.filter(r=>r.manageRoles).map(r=>r.position));
-  const manageable=r=>r&&r.position<rank&&!r.manageRoles&&!r.mine&&
+  const manageable=r=>r&&r.position<rank&&!r.manageRoles&&!r.administrator&&!r.mine&&
    ['writable','moderate','createArt','manageArt','events','kick','manageServer'].every(key=>!r[key]||mine.some(m=>m[key]));
   if(!rank||id!==undefined&&!manageable(roles.find(r=>r.id===id))||cmd==='roleSave'&&!manageable(p))return denied;
   if(id!==undefined)ops.push(guard('SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM team_channels WHERE server=? AND gate=?)',room,id));
@@ -133,6 +133,11 @@ export async function team({p,actor,uid,q,guard,tx,run,signal}){
    if(typeof p.createInvites!=='boolean')return denied;
    if(!p.createInvites||id!==undefined)ops.push(q(p.createInvites?'DELETE FROM next_invite_flags WHERE server=? AND id=?':'INSERT OR IGNORE INTO next_invite_flags VALUES(?,?)',room,id??created));
   }
+  if(p.administrator!==undefined&&!delegated){
+   ops.push(q(p.administrator?'INSERT OR IGNORE INTO guild_administrator VALUES(?,?)':'DELETE FROM guild_administrator WHERE server=? AND id=?',room,id??created));
+   if(p.administrator)ops.push(q(`DELETE FROM team_grants WHERE server=? AND role=? AND uid IN (SELECT uid FROM members WHERE room=? AND role='reader')`,room,id??created,room),q(`DELETE FROM team_timeout WHERE server=? AND uid IN
+    (SELECT uid FROM team_grants WHERE server=? AND role=?)`,room,room,id??created));
+  }
   if(p.manageRoles!==undefined){
    if(typeof p.manageRoles!=='boolean')return denied;
    ops.push(q(p.manageRoles?'INSERT OR IGNORE INTO guild_delegation VALUES(?,?)':'DELETE FROM guild_delegation WHERE server=? AND id=?',room,id??created));
@@ -156,9 +161,11 @@ export async function team({p,actor,uid,q,guard,tx,run,signal}){
  }else if(cmd==='roleDrop'&&name(id,64)){
   ops.push(requireRole(id),guard('SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM team_channels WHERE server=? AND gate=?)',room,id),
    q('DELETE FROM team_roles WHERE server=? AND id=?',room,id));
- }else if(cmd==='grant'&&name(target,128)&&target!==uid&&name(id,64)&&typeof p.on==='boolean'){
+ }else if(cmd==='grant'&&name(target,128)&&name(id,64)&&typeof p.on==='boolean'){
   ops.push(requireRole(id),guard('SELECT 1 FROM guild_active WHERE room=? AND uid=?',room,target),
    q(p.on?'INSERT OR IGNORE INTO team_grants VALUES(?,?,?)':'DELETE FROM team_grants WHERE server=? AND uid=? AND role=?',room,target,id));
+  if(p.on&&!delegated)ops.push(guard(`SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM guild_administrator WHERE server=? AND id=?) OR EXISTS(SELECT 1 FROM guild_active WHERE room=? AND uid=? AND role<>'reader')`,room,id,room,target),q(`DELETE FROM team_timeout WHERE server=? AND uid=? AND
+   EXISTS(SELECT 1 FROM guild_administrator WHERE server=? AND id=?)`,room,target,room,id));
  }else return denied;
  const action=({timeout:'timeout',channelAdd:p.parent?'threadCreated':'channelCreated',channelEdit:'channelUpdated',channelArrange:'channelArranged',channelDrop:'channelDeleted',roleSave:'roleUpdated',roleDrop:'roleDeleted',grant:'rolesAssigned'})[cmd];
  ops.push(q('UPDATE guilds SET rev=rev+1 WHERE id=?',room),auditEntry(q,room,uid,action,target??created??id??'',auditLabel,cmd==='timeout'?p.minutes:null));

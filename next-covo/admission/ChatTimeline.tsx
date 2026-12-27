@@ -222,7 +222,14 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
             const frames = reduced
               ? [{ outline: '2px solid var(--dc-text-link)' }, { outline: '2px solid var(--dc-text-link)' }]
               : [0, -7, 6, -4, 3, 0].map(x => ({ transform: 'translateX(' + x + 'px)' }));
-            bubble.animate(frames, { duration: reduced ? 800 : 680, easing: 'ease-out' }).id = 'covo-bubble-jump';
+            const message=bubble.closest<HTMLElement>('article.covo-message');
+            message?.setAttribute('data-bubble-jump','');
+            const animation=bubble.animate(frames, { duration: 1000, easing: 'ease-out' });
+            animation.id = 'covo-bubble-jump';
+            const clearHighlight=()=>{
+              if(!bubble.getAnimations().some(item=>item!==animation&&item.id==='covo-bubble-jump'))message?.removeAttribute('data-bubble-jump');
+            };
+            animation.finished.then(clearHighlight,clearHighlight);
           } else if (!reduced)
             row.animate([{ backgroundColor: 'rgba(120,151,235,.28)' }, { backgroundColor: 'transparent' }], { duration: 1150 });
         }

@@ -39,7 +39,7 @@ export const ALL_SERVER_PERMISSIONS: Array<{
   {
     key: 'administrator',
     label: '管理者（全権限）',
-    description: 'サーバー、チャンネル、メンバーを広く管理できます。ロールの管理はオーナーによる委任で有効になります。',
+    description: 'ロールや制限付きチャンネルの管理、サーバーの削除を含む、所有者と同等の管理権限を付与します。',
     dangerous: true,
   },
   {
@@ -186,6 +186,7 @@ export function hasServerPermission(
   if (!server || !uid) return false;
   if (server.ownerId === uid) return true;
   if (!server.memberIds.includes(uid)) return false;
+  if (getMemberServerRoles(server, uid).some((role) => role.permissions.administrator)) return true;
   if (permission === 'manageRoles') return getMemberServerRoles(server, uid).some((role) => role.delegation && role.permissions.manageRoles);
 
   const stored = server.memberPermissions?.[uid];
@@ -207,7 +208,7 @@ export function hasServerPermission(
 export function canModerateServerMember(server: Server | undefined, actorId: string, targetId: string): boolean {
   return Boolean(server && actorId !== targetId && targetId !== server.ownerId && server.memberIds.includes(targetId)
     && hasServerPermission(server, actorId, 'kickMembers')
-    && (actorId === server.ownerId || (!hasServerPermission(server, targetId, 'administrator')
+    && (hasServerPermission(server, actorId, 'administrator') || (!hasServerPermission(server, targetId, 'administrator')
       && serverRoleRank(server, actorId) > serverRoleRank(server, targetId))));
 }
 
@@ -216,7 +217,7 @@ export function serverRoleRank(server: Server, uid: string): number {
 }
 
 export function canEditServerRole(server: Server, uid: string, role: ServerRole): boolean {
-  return uid === server.ownerId || (hasServerPermission(server, uid, 'manageRoles') && role.position < serverRoleRank(server, uid)
+  return hasServerPermission(server, uid, 'administrator') || (hasServerPermission(server, uid, 'manageRoles') && role.position < serverRoleRank(server, uid)
     && !role.permissions.administrator && !role.permissions.manageRoles
     && ALL_SERVER_PERMISSIONS.every(({ key }) => !role.permissions[key] || hasServerPermission(server, uid, key)));
 }

@@ -9,7 +9,7 @@ export async function dispatch(store,notify,s,p){
   const {uid,device,pub}=s;
   const one=async(q,...args)=>(await store.run(q,...args))[0];
   const child=device!==s.parent;
-  const extra=['relation','rename','moveFolder','folder','visibility','inbox','nickname','profile','typing','mute','readServer'].includes(p.op);
+  const extra=['relation','rename','moveFolder','serverOrder','folder','visibility','inbox','nickname','profile','typing','mute','readServer'].includes(p.op);
   if(child&&!extra)requireOk(['rotate','peerTransition','dmAction','channel','guild','list','join','pull','send','restored','restore'].includes(p.op));
   if(p.op==='register'){
    requireOk(typeof p.name==='string'&&/^[a-z0-9_]{3,24}$/.test(p.name));
@@ -19,7 +19,7 @@ export async function dispatch(store,notify,s,p){
     sql('INSERT OR IGNORE INTO devices(id,uid,pub) VALUES(?,?,?)',device,uid,pub),
     sql('INSERT OR IGNORE INTO handles VALUES(?,?,?)',uid,p.name,device)]);
   }
-  const lookup=()=>one('SELECT name'+(store.checkPolicy?',(SELECT config FROM next_ops WHERE id=1) serviceConfig':'')+' FROM handles h JOIN devices d ON d.id=h.device JOIN users u ON u.uid=h.uid WHERE h.uid=? AND d.uid=h.uid AND d.id=? AND d.pub=? AND d.revoked=0 AND u.disabled=0 AND u.cutoff<?',uid,s.parent,s.parentPub,s.at);
+  const lookup=()=>one('SELECT name'+(['list','register'].includes(p.op)?',(SELECT joinedAt FROM next_joined WHERE uid=h.uid) joinedAt':'')+(store.checkPolicy?',(SELECT config FROM next_ops WHERE id=1) serviceConfig':'')+' FROM handles h JOIN devices d ON d.id=h.device JOIN users u ON u.uid=h.uid WHERE h.uid=? AND d.uid=h.uid AND d.id=? AND d.pub=? AND d.revoked=0 AND u.disabled=0 AND u.cutoff<?',uid,s.parent,s.parentPub,s.at);
   let me=await lookup();
   if(!me&&s.replaced&&!child&&p.op==='list'&&await one('SELECT 1 FROM handles WHERE uid=? AND device=?',uid,s.replaced)){
    // A completed Firestore approval can be retried on the next startup.
@@ -44,7 +44,7 @@ export async function dispatch(store,notify,s,p){
    if(!p.view||['index','show'].includes(p.cmd)||result.error)return result;
    const index=['decline','leave'].includes(p.cmd);
    try{
-    const view=await guild(store,notify,s,{cmd:index?'index':'show',room:result.room??p.room});
+    const view=await guild(store,notify,s,{cmd:index?'index':'show',profileVersions:p.profileVersions,room:result.room??p.room});
     return {...result,view};
    }catch(error){
     // Return the committed membership even if its optional overview cannot be prepared.
@@ -53,10 +53,14 @@ export async function dispatch(store,notify,s,p){
    }
   }
   if(['list','register'].includes(p.op)){
+   if(!me.joinedAt&&Number.isSafeInteger(s.joinedAt)&&s.joinedAt>0){
+    await store.run('INSERT OR IGNORE INTO next_joined VALUES(?,?)',uid,s.joinedAt);
+    me.joinedAt=s.joinedAt;
+   }
    if(p.channels&&s.agreement&&!await one('SELECT 1 FROM channel_keys WHERE uid=? AND device=? AND retired=0 AND pub=?',uid,device,pub))await registerChannelKey(store,s);
-   const rows=await store.run(`SELECT f.room,h.name,h.uid,h.device,d.pub,f.sender=? outgoing,f.welcome IS NOT NULL accepted,d.revoked OR u.disabled inactive
+   const rows=await store.run(`SELECT f.room,h.name,h.uid,h.device,d.pub,f.sender=? outgoing,f.welcome IS NOT NULL accepted,d.revoked OR u.disabled inactive,j.joinedAt
     FROM friends f JOIN handles h ON h.uid=CASE WHEN sender=? THEN recipient ELSE sender END
-    JOIN devices d ON h.device=d.id JOIN users u ON u.uid=h.uid
+    JOIN devices d ON h.device=d.id JOIN users u ON u.uid=h.uid LEFT JOIN next_joined j ON j.uid=h.uid
     WHERE (sender=? OR recipient=?)
     AND NOT EXISTS(SELECT 1 FROM blocks WHERE (uid=f.sender AND peer=f.recipient) OR (uid=f.recipient AND peer=f.sender))`,uid,uid,uid,uid);
    me.inactive=rows.filter(x=>x.inactive).map(x=>x.room);
@@ -82,8 +86,9 @@ export async function dispatch(store,notify,s,p){
     me.profiles=Object.fromEntries(profiles.map(x=>[x.uid,{version:x.version,value:x.profile?JSON.parse(x.profile):null}]));
     me.aliases=Object.fromEntries((await store.run('SELECT room,nickname FROM next_alias WHERE uid=?',uid)).map(x=>[x.room,x.nickname]));
     const folders=await store.run('SELECT id,collapsed,definition FROM next_folders WHERE uid=? ORDER BY coalesce(json_extract(definition,\'$.rank\'),10000),id',uid);
-    me.folds=Object.fromEntries(folders.map(x=>[x.id,!!x.collapsed]));
-    me.groups=folders.filter(x=>x.definition).map(x=>({...JSON.parse(x.definition),id:x.id,collapsed:!!x.collapsed}));
+    me.serverOrder=JSON.parse(folders.find(x=>x.id==='@server-order')?.definition??'{}').order??[];
+    me.folds=Object.fromEntries(folders.filter(x=>x.id!=='@server-order').map(x=>[x.id,!!x.collapsed]));
+    me.groups=folders.filter(x=>x.definition&&x.id!=='@server-order').map(x=>({...JSON.parse(x.definition),id:x.id,collapsed:!!x.collapsed}));
     me.blocked=await store.run("SELECT h.uid,h.name FROM blocks b JOIN handles h ON b.peer=h.uid WHERE b.uid=?",uid);
     me.hiddenItems=await store.run('SELECT room,id FROM next_hidden WHERE uid=?',uid);
     me.muted=(await store.run('SELECT room FROM next_mutes WHERE uid=?',uid)).map(x=>x.room);

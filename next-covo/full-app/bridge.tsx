@@ -135,6 +135,11 @@ export function useCovoSession(){
  const muteKey='next-mute/'+uid;
  const snapshot=useSyncExternalStore(subscribeMute,()=>{try{return localStorage.getItem(muteKey)}catch{return null}});
  const index=useMemo(()=>hydrate(uid,data),[uid,data]);
+ const [pendingOrder,setPendingOrder]=useState<string[]>();
+ const queuedOrder=useRef<string[]|undefined>(undefined);
+ const savingOrder=useRef(false);
+ const orderRank=new Map((pendingOrder??data.serverOrder??[]).map((id,i)=>[id,i]));
+ const servers=[...index.servers].sort((a,b)=>(orderRank.get(a.id)??orderRank.size)-(orderRank.get(b.id)??orderRank.size));
  const [ui,raw]=useReducer(covoReducer,index,s=>{
   const prefs=load(uid);
   let folders: (typeof s.folders[number]&{servers:string[]})[]=[];
@@ -169,8 +174,10 @@ export function useCovoSession(){
   for(const g of data.guilds)for(const p of g.people??[])if(p.nickname!==undefined)(map[p.uid]??={})[g.room]=p.nickname??'';
   return map;
  },[data,uid]);
+ const serverProfiles=data.guilds.find(g=>g.room===room)?.profiles;
  const users=Object.fromEntries(Object.entries(index.users).map(([id,user])=>{
-  const value=id===uid?own?.value:profiles[id]?.value;
+  const serverProfile=serverProfiles?.[id];
+  const value=id===uid?own?.value:(serverProfile&&(serverProfile.version>(profiles[id]?.version??0))?serverProfile:profiles[id])?.value;
   const presence=id===uid?localPresence:online.get(id)??'offline';
   const status=presence;
   return [id,{...user,...value,serverNicknames:nicknames[id],status}];
@@ -189,7 +196,7 @@ export function useCovoSession(){
  const messages={...summary.messages};
  if(inbox?.uid===uid&&inbox.room===active&&!messages[inbox.room])messages[inbox.room]=inbox.messages;
  const hiddenItems=data.hiddenItems??[];
- const state={...ui,...displayPrefs,folders:folders.filter(f=>index.servers.some(g=>f.servers.includes(g.id))),messages,dismissedMentionIds:[...ui.dismissedMentionIds,...hiddenItems.map(h=>h.id).filter(Boolean)],...parseMutes(snapshot),users,friends:index.friends,dmThreads:index.dmThreads.filter(t=>(!closed.has(t.id)&&!hiddenItems.some(h=>!h.id&&h.room===t.id))||room===t.id||summary.dms.some(d=>d.room===t.id&&d.unread>0)).map(t=>({...t,unreadCount:t.id===active?0:summary.dms.find(x=>x.room===t.id)?.unread??0})),servers:index.servers.map(g=>withUnread({...g,folderId:folders.find(f=>(f as typeof f&{servers:string[]}).servers?.includes(g.id))?.id},summary,active)).map(g=>({...g,categories:g.categories.map(c=>({...c,collapsed:folded.has(g.id+'|'+c.id)}))})),
+ const state={...ui,...displayPrefs,folders:folders.filter(f=>index.servers.some(g=>f.servers.includes(g.id))),messages,dismissedMentionIds:[...ui.dismissedMentionIds,...hiddenItems.map(h=>h.id).filter(Boolean)],...parseMutes(snapshot),users,friends:index.friends,dmThreads:index.dmThreads.filter(t=>(!closed.has(t.id)&&!hiddenItems.some(h=>!h.id&&h.room===t.id))||room===t.id||summary.dms.some(d=>d.room===t.id&&d.unread>0)).map(t=>({...t,unreadCount:t.id===active?0:summary.dms.find(x=>x.room===t.id)?.unread??0})),servers:servers.map(g=>withUnread({...g,folderId:folders.find(f=>(f as typeof f&{servers:string[]}).servers?.includes(g.id))?.id},summary,active)).map(g=>({...g,categories:g.categories.map(c=>({...c,collapsed:folded.has(g.id+'|'+c.id)}))})),
   activeNav:discover?'discover':guild?'server':'dm',activeServerId:guild?.id,activeChannelId:data.guilds.find(g=>g.room===room)?.selected??guild?.id,
   dmSubView:!guild&&room?{threadId:room}:'friends'} as typeof ui;
  useLayoutEffect(()=>{
@@ -214,6 +221,25 @@ export function useCovoSession(){
  },[uid,raw]);
  const dispatch=useCallback((a:CovoAction)=>{
   if(a.type==='SELECT_DISCOVER'){explore(true);perform({type:'SELECT_HOME',subView:'friends'});return}
+  if(a.type==='REORDER_SERVERS'){
+   if(a.order.every((id,index)=>id===servers[index]?.id))return;
+   queuedOrder.current=a.order;
+   setPendingOrder(a.order);
+   if(!savingOrder.current){
+    savingOrder.current=true;
+    void (async()=>{
+     while(queuedOrder.current){
+      const order=queuedOrder.current;
+      queuedOrder.current=undefined;
+      try{await nextAction('serverOrder',{order})}
+      catch{raw({type:'SHOW_TOAST',message:'サーバーの並び順を保存できませんでした。'})}
+     }
+     savingOrder.current=false;
+     setPendingOrder(undefined);
+    })();
+   }
+   return;
+  }
   if(a.type==='BLOCK_USER'||a.type==='REMOVE_FRIEND_RELATION')raw({type:'SET_CONTEXT_MENU',menu:null});
   if(remote.has(a.type)||a.type==='SELECT_HOME'||a.type==='RESTORE_CHAT')explore(false);
   if(a.type==='RESTORE_CHAT'){
@@ -319,9 +345,8 @@ export function useCovoSession(){
    let change;
    if(a.type==='UPSERT_SERVER_ROLE'){
     const r=a.role;
-    if(r.permissions.administrator){done(false);return raw({type:'SHOW_TOAST',message:'全権限の委任にはまだ対応していません。個別に権限を選んでください。'});}
     change={cmd:'roleSave',...(g.roles?.some(t=>t.id===r.id)?{id:r.id}:{newId:r.id}),title:r.name,color:r.color,
-     createInvites:!!r.permissions.createInvites,manageRoles:!!r.permissions.manageRoles,manageServer:!!r.permissions.manageServer,kick:!!r.permissions.kickMembers,events:!!r.permissions.manageChannels,createArt:!!r.permissions.createExpressions,manageArt:!!r.permissions.manageExpressions,writable:r.permissions.sendMessages,moderate:r.permissions.manageMessages,hoist:r.hoist,position:r.position};
+     administrator:!!r.permissions.administrator,createInvites:!!r.permissions.createInvites,manageRoles:!!r.permissions.manageRoles,manageServer:!!r.permissions.manageServer,kick:!!r.permissions.kickMembers,events:!!r.permissions.manageChannels,createArt:!!r.permissions.createExpressions,manageArt:!!r.permissions.manageExpressions,writable:r.permissions.sendMessages,moderate:r.permissions.manageMessages,hoist:r.hoist,position:r.position};
    }else if(a.type==='DELETE_SERVER_ROLE')change={cmd:'roleDrop',id:a.roleId};
    else if(a.type==='KICK_MEMBER')change={cmd:'kick',target:a.userId};
    else {

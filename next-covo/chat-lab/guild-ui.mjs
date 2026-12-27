@@ -3,8 +3,8 @@ const labels={owner:'所有者',mod:'管理者',member:'メンバー',reader:'�
 const notices={membership:'参加状況や権限が変わりました。最新の一覧をご確認ください。',invitation:'招待できませんでした。招待済みか、参加条件が変わりました。',full:'満員か、招待の有効期限が切れています。',title:'名前は1〜40文字で入力してください。'};
 export function guildUI({secondary,profiles,local,leave,uid,client,call,keys,agreement,sign,live,run,action,form,header,list,chat,hint,back,navigate,connection}){
  let room=null,active=false,draft='',share;
- let displayNames=new Map();
- const channel=channelUI({secondary,profiles:()=>Object.fromEntries(Object.entries(profiles?.()??{}).map(([id,p])=>[id,p.value])),nickname:actor=>displayNames.get(actor),local,leave,client,call,keys,agreement,sign,live,run,chat,hint,form,action});
+ let displayNames=new Map(),serverProfiles={},renderedRoom,renderedRevision;
+ const channel=channelUI({secondary,profiles:()=>Object.fromEntries(Object.entries({...profiles?.(),...serverProfiles}).map(([id,p])=>[id,p.value])),nickname:actor=>displayNames.get(actor),local,leave,client,call,keys,agreement,sign,live,run,chat,hint,form,action});
  let talking=false,selected=null,overviewGeneration=0;
  const overviews=new Map();
  function invalidateOverview(){overviews.clear();overviewGeneration++}
@@ -25,10 +25,10 @@ export function guildUI({secondary,profiles,local,leave,uid,client,call,keys,agr
   el.style.cssText='width:auto;min-height:40px;margin:2px 0;padding:8px 13px;overflow-wrap:anywhere';
   return el;
  }
- async function show(me,updated,initialHistory){
+ async function show(me,updated,initialHistory,profileRefresh=false){
   const source=connection(),generation=overviewGeneration;
   const reusable=!updated||overviews.get(room)?.data===updated;
-  let data=updated??await api(room?'show':'index');
+  let data=updated??await api(room?'show':'index',profileRefresh?{profileRefresh:true}:{});
   if(data.error){invalidateOverview();hint.textContent=notices.membership;room=null;data=await api('index')}
   if(!active||!list.isConnected)return;
   if(!room||!reusable)invalidateOverview();
@@ -39,7 +39,10 @@ export function guildUI({secondary,profiles,local,leave,uid,client,call,keys,agr
   }
   const child=data.channels?.find(c=>c.id===selected);
   if(selected&&selected!==room&&!child){clear();selected=null}
+  serverProfiles=data.profiles??{};
   displayNames=new Map((data.people??[]).filter(p=>p.nickname).map(p=>[p.uid,p.nickname]));
+  const sameMembership=room===renderedRoom&&data.rev===renderedRevision;
+  renderedRoom=room;renderedRevision=data.rev;
   navigate?.(room,{...data,selected:talking?selected:null});
   const expanded=list.querySelector('details[data-invite]')?.open;
   const modern=!!chat.parentElement.renderThread;
@@ -107,6 +110,7 @@ export function guildUI({secondary,profiles,local,leave,uid,client,call,keys,agr
    text(list,'# '+(child?.title??'一般'),'h3');
    chat.dataset.channelName=child?.title??'一般';
    if(child?.kind==='voice'||child?.kind==='forum'){channel.close();return}
+   if(profileRefresh&&sameMembership&&channel.repaint(selected??room))return;
    await channel.load(selected??room,initialHistory?{initialHistory}:undefined);return;
   }
   if(!modern)button(list,'# 一般',()=>openChannel(room,data),true);
@@ -177,11 +181,11 @@ export function guildUI({secondary,profiles,local,leave,uid,client,call,keys,agr
     button(detail,label,async()=>{if(confirm('@'+m.name+' をサーバーから退出させますか？ '+help))await change(cmd,{target})});
    }
   }
-  if(!owner)button(list,'サーバーを退出',async()=>{
+  if((data.ownerId??(owner?uid:null))!==uid)button(list,'サーバーを退出',async()=>{
    if(confirm('「'+data.title+'」から退出しますか？ 再参加には新しい招待が必要です。'))await change('leave',{target:uid});
   });
  }
- return {resumeReceipts:channel.resumeReceipts,observeTyping:channel.observeTyping,typing:channel.typing,cancelTyping:channel.cancelTyping,clear,update:async rooms=>{const room=selected;if(talking&&rooms.has('edit/'+room))await channel.load(room);else if(talking){if(rooms.has("starting/"+room))channel.starting();if(rooms.has("keys/"+room))channel.prepare();if(rooms.has(room))await channel.changed();for(const delta of rooms)if(delta?.room===room)await channel.push(delta)}},viewing:(id,which)=>active&&talking&&room===id&&selected===which&&!!chat.querySelector('[data-timeline]'),get active(){return active},get room(){return room},exit(){share=undefined;invalidateOverview();clear();active=false;room=null},show,invalidateOverview,open:async (me,id=null,talk=false,view,which=id,reuse=false,returning=false)=>{
+ return {resumeReceipts:channel.resumeReceipts,observeTyping:channel.observeTyping,typing:channel.typing,cancelTyping:channel.cancelTyping,clear,update:async rooms=>{const room=selected;if(talking&&rooms.has('edit/'+room))await channel.load(room);else if(talking){if(rooms.has("starting/"+room))channel.starting();if(rooms.has("keys/"+room))channel.prepare();if(rooms.has(room))await channel.changed();for(const delta of rooms)if(delta?.room===room)await channel.push(delta)}},viewing:(id,which)=>active&&talking&&room===id&&selected===which&&!!chat.querySelector('[data-timeline]'),get active(){return active},get room(){return room},exit(){share=undefined;invalidateOverview();clear();active=false;room=null},show,refreshProfiles:me=>show(me,undefined,undefined,true),invalidateOverview,open:async (me,id=null,talk=false,view,which=id,reuse=false,returning=false)=>{
    const overview=overviews.get(id);
    let cached;
    // Text and announcement histories authorize the selected channel themselves.

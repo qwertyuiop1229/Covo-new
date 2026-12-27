@@ -108,7 +108,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<'overview' | 'channels' | 'roles' | 'members' | 'emoji' | 'sticker'>(initialTab);
   const myUid = state.currentUserId;
-  const isOwner = server.ownerId === myUid;
+  const isOwner = hasServerPermission(server, myUid, 'administrator');
   const canManageServer = hasServerPermission(server, myUid, 'manageServer');
   const canManageRoles = hasServerPermission(server, myUid, 'manageRoles');
 
@@ -300,7 +300,8 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
         u.displayName.toLowerCase().includes(q) ||
         u.username.toLowerCase().includes(q)
       );
-    });
+    })
+    .sort((a,b)=>serverRoleRank(server,b.id)-serverRoleRank(server,a.id));
 
   const isRoleLockedForMe = Boolean(
     draftRole && !canEditServerRole(server, myUid, draftRole),
@@ -1058,8 +1059,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
                   const targetRoles = getMemberServerRoles(server, member.id);
                   const targetRoleIds = server.memberRoles?.[member.id] ?? [];
                   const targetIsAdmin = hasServerPermission(server, member.id, 'administrator');
-                  const canEditTargetRoles = canManageRoles && !isSelf && !isTargetOwner
-                    && (isOwner || (!targetIsAdmin && actorRank > serverRoleRank(server, member.id)));
+                  const canEditTargetRoles = canManageRoles && (isOwner || (!isSelf && !isTargetOwner && !targetIsAdmin && actorRank > serverRoleRank(server, member.id)));
                   const canKickTarget = canModerateServerMember(server, myUid, member.id);
 
                   return (

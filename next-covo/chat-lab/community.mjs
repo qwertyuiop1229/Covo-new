@@ -7,7 +7,7 @@ export async function community({room,uid,p,actor,run,q,guard,tx,signal}){
  const ops=[guard("SELECT 1 FROM guild_active WHERE room=? AND uid=? AND rev=?",room,uid,actor.rev)];
  if(cmd==='destroy'){
   if(actor.role!=='owner'||p.rev!==actor.rev)return denied;
-  ops.push(guard("SELECT 1 FROM servers WHERE id=? AND owner=? AND closed=0",room,uid));
+  ops.push(guard("SELECT 1 FROM guild_active WHERE room=? AND uid=? AND role='owner'",room,uid));
   const ids=[room,...(await run('SELECT id FROM team_channels WHERE server=?',room)).map(x=>x.id)];
   const audience=await run("SELECT uid FROM members WHERE room=? UNION SELECT recipient FROM guild_invites WHERE room=?",room,room);
   const group=JSON.stringify(ids),inside=' IN (SELECT value FROM json_each(?))';

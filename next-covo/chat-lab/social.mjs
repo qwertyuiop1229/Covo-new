@@ -22,6 +22,20 @@ function clean(input){
 export async function social(store,notify,s,p){
  const {uid,device,pub}=s,{client,data}=p;
  const run=(...args)=>store.run(...args);
+ if(p.op==='serverOrder'){
+  const order=data?.order;
+  if(!Array.isArray(order)||order.length>256||new Set(order).size!==order.length||
+     !order.every(id=>typeof id==='string'&&/^srv\/[a-f0-9-]{36}$/.test(id)))return invalid;
+  const changes=await run(`INSERT INTO next_folders
+   SELECT ?2,'@server-order',0,json_object('order',json_group_array(id))
+   FROM (SELECT requested.value id FROM json_each(?1) requested
+    JOIN guild_active g ON g.room=requested.value AND g.uid=?2 ORDER BY requested.key)
+   WHERE true ON CONFLICT(uid,id) DO UPDATE SET definition=excluded.definition
+   WHERE next_folders.definition<>excluded.definition RETURNING definition`,JSON.stringify(order),uid);
+  if(changes.length)notify(uid,'',client);
+  const saved=changes[0]??(await run("SELECT definition FROM next_folders WHERE uid=? AND id='@server-order'",uid))[0];
+  return {ok:true,order:JSON.parse(saved.definition).order};
+ }
  if(p.op==='moveFolder'&&Array.isArray(data.order)){
   const order=data.order;
   if(order.length<2||order.length>100||new Set(order).size!==order.length||!order.every(id=>typeof id==='string'&&/^[a-zA-Z0-9_-]{1,64}$/.test(id)))return invalid;
@@ -45,7 +59,7 @@ export async function social(store,notify,s,p){
   if(previous)ops.push(q(`UPDATE next_folders SET definition=json_remove(definition,'$.servers['||
     (SELECT key FROM json_each(definition,'$.servers') WHERE value=? LIMIT 1)||']') WHERE uid=? AND id=?`,room,uid,previous),
    q("DELETE FROM next_folders WHERE uid=? AND id=? AND json_array_length(definition,'$.servers')=0",uid,previous));
-  if(create)ops.push(q("INSERT INTO next_folders SELECT ?,?,0,? WHERE (SELECT count(*) FROM next_folders WHERE uid=?)<100",uid,id,JSON.stringify({name:name.trim(),color:'#5865f2',servers:[room]}),uid));
+  if(create)ops.push(q("INSERT INTO next_folders SELECT ?,?,0,? WHERE (SELECT count(*) FROM next_folders WHERE uid=? AND id<>'@server-order')<100",uid,id,JSON.stringify({name:name.trim(),color:'#5865f2',servers:[room]}),uid));
   else if(id)ops.push(q("UPDATE next_folders SET definition=json_insert(definition,'$.servers[#]',?) WHERE uid=? AND id=? AND json_array_length(definition,'$.servers')<100",room,uid,id));
   if(id)ops.push(q("INSERT INTO policy(id,rev) SELECT 1,0 WHERE changes()<>1"));
   try{await store.db.batch(ops)}catch(e){if(/UNIQUE constraint failed/.test(e.message))return {error:'changed'};throw e}
@@ -61,7 +75,7 @@ export async function social(store,notify,s,p){
   const {name,servers}=data;
   if(servers!==undefined&&(!Array.isArray(servers)||!servers.length||servers.length>100||!servers.every(x=>typeof x==='string'&&/^srv\/[a-f0-9-]{36}$/.test(x))||typeof name!=='string'||!name.trim()||name.length>64||!color(data.color)))return invalid;
   const definition=servers?JSON.stringify({name,color:data.color,servers:[...new Set(servers)]}):null;
-  await run("INSERT INTO next_folders SELECT ?1,?2,?3,?4 WHERE (SELECT count(*) FROM next_folders WHERE uid=?1)<100 OR EXISTS(SELECT 1 FROM next_folders WHERE uid=?1 AND id=?2) ON CONFLICT(uid,id) DO UPDATE SET collapsed=excluded.collapsed,definition=coalesce(definition,excluded.definition) WHERE collapsed<>excluded.collapsed OR (definition IS NULL AND excluded.definition IS NOT NULL)",uid,data.id,+data.on,definition);
+  await run("INSERT INTO next_folders SELECT ?1,?2,?3,?4 WHERE (SELECT count(*) FROM next_folders WHERE uid=?1 AND id<>'@server-order')<100 OR EXISTS(SELECT 1 FROM next_folders WHERE uid=?1 AND id=?2) ON CONFLICT(uid,id) DO UPDATE SET collapsed=excluded.collapsed,definition=coalesce(definition,excluded.definition) WHERE collapsed<>excluded.collapsed OR (definition IS NULL AND excluded.definition IS NOT NULL)",uid,data.id,+data.on,definition);
   notify(uid,'',client);return {ok:true};
  }
  if(p.op==='rename'){
@@ -76,7 +90,8 @@ export async function social(store,notify,s,p){
   if(typeof peer!=='string'||peer===uid||!['block','unblock','remove'].includes(action))return invalid;
   const q=(sql,...args)=>store.db.prepare(sql).bind(...args);
   if(action==='unblock'){
-   await run('DELETE FROM blocks WHERE uid=? AND peer=?',uid,peer);
+   const changed=await run('DELETE FROM blocks WHERE uid=? AND peer=? RETURNING peer',uid,peer);
+   if(changed.length)notify(peer);
   }else{
    const pair=JSON.stringify([uid,peer].sort());
    const ops=[];
@@ -155,7 +170,16 @@ export async function social(store,notify,s,p){
    uid,JSON.stringify(profile),data.version,uid,uid,data.version);
   if(!rows.length)return {error:'changed'};
   notify(uid,'',client);
-  for(const peer of await run("SELECT CASE WHEN sender=? THEN recipient ELSE sender END id FROM friends WHERE welcome IS NOT NULL AND (recipient=? OR sender=?)",uid,uid,uid))notify(peer.id);
+  const peers=await run(`WITH related AS (
+    SELECT recipient id,1 friend FROM friends WHERE sender=?1 AND welcome IS NOT NULL
+    UNION SELECT sender,1 FROM friends WHERE recipient=?1 AND welcome IS NOT NULL
+    UNION SELECT b.uid,0 FROM guild_active a JOIN guild_active b ON b.room=a.room
+     WHERE a.uid=?1 AND a.room LIKE 'srv/%' AND b.uid<>?1
+   )
+   SELECT id,max(friend) friend FROM related r
+    WHERE NOT EXISTS(SELECT 1 FROM blocks WHERE uid=?1 AND peer=r.id)
+      AND NOT EXISTS(SELECT 1 FROM blocks WHERE uid=r.id AND peer=?1) GROUP BY id`,uid);
+  for(const peer of peers)notify(peer.id,peer.friend?'':'profile');
   return {...rows[0],profile};
  }
  const room=data.room;

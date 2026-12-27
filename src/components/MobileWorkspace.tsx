@@ -100,7 +100,9 @@ export function MobileWorkspace({ section, state, dispatch, canReturn, onSection
           {section === 'profile' && me && (
             <div className="covo-mobile-profile dc-scroll min-h-0 flex-1 overflow-y-auto p-5">
               <div className="rounded-2xl border border-[var(--dc-border-subtle)] bg-[var(--dc-bg-elevated)] p-4">
-                <div className="h-20 -mx-4 -mt-4 mb-[-32px] rounded-t-2xl" style={{backgroundColor:me.bannerColor}}/>
+                <div className="h-20 -mx-4 -mt-4 mb-[-32px] rounded-t-2xl covo-profile-banner" style={{backgroundColor:me.bannerColor}}>
+                  {me.bannerUrl&&<img src={me.bannerUrl} alt="" />}
+                </div>
                 <AvatarWithStatus user={me} size={68} />
                 <h2 className="mt-2 text-xl font-bold break-words">{me.displayName}</h2>
                 <p className="break-all text-sm text-[var(--dc-text-secondary)]">@{me.username}</p>

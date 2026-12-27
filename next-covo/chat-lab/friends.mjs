@@ -114,7 +114,11 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    else checkDmReceipt();
   }
  };
+ const guildProfiles=new Map();
  async function call(op,fields={},signal,binary){
+  const withProfiles=op==='guild'&&(fields.cmd==='show'||fields.view);
+  const cachedProfiles=withProfiles?{...me?.profiles,...guildProfiles.get(fields.room)}:undefined;
+  if(cachedProfiles)fields={...fields,profileVersions:Object.fromEntries(Object.entries(cachedProfiles).slice(-300).map(([id,p])=>[id,p.version]))};
   const token=await user.getIdToken(),body=JSON.stringify({op,...fields,...(['channel','watch','list','pull','dmAction','send','guild','typing'].includes(op)&&parent?{certificate:{keys:parent.keys,status:parent.status,email:parent.email,provider:parent.provider,signature:parent.signature,created:{seconds:parent.created.seconds,nanoseconds:parent.created.nanoseconds}}}:{})});
   const proof=await prove(key,JSON.stringify(['friends-v1',token,body]));
   const production=location.origin==='https://covo-talk.web.app';
@@ -147,6 +151,21 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   if(op==='watch')return r.body.getReader();
   if(op==='file'&&fields.cmd==='get')return r.arrayBuffer();
   const result=await r.json();
+  const view=result.view??result;
+  if(withProfiles&&Array.isArray(view.profiles)){
+   const profiles=Object.fromEntries(view.profiles.flatMap(row=>{
+    const cached=cachedProfiles[row.uid];
+    return row.profile?[[row.uid,{version:row.version,value:JSON.parse(row.profile)}]]:
+     cached?.version===row.version?[[row.uid,cached]]:[];
+   }));
+   view.profiles=profiles;
+   const guild=result.room??fields.room;
+   if(guild){
+    guildProfiles.delete(guild);
+    guildProfiles.set(guild,profiles);
+    if(guildProfiles.size>3)guildProfiles.delete(guildProfiles.keys().next().value);
+   }
+  }
   if(result.error==='maintenance'&&result.service?.maintenance.all){applyService(result.service);throw Error('channelChanged')}
   if(result.error==='limited')throw Error('limited');
   if(result.error&&op!=='guild'&&op!=='channel')throw Error(result.error);
@@ -158,6 +177,12 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   if(op==='logoutDevice')return call(op,{old:data.old});
   if(op==='keyBackup')return call(op,{backup:data.backup,previous:data.previous});
   if(op==='revoke')return call(op,{});
+  if(op==='serverOrder'){
+   const result=await call(op,{data,client});
+   me.serverOrder=result.order;
+   home?.show({...me,guilds:guilds??[]},servers.room??current,false,servers.active&&!servers.room);
+   return result;
+  }
   if(op==='rename'||op==='moveFolder'){
    const r=await call(op,{data,client});
    await refresh();return r;
@@ -487,11 +512,18 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    return
   }
   if(data.selected)remember({kind:'channel',server:id,channel:data.selected});
-  guilds=[...(guilds??[]).filter(x=>x.room!==id),{room:id,title:data.title,events:data.events,power:data.power,channels:data.channels,selected:data.selected,people:data.people,roles:data.roles,grants:data.grants,role:data.role,accent:data.accent,icon:data.icon,description:data.description,rev:data.rev}];
+  guilds=[...(guilds??[]).filter(x=>x.room!==id),{room:id,title:data.title,ownerId:data.ownerId,profiles:data.profiles,events:data.events,power:data.power,channels:data.channels,selected:data.selected,people:data.people,roles:data.roles,grants:data.grants,role:data.role,accent:data.accent,icon:data.icon,description:data.description,rev:data.rev}];
   delete panel.dataset.dmView;
   home.show({...me,guilds},id);
  }
  let presence=new Map(),presenceTimeout;
+ function clearPresence(){
+  if(!presence.size)return;
+  presence.clear();
+  freshPresence.clear();
+  clearTimeout(presenceTimeout);
+  window.dispatchEvent(new CustomEvent('next-signal',{detail:{account:uid,presence:[]}}));
+ }
  const freshPresence=new Map();
  function expirePresence(){
   clearTimeout(presenceTimeout);
@@ -1059,6 +1091,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    if(stream!==c)return;
    if(home)window.dispatchEvent(new CustomEvent('next-invalid',{detail:[...rooms]}));
    if(rooms.has('guild'))dirty=true;
+   if(rooms.size===1&&rooms.has('profile')&&servers.active)return servers.refreshProfiles(me);
    if(rooms.has(null)||rooms.has(''))return refresh();
    if(rooms.has('guild')){
     if(home&&!servers.active){
@@ -1125,10 +1158,10 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
      }
     }
     if(!rooms.size||!live()||stream!==c)continue;
-    if(rooms.has('guild')||rooms.has(null)||rooms.has(''))servers.invalidateOverview();
+    if(rooms.has('guild')||rooms.has('profile')||rooms.has(null)||rooms.has(''))servers.invalidateOverview();
     invalidate(rooms);
    }
-  }catch{}finally{if(stream===c){stream=null;if(live()&&!document.hidden&&!accessDenied&&navigator.onLine){
+  }catch{}finally{if(stream===c){stream=null;clearPresence();if(live()&&!document.hidden&&!accessDenied&&navigator.onLine){
     if(c.ready&&Date.now()-c.opened>=15000)failures=0;
     const delays=[1200,2800,6000,12000,25000,50000,90000,120000];
     if(failures<delays.length){
@@ -1138,7 +1171,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    }}}
  }
  let background;
- const stop=()=>{updatePresence(true);clearTimeout(presenceTimer);clearTimeout(background);clearTimeout(reconnect);reconnect=undefined;stream?.abort();stream=null};
+ const stop=()=>{updatePresence(true);clearTimeout(presenceTimer);clearTimeout(background);clearTimeout(reconnect);reconnect=undefined;stream?.abort();stream=null;clearPresence()};
  const visibility=()=>{
   expirePresence();
   syncFocus();

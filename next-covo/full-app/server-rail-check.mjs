@@ -1,0 +1,74 @@
+import assert from 'node:assert/strict';
+import {build} from 'esbuild';
+import {chromium,webkit} from 'playwright';
+import {readFileSync} from 'node:fs';
+
+const fixture=await build({
+ stdin:{resolveDir:import.meta.dirname,loader:'tsx',contents:`
+  import {useReducer} from 'react';
+  import {createRoot} from 'react-dom/client';
+  import {ServerRail} from '../../src/components/ServerRail';
+  import {INITIAL_STATE,covoReducer} from '../../src/state/covoReducer';
+  const initial={...INITIAL_STATE,folders:[],servers:['Alpha','Beta','Gamma'].map(name=>({
+   id:name,name,shortName:name[0],channels:[],categories:[],accentColor:'#435f76',memberIds:[]
+  }))};
+  window.reorders=0;
+  function Rail(){
+   const [state,dispatch]=useReducer(covoReducer,initial);
+   return <ServerRail state={state} dispatch={action=>{
+    if(action.type==='REORDER_SERVERS')window.reorders++;
+    dispatch(action);
+   }} onSelectServer={()=>{window.reorders=-100}}/>;
+  }
+  createRoot(document.querySelector('#app')).render(<Rail/>);
+ `},bundle:true,jsx:'automatic',write:false,format:'iife'
+});
+
+const css=readFileSync(new URL('../../src/workspace.css',import.meta.url),'utf8');
+for(const engine of [chromium,webkit]){
+ const browser=await engine.launch();
+ try{
+  const page=await browser.newPage({viewport:{width:380,height:700},hasTouch:true});
+  await page.setContent('<div id="app"></div>');
+  await page.addStyleTag({content:css+`
+   nav {width:72px;height:600px;overflow:auto}
+   [data-rail-server]{position:relative;height:50px;display:grid;place-items:center}
+   [data-rail-server] button{height:40px;width:40px}
+  `});
+  await page.addScriptTag({content:fixture.outputFiles[0].text});
+  const alpha=page.locator('[data-rail-server=Alpha]');
+  const gamma=page.locator('[data-rail-server=Gamma]');
+  await alpha.waitFor();
+  const first=await alpha.boundingBox(),last=await gamma.boundingBox();
+  await page.mouse.move(first.x+first.width/2,first.y+first.height/2);
+  await page.mouse.down();
+  await page.mouse.move(last.x+100,last.y+last.height/2+4,{steps:8});
+  assert.match(await alpha.evaluate(el=>el.style.translate),/^0(px)? /);
+  await page.mouse.up();
+  const ordered=()=>page.locator('[data-rail-server]').evaluateAll(rows=>rows.map(row=>row.dataset.railServer));
+  assert.deepEqual(await ordered(),['Beta','Gamma','Alpha']);
+  assert.equal(await page.evaluate(()=>window.reorders),1);
+
+  await page.getByRole('button',{name:'サーバーを並べ替える'}).click();
+  assert.equal(await alpha.evaluate(el=>getComputedStyle(el).touchAction),'none');
+  await page.waitForTimeout(350);
+  const top=page.locator('[data-rail-server=Beta]');
+  const bottom=await alpha.boundingBox(), before=await top.boundingBox();
+  // Exercise the touch-only branch in both engines. Synthetic pointers do
+  // not own native pointer capture, so stub it only during this gesture.
+  await alpha.evaluate((row,{bottom,before})=>{
+   const rail=row.closest('nav');
+   rail.setPointerCapture=()=>{};
+   const button=row.querySelector('button');
+   const dispatch=(type,y)=>button.dispatchEvent(new PointerEvent(type,{
+    bubbles:true,isPrimary:true,pointerId:42,pointerType:'touch',button:0,clientX:150,clientY:y
+   }));
+   dispatch('pointerdown',bottom.y+bottom.height/2);
+   dispatch('pointermove',before.y+before.height/2-4);
+   dispatch('pointerup',before.y+before.height/2-4);
+  },{bottom,before});
+  assert.deepEqual(await ordered(),['Alpha','Beta','Gamma']);
+  assert.equal(await page.evaluate(()=>window.reorders),2);
+  console.log(engine.name()+': vertical mouse and touch reordering');
+ }finally{await browser.close()}
+}

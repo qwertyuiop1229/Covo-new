@@ -86,10 +86,16 @@
 [data-bubbles] .covo-legacy-hover-toolbar { display:none }
 [data-chat-message][data-menu-selected] { background:var(--dc-bg-modifier-selected); }
 [data-bubbles] [data-chat-message][data-menu-selected] { background:transparent; }
-[data-bubbles] :is(.covo-message,[data-chat-message])[data-menu-selected] :is(.covo-message-body,.bubble-text) {
-  background-color:color-mix(in srgb,var(--dc-brand) 28%,var(--dc-bg-elevated));
+[data-bubbles] :is(.covo-message,[data-chat-message]) {
+  --covo-bubble-highlight:color-mix(in srgb,var(--dc-brand) 29%,var(--dc-bg-elevated));
 }
-[data-bubbles] .covo-message[data-menu-selected] :is(.covo-sticker-art,.covo-emoji-only) {
+[data-bubbles] [data-mine=true] {
+  --covo-bubble-highlight:color-mix(in srgb,#7399cb 36%,var(--dc-bg-elevated));
+}
+[data-bubbles] :is(.covo-message,[data-chat-message]):is([data-menu-selected],[data-bubble-jump]) :is(.covo-message-body,.bubble-text) {
+  background-color:var(--covo-bubble-highlight);
+}
+[data-bubbles] .covo-message:is([data-menu-selected],[data-bubble-jump]) :is(.covo-sticker-art,.covo-emoji-only) {
   filter:brightness(1.18); transform:scale(1.035);
 }
 @media(prefers-reduced-motion:no-preference) {
@@ -204,6 +210,23 @@
 .covo-dm-unread { flex:none; inline-size:.55rem; block-size:.55rem; margin-inline:.3rem; border-radius:50%; background:#f23f42; }
 .covo-mobile-directory .covo-dm-unread { min-width:0; min-height:0; padding:0; background:#f23f42; }
 .covo-rail-dm-unread { position:absolute; inset:auto .55rem .15rem auto; pointer-events:none; box-shadow:0 0 0 2px var(--dc-bg-rail); }
+.covo-rail-sort-button {
+  display:grid; place-items:center; flex:none; width:40px; height:32px;
+  color:var(--dc-text-secondary); border-radius:10px;
+}
+.covo-rail-sort-button:is(:hover,[aria-pressed="true"]) {
+  color:var(--dc-text-primary); background:var(--dc-bg-elevated);
+}
+[data-rail-sorting] [data-rail-server] { touch-action:none; }
+[data-rail-sorting] [data-rail-server] button { cursor:grab; -webkit-touch-callout:none; }
+[data-rail-dragging] { z-index:5; }
+[data-rail-dragging] button { cursor:grabbing; }
+[data-rail-drop]::after {
+  content:""; position:absolute; left:calc(50% - 20px); width:40px; height:2px;
+  border-radius:2px; background:var(--dc-brand); pointer-events:none;
+}
+[data-rail-drop="before"]::after { top:-3px; }
+[data-rail-drop="after"]::after { bottom:-3px; }
 
 .covo-thread-surface .covo-history { overflow-x:hidden; }
 .covo-thread-surface [data-chat-row] { padding-block-end:var(--covo-message-gap,16px); }

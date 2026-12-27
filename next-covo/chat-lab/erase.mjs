@@ -27,7 +27,7 @@ export async function erase(store,s,request,operator=false){
   q('DELETE FROM guild_invites WHERE sender=?1 OR recipient=?1',uid),
   q('DELETE FROM friends WHERE sender=?1 OR recipient=?1',uid),
   q('DELETE FROM blocks WHERE uid=?1 OR peer=?1',uid),
-  ...['next_folders','next_alias','next_limits','next_reports','next_hidden','next_mutes','next_profiles','next_account_expiry','next_role_names','next_restrictions','guild_answers','channel_seen','channel_likes','handles'].map(t=>q('DELETE FROM '+t+' WHERE uid=?',uid)),
+  ...['next_folders','next_alias','next_limits','next_reports','next_hidden','next_mutes','next_profiles','next_joined','next_account_expiry','next_role_names','next_restrictions','guild_answers','channel_seen','channel_likes','handles'].map(t=>q('DELETE FROM '+t+' WHERE uid=?',uid)),
   q('UPDATE channel_keys SET retired=1 WHERE uid=? AND retired=0',uid),
   q('UPDATE devices SET revoked=1 WHERE uid=? AND revoked=0',uid),
   q('DELETE FROM devices WHERE uid=? AND NOT EXISTS(SELECT 1 FROM links WHERE device=devices.id)',uid),

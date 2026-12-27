@@ -2,7 +2,7 @@ import React from 'react';
 import { Crown } from 'lucide-react';
 import type { CovoState } from '../state/covoReducer';
 import type { User } from '../types/covo';
-import { getMemberTopRole } from '../utils/covoModel';
+import { getMemberTopRole, serverRoleRank } from '../utils/covoModel';
 import { AvatarWithStatus } from './AvatarWithStatus';
 
 interface MemberListProps {
@@ -25,7 +25,8 @@ export const MemberList: React.FC<MemberListProps> = ({
 
   const members = server.memberIds
     .map((id) => state.users[id])
-    .filter((u): u is User => Boolean(u));
+    .filter((u): u is User => Boolean(u))
+    .sort((a,b)=>serverRoleRank(server,b.id)-serverRoleRank(server,a.id));
 
   const hoistedRoles = [...(server.roles ?? [])]
     .filter((r) => r.hoist)

@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Plus, Compass, FolderOpen } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { Plus, Compass, FolderOpen, ArrowDownUp } from 'lucide-react';
 import type { CovoAction, CovoState } from '../state/covoReducer';
 import type { Server } from '../types/covo';
 import { Tooltip } from './Tooltip';
@@ -49,6 +49,8 @@ const ServerButton: React.FC<{
   return (
     <div
       className="dc-server-item relative w-[72px] flex items-center justify-center py-0.5"
+      data-rail-server={server.id}
+      data-rail-group={server.folderId??''}
       data-active={active ? 'true' : 'false'}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
@@ -70,6 +72,7 @@ const ServerButton: React.FC<{
           {server.iconUrl && server.iconUrl !== failedImage ? (
             <img
               src={server.iconUrl}
+              draggable={false}
               alt={server.name}
               referrerPolicy="no-referrer"
               onError={() => setFailedImage(server.iconUrl)}
@@ -88,6 +91,72 @@ export const ServerRail: React.FC<ServerRailProps> = ({ state, dispatch, onSelec
   const [homeHovered, setHomeHovered] = useState(false);
   const [addHovered, setAddHovered] = useState(false);
   const [discoverHovered, setDiscoverHovered] = useState(false);
+  const [sorting,setSorting]=useState(false);
+  const gesture=useRef<{row:HTMLElement;id:number;start:number;initialScroll:number;target?:HTMLElement;active:boolean}|null>(null);
+  const suppressClick=useRef(false);
+
+  function pointerDown(event:React.PointerEvent<HTMLElement>){
+    suppressClick.current=false;
+    if(!event.isPrimary||event.button!==0||event.pointerType==='touch'&&!sorting)return;
+    const row=(event.target as Element).closest<HTMLElement>('[data-rail-server]');
+    if(row)gesture.current={row,id:event.pointerId,start:event.clientY,initialScroll:event.currentTarget.scrollTop,active:false};
+  }
+  function pointerMove(event:React.PointerEvent<HTMLElement>){
+    const drag=gesture.current;
+    if(!drag||drag.id!==event.pointerId)return;
+    const rail=event.currentTarget;
+    const delta=event.clientY-drag.start;
+    if(!drag.active){
+      if(Math.abs(delta)<6)return;
+      drag.active=true;
+      suppressClick.current=true;
+      rail.setPointerCapture(event.pointerId);
+      drag.row.dataset.railDragging='';
+    }
+    const bounds=rail.getBoundingClientRect();
+    if(event.clientY<bounds.top+30)rail.scrollTop-=8;
+    if(event.clientY>bounds.bottom-30)rail.scrollTop+=8;
+    const siblings=Array.from(rail.querySelectorAll<HTMLElement>('[data-rail-server]'))
+      .filter(row=>row!==drag.row&&row.dataset.railGroup===drag.row.dataset.railGroup);
+    const previous=drag.target;
+    drag.target=(delta<0?siblings:siblings.reverse()).find(row=>{
+      const rect=row.getBoundingClientRect();
+      const midpoint=(rect.top+rect.bottom)/2;
+      const initial=drag.start+(drag.initialScroll-rail.scrollTop)*(rail.currentCSSZoom||1);
+      return delta<0?midpoint<initial&&event.clientY<=midpoint:midpoint>initial&&event.clientY>=midpoint;
+    });
+    if(previous!==drag.target)previous?.removeAttribute('data-rail-drop');
+    if(drag.target)drag.target.dataset.railDrop=delta<0?'before':'after';
+    drag.row.style.translate='0 '+(delta/(rail.currentCSSZoom||1)+rail.scrollTop-drag.initialScroll)+'px';
+  }
+  function finish(event:React.PointerEvent<HTMLElement>,save:boolean){
+    const drag=gesture.current;
+    if(!drag||drag.id!==event.pointerId)return;
+    gesture.current=null;
+    const target=drag.target;
+    const destination=target?.dataset.railDrop;
+    target?.removeAttribute('data-rail-drop');
+    if(!drag.active)return;
+    const before=drag.row.getBoundingClientRect().top;
+    drag.row.removeAttribute('data-rail-dragging');
+    drag.row.style.removeProperty('translate');
+    const id=drag.row.dataset.railServer!;
+    if(save&&target){
+      const order=state.servers.map(server=>server.id).filter(server=>server!==id);
+      const index=order.indexOf(target.dataset.railServer!);
+      if(index>=0){order.splice(index+(destination==='after'?1:0),0,id);dispatch({type:'REORDER_SERVERS',order});}
+    }
+    if(!state.appSettings.reduceMotion&&!matchMedia('(prefers-reduced-motion:reduce)').matches){
+      const rail=event.currentTarget;
+      requestAnimationFrame(()=>{
+        const row=Array.from(rail.querySelectorAll<HTMLElement>('[data-rail-server]')).find(item=>item.dataset.railServer===id);
+        if(!row||row.dataset.railDragging!==undefined)return;
+        const distance=(before-row.getBoundingClientRect().top)/(rail.currentCSSZoom||1);
+        row.animate([distance,-Math.sign(distance)*5,Math.sign(distance)*2,0].map(y=>({translate:'0 '+y+'px'})),
+          {duration:330,easing:'cubic-bezier(.2,.75,.4,1)'});
+      });
+    }
+  }
 
   const showUnread = state.appSettings.unreadBadge;
   const totalDmUnread = state.dmThreads.reduce((sum, t) => sum + t.unreadCount, 0);
@@ -97,6 +166,27 @@ export const ServerRail: React.FC<ServerRailProps> = ({ state, dispatch, onSelec
   return (
     <nav
       aria-label="サーバー一覧"
+      data-rail-sorting={sorting||undefined}
+      onPointerDown={pointerDown}
+      onPointerMove={pointerMove}
+      onPointerUp={event=>finish(event,true)}
+      onPointerCancel={event=>finish(event,false)}
+      onLostPointerCapture={event=>finish(event,false)}
+      onClickCapture={event=>{if(suppressClick.current){suppressClick.current=false;event.preventDefault();event.stopPropagation()}}}
+      onContextMenuCapture={event=>{if(sorting||gesture.current?.active){event.preventDefault();event.stopPropagation()}}}
+      onKeyDown={event=>{
+        if(!event.altKey||!['ArrowUp','ArrowDown'].includes(event.key))return;
+        const row=(event.target as Element).closest<HTMLElement>('[data-rail-server]');
+        if(!row)return;
+        const group=state.servers.filter(server=>(server.folderId??'')===row.dataset.railGroup);
+        const id=row.dataset.railServer!;
+        const target=group[group.findIndex(server=>server.id===id)+(event.key==='ArrowUp'?-1:1)];
+        if(!target)return;
+        event.preventDefault();
+        const order=state.servers.map(server=>server.id).filter(server=>server!==id);
+        order.splice(order.indexOf(target.id)+(event.key==='ArrowDown'?1:0),0,id);
+        dispatch({type:'REORDER_SERVERS',order});
+      }}
       className="dc-theme-surface w-[72px] shrink-0 flex flex-col items-center pt-1.5 pb-[76px] gap-1.5 overflow-y-auto overflow-x-hidden dc-rail-scroll"
       style={{ backgroundColor: 'var(--dc-bg-rail)' }}
     >
@@ -256,6 +346,9 @@ export const ServerRail: React.FC<ServerRailProps> = ({ state, dispatch, onSelec
       ))}
 
       {/* Add Server */}
+      {state.servers.length>1&&<button type="button" className="covo-rail-sort-button" aria-pressed={sorting}
+        aria-label={sorting?'並べ替えを終了':'サーバーを並べ替える'} title={sorting?'並べ替えを終了':'サーバーを並べ替える'}
+        onClick={()=>setSorting(value=>!value)}><ArrowDownUp size={18} aria-hidden="true"/></button>}
       <div
         className="dc-server-item relative w-[72px] flex items-center justify-center py-0.5"
         onMouseEnter={() => setAddHovered(true)}

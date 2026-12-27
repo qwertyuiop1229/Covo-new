@@ -40,7 +40,7 @@ async function identity(token,proof,body,pin,origin){
  const signed=JSON.stringify(['friends-v1',token,body]);
  const signer=await checkDevice(proof,signed,parentPub)?keys:child;
  requireOk(signer&&(signer===keys||await checkDevice(proof,signed,signer.deviceSigningPublicKey)));
- return {uid:c.sub,device:signer.deviceId,pub:signer.deviceSigningPublicKey,at:c.auth_time,parent,parentPub,agreement:signer.agreementPublicKey,link:child?.deviceId};
+ return {uid:c.sub,joinedAt:Number(u.createdAt),device:signer.deviceId,pub:signer.deviceSigningPublicKey,at:c.auth_time,parent,parentPub,agreement:signer.agreementPublicKey,link:child?.deviceId};
 }
 export async function friendsHost(origin,pin){
  requireOk(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin));

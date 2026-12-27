@@ -65,7 +65,8 @@ export async function session(token:string,proof:string,policy:Policy,transport:
   const message=body===undefined?token:JSON.stringify(['friends-v1',token,body]);
   const main=await checkDevice(proof,message,parent.keys.deviceSigningPublicKey);
   if(certificate&&main)return false;
-  const base={uid:account.localId,at:claims.auth_time,parent:parent.keys.deviceId,parentPub:parent.keys.deviceSigningPublicKey};
+  const joinedAt=Number(account.createdAt);
+  const base={uid:account.localId,at:claims.auth_time,...(Number.isSafeInteger(joinedAt)&&joinedAt>0&&joinedAt<=Date.now()?{joinedAt}:{}),parent:parent.keys.deviceId,parentPub:parent.keys.deviceSigningPublicKey};
   const first={...base,signedOut:false,...(replaced?{replaced}:{}),agreement:parent.keys.agreementPublicKey,device:base.parent,pub:base.parentPub};
   // DM membership and pending additions are checked per device in D1.
   // The primary no longer needs the secondary directory on each pull.

@@ -246,6 +246,7 @@ export type CovoAction =
       };
     }
   | { type: 'SET_SERVERS'; servers: Server[] }
+  | { type: 'REORDER_SERVERS'; order: string[] }
   | { type: 'UPSERT_USERS'; users: Record<string, User> }
   | { type: 'SET_DM_THREADS'; dmThreads: DirectMessageThread[] }
   | { type: 'SET_CHANNEL_MESSAGES'; serverId: string; channelId: string; messages: Message[] }
@@ -254,6 +255,10 @@ export type CovoAction =
   | { type: 'RESET_TO_DEMO' };
 
 export function covoReducer(state: CovoState, action: CovoAction): CovoState {
+  if (action.type === 'REORDER_SERVERS') {
+    const rank = new Map(action.order.map((id, index) => [id, index]));
+    return {...state,servers:[...state.servers].sort((a,b)=>(rank.get(a.id)??rank.size)-(rank.get(b.id)??Infinity))};
+  }
   switch (action.type) {
     case 'RESTORE_CHAT': {
       const target = action.location;

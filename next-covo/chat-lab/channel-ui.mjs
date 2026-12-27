@@ -140,7 +140,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,local,leave
  async function readPins(s,before){
   const epoch=s.epoch,revision=s.revision;
   const result=await call('channel',{room:s.room,client,cmd:'pins',before,since:s.since,epoch,revision});
-  if(!live()||state!==s||result.error||result.reset||result.epoch!==epoch||s.epoch!==epoch||s.revision!==revision)throw Error('changed');
+  if(!live()||state!==s||result.error||result.epoch!==epoch||s.epoch!==epoch||before&&(result.reset||s.revision!==revision))throw Error('changed');
   return result;
  }
  async function pins(s,before){
@@ -301,7 +301,10 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,local,leave
     const me=panel.closest('[data-handle]')?.dataset.handle;
     panel.renderThread(s.log,{uid:keys.uid,me,selfName:me,profiles:profiles?.(),room,title:chat.dataset.channelName,direct:false,readThrough:s.sent,manage:!!s.rights,rights:s.rights,epoch,art:async data=>{if(!valid()||epoch!==s.epoch)throw Error("changed");const r=await call("channel",{...data,room,epoch,cmd:"art",client});if(!valid()||epoch!==s.epoch||r.error)throw Error("changed");return r},observer:s.observer,locked:false,
      loadPins:async before=>{
-      const result=await readPins(s,before);
+      let result;
+      // Share the operation queue with pin/unpin so the list never reads ahead of a local edit.
+      await run(async()=>{if(valid())result=await readPins(s,before)},false);
+      if(!result)throw Error('changed');
       const entries=await Promise.all(result.page.map(async row=>{
        let body;
        try{body=label(await openPost(room,row,keys,agreement))}
@@ -309,7 +312,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,local,leave
        return {id:row.id,label:'@'+(nickname(row.uid)||row.name)+' · '+body,
         unpin:manage?act(()=>load(room,{edit:{cmd:'pin',id:row.id,on:false}})):undefined};
       }));
-      if(!valid()||epoch!==s.epoch)throw Error('changed');
+      if(!valid()||result.epoch!==s.epoch)throw Error('changed');
       return {entries,next:result.more?result.first:undefined};
      },
      decryptFailed:s.lines.some(l=>!l.valid),waiting:!!s.files?.length,send:canSend?sender(s,valid,run,()=>s.repaint()):undefined,
@@ -380,7 +383,10 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,local,leave
   }
   badges(s);if(!delta&&!post&&!before&&!edit)prepare();return true;
  }
- return {observeTyping:(room,id)=>observeTyping(state,room,id,Date.now()),typing:room=>{
+ return {repaint:room=>{
+  if(state?.room!==room||!state.log?.isConnected||!state.repaint)return false;
+  state.repaint();return true;
+ },observeTyping:(room,id)=>observeTyping(state,room,id,Date.now()),typing:room=>{
   const s=state;
   if(!draftSignal(s,room,Date.now()))return false;
   const until=s.typingUntil;

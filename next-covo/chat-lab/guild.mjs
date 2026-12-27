@@ -22,8 +22,8 @@ export async function guild(store,notify,s,p){
   catch(e){if(/UNIQUE constraint failed: (policy.id|guild_invites|servers.id|team_roles.server)|\blimit: SQLITE_CONSTRAINT/.test(e.message))return false;throw e}
  };
  if(cmd==='index'){
-  const rows=await run(`SELECT room,title,role,rev,NULL ticket,NULL sender,accent,(SELECT icon FROM guilds WHERE id=room) icon FROM guild_active WHERE uid=? AND room LIKE 'srv/%'
-   UNION ALL SELECT room,title,NULL,NULL,ticket,name,NULL accent,NULL icon FROM guild_pending i WHERE recipient=? AND ${canInvite}`,uid,uid);
+  const rows=await run(`SELECT room,title,role,rev,NULL ticket,NULL sender,accent,(SELECT icon FROM guilds WHERE id=room) icon,(SELECT owner FROM servers WHERE id=room) ownerId FROM guild_active WHERE uid=? AND room LIKE 'srv/%'
+   UNION ALL SELECT room,title,NULL,NULL,ticket,name,NULL accent,NULL icon,NULL ownerId FROM guild_pending i WHERE recipient=? AND ${canInvite}`,uid,uid);
   return {rows};
  }
  if(cmd==='create'){
@@ -59,7 +59,7 @@ export async function guild(store,notify,s,p){
    q('UPDATE guilds SET rev=rev+1 WHERE id=?',room)
   ]))return {error:'full'};
  }else{
-  const columns=cmd==='show'?'role,rev,title,accent,description,(SELECT icon FROM guilds WHERE id=room) icon':'role,rev';
+  const columns=cmd==='show'?'role,rev,title,accent,description,(SELECT icon FROM guilds WHERE id=room) icon,(SELECT owner FROM servers WHERE id=room) ownerId':'role,rev';
   const actor=await one('SELECT '+columns+' FROM guild_active WHERE room=? AND uid=?',room,uid);
   if(!actor)return changed;
   const owner=actor.role==='owner',mod=actor.role==='mod';
@@ -87,8 +87,9 @@ export async function guild(store,notify,s,p){
    return {room};
   }
   if(cmd==='show'){
-   const peopleQuery=q(`SELECT h.name,n.nickname,m.uid,m.role,EXISTS(SELECT 1 FROM team_grants z WHERE z.server=m.room AND z.uid=m.uid) protected,t.until*1000 timeout FROM members m JOIN handles h ON h.uid=m.uid
+   const peopleQuery=q(`SELECT h.name,n.nickname,m.uid,m.role,j.joinedAt,EXISTS(SELECT 1 FROM team_grants z WHERE z.server=m.room AND z.uid=m.uid) protected,t.until*1000 timeout FROM members m JOIN handles h ON h.uid=m.uid
     LEFT JOIN next_alias n ON n.room=m.room AND n.uid=m.uid
+    LEFT JOIN next_joined j ON j.uid=m.uid
     LEFT JOIN team_timeout t ON t.server=m.room AND t.uid=m.uid AND t.until>unixepoch()
     WHERE m.room=? AND m.role<>'out' AND (m.role<>'ban' OR ?=1)
     AND EXISTS(SELECT 1 FROM guild_active WHERE room=? AND uid=? AND rev=?)
@@ -102,11 +103,18 @@ export async function guild(store,notify,s,p){
    ]);
    if(!people.length)return changed;
    const power=owner?{events:1,kick:1,manageServer:1}:actor.role==='reader'||people.some(x=>x.uid===uid&&x.timeout>Date.now())?{events:0,kick:0,invites:0}:await one(powers,room,uid);
-   const roles=owner||power.manageRoles?await run('SELECT id,name,color,writable,position,hoist,moderate,createArt,manageArt,events,kick,manageServer,NOT EXISTS(SELECT 1 FROM next_invite_flags f WHERE f.server=team_roles.server AND f.id=team_roles.id) createInvites,EXISTS(SELECT 1 FROM guild_delegation d WHERE d.server=team_roles.server AND d.id=team_roles.id) manageRoles FROM team_roles LEFT JOIN guild_overview USING(server,id) LEFT JOIN team_detail USING(server,id) LEFT JOIN team_art USING(server,id) LEFT JOIN guild_power USING(server,id) WHERE server=?',room):[];
+   const roles=await run('SELECT id,name,color,writable,position,hoist,moderate,createArt,manageArt,events,kick,manageServer,NOT EXISTS(SELECT 1 FROM next_invite_flags f WHERE f.server=team_roles.server AND f.id=team_roles.id) createInvites,EXISTS(SELECT 1 FROM guild_delegation d WHERE d.server=team_roles.server AND d.id=team_roles.id) manageRoles,EXISTS(SELECT 1 FROM guild_administrator x WHERE x.server=team_roles.server AND x.id=team_roles.id) administrator FROM team_roles LEFT JOIN guild_overview USING(server,id) LEFT JOIN team_detail USING(server,id) LEFT JOIN team_art USING(server,id) LEFT JOIN guild_power USING(server,id) WHERE server=? ORDER BY coalesce(position,0) DESC, name, id',room);
    const grants=roles.length?await run('SELECT uid,role FROM team_grants WHERE server=?',room):[];
    const events=await scheduled(run,room,uid);
 
-   return {...actor,events,power,people,pending,channels,roles,grants};
+   const versions=p.profileVersions;
+   const profiles=versions&&typeof versions==='object'&&!Array.isArray(versions)?await run(`SELECT n.uid,n.version,
+    CASE WHEN n.version=coalesce(json_extract(?1,'$."'||n.uid||'"'),0) THEN NULL ELSE n.profile END profile
+    FROM guild_active m JOIN next_profiles n USING(uid)
+    WHERE m.room=?2 AND EXISTS(SELECT 1 FROM guild_active WHERE room=?2 AND uid=?3)
+     AND NOT EXISTS(SELECT 1 FROM blocks WHERE uid=?3 AND peer=n.uid)
+     AND NOT EXISTS(SELECT 1 FROM blocks WHERE uid=n.uid AND peer=?3)`,JSON.stringify(versions),room,uid):undefined;
+   return {...actor,events,power,people,pending,channels,roles,grants,...(profiles?{profiles}:{})};
   }
   if(!valid(target)||actor.rev!==p.rev)return changed;
   const ops=[guard('SELECT 1 FROM guild_active WHERE room=? AND uid=? AND rev=?',room,uid,p.rev)];
@@ -127,10 +135,11 @@ export async function guild(store,notify,s,p){
    if(!await tx(ops))return {error:'invitation'};
    signal(uid);signal(target);return {};
   }
-  const person=await one('SELECT role FROM members WHERE room=? AND uid=?',room,target);
-  if(!person||person.role==='owner'||person.role==='out')return changed;
+  const person=await one(`SELECT m.role,a.role effective FROM members m
+   LEFT JOIN guild_active a USING(room,uid) WHERE m.room=? AND m.uid=?`,room,target);
+  if(!person||person.role==='owner'||person.role==='out'||person.effective==='owner'&&!owner&&cmd!=='leave')return changed;
   const role=({leave:'out',kick:'out',ban:'ban',unban:'out',role:p.role})[cmd];
-  if(cmd==='leave'){if(target!==uid||owner)return changed}
+  if(cmd==='leave'){if(target!==uid)return changed}
   else if(cmd==='unban'){if(!owner||person.role!=='ban')return changed}
   else if(cmd==='role'){
    if(!owner||!['reader','member','mod'].includes(role)||person.role==='ban'||person.role===role)return changed;
@@ -146,6 +155,7 @@ export async function guild(store,notify,s,p){
    guard('SELECT 1 WHERE changes()=1'),
    q('UPDATE guilds SET rev=rev+1 WHERE id=?',room));
   if(cmd!=='leave')ops.push(auditEntry(q,room,uid,({kick:'kick',ban:'serverBan',unban:'serverUnban',role:'rolesAssigned'})[cmd],target,cmd==='role'?p.role:''));
+  if(role==='reader')ops.push(q('DELETE FROM team_grants WHERE server=? AND uid=? AND role IN (SELECT id FROM guild_administrator WHERE server=?)',room,target,room));
   if(revoke)ops.push(q('DELETE FROM guild_invites WHERE room=? AND (sender=? OR recipient=?)',room,target,target));
   if(!await tx(ops))return changed;
   for(const i of obsolete)signal(i.recipient);

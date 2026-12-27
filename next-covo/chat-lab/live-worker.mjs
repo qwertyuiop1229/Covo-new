@@ -8,7 +8,7 @@ import {settleSession} from './session-finish.mjs';
 import {moderate,submitCase,config,permitted,statusFor} from './moderator.mjs';
 import {authorize,authority} from './authority.mjs';
 import {erase} from './erase.mjs';
-import {presenceLease,presenceRemaining,presenceSnapshotInterval,socketStatus} from './presence.mjs';
+import {presenceAudience,presenceLease,presenceRemaining,presenceSnapshotInterval,socketStatus} from './presence.mjs';
 import {NextPush} from './next-push.ts';
 import {control,report,pruneDiagnostics,blocked,revoke} from './control.mjs';
 import {channelFiles} from './channel-files.mjs';
@@ -128,7 +128,17 @@ export class DirectSignals{
     const {uid,client,friends}=data.roster;
     for(const w of this.state.getWebSockets()){
      const a=w.deserializeAttachment();
-     if(a?.uid===uid&&a.client===client){w.serializeAttachment({...a,friends,hidden:data.roster.hidden});this.presence(w)}
+     if(a?.uid===uid&&a.client===client&&a.friends){
+      const members=new Set(friends);
+      const removed=new Set(a.friends.filter(peer=>!members.has(peer)));
+      w.serializeAttachment({...a,friends,hidden:data.roster.hidden});
+      this.presence(w);
+      if(removed.size){
+       for(const peer of this.state.getWebSockets()){
+        if(removed.has(peer.deserializeAttachment()?.uid))this.presence(peer,false,true);
+       }
+      }
+     }
     }
     return new Response(null,{status:204});
    }
@@ -500,8 +510,10 @@ export default {
     const retired={uid:s.uid,device:result.retired};delete result.retired;
     ctx.waitUntil(signals.fetch('https://signals.internal/',{method:'POST',body:JSON.stringify({retired,notices:[]})}));
    }
-   if(p.op==='list'&&p.social&&result.rows&&p.client){
-    const roster={uid:s.uid,client:p.client,hidden:false,friends:result.rows.filter(r=>r.accepted).map(r=>r.uid)};
+   if(p.client&&!result.error&&(p.op==='list'&&p.social&&result.rows||
+      p.op==='guild'&&(!p.profileRefresh&&['index','show'].includes(p.cmd)||result.view?.people))){
+    const friends=await presenceAudience(store,s.uid);
+    const roster={uid:s.uid,client:p.client,hidden:false,friends};
     ctx.waitUntil(signals.fetch('https://signals.internal/',{method:'POST',body:JSON.stringify({roster})}));
    }
    const version=s.checked;

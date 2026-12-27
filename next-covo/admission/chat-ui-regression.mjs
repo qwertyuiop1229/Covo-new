@@ -360,13 +360,27 @@ for(const engine of [chromium,webkit]){
      assert.equal(await quote.evaluate(el=>getComputedStyle(el,'::before').borderTopColor),'rgb(255, 255, 255)');
      assert.equal(await quote.evaluate(el=>getComputedStyle(el).backgroundColor),style);
     }
-    await quote.click();
     const target=layout.locator('#next-reference');
+    const row=target.locator('[data-id="reference"]');
+    if(bubble){
+     const [normal,selected]=await target.evaluate(el=>{
+      const body=el.querySelector('.covo-message-body');
+      body.style.transition='none';
+      const normal=getComputedStyle(body).backgroundColor;
+      el.dataset.menuSelected='';
+      const selected=getComputedStyle(body).backgroundColor;
+      delete el.dataset.menuSelected;
+      body.style.removeProperty('transition');
+      return [normal,selected];
+     });
+     assert.notEqual(selected,normal);
+    }
+    await quote.click();
     assert.ok(await target.evaluate(el=>el.getRootNode().activeElement===el));
-    if(bubble)assert.deepEqual(await target.locator('[data-id="reference"]').evaluate(el=>
+    if(bubble)assert.deepEqual(await row.evaluate(el=>
      el.getAnimations().filter(animation=>animation.id==='covo-bubble-jump').map(({effect})=>[
       effect.getTiming().duration,effect.getKeyframes().map(frame=>frame.transform)])),
-     [[680,['translateX(0px)','translateX(-7px)','translateX(6px)','translateX(-4px)','translateX(3px)','translateX(0px)']]]);
+     [[1000,['translateX(0px)','translateX(-7px)','translateX(6px)','translateX(-4px)','translateX(3px)','translateX(0px)']]]);
    }
    await page.close();console.log(engine.name(),width,"safe area, timestamps, date overlay, swipe, composer and attachments");
 

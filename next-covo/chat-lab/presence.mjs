@@ -5,6 +5,18 @@ export const presenceSnapshotInterval=45*60000;
 export const awayAfter=15*60000;
 export const offlineAfter=30*60000;
 
+export async function presenceAudience(store,uid){
+ const peers=await store.run(`WITH related AS (
+   SELECT recipient uid FROM friends WHERE sender=?1 AND welcome IS NOT NULL
+   UNION SELECT sender FROM friends WHERE recipient=?1 AND welcome IS NOT NULL
+   UNION SELECT b.uid FROM guild_active a JOIN guild_active b ON b.room=a.room
+    WHERE a.uid=?1 AND a.room LIKE 'srv/%' AND b.uid<>?1
+  )
+  SELECT uid FROM related r WHERE NOT EXISTS(SELECT 1 FROM blocks WHERE uid=?1 AND peer=r.uid)
+   AND NOT EXISTS(SELECT 1 FROM blocks WHERE uid=r.uid AND peer=?1)`,uid);
+ return peers.map(row=>row.uid);
+}
+
 export function localStatus(lastActivity,now,hidden){
  if(hidden||now-lastActivity>=offlineAfter)return 'offline';
  return now-lastActivity>=awayAfter?'idle':'online';
