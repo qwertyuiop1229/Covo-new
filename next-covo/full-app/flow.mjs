@@ -18,9 +18,11 @@ async function measureChatOpen(page,kind,open,marker){
  }finally{page.off('request',collect)}
  const visibleMs=Math.round(performance.now()-started);
  const responses=await Promise.all(calls.map(async({request})=>(await (await request.response()).body()).length));
- console.log('chat open',JSON.stringify({kind,calls:calls.map(x=>x.op),requestBytes:calls.reduce((n,x)=>n+x.request.postDataBuffer().length,0),
-  responseBytes:responses.reduce((n,bytes)=>n+bytes,0),visibleMs}));
+ const result={kind,calls:calls.map(x=>x.op),requestBytes:calls.reduce((n,x)=>n+x.request.postDataBuffer().length,0),
+  responseBytes:responses.reduce((n,bytes)=>n+bytes,0),visibleMs};
+ console.log('chat open',JSON.stringify(result));
  assert.ok(calls.some(x=>x.op===(kind==='dm'?'pull':'channel/history')));
+ return result;
 }
 
 async function setting(page,tab,name,on){
@@ -595,6 +597,50 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   const marker=mail.getByRole('log').getByText('返信です',{exact:true});
   await marker.waitFor({state:'hidden'});
   await measureChatOpen(mail,'dm',()=>open(mail,'dev'),marker);
+ }
+ if(process.env.COVO_DM_REOPEN==='1'&&liveTest){
+  const home=mail.getByRole('button',{name:'ダイレクトメッセージ',exact:true}).first();
+  const marker=mail.getByRole('log').getByText('返信です',{exact:true});
+  const samples=[];
+  const baseline=process.env.COVO_DM_REOPEN_BASELINE==='1';
+  const back=async()=>{
+   const updated=mail.waitForResponse(r=>r.url().endsWith(':8795/direct')&&
+    r.request().method()==='POST'&&r.request().postDataJSON()?.op==='list');
+   await home.click();
+   assert.ok((await updated).ok());
+   await marker.waitFor({state:'hidden'});
+  };
+  for(let i=0;i<7;i++){
+   await back();
+   const result=await measureChatOpen(mail,'dm',()=>open(mail,'dev'),marker);
+   assert.deepEqual(result.calls,baseline?['list','pull']:['pull']);
+   samples.push(result);
+  }
+  const median=field=>samples.map(x=>x[field]).sort((a,b)=>a-b)[3];
+  console.log('DM reopen median',JSON.stringify({
+   samples:samples.length,calls:samples[0].calls,requestBytes:median('requestBytes'),
+   responseBytes:median('responseBytes'),visibleMs:median('visibleMs')
+  }));
+  if(!baseline){
+   await back();
+   let denied=false;
+   const endpoint='http://127.0.0.1:8795/direct';
+   const rejectFirstPull=async route=>{
+    const request=route.request();
+    if(!denied&&request.method()==='POST'&&request.postDataJSON()?.op==='pull'){
+     denied=true;
+     return route.fulfill({status:403,body:'',headers:{'Access-Control-Allow-Origin':new URL(mail.url()).origin}});
+    }
+    return route.fallback();
+   };
+   await mail.route(endpoint,rejectFirstPull);
+   try{
+    const result=await measureChatOpen(mail,'dm',()=>open(mail,'dev'),marker);
+    assert.deepEqual(result.calls,['pull','list','pull']);
+    assert.ok(denied);
+    console.log('DM reopen recovers from a rejected pull via directory refresh');
+   }finally{await mail.unroute(endpoint,rejectFirstPull)}
+  }
  }
  await mail.locator('.covo-app-shell[data-theme=light][data-bubbles] .covo-send').waitFor();
  await g.setViewportSize({width:375,height:800});

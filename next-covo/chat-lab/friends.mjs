@@ -540,6 +540,14 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    current=peer.room;
    list.hidden=false;delete list.dataset.nextServerPanel;
    if(home){panel.dataset.dmView='';chat.dataset.nextLoading='';home.show({...me,guilds:guilds??[]},peer.room)}
+   // An authenticated history request still checks membership. Use the
+   // live directory only for navigation, and refresh it on denied access.
+   if(home&&stream?.ready&&!dirty&&!me.child&&!me.replaced&&!restore&&
+      !sessionStorage.getItem('next-notice')&&!document.hidden&&navigator.onLine){
+    try{return await openSelectedPeer(peer)}
+    catch(error){if(error.message!=='access')throw error}
+    return refresh();
+   }
   }
   else return;
   try{await refresh()}
@@ -658,15 +666,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   }
   if(servers.active){delete panel.dataset.dmView;return servers.show(me)}
   const peer=me.rows.find(x=>x.accepted&&x.room===current);
-  if(peer){
-   if(home)panel.dataset.dmView="";
-   if(roomShown!==peer.room){chat.replaceChildren();list.replaceChildren();header.textContent='@'+peer.name;roomShown=null}
-   remember({kind:'dm',thread:peer.room});
-   if(!roomShown)chat.dataset.nextLoading="";
-   home?.show({...me,guilds:guilds??[]},peer.room);
-   try{return await showPeer(peer)}
-   finally{delete chat.dataset.nextLoading}
-  }
+  if(peer)return openSelectedPeer(peer);
   current=roomShown=null;delete panel.dataset.dmView;chat.replaceChildren();
   header.textContent='フレンド　@'+me.name;
   if(home){list.replaceChildren();home.show({...me,guilds:guilds??[]});return}
@@ -752,6 +752,15 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   return open;
  }
  let dm,reader,ackTimer;
+ async function openSelectedPeer(peer){
+  if(home)panel.dataset.dmView='';
+  if(roomShown!==peer.room){chat.replaceChildren();list.replaceChildren();header.textContent='@'+peer.name;roomShown=null}
+  remember({kind:'dm',thread:peer.room});
+  if(!roomShown)chat.dataset.nextLoading='';
+  home?.show({...me,guilds:guilds??[]},peer.room);
+  try{return await showPeer(peer)}
+  finally{delete chat.dataset.nextLoading}
+ }
  async function showPeer(peer){
   try{await draw(peer,await sync(peer))}
   catch(error){
