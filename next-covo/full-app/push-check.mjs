@@ -162,13 +162,23 @@ console.log('push update 3 -> 2 SQL, remove 2 -> 1; device ownership preserved')
  assert.deepEqual(await delayed(first),{kind:'channel',server:'srv/1',channel:'chn/1'});
  assert.deepEqual(await delayed(crypto.randomUUID()),{});
  assert.deepEqual(await delayed(undefined),{});
+ db.exec("INSERT INTO events(seq,room,raw_id,actor,epoch,kind,target,wire) VALUES(2,'dm/1','post-2','p',1,'post','','body')");
+ await push.flush('dm/1',2,['u']);
+ assert.equal(tickets.length,3);
+ assert.deepEqual(await delayed(tickets[2]),{kind:'dm',thread:'dm/1'});
  db.exec("UPDATE channel_posts SET body=''");
  assert.deepEqual(await delayed(first),{});
  const real=globalThis.fetch;let size=0;
  try{
-  globalThis.fetch=async(url,init)=>{size=init.body.byteLength;assert.ok(!Buffer.from(init.body).includes(first));return new Response(null,{status:201})};
+  let attempts=0;
+  globalThis.fetch=async(url,init)=>{
+   size=init.body.byteLength;
+   assert.ok(!Buffer.from(init.body).includes(first));
+   return new Response(null,{status:++attempts===1?503:201});
+  };
   assert.ok(await NextPush.prototype.send.call(push,endpoint,keys,first));
   assert.ok(size>0);
+  assert.equal(attempts,2);
  }finally{globalThis.fetch=real}
  console.log('delayed push and reverse order, wrong token, empty, deletion, encrypted bytes',size);
 }

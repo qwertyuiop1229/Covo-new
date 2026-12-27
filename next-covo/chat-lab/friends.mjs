@@ -105,9 +105,11 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   if(now-lastActivity<1000)return;
   lastActivity=now;updatePresence();
  };
+ let checkDmReceipt=()=>{};
  const syncFocus=()=>{
   if(stream?.ready&&socket?.readyState===WebSocket.OPEN)socket.send(!document.hidden&&document.hasFocus()?'foreground':'background');
   updatePresence();
+  if(!document.hidden&&document.hasFocus())checkDmReceipt();
  };
  async function call(op,fields={},signal,binary){
   const token=await user.getIdToken(),body=JSON.stringify({op,...fields,...(['channel','watch','list','pull','dmAction','send','guild','typing'].includes(op)&&parent?{certificate:{keys:parent.keys,status:parent.status,email:parent.email,provider:parent.provider,signature:parent.signature,created:{seconds:parent.created.seconds,nanoseconds:parent.created.nanoseconds}}}:{})});
@@ -458,6 +460,14 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  }
  const canUseLiveDirectory=()=>home&&stream?.ready&&!dirty&&me?.name&&!me.child&&!me.replaced&&!restore&&!document.hidden&&navigator.onLine;
  function previous(){try{return JSON.parse(localStorage.getItem(lastKey))}catch{return null}}
+ async function openNoticeChannel(target){
+  const view=await call('guild',{cmd:'show',room:target.server,client});
+  if(!live()||view.error||target.channel!==target.server&&!view.channels?.some(channel=>channel.id===target.channel))return false;
+  current=roomShown=null;
+  delete panel.dataset.dmView;
+  await servers.open(me,target.server,true,view,target.channel);
+  return true;
+ }
  function showServer(id,data){
   if(!home)return;
   list.hidden=!!data.selected;
@@ -684,11 +694,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    if(notice?.kind==='dm'&&me.rows.some(x=>x.accepted&&x.room===notice.thread)&&!me.hiddenItems?.some(h=>h.room===notice.thread&&!h.id)){
     servers.exit();current=notice.thread;
    }else if(notice?.kind==='channel'&&guilds?.some(g=>!g.ticket&&g.room===notice.server)){
-    const view=await call('guild',{cmd:'show',room:notice.server,client});
-    if(!view.error&&(notice.channel===notice.server||view.channels.some(x=>x.id===notice.channel))){
-     current=roomShown=null;chat.replaceChildren();
-     return servers.open(me,notice.server,true,view,notice.channel);
-    }
+    if(await openNoticeChannel(notice))return;
    }
    if(!current&&!servers.active&&target?.kind==='dm'&&!me.hiddenItems?.some(h=>h.room===target.thread&&!h.id)&&me.rows.some(x=>x.accepted&&x.room===target.thread))current=target.thread;
    else if(!notice&&!current&&!servers.active&&target?.kind==='channel'&&guilds?.some(g=>!g.ticket&&g.room===target.server)){
@@ -872,14 +878,14 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   if(s.reads)dm.confirmed=Math.max(dm.confirmed??0,s.reads.find(r=>r.uid===uid)?.seq??0);
   const seen=id=>s.reads?.find(r=>r.uid===id)?.seq??0;
   reader=new IntersectionObserver(entries=>{
-   if(document.hidden||current!==peer.room||!live())return;
+   if(document.hidden||!document.hasFocus()||current!==peer.room||!live())return;
    const item=entries.filter(e=>e.isIntersecting&&e.target.isConnected).sort((a,b)=>b.target.dataset.seq-a.target.dataset.seq)[0]?.target;
    if(!item||Number(item.dataset.seq)<=seen(uid))return;
    reader.disconnect();
    const active=dm,seq=Number(item.dataset.seq);
    clearTimeout(ackTimer);
    const sendAck=()=>void run(async()=>{
-    if(active!==dm||active.epoch!==s.epoch||!item.isConnected||current!==peer.room||document.hidden||!live()||seq<=active.confirmed)return;
+    if(active!==dm||active.epoch!==s.epoch||!item.isConnected||current!==peer.room||document.hidden||!document.hasFocus()||!live()||seq<=active.confirmed)return;
     await call('dmAction',{room:peer.room,client,epoch:s.epoch,cmd:'seen',id:item.dataset.id});
     active.confirmed=Math.max(active.confirmed??0,seq);
    });
@@ -891,6 +897,18 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    }
    else sendAck();
   });
+  const snapshotReader=reader;
+  const timeline=log;
+  checkDmReceipt=()=>{
+   if(!timeline?.isConnected||reader!==snapshotReader||current!==peer.room||!live())return;
+   const root=timeline.viewport?.()??timeline;
+   for(const item of root.querySelectorAll('[data-seq]')){
+    const seq=Number(item.dataset.seq);
+    if(item.closest('[data-mine=true]')||seq<=seen(uid)||seq<=Number(dm.confirmed??0))continue;
+    snapshotReader.unobserve(item);
+    snapshotReader.observe(item);
+   }
+  };
   if(panel.renderThread){
    const store=dm,active=()=>live()&&dm===store&&current===peer.room&&log.isConnected;
    const mutate=async fn=>{
@@ -901,7 +919,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    const render=()=>{
     if(!active()||store.lines!==s.lines)return;
     input.disabled=!!s.pending;
-    panel.renderThread(log,{uid,title:peer.name,room:peer.room,direct:true,me:uid,observer:reader,locked:!!s.pending,waiting:!!store.files.length,
+    panel.renderThread(log,{uid,title:peer.name,room:peer.room,direct:true,me:uid,peer:{uid:peer.uid,name:peer.name,profile:me.profiles?.[peer.uid]?.value},observer:reader,locked:!!s.pending,waiting:!!store.files.length,
      backup:store.backup,
      send:sender(store,active,run,()=>store.repaint?.()),
      rows:s.lines.map(line=>{
@@ -912,7 +930,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
        await call('dmAction',{room:peer.room,client,epoch:s.epoch,cmd:'pin',id:line.id,on:!pinned});
        await draw(peer,await sync(peer));
       }),batch:fileInfo(line.body)?.batch,masks:(s.reactions??[]).filter(r=>r.post===line.id).map(r=>[r.uid,r.mask]),body:label(line.body),actor:line.mine?uid:peer.uid,name:line.mine?me.name:peer.name,
-       read:line.mine&&line.seq<=seen(peer.uid)?[peer.name]:[],likes,
+       read:line.mine&&line.seq<=seen(peer.uid)?[peer.uid]:[],likes,
        open:fileInfo(line.body)?downloadFor(store,{...line,payload:line.body},call,active):undefined,
        thumbnail:fileInfo(line.body)?.thumb?downloadFor(store,{...line,payload:line.body},call,active,true):undefined,
        react:(bit,on)=>mutate(async()=>{
@@ -1136,6 +1154,16 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
     // The history request still checks access. Refresh on a stale directory.
     try{return await openSelectedPeer(peer)}
     catch(error){if(error.message!=='access')throw error}
+   }
+  }
+  if(target?.kind==='channel'&&canUseLiveDirectory()&&guilds?.some(g=>!g.ticket&&g.room===target.server)){
+   if(takeNotice(resolvedNotice)){
+    try{if(await openNoticeChannel(target))return}
+    catch(error){if(error.message!=='access'&&error.message!=='membership')throw error}
+    // The authorization check failed. Discard the old directory and refresh
+    // it without reopening the rejected channel from the same notification.
+    dirty=true;
+    return refresh({resolvedNotice:null});
    }
   }
   dirty=true;

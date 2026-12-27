@@ -1575,7 +1575,9 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
    const visibleMs=Math.round(performance.now()-started);
    const bodies=await Promise.all(requests.map(async ({request})=>(await (await request.response()).body()).length));
    const requestBytes=requests.reduce((n,{request})=>n+request.postDataBuffer().length,0);
-   console.log('notice open',JSON.stringify({kind:target.kind,ops:requests.map(x=>x.op),requestBytes,responseBytes:bodies.reduce((a,b)=>a+b,0),visibleMs}));
+   const ops=requests.map(x=>x.op);
+   console.log('notice open',JSON.stringify({kind:target.kind,ops,requestBytes,responseBytes:bodies.reduce((a,b)=>a+b,0),visibleMs}));
+   if(target.kind==='channel')assert.deepEqual(ops.slice(0,2),['guild/show','channel/history']);
   }
  }
  if(process.env.COVO_NOTICE_VERIFY==='1'){
@@ -1599,6 +1601,27 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
    assert.deepEqual(ops,['pull','list','pull']);
   }finally{await mail.unroute(url,intercept)}
   console.log('notification DM refreshes the directory and retries on denied history');
+  ops.length=0;
+  const forbidden=async route=>{
+   const request=route.request();
+   if(request.method()!=='POST')return route.fallback();
+   const {op,cmd}=request.postDataJSON();
+   if(op==='guild'&&cmd==='show'){
+    ops.push('guild/show');
+    return route.fulfill({status:200,json:{error:'membership'},headers:{'Access-Control-Allow-Origin':new URL(mail.url()).origin}});
+   }
+   if(op==='list'||op==='channel'&&cmd==='history')ops.push(op);
+   return route.fallback();
+  };
+  await mail.route(url,forbidden);
+  try{
+   const refreshed=mail.waitForResponse(res=>res.request().method()==='POST'&&res.request().postDataJSON()?.op==='list');
+   await launch({kind:'channel',server:posts[0].room,channel:posts[0].room});
+   await refreshed;
+   assert.deepEqual(ops,['guild/show','list']);
+   assert.equal(await mail.getByLabel('グループメッセージ',{exact:true}).count(),0);
+  }finally{await mail.unroute(url,forbidden)}
+  console.log('Denied server notification refreshes directory without opening the channel');
  }
  if(process.env.COVO_INBOX_MEASURE==='1'){
   const beforeChange=process.env.COVO_INBOX_BASELINE==='1';

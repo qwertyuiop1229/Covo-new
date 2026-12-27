@@ -24,6 +24,12 @@ try{
  const sw=ctx.waitForEvent('serviceworker',{timeout:5000});
  await p.evaluate(async()=>{await navigator.serviceWorker.register('/next-push.js');await navigator.serviceWorker.ready});
  const worker=await sw;
+ const target=await ctx.newCDPSession(p);
+ await target.send('Emulation.setFocusEmulationEnabled',{enabled:false});
+ const other=await ctx.newPage();
+ await other.goto(origin+'/other');
+ await other.bringToFront();
+ await p.waitForFunction(()=>!document.hasFocus());
  const run=async()=>worker.evaluate(async()=>{
   const event=new PushEvent('push');
   let shown;
@@ -35,6 +41,6 @@ try{
  });
  const first=await run(),result=await run();
  console.log('counts',first.length,result.length);
- assert.deepEqual(result,[['Covo','next-covo','新着メッセージまたはイベントのお知らせです。']]);
- console.log('Chromium: two simulated push events, one generic notification');
+ assert.deepEqual(result,[['Covo','next-covo','新しいお知らせがあります。']]);
+ console.log('Chromium: an unfocused tab receives the simulated background push; two events keep one tray entry');
 }finally{await browser.close();server.close();rmSync(temp,{recursive:true,force:true,maxRetries:3})}

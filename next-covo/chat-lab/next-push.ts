@@ -64,7 +64,16 @@ export class NextPush {
     const {jwk,pub}=await this.key();
     if(keys&&ticket){
      const init=await buildPushPayload({data:ticket,options:{ttl:300}},{endpoint,keys,expirationTime:null},{subject:'https://covo-talk.web.app',publicKey:pub,privateKey:JSON.parse(jwk).d});
-     const res=await fetch(endpoint,{...init,redirect:'manual'});
+     const send=()=>fetch(endpoint,{...init,redirect:'manual',signal:AbortSignal.timeout(5000)});
+     let res=await send().catch(()=>null);
+     if(!res||res.status===429||res.status>=500){
+      const wait=res?.headers.get('Retry-After');
+      if(!wait||wait==='0'||wait==='1'){
+       await new Promise(resolve=>setTimeout(resolve,1000));
+       res=await send().catch(()=>null);
+      }
+     }
+     if(!res)return false;
      if(res.status===410||res.status===404)this.sql.exec('DELETE FROM subscribers WHERE endpoint=?',endpoint);
      return res.ok;
     }
@@ -110,8 +119,9 @@ export class NextPush {
   }
   if(op==='status')return {enabled:!!row,routing:!!row&&!!JSON.parse(row.prefs).keys};
   if(op==='test'&&row&&row.last<Date.now()-30000){
-   this.sql.exec('UPDATE subscribers SET last=?,event=\'\' WHERE endpoint=?',Date.now(),endpoint);
-   if(!await this.send(endpoint))throw Error('delivery');
+   this.sql.exec('UPDATE subscribers SET last=? WHERE endpoint=?',Date.now(),endpoint);
+   const keys=JSON.parse(row.prefs).keys;
+   if(!await this.send(endpoint,keys,keys?crypto.randomUUID():undefined))throw Error('delivery');
    return {};
   }
   if(!(op==='save'||op==='update'&&row)||!validPreference(prefs))throw Error('preferences');
@@ -194,7 +204,7 @@ export class NextPush {
    if(this.isForeground(uid,device))continue;
    for(const row of this.sql.exec('SELECT * FROM subscribers WHERE uid=? AND device=?',uid,device).toArray()){
     const p=JSON.parse(row.prefs);
-    if(p.quiet||row.event===event||(row.last>now-5000&&row.event.slice(0,row.event.lastIndexOf('/'))===room)||!(room.startsWith('dm/')?p.dm:p.group&&!p.muted.includes(room)&&!p.muted.includes(server)))continue;
+    if(p.quiet||row.event===event||(!room.startsWith('dm/')&&row.last>now-5000&&row.event.slice(0,row.event.lastIndexOf('/'))===room)||!(room.startsWith('dm/')?p.dm:p.group&&!p.muted.includes(room)&&!p.muted.includes(server)))continue;
     work.push(this.deliver(row,p,event,now));
    }
   }

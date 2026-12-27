@@ -187,7 +187,7 @@ export class DirectSignals{
    const a=ws.deserializeAttachment();
    if(a.uid&&a.presenceLease&&typeof data==='string'&&/^presence:(online|idle|offline)$/.test(data)){
     const presenceStatus=data.slice(9),presenceUntil=presenceStatus==='offline'?0:Date.now()+presenceLease;
-    ws.serializeAttachment({...a,presenceStatus,presenceUntil});
+    ws.serializeAttachment({...a,presenceStatus,presenceUntil,...(presenceStatus==='offline'?{foreground:false}:{})});
     if(a.presenceStatus!==presenceStatus)this.presence(ws);
     if(presenceUntil&&!a.presenceUntil)await this.armPresence(presenceUntil);
     return;
