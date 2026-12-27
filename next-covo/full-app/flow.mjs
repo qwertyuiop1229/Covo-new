@@ -1532,6 +1532,51 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await launch({kind:'dm',thread:direct});
  await see(mail,'返信です');
  console.log('click via mock destination restored server and DM');
+ if(process.env.COVO_NOTICE_MEASURE==='1'){
+  const targets=[
+   [{kind:'channel',server:posts[0].room,channel:posts[0].room},mail.getByLabel('グループメッセージ',{exact:true})],
+   [{kind:'dm',thread:direct},mail.getByRole('log').getByText('返信です',{exact:true})],
+  ];
+  for(let round=0;round<7;round++)for(const [target,marker] of targets){
+   const requests=[];
+   const collect=request=>{
+    if(request.method()!=='POST'||!request.url().endsWith(':8795/direct'))return;
+    const {op,cmd}=request.postDataJSON();
+    if(['list','pull','guild','channel'].includes(op))requests.push({request,op:cmd?op+'/'+cmd:op});
+   };
+   assert.equal(await marker.isVisible(),false);
+   mail.on('request',collect);
+   const started=performance.now();
+   try{await launch(target);await marker.waitFor()}
+   finally{mail.off('request',collect)}
+   const visibleMs=Math.round(performance.now()-started);
+   const bodies=await Promise.all(requests.map(async ({request})=>(await (await request.response()).body()).length));
+   const requestBytes=requests.reduce((n,{request})=>n+request.postDataBuffer().length,0);
+   console.log('notice open',JSON.stringify({kind:target.kind,ops:requests.map(x=>x.op),requestBytes,responseBytes:bodies.reduce((a,b)=>a+b,0),visibleMs}));
+  }
+ }
+ if(process.env.COVO_NOTICE_VERIFY==='1'){
+  const target={kind:'dm',thread:direct},ops=[];
+  await launch({kind:'channel',server:posts[0].room,channel:posts[0].room});
+  await mail.getByLabel('グループメッセージ',{exact:true}).waitFor();
+  const url='http://127.0.0.1:8795/direct';
+  const intercept=async route=>{
+   const request=route.request();
+   if(request.method()!=='POST')return route.fallback();
+   const {op}=request.postDataJSON();
+   if(op!=='list'&&op!=='pull')return route.fallback();
+   ops.push(op);
+   if(ops.length===1&&op==='pull')return route.fulfill({status:403,body:'',headers:{'Access-Control-Allow-Origin':new URL(mail.url()).origin}});
+   return route.fallback();
+  };
+  await mail.route(url,intercept);
+  try{
+   await launch(target);
+   await mail.getByRole('log').getByText('返信です',{exact:true}).waitFor();
+   assert.deepEqual(ops,['pull','list','pull']);
+  }finally{await mail.unroute(url,intercept)}
+  console.log('notification DM refreshes the directory and retries on denied history');
+ }
  if(process.env.COVO_INBOX_MEASURE==='1'){
   const beforeChange=process.env.COVO_INBOX_BASELINE==='1';
   for(const scenario of beforeChange?['reopen']:['reopen','invalidate','retry']){

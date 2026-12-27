@@ -413,18 +413,23 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  async function notification(){
   const received=Number(sessionStorage.getItem('next-notice'));
   if(!received||!navigator.onLine||!live())return;
+  const ticket=sessionStorage.getItem('next-ticket')??undefined;
   try{
    const reg=await navigator.serviceWorker?.getRegistration('/');
    const endpoint=(await reg?.pushManager.getSubscription())?.endpoint;
-   if(!endpoint||!live()){sessionStorage.removeItem('next-notice');return}
-   const ticket=sessionStorage.getItem('next-ticket')??undefined;
+   if(!endpoint||!live()){takeNotice({received,ticket});return}
    const target=await call('push',{data:{op:'destination',received,endpoint,ticket}});
-   if(!live()||Number(sessionStorage.getItem('next-notice'))!==received||ticket!==(sessionStorage.getItem('next-ticket')??undefined))return;
-   sessionStorage.removeItem('next-ticket');
-   sessionStorage.removeItem('next-notice');
-   if(target.kind==='dm'||target.kind==='channel')return target;
+   return {target,received,ticket};
   }catch{ /* Retry only on reconnect or the next user-initiated open. */ }
  }
+ function takeNotice(result){
+  if(!result||!live()||Number(sessionStorage.getItem('next-notice'))!==result.received||
+     result.ticket!==(sessionStorage.getItem('next-ticket')??undefined))return;
+  sessionStorage.removeItem('next-ticket');
+  sessionStorage.removeItem('next-notice');
+  if(result.target?.kind==='dm'||result.target?.kind==='channel')return result.target;
+ }
+ const canUseLiveDirectory=()=>home&&stream?.ready&&!dirty&&me?.name&&!me.child&&!me.replaced&&!restore&&!document.hidden&&navigator.onLine;
  function previous(){try{return JSON.parse(localStorage.getItem(lastKey))}catch{return null}}
  function showServer(id,data){
   if(!home)return;
@@ -543,8 +548,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    if(home){panel.dataset.dmView='';chat.dataset.nextLoading='';home.show({...me,guilds:guilds??[]},peer.room)}
    // An authenticated history request still checks membership. Use the
    // live directory only for navigation, and refresh it on denied access.
-   if(home&&stream?.ready&&!dirty&&!me.child&&!me.replaced&&!restore&&
-      !sessionStorage.getItem('next-notice')&&!document.hidden&&navigator.onLine){
+   if(canUseLiveDirectory()&&!sessionStorage.getItem('next-notice')){
     try{return await openSelectedPeer(peer)}
     catch(error){if(error.message!=='access')throw error}
     return refresh();
@@ -565,7 +569,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    throw error;
   }
  }
- async function refresh(){
+ async function refresh({resolvedNotice,selectedNotice}={}){
   const cache=me?.profiles??{};
   const versions=Object.fromEntries(Object.entries(cache).slice(0,300).map(([id,v])=>[id,v.version]));
   const candidates=home&&dirty?await local.cachedChannels().catch(()=>[]):[];
@@ -643,10 +647,11 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   if(!stream&&!document.hidden)void watch();
   if(me.child)prepareConversations(me.rows.filter(row=>row.accepted&&!requested.has(row.room)).map(row=>row.room),true);
   if(me.preparing?.length)prepareConversations(me.preparing);
-  if(home&&(restore||sessionStorage.getItem('next-notice'))){
+  if(home&&(restore||selectedNotice||sessionStorage.getItem('next-notice'))){
    const initial=restore&&!sessionStorage.getItem('next-notice');
    restore=false;
-   const notice=await notification();
+   const captured=resolvedNotice===undefined&&!selectedNotice?await notification():resolvedNotice;
+   const notice=captured?takeNotice(captured):selectedNotice;
    if(!live())return;
    const target=notice??(initial?previous():null);
    if(notice?.kind==='dm'&&me.rows.some(x=>x.accepted&&x.room===notice.thread)&&!me.hiddenItems?.some(h=>h.room===notice.thread&&!h.id)){
@@ -1090,7 +1095,24 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   void call('typing',{client,data:{room:e.detail.room}}).catch(()=>{});
  };
  window.addEventListener('next-input',typing);
- const onNotice=()=>{if(live())void run(async()=>{if(sessionStorage.getItem('next-notice')){dirty=true;await refresh()}})};
+ const onNotice=()=>{if(live())void run(async()=>{
+  if(!sessionStorage.getItem('next-notice'))return;
+  const resolvedNotice=canUseLiveDirectory()?(await notification())??null:undefined;
+  if(!live())return;
+  const target=resolvedNotice?.target;
+  let selectedNotice;
+  if(target?.kind==='dm'&&canUseLiveDirectory()&&!me.hiddenItems?.some(item=>item.room===target.thread&&!item.id)){
+   const peer=me.rows.find(row=>row.accepted&&row.room===target.thread);
+   if(peer&&(selectedNotice=takeNotice(resolvedNotice))){
+    servers.exit();current=peer.room;
+    // The history request still checks access. Refresh on a stale directory.
+    try{return await openSelectedPeer(peer)}
+    catch(error){if(error.message!=='access')throw error}
+   }
+  }
+  dirty=true;
+  await refresh({resolvedNotice:selectedNotice?null:resolvedNotice,selectedNotice});
+ })};
  window.addEventListener('next-notice',onNotice);
  const dispose=()=>{window.removeEventListener('next-notice',onNotice);window.removeEventListener('next-input',typing);unbind?.();home?.dispose();stop();observer.disconnect();document.removeEventListener('visibilitychange',visibility);window.removeEventListener('offline',stop);window.removeEventListener('online',online);window.removeEventListener('pagehide',stop);window.removeEventListener('pageshow',resume)};
  const observer=new MutationObserver(()=>{if(!live())dispose()});observer.observe(box,{childList:true});
