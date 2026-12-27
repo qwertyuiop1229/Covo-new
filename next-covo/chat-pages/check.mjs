@@ -10,6 +10,10 @@ const request = (path, options) => fetch(new URL(path, base), {
   redirect:'error', signal:AbortSignal.timeout(8000), ...options,
 });
 
+const landing = await request('/');
+assert.equal(landing.status, 200);
+assert.match(landing.headers.get('content-type'), /^text\/plain; charset=utf-8$/i);
+assert.equal(await landing.text(), 'このドメインはcovoのデータ通信に使われます');
 const legacy = await request('/sw.js');
 assert.equal(legacy.status, 404);
 const actual = await request('/_chat/release', {headers:{Origin:origin}});

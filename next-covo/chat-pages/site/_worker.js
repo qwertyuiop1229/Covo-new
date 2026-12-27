@@ -11,8 +11,8 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === '/' && request.method === 'GET') {
-      return new Response(`<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Covoのチャット接続先</title><main><h1>Covoのチャット接続先</h1><p>このドメインはメッセージの送受信とリアルタイム通知に使われます。</p><p><a href="${appOrigin}/">Covoを開く</a></p></main></html>`, {
-        headers: {...noStore, 'Content-Type':'text/html; charset=utf-8',
+      return new Response('このドメインはcovoのデータ通信に使われます', {
+        headers: {...noStore, 'Content-Type':'text/plain; charset=utf-8',
           'Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'"},
       });
     }
