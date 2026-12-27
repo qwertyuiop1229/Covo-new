@@ -15,7 +15,7 @@ export type DiagnosticQuery = {
   filters: DiagnosticFilters;
   after?: DiagnosticPosition;
 };
-export type DiagnosticOperation = DiagnosticQuery | { op: 'export'; targets: DiagnosticPosition[] } | {op:'delete';target:DiagnosticPosition} | {
+export type DiagnosticOperation = DiagnosticQuery | { op: 'export'; mode?: 'copy'; targets: DiagnosticPosition[] } | {op:'delete';target:DiagnosticPosition} | {
   op: 'status'; target: DiagnosticPosition; expected: DiagnosticStatus; status: DiagnosticStatus;
 };
 export type PlatformDiagnostic = DiagnosticPosition & { report: DiagnosticReport; status: DiagnosticStatus };

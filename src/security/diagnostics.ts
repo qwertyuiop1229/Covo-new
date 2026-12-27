@@ -1,6 +1,7 @@
 import { version } from '../../package.json';
 
-import { diagnosticCodes as allowed, diagnosticFailureNames, diagnosticModule, type DiagnosticDetail, type DiagnosticEntry, type DiagnosticReport, type DiagnosticSource } from './diagnosticSchema';
+import { diagnosticLevels, limitDiagnosticReport, scrubDiagnosticText, type DiagnosticLog, diagnosticCodes as allowed, diagnosticFailureNames, diagnosticModule, type DiagnosticDetail, type DiagnosticEntry, type DiagnosticReport, type DiagnosticSource } from './diagnosticSchema';
+const consoleLogs:Array<DiagnosticLog&{at:number}>=[];
 const minuteMs = 60_000;
 const recentMinutes = 30;
 const entries = new Map<string, { source: DiagnosticSource; code: string; lastMinute: number; minutes: Map<number, number>; detail?: DiagnosticDetail }>();
@@ -40,6 +41,7 @@ export function recordDiagnostic<T extends DiagnosticSource>(source: T, code: (t
 
 export function clearDiagnostics() {
   entries.clear();
+  consoleLogs.length=0;
 }
 
 export function recordFirestoreDiagnostic(code: unknown, detail?:DiagnosticDetail) {
@@ -68,6 +70,10 @@ export function describeDiagnostic(value:unknown, status?:number, file?:string, 
     ?? clue ?? diagnosticFailureNames.find(name=>name===msg) ?? diagnosticFailureNames.find(name=>name===error?.name);
   const result:DiagnosticDetail={};
   if(failure)result.failure=failure;
+  if(error||clue||failure||/\b(?:error|failed|failure|exception|denied|timeout|cannot|unable|invalid)\b/i.test(msg)){
+    const text=scrubDiagnosticText(msg);
+    if(text)result.message=text;
+  }
   if(status&&Number.isInteger(status)&&status>=400&&status<=599)result.status=status;
   const ownStack=typeof error?.stack==='string'?error.stack.split('\n').slice(0,12)
     .map(s=>s.match(/((?:blob:)?https?:\/\/[^\s()]+\/[^/\s():]+):(\d+):(\d+)/))
@@ -100,7 +106,7 @@ export function startDiagnostics() {
   if (monitorInstalled) return;
   monitorInstalled = true;
   window.addEventListener('error', (event:Event) => {
-    if (event instanceof ErrorEvent) recordDiagnostic('javascript', 'exception',Date.now(),describeDiagnostic(event.error,undefined,event.filename,event.lineno,event.colno));
+    if (event instanceof ErrorEvent) recordDiagnostic('javascript', 'exception',Date.now(),describeDiagnostic(event.error??event.message,undefined,event.filename,event.lineno,event.colno));
     else if (event.target instanceof Element) recordDiagnostic('console','resource',Date.now(),describeDiagnostic(undefined,undefined,event.target.getAttribute('src')??undefined));
   },true);
   const originalAssert=console.assert;
@@ -121,22 +127,35 @@ export function startDiagnostics() {
     } catch { /* Reporting API is optional. */ }
   }
   const openerWarning = (value: unknown) => typeof value === 'string' && value.includes('Cross-Origin-Opener-Policy') && value.includes('window.closed');
-  const consoleDetail=(args:unknown[])=>{
-    for(const argument of args.slice(0,4)){
-      const detail=describeDiagnostic(argument);
-      if(detail)return detail;
-    }
+  const consoleDetail=(args:unknown[],includeText=false)=>{
+    const recent=args.slice(0,4);
+    const error=recent.find(value=>value instanceof Error||value instanceof DOMException);
+    const detail=describeDiagnostic(error??recent[0]);
+    if(detail?.message||!includeText||typeof recent[0]!=='string')return detail;
+    const message=scrubDiagnosticText(recent[0]);
+    return message?{...detail,message}:detail;
   };
-  const originalWarn = console.warn;
-  console.warn = (...args: unknown[]) => {
-    recordDiagnostic('console',openerWarning(args[0])?'popup-policy':'warn',Date.now(),consoleDetail(args));
-    originalWarn.apply(console,args);
-  };
-  const originalError = console.error;
-  console.error = (...args: unknown[]) => {
-    recordDiagnostic('console', openerWarning(args[0]) ? 'popup-policy' : 'error',Date.now(),consoleDetail(args));
-    originalError.apply(console, args);
-  };
+  for(const level of diagnosticLevels){
+    const original=console[level];
+    console[level]=(...args:unknown[])=>{
+      const detail=consoleDetail(args,level==='warn'||level==='error');
+      const context=args[0];
+      const text=detail?.message??(typeof context==='string'&&/^(?:Covo[ :]|\[(?:Covo|Firebase)\])/i.test(context)
+        ?scrubDiagnosticText(context):'');
+      if(text){
+        const location=detail?.module?[detail.module,detail.line,detail.column].filter(Boolean).join(':'):'';
+        const line=scrubDiagnosticText([text,location].filter(Boolean).join(' · '));
+        if(line)consoleLogs.push({level,text:line,at:Date.now()});
+        if(consoleLogs.length>12)consoleLogs.shift();
+      }
+      if(level==='warn'||level==='error')recordDiagnostic('console',openerWarning(args[0])?'popup-policy':level,Date.now(),detail);
+      Reflect.apply(original,console,args);
+    };
+  }
+}
+
+export function recentDiagnosticLogs(now=Date.now()):DiagnosticLog[]{
+ return consoleLogs.filter(log=>log.at<=now&&now-log.at<120_000).map(({level,text})=>({level,text}));
 }
 
 function toMinute(minute: number) { return new Date(minute * minuteMs).toISOString().slice(0, 16) + 'Z'; }
@@ -158,12 +177,13 @@ export function createDiagnosticReport(browser = navigator, now = Date.now()): D
     return [{ source, code, firstMinute: toMinute(Math.min(...times)), lastMinute: toMinute(Math.max(...times)),
       count: Math.min(recent.reduce((sum, [, count]) => sum + count, 0), 9999),...(detail?{detail}:{}) }];
   }).sort((a, b) => b.lastMinute.localeCompare(a.lastMinute)).slice(0,30);
-  return {
+  return limitDiagnosticReport({
     schema: 1,
     appVersion: version,
     environment: { os, browser: family, display: standalone ? 'standalone' : 'browser',
       network: browser.onLine ? 'online' : 'offline', indexedDbAvailable: typeof indexedDB !== 'undefined',
       serviceWorkerControlled: !!browser.serviceWorker?.controller },
     errors,
-  };
+    logs: recentDiagnosticLogs(now),
+  });
 }

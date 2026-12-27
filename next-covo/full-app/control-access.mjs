@@ -1,5 +1,5 @@
 // Treat commands outside the explicit read cases as sensitive.
-/** @param {{cmd:string,data?:{op?:string}}} request */
+/** @param {{cmd:string,data?:{op?:string,mode?:string}}} request */
 export function requiresRecentControl({cmd,data}){
  switch(cmd){
   case 'storage':
@@ -7,7 +7,7 @@ export function requiresRecentControl({cmd,data}){
   case 'rights': case 'accounts': case 'audit': case 'servers':
    return false;
   case 'diagnostics':
-   return data!=null&&data.op!=='list';
+   return data!=null&&data.op!=='list'&&!(data.op==='export'&&data.mode==='copy');
   case 'reports':
    return data?.op!=='list';
   case 'operations':

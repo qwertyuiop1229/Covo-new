@@ -125,7 +125,7 @@ export function PlatformDiagnostics({ user, canExport, canManage, canDelete=fals
     try {
       if (action.op === 'export') {
         const prepared=withDiagnosticDeadline(controller.signal, (signal) =>
-          requestPlatform<DiagnosticExport>(user, 'diagnostics', signal, action)).then(result=>{
+          requestPlatform<DiagnosticExport>(user, 'diagnostics', signal, output==='file'?action:{...action,mode:'copy'})).then(result=>{
           controller.signal.throwIfAborted();
           const reports=result.entries.filter(entry=>entry.expiresAt>result.asOf+elapsed(started));
           if(!reports.length)throw Error('empty-diagnostics');
@@ -138,6 +138,7 @@ export function PlatformDiagnostics({ user, canExport, canManage, canDelete=fals
               format.format(Date.parse(error.firstMinute))+' 〜 '+format.format(Date.parse(error.lastMinute)),
               error.count+'回', diagnosticDetailText(error.detail),
             ].filter(Boolean).join(' · ')),
+            ...(report.logs??[]).map(log=>'['+log.level+'] '+log.text),
           ].join('\n')).join('\n\n');
         });
         if(output!=='file'){
@@ -281,10 +282,16 @@ export function PlatformDiagnostics({ user, canExport, canManage, canDelete=fals
                 <p className="break-words">{diagnosticSourceLabels[error.source]} · {diagnosticCodeLabels[error.code] ?? error.code} · {error.count.toLocaleString('ja-JP')} 回</p>
                 <p className="text-xs text-[var(--dc-text-secondary)]">{format.format(Date.parse(error.firstMinute))}
                   {error.firstMinute !== error.lastMinute && ' 〜 ' + format.format(Date.parse(error.lastMinute))}</p>
-                {error.detail&&<p className="break-all font-mono text-xs">{diagnosticDetailText(error.detail)}</p>}
+                {error.detail&&<p className="break-words font-mono text-xs">{diagnosticDetailText(error.detail)}</p>}
               </li>)}
             </ul> : <p className="mt-1 text-sm">エラー記録がありません。</p>}
           </details>
+          {!!entry.report.logs?.length&&<details>
+            <summary className="cursor-pointer text-sm">直前のコンソールログ（{entry.report.logs.length}件）</summary>
+            <ol className="ml-3 mt-2 space-y-1 font-mono text-xs">
+              {entry.report.logs.map((log,index)=><li key={index} className="break-words">[{log.level}] {log.text}</li>)}
+            </ol>
+          </details>}
           {exportButtons([entry],'この診断')}
         </li>)}
       </ul> : <p className="next-control-empty text-sm">このページに閲覧できる診断はありません。</p>}

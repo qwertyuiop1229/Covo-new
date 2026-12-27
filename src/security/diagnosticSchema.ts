@@ -27,7 +27,21 @@ export const diagnosticFailureNames = [
   'access', 'membership', 'decrypt-failed', 'signal timed out', 'load-timeout',
 ] as const;
 export const diagnosticModule = /^(?:start|setup|next-push|workspace|operator|transport|app-[A-Z0-9]{8})\.js$/;
+export function scrubDiagnosticText(text:string){
+ return text.slice(0,1000)
+  .replace(/(?:authorization|bearer|password|passphrase|token|secret|cookie|credential|private[ _-]?key|recovery[ _-]?code)\b[^;]*/gi,'[非表示]')
+  .replace(/(?:https?|blob|file|data):[^\s)]+/gi,'[URL]')
+  .replace(/[\w.+%-]+@[\w.-]+\.[a-z]{2,}/gi,'[メール]')
+  .replace(/(?:[A-Z]:\\|\/(?:Users|home)\/)[^\s)]+/gi,'[パス]')
+  .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b|\b[A-Za-z0-9_+/=-]{24,}\b/g,'[識別子]')
+  .replace(/"[^"]*"|'[^']*'|\x60[^\x60]*\x60|\{.*\}/g,'[値]')
+  .replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]+/g,' ')
+  .trim().slice(0,240).trimEnd();
+}
+export const diagnosticLevels=['debug','log','info','warn','error'] as const;
+export type DiagnosticLog={level:(typeof diagnosticLevels)[number]; text:string};
 export type DiagnosticDetail = {
+  message?: string;
   failure?: (typeof diagnosticFailureNames)[number];
   status?: number;
   module?: string;
@@ -43,8 +57,21 @@ export type DiagnosticReport = {
     indexedDbAvailable: boolean; serviceWorkerControlled: boolean;
   };
   errors: DiagnosticEntry[];
+  logs?: DiagnosticLog[];
 };
 export type DiagnosticSubmission = { automatic?:true; id: string; report: DiagnosticReport };
+
+export function limitDiagnosticReport(report:DiagnosticReport):DiagnosticReport {
+ const {logs,...rest}=report;
+ const limited={...rest,errors:[...report.errors],...(logs?.length?{logs:[...logs]}:{})};
+ const encoder=new TextEncoder();
+ while(encoder.encode(JSON.stringify(limited)).length>DIAGNOSTIC_MAX_BYTES-100){
+  if(limited.logs?.length)limited.logs.shift();
+  else if(limited.errors.length>1)limited.errors.pop();
+  else break;
+ }
+ return limited;
+}
 
 function shape(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value)
@@ -57,10 +84,15 @@ function minute(value: unknown): number {
   return Number.isFinite(time) && new Date(time).toISOString().slice(0, 16) + 'Z' === value ? time : NaN;
 }
 
+function validText(value:unknown){
+ return typeof value==='string'&&value.length>0&&value.length<=240&&scrubDiagnosticText(value)===value;
+}
+
 function validDetail(value: unknown) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const fields = Object.entries(value);
   return fields.length > 0 && fields.every(([key, detail]) => {
+    if (key === 'message') return validText(detail);
     if (key === 'failure') return (diagnosticFailureNames as readonly unknown[]).includes(detail);
     if (key === 'module') return typeof detail === 'string' && diagnosticModule.test(detail);
     if (key === 'status') return Number.isInteger(detail) && detail >= 400 && detail <= 599;
@@ -72,9 +104,12 @@ export function parseDiagnosticSubmission(value: unknown): DiagnosticSubmission 
   if (!(shape(value,['id','report']) || (shape(value,['id','report','automatic']) && value.automatic===true)) || typeof value.id !== 'string'
     || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value.id)) return;
   const report = value.report;
-  if (!shape(report, ['schema', 'appVersion', 'environment', 'errors']) || report.schema !== 1
+  const fields=['schema', 'appVersion', 'environment', 'errors'];
+  if (!(shape(report,fields)||shape(report,[...fields,'logs'])) || report.schema !== 1
     || typeof report.appVersion !== 'string' || !/^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(report.appVersion)
     || !Array.isArray(report.errors) || report.errors.length > 30) return;
+  if(report.logs!==undefined&&(!Array.isArray(report.logs)||report.logs.length>12||
+   report.logs.some(log=>!shape(log,['level','text'])||!(diagnosticLevels as readonly unknown[]).includes(log.level)||!validText(log.text))))return;
   const env = report.environment;
   const labels = Object.entries(diagnosticEnvironment);
   if (!shape(env, [...Object.keys(diagnosticEnvironment), 'indexedDbAvailable', 'serviceWorkerControlled'])

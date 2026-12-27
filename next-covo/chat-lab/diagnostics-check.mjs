@@ -10,11 +10,11 @@ await isolated(async ({db})=>{
  await db.batch(ddl.split(/\r?\n/).filter(line=>/^CREATE (?:TABLE IF NOT EXISTS next_(?:reports|grants)\(|INDEX IF NOT EXISTS next_expiry )/.test(line)).map(sql=>db.prepare(sql)));
  const stamp=new Date().toISOString().slice(0,16)+'Z';
  const entry={source:'javascript',code:'startup-response',firstMinute:stamp,lastMinute:stamp,count:1,
-  detail:{status:403,module:'start.js',line:3}};
+  detail:{status:403,module:'start.js',line:3,message:'Failed to fetch'}};
  const submission={id:crypto.randomUUID(),automatic:true,report:{schema:1,appVersion:'0.0.0',
-  environment:{os:'ios-ipados',browser:'safari',display:'browser',network:'online',indexedDbAvailable:true,serviceWorkerControlled:false},errors:[entry]}};
+  environment:{os:'ios-ipados',browser:'safari',display:'browser',network:'online',indexedDbAvailable:true,serviceWorkerControlled:false},errors:[entry],logs:[{level:'error',text:'Failed to fetch · start.js:3'}]}};
  assert.ok(parseDiagnosticSubmission(submission));
- for(const detail of [{message:'private data'},{failure:'private data'},{module:'https://example.com/private'},{status:900},{line:'x'}]){
+ for(const detail of [{message:'Request failed for person@example.com'},{failure:'private data'},{module:'https://example.com/private'},{status:900},{line:'x'}]){
   assert.equal(parseDiagnosticSubmission({...submission,report:{...submission.report,errors:[{...entry,detail}]}}),undefined);
  }
  const uid='applicant';
@@ -30,6 +30,8 @@ await isolated(async ({db})=>{
  const send=data=>control(db,'operator',{cmd:'diagnostics',data});
  assert.deepEqual((await send({op:'list'})).entries[0].report.errors[0],entry);
  assert.deepEqual((await send({op:'export',targets:[target]})).entries[0].report.errors[0],entry);
+ await assert.rejects(authorize(db,'operator',now,claims,{cmd:'diagnostics',data:{op:'export',mode:'copy',targets:[target]}}),/access/);
+ assert.deepEqual((await send({op:'export',mode:'copy',targets:[target]})).entries[0].report.logs,submission.report.logs);
  await send({op:'delete',target});
  assert.equal((await send({op:'list'})).entries.length,0);
  assert.equal((await send({op:'export',targets:[target]})).entries.length,0);

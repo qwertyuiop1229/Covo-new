@@ -5,7 +5,7 @@ import {reviewerIdentity} from '../admission/gate.ts';
 const allow={active:{booleanValue:true}};
 const checks=[
  ['rights',undefined,false],['accounts',undefined,false],['diagnostics',{op:'list'},false],
- ['diagnostics',{op:'export'},true],['diagnostics',{op:'status'},true],['restrict',undefined,true],
+ ['diagnostics',{op:'export'},true],['diagnostics',{op:'export',mode:'copy'},false],['diagnostics',{op:'status'},true],['restrict',undefined,true],
  ['limit',undefined,true],['grants',undefined,false],['grants',{active:true},true],
  ['reports',{op:'list'},false],['reports',{op:'open'},true],['operations',{op:'save'},true],
  ['operations',{op:'read'},false],['serverAdmin',undefined,false],['serverAdmin',{operation:{op:'edit'}},true],

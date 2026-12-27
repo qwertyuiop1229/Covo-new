@@ -11,7 +11,7 @@ export const diagnosticSourceLabels = {
 };
 export function diagnosticDetailText(detail: ReturnType<typeof createDiagnosticReport>['errors'][number]['detail']) {
   if(!detail)return '';
-  return [detail.status&&'HTTP '+detail.status,detail.failure,
+  return [detail.message,detail.status&&'HTTP '+detail.status,detail.failure,
     detail.module&&[detail.module,detail.line,detail.column].filter(Boolean).join(':')].filter(Boolean).join(' · ');
 }
 const environmentLabels: Record<string, string> = {
