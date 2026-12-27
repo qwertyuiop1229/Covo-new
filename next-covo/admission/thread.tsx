@@ -31,7 +31,24 @@ type Row={id:string,seq:number,mine:boolean,name:string,body:string,reply?:strin
  pending?:boolean,open?:(signal?:AbortSignal)=>Promise<Blob>,thumbnail?:(signal?:AbortSignal)=>Promise<Blob>,remove?:()=>Promise<boolean>,pin?:()=>void,batch?:string,album?:Row[],masks?:[string,number][],react?:(bit:number,on:boolean)=>Promise<boolean>};
 type Model={loadPins?:PinPageSource,archive?:LegacyHistorySource,backup?:()=>void,retry?:()=>void,decryptFailed?:boolean,recoveryNote?:string,rights?:number,manage?:boolean,epoch?:number,art?:ExpressionScope["call"],title?:string,nav?:(name:string)=>void,uid:string,room:string,direct:boolean,me:string,selfName?:string,rows:Row[],locked:boolean,observer:IntersectionObserver,
  send?:(body:string,files:File[],reply?:string,id?:string,attachmentStatus?:true | ((position:number,total:number)=>void))=>Promise<boolean|'pending'|'attachments-sent'>,waiting:boolean};
-function Media({row}:{row:Row}){
+function createAutomaticPreviews(){
+ const pending=new Set<()=>Promise<void>>();
+ let active=0;
+ function start(){
+  for(const next of pending){
+   if(active>=2)return;
+   pending.delete(next);
+   active++;
+   void next().finally(()=>{active--;start()});
+  }
+ }
+ return (load:()=>Promise<void>)=>{
+  pending.add(load);
+  start();
+  return ()=>{pending.delete(load)};
+ };
+}
+function Media({row,queuePreview}:{row:Row,queuePreview:ReturnType<typeof createAutomaticPreviews>}){
  const [url,set]=useState(''),[busy,lock]=useState(false),[broken,fail]=useState(false);
  const [thumbnailUrl,setThumbnail]=useState('');
  const [opened,show]=useState(false),[ready,setReady]=useState(false);
@@ -73,8 +90,14 @@ function Media({row}:{row:Row}){
  }
  useEffect(()=>{
   let timer:number|undefined;
-  function cancelAutomatic(){
+  let cancelQueued:(()=>void)|undefined;
+  function cancelScheduled(){
    clearTimeout(timer);
+   cancelQueued?.();
+   cancelQueued=undefined;
+  }
+  function cancelAutomatic(){
+   cancelScheduled();
    if(request.current?.automatic){
     request.current.controller.abort();
     request.current=null;
@@ -82,9 +105,11 @@ function Media({row}:{row:Row}){
    }
   }
   const io=new IntersectionObserver(entries=>{
-   clearTimeout(timer);
+   cancelScheduled();
    if(document.hidden||!entries.some(e=>e.isIntersecting)){cancelAutomatic();return}
-   if(!address.current&&!smallAddress.current&&!request.current)timer=window.setTimeout(()=>{if(!document.hidden)void load(true)},450);
+   if(!address.current&&!smallAddress.current&&!request.current)timer=window.setTimeout(()=>{
+    if(!document.hidden)cancelQueued=queuePreview(async()=>{if(!document.hidden)await load(true)});
+   },450);
   });
   const start=()=>{
    io.disconnect();
@@ -93,7 +118,7 @@ function Media({row}:{row:Row}){
   };
   start();document.addEventListener('visibilitychange',start);
   return ()=>{
-   clearTimeout(timer);document.removeEventListener('visibilitychange',start);io.disconnect();
+   cancelScheduled();document.removeEventListener('visibilitychange',start);io.disconnect();
    request.current?.controller.abort();request.current=null;
    if(address.current)URL.revokeObjectURL(address.current);
    if(smallAddress.current)URL.revokeObjectURL(smallAddress.current);
@@ -158,6 +183,7 @@ function DecryptionNotice({direct}:{direct:boolean}){
  </>;
 }
 function Thread({m,painted}:{m:Model,painted:()=>void}){
+ const [queuePreview]=useState(createAutomaticPreviews);
  useLayoutEffect(painted,[painted]);
  useEffect(attachTouchMenus,[]);
  const scope=useMemo<ExpressionScope|undefined>(()=>m.art?{server:m.room,uid:m.uid,images:new Map(),call:m.art}:undefined,[m.room,m.uid,m.epoch,m.manage]);
@@ -352,7 +378,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
       {pinMarker}
       <div className="covo-receipted-content">
        <div ref={el=>{if(el&&!r.mine&&r.seq)m.observer.observe(el);return ()=>{if(el)m.observer.unobserve(el)}}} data-seq={r.seq} data-id={r.id}>
-        {r.open?<Media row={r}/>:<p className="covo-message-body whitespace-pre-wrap break-words">{scope?<ServerExpressionText scope={scope} text={r.body}/>:<ChatEmojiText text={r.body}/>}</p>}
+        {r.open?<Media row={r} queuePreview={queuePreview}/>:<p className="covo-message-body whitespace-pre-wrap break-words">{scope?<ServerExpressionText scope={scope} text={r.body}/>:<ChatEmojiText text={r.body}/>}</p>}
        </div>
        {r.mine&&<ReadReceipt readers={r.read} profiles={profiles} group={!m.direct}/>}
       </div>
