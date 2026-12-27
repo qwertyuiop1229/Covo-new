@@ -47,6 +47,35 @@ for(const engine of [chromium,webkit]){
    assert.equal(await page.locator('.covo-day-divider').count(),1);
    assert.match(await incoming.locator('time').textContent(),/^\d{2}:\d{2}$/);
    assert.equal(await incoming.getByText('peer body').evaluate(el=>(getComputedStyle(el).userSelect||getComputedStyle(el).webkitUserSelect)),'none');
+   for(const zoom of [.85,1.15]){
+    await page.evaluate(value=>{document.documentElement.style.zoom=String(value)},zoom);
+    const message=incoming.getByText('peer body');
+    const press=await message.evaluate(el=>{
+     const rect=el.getBoundingClientRect();
+     const point={clientX:rect.left+Math.min(12,rect.width/2),clientY:rect.top+rect.height/2};
+     el.dispatchEvent(new PointerEvent('pointerdown',{...point,bubbles:true,composed:true,isPrimary:true,pointerId:7,pointerType:'touch'}));
+     return point;
+    });
+    const menu=page.getByLabel('メッセージの操作',{exact:true});
+    await menu.waitFor();
+    const box=await menu.boundingBox();
+    assert.ok(box && box.x>=7 && box.x+box.width<=width-7);
+    const outsideDistance=Math.max(box.y-press.clientY,press.clientY-box.y-box.height);
+    assert.ok(outsideDistance>=10&&outsideDistance<=14);
+    if(press.clientX+6+box.width<=width-8)assert.ok(Math.abs(box.x-press.clientX-6)<2);
+    await message.evaluate((el,point)=>{
+     const pointer={...point,bubbles:true,composed:true,isPrimary:true,pointerId:7,pointerType:'touch'};
+     el.dispatchEvent(new PointerEvent('pointerup',pointer));
+     el.dispatchEvent(new PointerEvent('contextmenu',{...pointer,clientX:0,clientY:0,cancelable:true}));
+     el.dispatchEvent(new MouseEvent('click',{...point,clientX:point.clientX+26,bubbles:true,composed:true,detail:1}));
+     el.closest('[role=log]').dispatchEvent(new Event('scroll'));
+    },press);
+    assert.deepEqual(await menu.boundingBox(),box);
+    await menu.getByRole('button',{name:'返信',exact:true}).click();
+    await menu.waitFor({state:'hidden'});
+    await page.getByRole('button',{name:'返信を取り消す'}).click();
+   }
+   await page.evaluate(()=>{document.documentElement.style.zoom=''});
    const swipe=async (pointerType,dx,dy=0,type='pointerup')=>incoming.getByText('peer body').evaluate((el,args)=>{
     const {pointerType,dx,dy,type}=args;
     const init={bubbles:true,composed:true,pointerType,isPrimary:true,pointerId:1,clientX:140,clientY:160};
@@ -106,7 +135,7 @@ for(const engine of [chromium,webkit]){
    const touchMenu=page.getByLabel('メッセージの操作',{exact:true});
    await touchMenu.waitFor();
    const menuBounds=await touchMenu.boundingBox();
-   assert.ok(held.y-menuBounds.y-menuBounds.height>=30||menuBounds.y-held.y>=30);
+   assert.ok(Math.max(held.y-menuBounds.y-menuBounds.height,menuBounds.y-held.y)>=10);
    await page.mouse.click(5,55);
    await touchMenu.waitFor({state:'hidden'});
    const read=page.getByRole('button',{name:'既読',exact:true});
@@ -259,8 +288,11 @@ for(const engine of [chromium,webkit]){
    await page.setViewportSize({width,height:320});
    await page.evaluate(()=>{
     const log=document.querySelector('#log');
-    const posted=Math.floor(Date.now()/86400000)*86400-5*86400+3600;
-    const rows=Array.from({length:26},(_,i)=>({id:'history-'+i,name:'qa',mine:false,body:'History '+i,seq:i+1,posted:posted+(i>=13?86400:0),read:[],likes:[]}));
+    const today=new Date();
+    today.setHours(12,0,0,0);
+    const yesterday=new Date(today);
+    yesterday.setDate(today.getDate()-1);
+    const rows=Array.from({length:26},(_,i)=>({id:'history-'+i,name:'qa',mine:false,body:'History '+i,seq:i+1,posted:(i>=13?+today:+yesterday)/1000,read:[],likes:[]}));
     log.renderThread({direct:true,title:'履歴',uid:'qa',me:'qa',room:'two dates',waiting:false,locked:false,rows,observer:new IntersectionObserver(()=>{})});
    });
    const history=page.getByRole('log');
@@ -268,6 +300,13 @@ for(const engine of [chromium,webkit]){
    assert.equal(await history.locator('.covo-day-divider').count(),2);
    assert.equal(await history.locator('article[data-grouped]').count(),24);
    const days=await history.locator('.covo-day-divider').allTextContents();
+   assert.deepEqual(days,['昨日','今日']);
+   const centered=await history.locator('.covo-day-divider span').first().evaluate(el=>{
+    const range=document.createRange();range.selectNodeContents(el);
+    const text=range.getBoundingClientRect(),pill=el.getBoundingClientRect();
+    return Math.abs((pill.left+pill.right-text.left-text.right)/2)<=1;
+   });
+   assert.ok(centered);
    const getDay=async(index,label)=>{
     const chip=page.locator('.covo-scroll-day[data-visible]').getByText(label,{exact:true});
     for(let attempt=0;attempt<6;attempt++){
@@ -284,6 +323,13 @@ for(const engine of [chromium,webkit]){
    await getDay(3,days[0]);
    await getDay(15,days[1]);
    await page.locator('.covo-scroll-day[data-visible]').waitFor({state:'detached'});
+   for(let i=0;i<4;i++){
+    assert.ok(await history.evaluate(async el=>{
+     el.dispatchEvent(new Event('scroll'));
+     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+     return !el.closest('.covo-view').querySelector('.covo-scroll-day[data-visible]');
+    }));
+   }
    await page.setViewportSize({width,height:800});
    await page.evaluate(()=>{window.includeReply=true;window.draw(true,false)});
    for(const bubble of [false,true]){

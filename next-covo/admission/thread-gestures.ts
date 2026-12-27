@@ -31,6 +31,7 @@ export function useThreadDay(scroll:RefObject<HTMLDivElement|null>){
   const viewport=scroll.current;
   if(!viewport)return;
   let frame=0,timer=0;
+  let lastScrollTop=Math.max(0,viewport.scrollTop);
   let docked:Element|null=null;
   const undock=()=>{docked?.removeAttribute('data-day-docked');docked=null};
   const update=()=>{
@@ -63,7 +64,12 @@ export function useThreadDay(scroll:RefObject<HTMLDivElement|null>){
    window.clearTimeout(timer);
    timer=window.setTimeout(()=>{undock();show(false)},800);
   };
-  const schedule=()=>{if(!frame)frame=requestAnimationFrame(update)};
+  const schedule=()=>{
+   const top=Math.max(0,Math.min(viewport.scrollTop,viewport.scrollHeight-viewport.clientHeight));
+   if(Math.abs(top-lastScrollTop)<1)return;
+   lastScrollTop=top;
+   if(!frame)frame=requestAnimationFrame(update);
+  };
   viewport.addEventListener('scroll',schedule,{passive:true});
   return ()=>{undock();viewport.removeEventListener('scroll',schedule);cancelAnimationFrame(frame);window.clearTimeout(timer)};
  },[scroll]);

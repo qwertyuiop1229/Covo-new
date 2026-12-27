@@ -276,7 +276,8 @@ button.covo-reply-reference:focus-visible { outline:2px solid var(--dc-text-link
 .covo-thread-surface[data-bubbles] .covo-message-heading > time { display:none; }
 .covo-day-divider { display:flex; justify-content:center; padding:12px 0; }
 .covo-day-divider span,.covo-scroll-day span {
- padding:4px 12px; border-radius:999px; font-size:.75rem;
+ display:inline-grid; place-items:center; text-align:center;
+ padding:4px 12px; border-radius:999px; font-size:.75rem; line-height:1.35;
  color:var(--dc-text-primary); background:var(--dc-bg-elevated);
 }
 .covo-day-divider [data-day-docked] { visibility:hidden; }

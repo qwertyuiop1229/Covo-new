@@ -78,25 +78,32 @@ export function SecureMessageControls({ pinned, busy, readOnly, onReply, onPin, 
       const bottom = top + (viewport?.height ?? window.innerHeight) - 16;
       const x = Math.max(left, Math.min(right, anchorPoint.x));
       const y = Math.max(top, Math.min(bottom, anchorPoint.y));
-      const gap = anchorPoint.touch ? 44 : 6;
+      const gap = anchorPoint.touch ? 12 : 6;
       const above = y - top - gap;
       const below = bottom - y - gap;
-      const showBelow = anchorPoint.touch ? above < popup.scrollHeight && below > above : below >= popup.scrollHeight || below >= above;
-      popup.style.maxHeight = Math.max(0, showBelow ? below : above) + 'px';
-      popup.style.left = Math.max(left, Math.min(x + 6, right - popup.offsetWidth)) + 'px';
-      popup.style.top = (showBelow ? y + gap : y - gap - popup.offsetHeight) + 'px';
+      const zoom = popup.currentCSSZoom || Number(document.documentElement.style.zoom) || 1;
+      popup.style.maxWidth = (right - left) / zoom + 'px';
+      const showBelow = below >= popup.scrollHeight * zoom || below >= above;
+      popup.style.maxHeight = Math.max(0, showBelow ? below : above) / zoom + 'px';
+      const width = popup.offsetWidth * zoom;
+      const height = popup.offsetHeight * zoom;
+      const nearX = x + 6 + width <= right ? x + 6 : x - width - 6 >= left ? x - width - 6 : right - width;
+      popup.style.left = Math.max(left, nearX) / zoom + 'px';
+      popup.style.top = (showBelow ? y + gap : y - gap - height) / zoom + 'px';
     };
     position();
     if (!anchorPoint.touch) popup.querySelector('button')?.focus({ preventScroll: true });
     window.addEventListener('resize', position);
     window.visualViewport?.addEventListener('resize', position);
+    window.visualViewport?.addEventListener('scroll', position);
     const container = anchor.closest('.covo-history');
     const closeOnScroll = () => setAnchorPoint(undefined);
-    container?.addEventListener('scroll', closeOnScroll, { passive: true });
+    if (!anchorPoint.touch) container?.addEventListener('scroll', closeOnScroll, { passive: true });
     return () => {
       if (row) delete row.dataset.menuSelected;
       window.removeEventListener('resize', position);
       window.visualViewport?.removeEventListener('resize', position);
+      window.visualViewport?.removeEventListener('scroll', position);
       container?.removeEventListener('scroll', closeOnScroll);
     };
   }, [anchorPoint, renderedAnchor]);
@@ -130,7 +137,7 @@ export function SecureMessageControls({ pinned, busy, readOnly, onReply, onPin, 
         onClick={() => choose(onReply)}><CornerUpLeft size={16} aria-hidden="true" /></button>
     </div>}
     {renderedAnchor && createPortal(<div id={id} ref={panel} inert={!open} aria-hidden={!open || undefined}
-      className={'covo-secure-actions ' + (isExiting ? 'animate-dc-pop-out' : 'animate-dc-pop')}
+      className={'covo-secure-actions ' + (renderedAnchor.touch ? '' : isExiting ? 'animate-dc-pop-out' : 'animate-dc-pop')}
       data-bubble-menu={bubbleMenu || undefined} aria-label="メッセージの操作">
       {!readOnly && <><div className="mb-1 flex items-center gap-2 px-2 pt-1 text-xs text-[var(--dc-text-secondary)]">
         <SmilePlus size={15} aria-hidden="true" />リアクション
