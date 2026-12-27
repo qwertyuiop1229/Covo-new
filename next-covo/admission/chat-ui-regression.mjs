@@ -5,7 +5,7 @@ import {chromium,webkit} from "playwright";
 import {adapted} from "../full-app/original-view.mjs";
 const fixture=await build({
  plugins:[{name:"production-thread",setup(b){b.onLoad({filter:/thread\.tsx$/},()=>({contents:adapted(),resolveDir:import.meta.dirname,loader:"tsx"}))}}],
- stdin:{resolveDir:import.meta.dirname,loader:"tsx",contents:"import {renderThread} from \"./thread\";\nimport {bindNext} from \"../full-app/actions\";\nbindNext(async(op,data)=>{if(op===\"diagnostic\"){if(window.failReport){window.failReport=false;throw Error(\"offline\")}window.sent=data;}return {ok:true,expires:Date.now()+3600000}});\nwindow.draw=(direct,failed)=>renderThread(document.querySelector(\"#log\"),{direct,title:\"会話\",uid:\"qa\",me:\"qa\",room:String(direct),waiting:false,locked:false,rows:[{id:\"row\",name:\"qa\",mine:true,body:\"hello\",seq:1,read:[],likes:[],react:async()=>new Promise(resolve=>window.finishReaction=resolve),remove:async()=>new Promise(resolve=>window.finishRecall=resolve)}],observer:new IntersectionObserver(()=>{}),send:async(text,files,reply,id,progress)=>{if(window.pauseAttachment&&files.length){progress(files.length,files.length);await new Promise(resolve=>window.finishUpload=resolve)}window.message=text;window.attachments=await Promise.all(files.map(async f=>({name:f.name,type:f.type,size:f.size,sha:Array.from(new Uint8Array(await crypto.subtle.digest(\"SHA-256\",await f.arrayBuffer()))).join(\",\")})));window.files=files;if(window.failSend){await new Promise(resolve=>window.releaseSend=resolve);return false}return true},backup:direct?()=>{window.backup=true}:undefined,decryptFailed:failed});"},
+ stdin:{resolveDir:import.meta.dirname,loader:"tsx",contents:"import {renderThread} from \"./thread\";\nimport {bindNext} from \"../full-app/actions\";\nbindNext(async(op,data)=>{if(op===\"diagnostic\"){if(window.failReport){window.failReport=false;throw Error(\"offline\")}window.sent=data;}return {ok:true,expires:Date.now()+3600000}});\nwindow.draw=(direct,failed)=>renderThread(document.querySelector(\"#log\"),{direct,title:\"会話\",uid:\"qa\",me:\"qa\",room:String(direct),peer:{uid:'fixture-peer',name:'peer',profile:{avatarColor:'#324961',avatarUrl:window.fixtureAvatar}},waiting:false,locked:false,rows:[{id:\"row\",name:\"qa\",mine:true,body:\"hello\",seq:1,read:direct?['fixture-peer']:[],likes:[],react:async()=>new Promise(resolve=>window.finishReaction=resolve),remove:async()=>new Promise(resolve=>window.finishRecall=resolve)},...(direct?[{id:'incoming',name:'peer',mine:false,body:'peer body',seq:2,read:[],likes:[]}]:[])],observer:new IntersectionObserver(()=>{}),send:async(text,files,reply,id,progress)=>{if(window.pauseAttachment&&files.length){progress(files.length,files.length);await new Promise(resolve=>window.finishUpload=resolve)}window.message=text;window.attachments=await Promise.all(files.map(async f=>({name:f.name,type:f.type,size:f.size,sha:Array.from(new Uint8Array(await crypto.subtle.digest(\"SHA-256\",await f.arrayBuffer()))).join(\",\")})));window.files=files;if(window.failSend){await new Promise(resolve=>window.releaseSend=resolve);return false}return true},backup:direct?()=>{window.backup=true}:undefined,decryptFailed:failed});"},
  format:"iife",jsx:"automatic",bundle:true,write:false
 });
 let videoSource;
@@ -32,6 +32,18 @@ for(const engine of [chromium,webkit]){
    const composer=page.locator(".covo-message-input");
    await composer.waitFor();
    assert.equal(await page.getByText("暗号化 DM",{exact:true}).count(),0);
+   const incoming=page.getByRole('log').locator('article[data-mine=false]');
+   assert.equal(await incoming.getByText('peer',{exact:true}).count(),0);
+   const initial=incoming.getByText('P',{exact:true});
+   assert.ok(await initial.isVisible());
+   assert.equal(await initial.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(50, 73, 97)');
+   const read=page.getByRole('button',{name:'既読',exact:true});
+   const body=page.getByRole('log').getByText('hello',{exact:true});
+   const [a,b]=await Promise.all([body.boundingBox(),read.boundingBox()]);
+   assert.ok(a&&b&&Math.abs(a.y+a.height/2-b.y-b.height/2)<24&&a.x+a.width<=b.x+1);
+   await page.evaluate(()=>{window.fixtureAvatar='/covo.png';window.draw(true,false)});
+   await incoming.getByRole('img',{name:'peer'}).waitFor();
+   await page.waitForFunction(()=>document.querySelector('[data-timeline]').shadowRoot.querySelector('article[data-mine=false] img')?.naturalWidth>0);
    await page.getByRole("button",{name:"履歴のバックアップ"}).click();assert.ok(await page.evaluate(()=>window.backup));
    for(const key of ["Backspace","Delete"]){
     const field=page.getByRole("textbox",{name:"メッセージ",exact:true});
@@ -87,7 +99,7 @@ for(const engine of [chromium,webkit]){
    await page.waitForFunction(()=>window.message==="続けて送る本文");
    await page.getByRole("log").getByText("応答前に表示する本文").waitFor({state:"hidden"});
    await page.getByText("送信できませんでした。接続と送信状況を確認してください。").waitFor();
-   const received=page.getByRole('log').locator('article').first();
+   const received=page.getByRole('log').locator('article[id="next-row"]');
    const openMenu=async()=>{
     await received.click({button:'right'});
     await page.getByLabel('メッセージの操作',{exact:true}).waitFor();

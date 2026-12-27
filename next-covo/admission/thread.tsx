@@ -25,11 +25,13 @@ import {reactionChoices,decodeSecureMessageAction,encodeSecureMessageAction} fro
 import {ChatEmojiPicker,ChatEmojiText,EmojiComposer,focusChatComposer,insertChatEmoji} from './ChatEmojiPicker';
 import {SecurePins,type PinPageSource,SecureMessageControls,SecureReplyDraft,SecureReplyLink,SecureReactions} from './SecureMessageControls';
 import {ReadReceipt} from './ReadReceipt';
+import {profileColors} from '../full-app/profile-colors';
+import type {User} from '../../src/types/covo';
 import {attributes,load,useDisplay} from './display';
 
 type Row={id:string,seq:number,mine:boolean,name:string,body:string,reply?:string,read:string[],likes:string[],pinned?:boolean,
  pending?:boolean,open?:(signal?:AbortSignal)=>Promise<Blob>,thumbnail?:(signal?:AbortSignal)=>Promise<Blob>,remove?:()=>Promise<boolean>,pin?:()=>void,batch?:string,album?:Row[],masks?:[string,number][],react?:(bit:number,on:boolean)=>Promise<boolean>};
-type Model={loadPins?:PinPageSource,archive?:LegacyHistorySource,backup?:()=>void,retry?:()=>void,decryptFailed?:boolean,recoveryNote?:string,rights?:number,manage?:boolean,epoch?:number,art?:ExpressionScope["call"],title?:string,nav?:(name:string)=>void,uid:string,room:string,direct:boolean,me:string,selfName?:string,rows:Row[],locked:boolean,observer:IntersectionObserver,
+type Model={loadPins?:PinPageSource,archive?:LegacyHistorySource,backup?:()=>void,retry?:()=>void,decryptFailed?:boolean,recoveryNote?:string,rights?:number,manage?:boolean,epoch?:number,art?:ExpressionScope["call"],title?:string,nav?:(name:string)=>void,uid:string,room:string,direct:boolean,me:string,selfName?:string,peer?:{uid:string;name:string;profile?:Partial<User>},rows:Row[],locked:boolean,observer:IntersectionObserver,
  send?:(body:string,files:File[],reply?:string,id?:string,attachmentStatus?:true | ((position:number,total:number)=>void))=>Promise<boolean|'pending'|'attachments-sent'>,waiting:boolean};
 function createAutomaticPreviews(){
  const pending=new Set<()=>Promise<void>>();
@@ -145,7 +147,9 @@ function Media({row,queuePreview}:{row:Row,queuePreview:ReturnType<typeof create
   {url&&format?.kind==='audio'&&<audio src={url} controls preload="metadata"/>}
  </div>
 }
-function profile(name:string){return {id:name,username:name,displayName:name,avatarColor:'#5865f2',bannerColor:'#5865f2',status:'offline' as const,bio:'',joinedAt:''}}
+function profile(name:string,id=name):User{
+ return {id,username:name,displayName:name,...profileColors(id),status:'offline',bio:'',joinedAt:''};
+}
 function DecryptionNotice({direct}:{direct:boolean}){
  const dialog=useRef<HTMLDialogElement>(null);
  const [report,setReport]=useState<ReturnType<typeof createDiagnosticReport>>();
@@ -365,16 +369,22 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
      if(!ok)warn('リアクションを更新できませんでした。');
     };
     const parent=r.reply?byId.get(r.reply):undefined;
+    const sender=m.direct&&!r.mine?peerProfile:undefined;
     const pinMarker=r.pinned&&<div className="covo-pin-marker"><Pin size={14} aria-label="ピン留め済み"/></div>;
     if(r.album)return <div className="min-w-0">
-     <p className="text-sm font-semibold"><ChatEmojiText text={r.name} inline/></p>
-     <div className="covo-attachment-album">{r.album.map(file=>renderRow(file,true))}</div>
+     {m.direct&&!r.mine?<div data-dm="" data-mine="false" className="covo-message">
+      <AvatarWithStatus user={sender??profile(r.name)} size={32} showStatus={false}/>
+      <div className="min-w-0 flex-1 covo-attachment-album">{r.album.map(file=>renderRow(file,true))}</div>
+     </div>:<>
+      <p className="text-sm font-semibold"><ChatEmojiText text={r.name} inline/></p>
+      <div className="covo-attachment-album">{r.album.map(file=>renderRow(file,true))}</div>
+     </>}
     </div>;
     return <article data-mine={r.mine} data-dm={m.direct?'':undefined} key={r.id} id={'next-'+r.id} tabIndex={-1} className="covo-message min-w-0" style={tile?{padding:0,margin:0}:undefined}>
-     {tile?<span hidden/>:<AvatarWithStatus user={profile(r.name)} size={32} showStatus={false}/>}
+     {tile?<span hidden/>:<AvatarWithStatus user={sender??profile(r.name,r.mine?m.uid:r.name)} size={32} showStatus={false}/>}
      <div className="min-w-0 flex-1" style={tile?{width:"100%",maxWidth:"100%"}:undefined}>
       {r.reply&&<SecureReplyLink removed={!parent} label={parent&&parent.name+' · '+parent.body} jump={parent?()=>jump(parent.id):undefined}/>}
-      <p className="text-sm font-semibold" hidden={tile}><span className={m.direct?"bubble-author":undefined}><ChatEmojiText text={r.name} inline/></span></p>
+      {(!m.direct||r.mine)&&<p className="covo-message-author text-sm font-semibold" hidden={tile}><ChatEmojiText text={r.name} inline/></p>}
       {pinMarker}
       <div className="covo-receipted-content">
        <div ref={el=>{if(el&&!r.mine&&r.seq)m.observer.observe(el);return ()=>{if(el)m.observer.unobserve(el)}}} data-seq={r.seq} data-id={r.id}>
@@ -390,7 +400,8 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
       onReply={()=>{answer(r.id);focusChatComposer(input.current)}} onReact={react}/>}
     </article>;
  }
- const profiles=Object.fromEntries(rows.flatMap(r=>r.read).map(n=>[n,profile(n)]));
+ const peerProfile=m.peer?{...profile(m.peer.name,m.peer.uid),...m.peer.profile}:undefined;
+ const profiles=Object.fromEntries(rows.flatMap(r=>r.read).map(n=>[n,n===m.peer?.uid&&peerProfile?peerProfile:profile(n)]));
  return <div {...attributes(prefs)} className="covo-app-shell dc-theme-surface flex flex-col min-w-0" style={{...attributes(prefs).style,height:'100%'}}
   data-bubbles={prefs.appSettings.bubbleMessageMode||undefined} data-compact-messages={prefs.appSettings.compactMessageMode||undefined}>
   <main className="relative covo-surface covo-view flex min-h-0 min-w-0 flex-1 flex-col text-[var(--dc-text-primary)]">

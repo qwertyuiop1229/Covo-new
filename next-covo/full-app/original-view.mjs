@@ -21,12 +21,16 @@ function composer(s){
 // Keep the original text row through the receipt. Attachment tiles and commands use D1 IDs.
 function textRow(s,direct){
  const key=direct?'line':'item',who=direct?'sender':'author';
- const start=between(s,'<article data-mine={'+key+'.'+who+'===user.uid}', '{'+key+'.files.length ?');
+ const row=between(s,'<article data-mine={'+key+'.'+who+'===user.uid}', '{'+key+'.files.length ?');
+ const start=direct
+  ?row.replace(/<p className="text-sm font-semibold"><span className="bubble-author">[^]*?<\/p>/,
+    '{r.mine&&<p className="covo-message-author text-sm font-semibold"><ChatEmojiText text={r.name} inline /></p>}')
+  :row.replace('<p className="text-sm font-semibold">','<p className="covo-message-author text-sm font-semibold">');
  const body=between(s,'<p className="covo-message-body whitespace-pre-wrap break-words">','</p>')+'</p>';
  const receipt=between(s,'{'+key+'.'+who+' === user.uid && '+(direct?'!line.delivery && ': '')+'<ReadReceipt','</div>');
  return (start+body+receipt+'</div>').replaceAll(key+'.'+who+'===user.uid','r.mine')
   .replaceAll(key+'.'+who+' === user.uid','r.mine')
-  .replaceAll('profiles['+key+'.'+who+']','profile(r.name)')
+  .replaceAll('profiles['+key+'.'+who+']',direct?'sender??profile(r.name,r.mine?m.uid:r.name)':'profile(r.name)')
   .replaceAll('displayName('+key+'.'+who+')','r.name')
   .replaceAll('displayName(parent.'+who+')','parent.name').replaceAll('parent.text','parent.body')
   .replaceAll(key+'.replyTo','r.reply').replaceAll(key+'.id','r.id').replaceAll(key+'.text','r.body')
