@@ -19,7 +19,8 @@ await isolated(async(store,mf)=>{
  await seed(store,clients.slice(0,30),room,59);
  for(const {session:s} of clients.slice(30))await store.run('INSERT INTO devices(id,uid,pub) VALUES(?,?,?)',s.device,s.uid,s.pub);
  await install(store,room);
- const metrics={kvGet:0,kvPut:0,kvDelete:0,up:0,down:0,files:0};
+ const metrics={kvGet:0,kvPut:0,kvDelete:0,up:0,down:0,files:0,previewBytes:0};
+ const baseline={kvGet:0,kvPut:0,down:0};
  const kv=await mf.getKVNamespace('MEDIA');
  const media=await attachStorage(store,{
   async put(k,p,opt){metrics.up+=p.byteLength;metrics.kvPut++;return kv.put(k,p,opt)},
@@ -39,14 +40,19 @@ await isolated(async(store,mf)=>{
   const p=await model.send(n,text);
   const seq=await store.write(author.session,p);
   metrics.files+=files.length;
-  for(const [slot,f] of files.entries())await resumeUpload(media,author.session,room,p.id,slot,f.parts,f.preview);
+  for(const [slot,f] of files.entries()){
+   baseline.kvGet+=clients.length*f.parts.length;
+   baseline.kvPut+=f.parts.length;
+   baseline.down+=clients.length*f.parts.reduce((sum,part)=>sum+part.byteLength,0);
+   await resumeUpload(media,author.session,room,p.id,slot,f.parts,f.preview);
+  }
   for(const [i,{session:s}] of clients.entries()){
    const decoded=i===n?text:await model.read(i,{...p,seq,actor:author.session.uid});
    assert.equal(decoded,text);
    for(const [slot,meta] of entries(decoded).entries()){
     const preview=await media.getPart(s,room,p.id,slot,-1);
     assert.equal((await openThumb(room,meta,preview.data)).size,12288);
-    metrics.previewBytes=(metrics.previewBytes??0)+preview.data.byteLength;
+    metrics.previewBytes+=preview.data.byteLength;
     const live=new Map([[seq,{id:p.id}]]);
     await store.pull(s,room,seq,59);
     await resume(store,s,room,live);
@@ -74,6 +80,6 @@ await isolated(async(store,mf)=>{
  }
  assert.equal((await store.run('SELECT used FROM media_budget'))[0].used,0);
  assert.equal(metrics.kvGet,1956);
- Object.assign(metrics,{reads:store.reads,writes:store.writes});
+ Object.assign(metrics,{reads:store.reads,writes:store.writes,baseline,originalBytes:metrics.down-metrics.previewBytes});
  writeFileSync('media-load-40k8.json',JSON.stringify(metrics,null,2));console.log(metrics);
 },{kvNamespaces:['MEDIA'],kvPersist:false});

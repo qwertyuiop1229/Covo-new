@@ -35,34 +35,48 @@ function Media({row}:{row:Row}){
  const [url,set]=useState(''),[busy,lock]=useState(false),[broken,fail]=useState(false);
  const [opened,show]=useState(false),[ready,setReady]=useState(false);
  useEffect(()=>{if(opened&&!dialog.current?.open)dialog.current?.showModal()},[opened]);
- const dialog=useRef<HTMLDialogElement>(null),button=useRef<HTMLButtonElement>(null),request=useRef<AbortController|null>(null);
+ const dialog=useRef<HTMLDialogElement>(null),button=useRef<HTMLButtonElement>(null);
+ const request=useRef<{controller:AbortController;automatic:boolean}|null>(null);
  const format=attachmentPreviewType(row.body),image=format?.kind==='image';
  const address=useRef('');
- async function load(){
+ async function load(automatic=false){
   if(request.current||address.current||!row.open)return;
-  const current=request.current=new AbortController();
+  const controller=new AbortController();
+  const current=request.current={controller,automatic};
   lock(true);fail(false);
   try{
-   const blob=await row.open(current.signal);
-   if(current.signal.aborted||!button.current?.isConnected)return;
+   const blob=await row.open(controller.signal);
+   if(controller.signal.aborted||!button.current?.isConnected)return;
    address.current=URL.createObjectURL(blob.slice(0,blob.size,format&&format.kind!=='text'?format.mime:'application/octet-stream'));
    set(address.current);
-  }catch{if(!current.signal.aborted)fail(true)}finally{
+  }catch{if(!controller.signal.aborted)fail(true)}finally{
    if(request.current===current){request.current=null;lock(false)}
   }
  }
  useEffect(()=>{
   let timer:number|undefined;
-  function cancel(){clearTimeout(timer)}
+  function cancelAutomatic(){
+   clearTimeout(timer);
+   if(request.current?.automatic){
+    request.current.controller.abort();
+    request.current=null;
+    lock(false);
+   }
+  }
   const io=new IntersectionObserver(entries=>{
    clearTimeout(timer);
-   if(!document.hidden&&entries.some(e=>e.isIntersecting))timer=window.setTimeout(()=>{if(!document.hidden){io.disconnect();void load()}},450);
+   if(document.hidden||!entries.some(e=>e.isIntersecting)){cancelAutomatic();return}
+   if(!address.current&&!request.current)timer=window.setTimeout(()=>{if(!document.hidden)void load(true)},450);
   });
-  const start=()=>{cancel();io.disconnect();if(!document.hidden&&image&&button.current&&!address.current)io.observe(button.current)};
+  const start=()=>{
+   io.disconnect();
+   cancelAutomatic();
+   if(!document.hidden&&image&&button.current&&!address.current)io.observe(button.current);
+  };
   start();document.addEventListener('visibilitychange',start);
   return ()=>{
    clearTimeout(timer);document.removeEventListener('visibilitychange',start);io.disconnect();
-   request.current?.abort();request.current=null;
+   request.current?.controller.abort();request.current=null;
    if(address.current)URL.revokeObjectURL(address.current);
   };
  },[]);
