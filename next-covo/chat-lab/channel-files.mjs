@@ -1,17 +1,16 @@
 // Isolated channel attachment adapter. KV never contains file keys or names.
 import {ATTACHMENT_PREVIEW_MAX_BYTES,ATTACHMENT_TAG_BYTES} from '../../src/security/attachmentLimits.ts';
 const chunk=24*1024*1024;
-// Preview parts stay opt-in until the production uploader and reader support them together.
 export async function channelFiles(store,kv,install=true,dm=false,{thumbnails=false}={}){
  const run=(...args)=>store.run(...args);
  if(install)await run('CREATE TABLE IF NOT EXISTS channel_parts(room TEXT,post TEXT,slot INTEGER,part INTEGER,tag TEXT,expires INTEGER,ready INTEGER,bytes INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(room,post,slot,part)) WITHOUT ROWID');
  if(install)await run('CREATE TABLE IF NOT EXISTS media_usage(op TEXT PRIMARY KEY,day INTEGER NOT NULL,used INTEGER NOT NULL) WITHOUT ROWID');
  // Count attempted mutations, including an uncertain response. One atomic
  // reservation across DM and channel, using D1 UTC rather than client time.
- async function reserve(op){
+ async function reserve(op,limit=800){
   const [ok]=await run(`INSERT INTO media_usage VALUES(?,unixepoch()/86400,1)
    ON CONFLICT(op) DO UPDATE SET used=CASE WHEN day<excluded.day THEN 1 ELSE used+1 END,day=excluded.day
-   WHERE day<excluded.day OR (day=excluded.day AND used<800) RETURNING used`,op);
+   WHERE day<excluded.day OR (day=excluded.day AND used<?) RETURNING used`,op,limit);
   if(!ok)throw Error('media-limit');
  }
  const remove=async tag=>{await reserve('delete');await kv.delete(tag)};
@@ -54,7 +53,7 @@ export async function channelFiles(store,kv,install=true,dm=false,{thumbnails=fa
     throw Error('denied');
    }
    if(!saved.ready){
-    try{await reserve('put')}catch(error){
+    try{await reserve('put',thumbnail?400:800)}catch(error){
      if(error.message==='media-limit')await run('DELETE FROM channel_parts WHERE room=? AND post=? AND slot=? AND part=? AND ready=0 AND tag=?',...args,tag);
      throw error;
     }

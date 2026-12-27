@@ -1753,9 +1753,16 @@ async function cropImage(editor){
 let videoSample;
 async function verifyMediaTransport(sender,recipient,liveTest,operator){
  const downloads=new Map();
+ const previewGets=new Map();
  const measure=request=>{
   if(request.method()!=='POST')return;
-  try{const p=request.postDataJSON();if(p.op==='file'&&p.cmd==='get')downloads.set(p.id,(downloads.get(p.id)??0)+1)}catch{}
+  try{
+   const p=request.postDataJSON();
+   if(p.op==='file'&&p.cmd==='get'){
+    const target=p.part===-1?previewGets:downloads;
+    target.set(p.id,(target.get(p.id)??0)+1);
+   }
+  }catch{}
  };
  recipient.on('request',measure);
  const image=Buffer.concat([readFileSync(new URL('../../public/covo-splash-mark.png',import.meta.url)),Buffer.alloc(131072)]);
@@ -1792,6 +1799,26 @@ async function verifyMediaTransport(sender,recipient,liveTest,operator){
    if(element!=='img'){assert.equal(downloads.get(id)??0,0);await preview.click();}
    const media=preview.locator('..').locator(element);
    await media.waitFor();
+   if(original&&index===0&&liveTest){
+    assert.equal(previewGets.get(id),1);
+    assert.equal(downloads.get(id)??0,0,'Showing the thumbnail must not download the original');
+    const size=await media.evaluate(async el=>(await (await fetch(el.src)).blob()).size);
+    assert.ok(size>0&&size<=32768);
+    await preview.click();
+    const viewer=recipient.getByRole('dialog',{name:file.name,exact:true});
+    await viewer.locator('img').waitFor();
+    const [saved]=await Promise.all([recipient.waitForEvent('download'),viewer.getByRole('link',{name:'表示中のファイルを保存'}).click()]);
+    assert.equal(hash(readFileSync(await saved.path())),hash(file.buffer));await saved.delete();
+    await viewer.getByRole('button',{name:'プレビューを閉じる'}).click();
+    await viewer.waitFor({state:'hidden'});
+    assert.equal(downloads.get(id),1);
+    await preview.click();
+    await viewer.locator('img').waitFor();
+    await viewer.getByRole('button',{name:'プレビューを閉じる'}).click();
+    assert.equal(downloads.get(id),1);
+    console.log('Thumbnail only: '+size+' bytes; original and download: '+file.buffer.length+' bytes in one request');
+    continue;
+   }
    const bytes=Buffer.from(await media.evaluate(async el=>{
     const blob=await (await fetch(el.src)).blob();
     if(el instanceof HTMLImageElement)await el.decode();

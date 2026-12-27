@@ -290,6 +290,7 @@ export function channelUI({secondary,nickname=()=>undefined,local,leave,call:req
      decryptFailed:s.lines.some(l=>!l.valid),waiting:!!s.files?.length,send:canSend?sender(s,valid,run,()=>s.repaint()):undefined,
      rows:s.lines.map(l=>({...l,name:nickname(l.actor)||l.name,read:[...l.read],likes:[...l.likes],seq:l.valid?l.seq:0,
       open:l.payload?downloadFor(s,l,call,valid):undefined,
+      thumbnail:l.payload?downloadFor(s,l,call,valid,true):undefined,
       pin:l.valid&&manage?()=>run(async()=>{if(valid())await load(room,{edit:{cmd:'pin',id:l.id,on:!l.pinned}})}):undefined,
       remove:l.valid&&(manage||l.mine&&canSend)?act(()=>load(room,{edit:{cmd:'remove',id:l.id}})):undefined,
       react:l.valid&&canSend?(bit,on)=>act(async()=>{

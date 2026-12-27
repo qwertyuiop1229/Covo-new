@@ -28,27 +28,39 @@ import {ReadReceipt} from './ReadReceipt';
 import {attributes,load,useDisplay} from './display';
 
 type Row={id:string,seq:number,mine:boolean,name:string,body:string,reply?:string,read:string[],likes:string[],pinned?:boolean,
- pending?:boolean,open?:(signal?:AbortSignal)=>Promise<Blob>,remove?:()=>Promise<boolean>,pin?:()=>void,batch?:string,album?:Row[],masks?:[string,number][],react?:(bit:number,on:boolean)=>Promise<boolean>};
+ pending?:boolean,open?:(signal?:AbortSignal)=>Promise<Blob>,thumbnail?:(signal?:AbortSignal)=>Promise<Blob>,remove?:()=>Promise<boolean>,pin?:()=>void,batch?:string,album?:Row[],masks?:[string,number][],react?:(bit:number,on:boolean)=>Promise<boolean>};
 type Model={loadPins?:PinPageSource,archive?:LegacyHistorySource,backup?:()=>void,retry?:()=>void,decryptFailed?:boolean,recoveryNote?:string,rights?:number,manage?:boolean,epoch?:number,art?:ExpressionScope["call"],title?:string,nav?:(name:string)=>void,uid:string,room:string,direct:boolean,me:string,selfName?:string,rows:Row[],locked:boolean,observer:IntersectionObserver,
  send?:(body:string,files:File[],reply?:string,id?:string,attachmentStatus?:true | ((position:number,total:number)=>void))=>Promise<boolean|'pending'|'attachments-sent'>,waiting:boolean};
 function Media({row}:{row:Row}){
  const [url,set]=useState(''),[busy,lock]=useState(false),[broken,fail]=useState(false);
+ const [thumbnailUrl,setThumbnail]=useState('');
  const [opened,show]=useState(false),[ready,setReady]=useState(false);
  useEffect(()=>{if(opened&&!dialog.current?.open)dialog.current?.showModal()},[opened]);
  const dialog=useRef<HTMLDialogElement>(null),button=useRef<HTMLButtonElement>(null);
  const request=useRef<{controller:AbortController;automatic:boolean}|null>(null);
  const format=attachmentPreviewType(row.body),image=format?.kind==='image';
- const address=useRef('');
+ const address=useRef(''),smallAddress=useRef('');
  async function load(automatic=false){
   if(request.current||address.current||!row.open)return;
   const controller=new AbortController();
   const current=request.current={controller,automatic};
   lock(true);fail(false);
   try{
+   if(automatic&&row.thumbnail){
+    const thumb=await row.thumbnail(controller.signal).catch(()=>undefined);
+    if(controller.signal.aborted||!button.current?.isConnected)return;
+    if(thumb){
+     smallAddress.current=URL.createObjectURL(thumb);
+     setThumbnail(smallAddress.current);
+     return;
+    }
+    // A stale or missing preview should never make the original unavailable.
+   }
    const blob=await row.open(controller.signal);
    if(controller.signal.aborted||!button.current?.isConnected)return;
    address.current=URL.createObjectURL(blob.slice(0,blob.size,format&&format.kind!=='text'?format.mime:'application/octet-stream'));
    set(address.current);
+   if(image&&!automatic)show(true);
   }catch{if(!controller.signal.aborted)fail(true)}finally{
    if(request.current===current){request.current=null;lock(false)}
   }
@@ -66,24 +78,28 @@ function Media({row}:{row:Row}){
   const io=new IntersectionObserver(entries=>{
    clearTimeout(timer);
    if(document.hidden||!entries.some(e=>e.isIntersecting)){cancelAutomatic();return}
-   if(!address.current&&!request.current)timer=window.setTimeout(()=>{if(!document.hidden)void load(true)},450);
+   if(!address.current&&!smallAddress.current&&!request.current)timer=window.setTimeout(()=>{if(!document.hidden)void load(true)},450);
   });
   const start=()=>{
    io.disconnect();
    cancelAutomatic();
-   if(!document.hidden&&image&&button.current&&!address.current)io.observe(button.current);
+   if(!document.hidden&&image&&button.current&&!address.current&&!smallAddress.current)io.observe(button.current);
   };
   start();document.addEventListener('visibilitychange',start);
   return ()=>{
    clearTimeout(timer);document.removeEventListener('visibilitychange',start);io.disconnect();
    request.current?.controller.abort();request.current=null;
    if(address.current)URL.revokeObjectURL(address.current);
+   if(smallAddress.current)URL.revokeObjectURL(smallAddress.current);
   };
  },[]);
  return <div className="min-w-0">
   <button ref={button} type="button" className={image?'covo-inline-image':'covo-secondary'} aria-label={'プレビュー '+row.body} aria-busy={busy} data-ready={ready||undefined} disabled={busy}
    onClick={()=>{if(!url)void load();else if(image)show(true)}}>
-   {image?<><span aria-hidden="true" className={"covo-inline-image-placeholder"+(busy?" covo-chat-loading-rows":"")}/>{url?<img src={url} onLoad={()=>setReady(true)} alt={row.body} onError={()=>fail(true)}/>:<span className="covo-inline-image-caption">{busy?'読み込み中…':'画像を開く'}</span>}</>:'プレビュー'}
+   {image?<><span aria-hidden="true" className={"covo-inline-image-placeholder"+(busy?" covo-chat-loading-rows":"")}/>{thumbnailUrl||url?<img src={thumbnailUrl||url} onLoad={()=>setReady(true)} alt={row.body} onError={()=>{
+    if(!thumbnailUrl){fail(true);return}
+    URL.revokeObjectURL(smallAddress.current);smallAddress.current='';setThumbnail('');setReady(false);
+   }}/>:<span className="covo-inline-image-caption">{busy?'読み込み中…':'画像を開く'}</span>}</>:'プレビュー'}
   </button>
   <div className="flex items-center gap-2"><span className="truncate">{row.body}</span>{url&&<a href={url} download={row.body} aria-label="保存する"><Download size={16}/></a>}</div>
   {broken&&<p role="status">開けませんでした。{!url&&<button type="button" onClick={()=>void load()}>再試行</button>}</p>}

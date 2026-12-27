@@ -871,6 +871,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
       }),batch:fileInfo(line.body)?.batch,masks:(s.reactions??[]).filter(r=>r.post===line.id).map(r=>[r.uid,r.mask]),body:label(line.body),actor:line.mine?uid:peer.uid,name:line.mine?me.name:peer.name,
        read:line.mine&&line.seq<=seen(peer.uid)?[peer.name]:[],likes,
        open:fileInfo(line.body)?downloadFor(store,{...line,payload:line.body},call,active):undefined,
+       thumbnail:fileInfo(line.body)?.thumb?downloadFor(store,{...line,payload:line.body},call,active,true):undefined,
        react:(bit,on)=>mutate(async()=>{
         if(!active())throw Error('channelChanged');
         await call('dmAction',{room:peer.room,client,epoch:s.epoch,cmd:'heart',id:line.id,bit,on});

@@ -379,7 +379,7 @@ export default {
     const store=new Store(env.DIRECT);
     if(!(await store.run('SELECT 1 FROM users WHERE uid=? AND disabled=0 AND cutoff<?',s.uid,s.at)).length)return reject();
     if(dm)await dispatch(store,()=>{},s,{...p,op:'dmAction',cmd:'file'});
-    const files=await channelFiles(store,env.CHANNEL_MEDIA,false,dm);
+    const files=await channelFiles(store,env.CHANNEL_MEDIA,false,dm,{thumbnails:true});
     if(p.cmd==='get'&&!fileHeader)return new Response(await files.get(s,p.room,p.id,0,p.part),{headers:{...headers,'Content-Type':'application/octet-stream','X-Content-Type-Options':'nosniff'}});
     if(p.cmd!=='put'||!fileHeader||typeof p.digest!=='string'||!/^[0-9a-f]{64}$/.test(p.digest))return reject();
     await files.put(s,p.room,p.id,0,p.part,await req.arrayBuffer(),p.digest);

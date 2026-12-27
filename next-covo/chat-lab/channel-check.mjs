@@ -769,6 +769,11 @@ await isolated(async(store,mf,restart)=>{
   await assert.rejects(legacy.get(last.s,room,post.id,0,-1),/part/);
   await assert.rejects(media.put(a.s,room,post.id,0,-1,new ArrayBuffer(32785)),/size/);
   assert.equal((await legacy.get(last.s,room,post.id,0,0)).byteLength,parts[0].byteLength);
+  await run("UPDATE media_usage SET used=400 WHERE op='put'");
+  await assert.rejects(uploadPreview(),/media-limit/);
+  assert.equal((await run("SELECT used FROM media_usage WHERE op='put'"))[0].used,400);
+  assert.equal((await kv.list()).keys.length,2);
+  await run("UPDATE media_usage SET used=1 WHERE op='put'");
   await uploadPreview();await uploadPreview();
   assert.equal((await run("SELECT used FROM media_usage WHERE op='put'"))[0].used,2);
   assert.equal((await kv.list()).keys.length,3);

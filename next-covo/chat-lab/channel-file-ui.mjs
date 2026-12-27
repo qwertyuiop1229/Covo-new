@@ -1,4 +1,5 @@
-import {encodeFile,openFile,fileInfo} from './media-file.mjs';
+import {encodeFile,openFile,openThumb,fileInfo} from './media-file.mjs';
+import {createAttachmentThumbnail} from '../../src/utils/attachmentMedia.ts';
 const max=48*1024*1024;
 const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
 const imageType=name=>({__proto__:null,png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp'})[name.split('.').pop().toLowerCase()];
@@ -71,16 +72,26 @@ export async function attachmentPicker(s,hint,action){
    return;
   }
   const parts=await s.local.parts(queue);
-  s.files=stored.files.map(f=>({...f,data:{text:f.text,parts:parts[f.index]},file:{name:fileInfo(f.text).meta[0].name}}));
+  s.files=stored.files.map(f=>({...f,data:{text:f.text,parts:parts[f.index],preview:parts.previews?.[f.index]},
+   file:{name:fileInfo(f.text).meta[0].name}}));
   s.warn('送信途中の添付があります。確認して送信を押すと続きから再開します。');
   draw();
  }
 }
 export async function upload(s,call,publish,live){
  if(!s.files.length)return;
- const chunks=[],batch=crypto.randomUUID();
+ const chunks=[],batch=crypto.randomUUID(),signal=AbortSignal.timeout(5000);
+ // Keep the original array of parts readable by earlier clients after a reload.
+ chunks.previews=[];
  for(const [i,f] of s.files.entries()){
-  f.index=i;f.data??=await encodeFile(s.room,i,f.file,undefined,batch);chunks.push(f.data.parts);
+  f.index=i;
+  if(!f.data){
+   const thumbnail=await createAttachmentThumbnail(f.file,signal).catch(()=>undefined);
+   if(!live())throw Error('removed');
+   f.data=await encodeFile(s.room,i,f.file,thumbnail,batch);
+  }
+  chunks.push(f.data.parts);
+  if(f.data.preview)chunks.previews[i]=f.data.preview;
  }
  await s.checkpoint(chunks);s.draw();
  const total=s.files.length;
@@ -94,6 +105,11 @@ export async function upload(s,call,publish,live){
    const part=f.data.parts[i];
    await call('file',{cmd:'put',room:s.room,epoch:s.epoch,id:f.post.id,part:i,digest:await digest(part)},undefined,part);
    f.next=i+1;await s.checkpoint();
+  }
+  if(f.data.preview&&live()){
+   const part=f.data.preview;
+   const hash=await digest(part);
+   await call('file',{cmd:'put',room:s.room,epoch:s.epoch,id:f.post.id,part:-1,digest:hash},AbortSignal.timeout(5000),part).catch(()=>{});
   }
   s.lastFile=f.post.id;s.files.shift();await s.checkpoint();s.draw();
  }
@@ -120,11 +136,11 @@ export function attachmentView(item,l,s,call,live){
 
 const downloadsInProgress=new WeakMap();
 
-export function downloadFor(s,line,call,valid){
+export function downloadFor(s,line,call,valid,small=false){
  const info=fileInfo(line.payload);
- if(!info)return;
+ if(!info||small&&!info.thumb)return;
  const epoch=s.epoch;
- const key=JSON.stringify([epoch,line.id,info.token]);
+ const key=JSON.stringify([epoch,line.id,info.token,small]);
  return async(signal)=>{
   const check=()=>{if(!valid()||s.epoch!==epoch||!s.lines.some(row=>row.id===line.id))throw Error('membership')};
   signal?.throwIfAborted();
@@ -137,6 +153,15 @@ export function downloadFor(s,line,call,valid){
    const run={controller,users:0,result:null};
    downloads.set(key,run);
    run.result=(async()=>{
+    if(small){
+     const timeout=setTimeout(()=>controller.abort(new DOMException('Request timeout','TimeoutError')),5000);
+     try{
+      const bytes=await call('file',{cmd:'get',room:s.room,epoch,id:line.id,part:-1},controller.signal);
+      controller.signal.throwIfAborted();
+      check();
+      return openThumb(s.room,line.payload,bytes);
+     }finally{clearTimeout(timeout)}
+    }
     const parts=[];
     for(let i=0;i<info.meta.length;i++){
      controller.signal.throwIfAborted();
