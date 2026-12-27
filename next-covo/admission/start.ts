@@ -900,13 +900,23 @@ async function chat(u:User,keys:Entry['keys'],key:CryptoKey,agreement:CryptoKey,
   try{
    const bundled=typeof PROTECTED_UI!=='undefined'&&PROTECTED_UI;
    const body=JSON.stringify({op:'app',...(bundled?{ui:true}:{})});
+   let alternate=false;
    const request=async(forceRefresh=false)=>withRequestDeadline(listener.signal,async signal=>{
     const token=await log.run('token',()=>u.getIdToken(forceRefresh));
     const proof=await log.run('proof',()=>prove(key,JSON.stringify(['friends-v1',token,body])));
     if(!live())throw Error('changed');
     signal.throwIfAborted();
-    return log.run('request',()=>fetch(chatEndpoint,{method:'POST',body,headers:{Authorization:'Bearer '+token,'X-Device':proof},
-     cache:'no-store',redirect:'error',signal}));
+    const standard=()=>fetch(chatEndpoint,{method:'POST',body,headers:{Authorization:'Bearer '+token,'X-Device':proof},
+     cache:'no-store',redirect:'error',signal});
+    const fallback=()=>fetch(chatEndpoint.replace(/\/direct$/,'/startup'),{method:'POST',
+     body:JSON.stringify({token,proof}),credentials:'omit',redirect:'error',signal});
+    if(alternate)return log.run('fallback',fallback);
+    try{return await log.run('request',standard)}
+    catch(error){
+     if(!bundled||!live()||signal.aborted||!navigator.onLine||!(error instanceof TypeError))throw error;
+     alternate=true;
+     return log.run('fallback',fallback);
+    }
    },18000);
    let response=await request();
    log.note('response',response.ok?'完了':'失敗','HTTP '+response.status);

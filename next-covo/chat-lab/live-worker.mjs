@@ -183,14 +183,30 @@ export default {
   return Response.json({chat:env.PRIVATE_CHAT_REV,ui:env.PRIVATE_UI_REV},{headers});
   const signals=env.SIGNALS.get(env.SIGNALS.idFromName('covo-next-chat-v1'));
   if(path==='/watch'&&req.method==='GET'&&req.headers.get('Upgrade')?.toLowerCase()==='websocket')return signals.fetch(req);
-  if(path!=='/direct')return reject();
-  if(req.method==='OPTIONS')return reject(204);
+  const startup=path==='/startup';
+  if(path!=='/direct'&&!startup)return reject();
+  if(req.method==='OPTIONS'&&!startup)return reject(204);
   const fileHeader=req.headers.get('X-File');
-  if(req.method!=='POST'||Number(req.headers.get('Content-Length'))>(fileHeader?25165840:128000))return reject();
-  const token=req.headers.get('Authorization')?.match(/^Bearer ([\w.\-]+)$/)?.[1];
-  if(!token)return reject();
+  if(req.method!=='POST'||Number(req.headers.get('Content-Length'))>(startup?10000:fileHeader?25165840:128000))return reject();
   try{
-   const body=fileHeader??await req.text();
+   let token=req.headers.get('Authorization')?.match(/^Bearer ([\w.\-]+)$/)?.[1];
+   let proof=req.headers.get('X-Device');
+   let body;
+   if(startup){
+    // Only this fixed, read-only request can use the alternative wire format.
+    // Both formats go through the same device, session and maintenance checks.
+    if(fileHeader||token||proof||req.headers.get('Content-Type')?.split(';')[0]!=='text/plain')return reject();
+    const wire=await req.text();
+    if(wire.length>10000)return reject();
+    const value=JSON.parse(wire);
+    if(!value||Object.keys(value).length!==2||typeof value.token!=='string'||typeof value.proof!=='string'
+      ||!(/^[\w.-]{1,8192}$/.test(value.token))||!(/^\d{13}\.[\w-]{86}$/.test(value.proof)))return reject();
+    token=value.token;proof=value.proof;
+    body='{"op":"app","ui":true}';
+   }else{
+    if(!token)return reject();
+    body=fileHeader??await req.text();
+   }
    if(body.length>128000)return reject();
    const p=JSON.parse(body);
    if(body.length>96000&&!(p.op==='channel'&&p.cmd==='art'&&p.action==='create'))return reject();
@@ -291,7 +307,7 @@ export default {
     return Response.json(result,{headers});
    }
    const fast=p.op==='channel'&&p.push===true;
-   const s=await session(token,req.headers.get('X-Device'),policy(env),fetch,body);
+   const s=await session(token,proof,policy(env),fetch,body);
    if(!s)return reject();
    if(s.signedOut)return reject(401);
    if(fileHeader&&p.op!=='file')return reject();

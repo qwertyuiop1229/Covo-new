@@ -377,8 +377,33 @@ walkthrough: try{
   await mail.getByRole('button',{name:'起動ログをコピー',exact:true}).click();
   await mail.getByText(/起動ログをコピーしました|選択したログを長押し/).waitFor();
   await mail.unroute(endpoint,startup);
+  let standardRequests=0,alternateRequests=0;
+  const loseStartup=route=>{
+   if(route.request().method()==='POST'&&route.request().postDataJSON()?.op==='app'){
+    standardRequests++;
+    return route.abort('failed');
+   }
+   return route.fallback();
+  };
+  const alternateEndpoint=new URL('/startup',endpoint).href;
+  const verifyAlternate=async route=>{
+   if(route.request().method()==='POST'){
+    alternateRequests++;
+    const headers=await route.request().allHeaders();
+    assert.match(headers['content-type'],/^text\/plain/);
+    assert.equal(headers.authorization,undefined);
+    assert.equal(headers['x-device'],undefined);
+   }
+   return route.fallback();
+  };
+  await mail.route(endpoint,loseStartup);
+  await mail.route(alternateEndpoint,verifyAlternate);
   await click(mail,'もう一度開く');
   await see(mail,'あなたのIDを決めましょう');
+  assert.equal(standardRequests,1);
+  assert.equal(alternateRequests,1);
+  await mail.unroute(endpoint,loseStartup);
+  await mail.unroute(alternateEndpoint,verifyAlternate);
   let entry;
   for(let i=0;i<40&&!entry;i++){
    const {results}=await liveTest.db.prepare('SELECT report FROM next_reports WHERE uid=?').bind(uid).all();

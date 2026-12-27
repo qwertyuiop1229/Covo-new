@@ -14,4 +14,8 @@ for(const request of [{op:'app'},{op:'app',ui:true},{op:'control',cmd:'console'}
  const unsigned=await fetch(worker+"/direct",{method:"POST",headers:{Origin:origin},body:JSON.stringify(request),signal:AbortSignal.timeout(12000)});
  assert.equal(unsigned.status,403,"The protected bundle requires an authorized session");
 }
+const unsignedStartup=await fetch(worker+"/startup",{method:"POST",headers:{Origin:origin},body:"{}",signal:AbortSignal.timeout(12000)});
+assert.equal(unsignedStartup.status,403,"The alternate startup also requires an authorized session");
+assert.equal(unsignedStartup.headers.get("access-control-allow-origin"),origin);
+assert.match(unsignedStartup.headers.get("cache-control")??"",/no-store/);
 console.log("Protected transport and UI builds match",expected,ui);

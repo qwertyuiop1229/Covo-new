@@ -4,6 +4,7 @@ const stages={
   token:'ログイン情報を確認',
   proof:'登録済み端末を確認',
   request:'起動データを要求',
+  fallback:'予備の方法で起動データを要求',
   response:'起動データを受信',
   transport:'通信モジュールを読み込み',
   interface:'画面モジュールを読み込み',
