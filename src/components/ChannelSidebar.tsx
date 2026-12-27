@@ -217,9 +217,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                   </button>
 
                   {state.appSettings.unreadBadge && thread.unreadCount > 0 && (
-                    <span className="covo-dm-unread mr-1.5 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-[#F23F42] text-white tabular-nums">
-                      {thread.unreadCount}
-                    </span>
+                    <span className="covo-dm-unread" role="img" aria-label="未読メッセージ" />
                   )}
 
                   {compact ? (

@@ -44,10 +44,12 @@ export function useMobileViewport() {
       root.removeAttribute('data-covo-keyboard');
       root.style.removeProperty('--covo-visual-height');
       root.style.removeProperty('--covo-visual-top');
+      root.style.removeProperty('--covo-keyboard-safe-bottom');
     };
     const update = () => {
       frame = 0;
-      const active = document.activeElement;
+      let active = document.activeElement;
+      while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
       const editable = active instanceof HTMLElement &&
         active.matches('textarea, input:not([type=checkbox],[type=radio],[type=button],[type=file],[type=range],[type=color],[readonly]), [contenteditable=true]');
       const viewportGap = window.innerHeight - viewport.height;
@@ -56,6 +58,7 @@ export function useMobileViewport() {
         return;
       }
       root.setAttribute('data-covo-keyboard', '');
+      root.style.setProperty('--covo-keyboard-safe-bottom', '0px');
       root.style.setProperty('--covo-visual-height', Math.round(viewport.height) + 'px');
       root.style.setProperty('--covo-visual-top', Math.max(0, Math.round(viewport.offsetTop)) + 'px');
     };

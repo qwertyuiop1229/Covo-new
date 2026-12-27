@@ -42,3 +42,9 @@ input:focus-visible,button:focus-visible { outline:2px solid var(--dc-text-link)
  .animate-dc-modal { animation:login-in 180ms ease-out both; }
  @keyframes login-in { from { opacity:0; transform:translateY(4px); } }
 }
+
+/* Keep long presses available for app actions. Editable fields retain text selection. */
+:where(body, .covo-app-shell, .covo-auth-shell, .control-shell) :not(input,textarea,[contenteditable],[contenteditable] *) {
+ -webkit-user-select:none; user-select:none;
+}
+:where(input,textarea,[contenteditable]) { -webkit-user-select:text; user-select:text; }

@@ -1,6 +1,8 @@
-<!doctype html><html lang="ja" data-covo-starting><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<!doctype html><html lang="ja" data-covo-starting><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Covo</title><meta name="theme-color" content="#19293b"><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" type="image/png" href="/pwa-192x192.png"><link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png"><link rel="stylesheet" href="/welcome.css">
 <style>
+body { -webkit-user-select:none; user-select:none; }
+:where(input,textarea,[contenteditable]) { -webkit-user-select:text; user-select:text; }
 html[data-covo-chat-private] body{opacity:0;pointer-events:none}
 [data-covo-splash]{display:none}
 html[data-covo-starting] body > :not([data-covo-splash]){visibility:hidden}

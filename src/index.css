@@ -491,7 +491,7 @@ body,
 /* The app paints the edges, while controls sit inside the device's safe area. */
 :root {
   --covo-safe-top: env(safe-area-inset-top, 0px);
-  --covo-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --covo-safe-bottom: var(--covo-keyboard-safe-bottom, env(safe-area-inset-bottom, 0px));
   --covo-safe-left: env(safe-area-inset-left, 0px);
   --covo-safe-right: env(safe-area-inset-right, 0px);
   --covo-status-color: var(--dc-bg-titlebar);
@@ -511,6 +511,7 @@ html[data-covo-chat-private] body { opacity: 0; pointer-events: none; }
   padding: var(--covo-safe-top) var(--covo-safe-right) var(--covo-safe-bottom) var(--covo-safe-left);
 }
 .covo-app-shell {
+  padding-bottom:0;
   background: linear-gradient(var(--covo-status-color) var(--covo-safe-top),
     var(--dc-bg-titlebar) var(--covo-safe-top), var(--dc-bg-titlebar));
 }
@@ -548,3 +549,9 @@ html[data-covo-chat-private] body { opacity: 0; pointer-events: none; }
   :is(.dc-rail-scroll,.covo-emoji-categories,.control-nav,.next-control-nav) { scrollbar-width:none!important; }
   *::-webkit-scrollbar-button, *::-webkit-scrollbar-button:single-button { display:none!important; width:0!important; height:0!important; background:none!important; }
 }
+
+/* Keep long presses available for app actions. Editable fields retain text selection. */
+:where(body, .covo-app-shell, .covo-auth-shell, .control-shell) :not(input,textarea,[contenteditable],[contenteditable] *) {
+ -webkit-user-select:none; user-select:none;
+}
+:where(input,textarea,[contenteditable]) { -webkit-user-select:text; user-select:text; }

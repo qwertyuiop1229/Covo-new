@@ -53,7 +53,7 @@ const ServerButton: React.FC<{
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
     >
-      <ServerPill active={active} unread={unread} hovered={hovered} />
+      <ServerPill active={active} unread={unread || mentionCount > 0} hovered={hovered} />
       <Tooltip label={server.name} side="right">
         <button
           type="button"
@@ -80,15 +80,6 @@ const ServerButton: React.FC<{
           )}
         </button>
       </Tooltip>
-
-      {mentionCount > 0 && (
-        <span
-          className="absolute bottom-0 right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#F23F42] text-white text-[11px] font-bold flex items-center justify-center border-2 tabular-nums pointer-events-none"
-          style={{ borderColor: 'var(--dc-bg-rail)' }}
-        >
-          {mentionCount}
-        </span>
-      )}
     </div>
   );
 };
@@ -130,12 +121,7 @@ export const ServerRail: React.FC<ServerRailProps> = ({ state, dispatch, onSelec
         </Tooltip>
 
         {showUnread && totalDmUnread > 0 && (
-          <span
-            className="absolute bottom-0 right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#F23F42] text-white text-[11px] font-bold flex items-center justify-center border-2 tabular-nums pointer-events-none"
-            style={{ borderColor: 'var(--dc-bg-rail)' }}
-          >
-            {totalDmUnread}
-          </span>
+          <span className="covo-dm-unread covo-rail-dm-unread" role="img" aria-label="未読メッセージ" />
         )}
       </div>
 
@@ -191,7 +177,7 @@ export const ServerRail: React.FC<ServerRailProps> = ({ state, dispatch, onSelec
           >
             <div className="relative w-[72px] -mx-[10px] flex items-center justify-center">
               {folder.collapsed && (
-                <ServerPill active={hasActive} unread={folderUnread} />
+                <ServerPill active={hasActive} unread={folderUnread || (showUnread && folderMentions > 0)} />
               )}
               <Tooltip label={folder.name} side="right">
                 <button
@@ -223,14 +209,6 @@ export const ServerRail: React.FC<ServerRailProps> = ({ state, dispatch, onSelec
                   )}
                 </button>
               </Tooltip>
-              {showUnread && folder.collapsed && folderMentions > 0 && (
-                <span
-                  className="absolute -bottom-0.5 right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#F23F42] text-white text-[11px] font-bold flex items-center justify-center border-2 tabular-nums pointer-events-none"
-                  style={{ borderColor: 'var(--dc-bg-rail)' }}
-                >
-                  {folderMentions}
-                </span>
-              )}
             </div>
 
             <div className="dc-accordion w-[72px] -mx-[10px]" data-collapsed={folder.collapsed ? 'true' : 'false'}>

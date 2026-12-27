@@ -1576,9 +1576,9 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                   </div>
                   <input
                     type="range"
-                    min={8}
-                    max={24}
-                    step={2}
+                    min={0}
+                    max={48}
+                    step={1}
                     value={state.appSettings.messageGroupSpacing}
                     onChange={(e) =>
                       dispatch({
@@ -1589,7 +1589,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                     aria-label="メッセージグループ間のスペース"
                     aria-valuetext={state.appSettings.messageGroupSpacing + 'ピクセル'}
                     className="covo-settings-range"
-                    style={{ '--covo-range-progress': `${Math.max(0, Math.min(100, (state.appSettings.messageGroupSpacing - 8) * 100 / 16))}%` } as React.CSSProperties}
+                    style={{ '--covo-range-progress': `${Math.max(0, Math.min(100, state.appSettings.messageGroupSpacing * 100 / 48))}%` } as React.CSSProperties}
                   />
                 </div>
 

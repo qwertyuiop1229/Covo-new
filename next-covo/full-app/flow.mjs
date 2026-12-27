@@ -238,7 +238,13 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
  await dialog.getByText('吹き出し',{exact:true}).click();
  if(process.env.COVO_SETTINGS_TEST){
   await dialog.getByRole('slider',{name:'チャットフォントサイズ'}).fill('18');
-  await dialog.getByRole('slider',{name:'メッセージグループ間のスペース'}).fill('20');
+  const spacing=dialog.getByRole('slider',{name:'メッセージグループ間のスペース'});
+  await spacing.fill('0');
+  await spacing.press('ArrowRight');
+  assert.equal(await spacing.inputValue(),'1');
+  await spacing.fill('48');
+  assert.equal(await spacing.inputValue(),'48');
+  await spacing.fill('20');
   await dialog.getByRole('slider',{name:'ズームレベル'}).fill('105');
  }
  assert.equal(await preview.getAttribute('data-layout'),'bubbles');
@@ -384,12 +390,13 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   if(process.env.COVO_NOTICE_TEST==='1'){
    await g.bringToFront();
    await mail.getByRole('button',{name:'暗号化して送信'}).dispatchEvent('click');
-   const notice=g.getByRole('complementary',{name:'新着メッセージ通知'}).getByRole('button',{name:/ダイレクトメッセージ.*新着/});
+   const notice=g.getByRole('complementary',{name:'新着メッセージ通知'}).getByRole('button',{name:/ダイレクトメッセージ/});
    await notice.waitFor();
    assert.equal(await notice.locator('..').locator('.covo-notice-meter').count(),1);
   }else await click(mail,'暗号化して送信');
   const badge=g.locator('.covo-dm-item').filter({hasText:'sora'}).locator('.covo-dm-unread');
   await badge.waitFor();
+  assert.equal(await badge.textContent(),'');
   await setting(g,'通知','未読バッジを表示',false);
   await badge.waitFor({state:'hidden'});
   await setting(g,'通知','未読バッジを表示',true);
@@ -833,6 +840,8 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
   });
   const cards=noticeStack.locator('article');
   await cards.filter({hasText:'通知テスト 24'}).waitFor({state:'attached'});
+  assert.equal(await cards.count(),1);
+  await noticeStack.getByRole('button',{name:/20件の通知を表示/}).click();
   assert.equal(await cards.count(),20);
   const scroller=noticeStack.locator('.covo-notice-scroll');
   await noticeStack.locator('.covo-notice-scroll[data-fade=true]').waitFor({state:'attached',timeout:2000}).catch(async error=>{
@@ -842,6 +851,7 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
   assert.equal(await cards.first().locator('p').textContent(),'通知テスト 24');
   await scroller.evaluate(el=>el.scrollTop=el.scrollHeight);
   assert.ok(await scroller.evaluate(el=>el.scrollTop>0));
+  await mail.mouse.click(4,300);
   await noticeStack.waitFor({state:'hidden',timeout:10000});
   await mail.setViewportSize(viewport);
   await mail.keyboard.press('Escape');

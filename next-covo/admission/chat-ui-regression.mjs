@@ -5,7 +5,7 @@ import {chromium,webkit} from "playwright";
 import {adapted} from "../full-app/original-view.mjs";
 const fixture=await build({
  plugins:[{name:"production-thread",setup(b){b.onLoad({filter:/thread\.tsx$/},()=>({contents:adapted(),resolveDir:import.meta.dirname,loader:"tsx"}))}}],
- stdin:{resolveDir:import.meta.dirname,loader:"tsx",contents:"import {renderThread} from \"./thread\";\nimport {bindNext} from \"../full-app/actions\";\nbindNext(async(op,data)=>{if(op===\"diagnostic\"){if(window.failReport){window.failReport=false;throw Error(\"offline\")}window.sent=data;}return {ok:true,expires:Date.now()+3600000}});\nwindow.draw=(direct,failed)=>renderThread(document.querySelector(\"#log\"),{direct,title:\"会話\",uid:\"qa\",me:\"qa\",room:String(direct),peer:{uid:'fixture-peer',name:'peer',profile:{avatarColor:'#324961',avatarUrl:window.fixtureAvatar}},waiting:false,locked:false,rows:[{id:\"row\",name:\"qa\",mine:true,body:\"hello\",seq:1,read:direct?['fixture-peer']:[],likes:[],react:async()=>new Promise(resolve=>window.finishReaction=resolve),remove:async()=>new Promise(resolve=>window.finishRecall=resolve)},...(direct?[{id:'incoming',name:'peer',mine:false,body:'peer body',seq:2,read:[],likes:[]}]:[])],observer:new IntersectionObserver(()=>{}),send:async(text,files,reply,id,progress)=>{if(window.pauseAttachment&&files.length){progress(files.length,files.length);await new Promise(resolve=>window.finishUpload=resolve)}window.message=text;window.attachments=await Promise.all(files.map(async f=>({name:f.name,type:f.type,size:f.size,sha:Array.from(new Uint8Array(await crypto.subtle.digest(\"SHA-256\",await f.arrayBuffer()))).join(\",\")})));window.files=files;if(window.failSend){await new Promise(resolve=>window.releaseSend=resolve);return false}return true},backup:direct?()=>{window.backup=true}:undefined,decryptFailed:failed});"},
+ stdin:{resolveDir:import.meta.dirname,loader:"tsx",contents:"import {renderThread} from \"./thread\";\nimport {bindNext} from \"../full-app/actions\";\nbindNext(async(op,data)=>{if(op===\"diagnostic\"){if(window.failReport){window.failReport=false;throw Error(\"offline\")}window.sent=data;}return {ok:true,expires:Date.now()+3600000}});\nwindow.draw=(direct,failed)=>renderThread(document.querySelector(\"#log\"),{direct,title:\"会話\",uid:\"qa\",me:\"qa\",room:String(direct),peer:{uid:'fixture-peer',name:'peer',profile:{avatarColor:'#324961',avatarUrl:window.fixtureAvatar}},waiting:false,locked:false,rows:[{id:\"row\",name:\"qa\",mine:true,body:\"hello\",seq:1,read:direct?['fixture-peer']:[],likes:[],react:async()=>new Promise(resolve=>window.finishReaction=resolve),remove:async()=>new Promise(resolve=>window.finishRecall=resolve)},...(direct?[{id:'incoming',name:'peer',mine:false,body:'peer body',posted:1766801100,seq:2,read:[],likes:[]}]:[])],observer:new IntersectionObserver(()=>{}),send:async(text,files,reply,id,progress)=>{if(window.pauseAttachment&&files.length){progress(files.length,files.length);await new Promise(resolve=>window.finishUpload=resolve)}window.message=text;window.attachments=await Promise.all(files.map(async f=>({name:f.name,type:f.type,size:f.size,sha:Array.from(new Uint8Array(await crypto.subtle.digest(\"SHA-256\",await f.arrayBuffer()))).join(\",\")})));window.files=files;if(window.failSend){await new Promise(resolve=>window.releaseSend=resolve);return false}return true},backup:direct?()=>{window.backup=true}:undefined,decryptFailed:failed});"},
  format:"iife",jsx:"automatic",bundle:true,write:false
 });
 let videoSource;
@@ -31,12 +31,37 @@ for(const engine of [chromium,webkit]){
    assert.equal(await page.getByRole("log").isVisible(),false);release();
    const composer=page.locator(".covo-message-input");
    await composer.waitFor();
+   const pane=page.locator(".covo-thread-surface > .covo-view");
+   await page.evaluate(()=>document.documentElement.style.setProperty("--covo-keyboard-safe-bottom","21px"));
+   assert.equal(await pane.evaluate(el=>getComputedStyle(el).paddingBottom),"21px");
+   await page.evaluate(()=>document.documentElement.style.setProperty("--covo-keyboard-safe-bottom","0px"));
+   assert.equal(await pane.evaluate(el=>getComputedStyle(el).paddingBottom),"0px");
    assert.equal(await page.getByText("暗号化 DM",{exact:true}).count(),0);
    const incoming=page.getByRole('log').locator('article[data-mine=false]');
    assert.equal(await incoming.getByText('peer',{exact:true}).count(),0);
    const initial=incoming.getByText('P',{exact:true});
    assert.ok(await initial.isVisible());
    assert.equal(await initial.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(50, 73, 97)');
+   await incoming.locator('time').waitFor();
+   assert.equal(await page.locator('.covo-day-divider').count(),1);
+   assert.match(await incoming.locator('time').textContent(),/^\d{2}:\d{2}$/);
+   assert.equal(await incoming.getByText('peer body').evaluate(el=>(getComputedStyle(el).userSelect||getComputedStyle(el).webkitUserSelect)),'none');
+   const swipe=async (pointerType,dx,dy=0,type='pointerup')=>incoming.getByText('peer body').evaluate((el,args)=>{
+    const {pointerType,dx,dy,type}=args;
+    const init={bubbles:true,composed:true,pointerType,isPrimary:true,pointerId:1,clientX:140,clientY:160};
+    el.closest('[role=log]').setPointerCapture=()=>{};
+    el.dispatchEvent(new PointerEvent('pointerdown',init));
+    el.dispatchEvent(new PointerEvent('pointermove',{...init,clientX:140+dx,clientY:160+dy}));
+    el.dispatchEvent(new PointerEvent(type,{...init,clientX:140+dx,clientY:160+dy}));
+   },{pointerType,dx,dy,type});
+   await swipe('mouse',88);await swipe('touch',8,75);await swipe('touch',88,0,'pointercancel');
+   assert.equal(await page.getByRole('button',{name:'返信を取り消す'}).count(),0);
+   for(const dx of [-90,90]){
+    await swipe('touch',dx);
+    const cancel=page.locator('.covo-composer .covo-secure-reply button');
+    await cancel.waitFor();
+    await cancel.click();
+   }
    const read=page.getByRole('button',{name:'既読',exact:true});
    const body=page.getByRole('log').getByText('hello',{exact:true});
    const [a,b]=await Promise.all([body.boundingBox(),read.boundingBox()]);
@@ -170,7 +195,36 @@ for(const engine of [chromium,webkit]){
    await page.evaluate(()=>window.clearMedia());
    await page.waitForFunction(()=>window.mediaAborted===true);
    await preview.waitFor({state:'hidden'});
-   await page.close();console.log(engine.name(),width,"stylesheet gate, emoji editing, diagnostic and attachment cancellation");
+   await page.setViewportSize({width,height:320});
+   await page.evaluate(()=>{
+    const log=document.querySelector('#log');
+    const posted=Math.floor(Date.now()/86400000)*86400-5*86400+3600;
+    const rows=Array.from({length:26},(_,i)=>({id:'history-'+i,name:'qa',mine:false,body:'History '+i,seq:i+1,posted:posted+(i>=13?86400:0),read:[],likes:[]}));
+    log.renderThread({direct:true,title:'履歴',uid:'qa',me:'qa',room:'two dates',waiting:false,locked:false,rows,observer:new IntersectionObserver(()=>{})});
+   });
+   const history=page.getByRole('log');
+   await history.getByText('History 2',{exact:true}).waitFor();
+   assert.equal(await history.locator('.covo-day-divider').count(),2);
+   assert.equal(await history.locator('article[data-grouped]').count(),24);
+   const days=await history.locator('.covo-day-divider').allTextContents();
+   const getDay=async(index,label)=>{
+    const chip=page.locator('.covo-scroll-day[data-visible]').getByText(label,{exact:true});
+    for(let attempt=0;attempt<6;attempt++){
+     await history.evaluate(async(el,index)=>{
+      const row=el.querySelector('#next-history-'+index);
+      el.scrollTop+=row.getBoundingClientRect().top-el.getBoundingClientRect().top+2;
+      el.dispatchEvent(new Event('scroll'));
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+     },index);
+     if(await chip.isVisible())return;
+    }
+    await chip.waitFor({timeout:3000});
+   };
+   await getDay(3,days[0]);
+   await getDay(15,days[1]);
+   await page.locator('.covo-scroll-day[data-visible]').waitFor({state:'detached'});
+   await page.close();console.log(engine.name(),width,"safe area, timestamps, date overlay, swipe, composer and attachments");
+
   }
  }finally{await browser.close()}
 }

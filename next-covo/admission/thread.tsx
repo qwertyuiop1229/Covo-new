@@ -1,3 +1,5 @@
+import {dayLabel,messageDay,messageTime,useSwipeReply,useThreadDay} from './thread-gestures';
+import {CornerUpLeft} from 'lucide-react';
 import {releaseAsset} from '../../src/utils/appRelease';
 import {LegacyHistoryView,type LegacyHistorySource} from '../full-app/legacy-history-view';
 import {ChatLoading} from './ChatLoading';
@@ -30,8 +32,8 @@ import {profileColors} from '../full-app/profile-colors';
 import type {User} from '../../src/types/covo';
 import {attributes,load,useDisplay} from './display';
 
-type Row={id:string,seq:number,mine:boolean,name:string,body:string,reply?:string,read:string[],likes:string[],pinned?:boolean,
- pending?:boolean,open?:(signal?:AbortSignal)=>Promise<Blob>,thumbnail?:(signal?:AbortSignal)=>Promise<Blob>,remove?:()=>Promise<boolean>,pin?:()=>void,batch?:string,album?:Row[],masks?:[string,number][],react?:(bit:number,on:boolean)=>Promise<boolean>};
+type Row={actor?:string,id:string,seq:number,mine:boolean,name:string,body:string,reply?:string,read:string[],likes:string[],pinned?:boolean,
+ posted?:number,pending?:boolean,open?:(signal?:AbortSignal)=>Promise<Blob>,thumbnail?:(signal?:AbortSignal)=>Promise<Blob>,remove?:()=>Promise<boolean>,pin?:()=>void,batch?:string,album?:Row[],masks?:[string,number][],react?:(bit:number,on:boolean)=>Promise<boolean>};
 type Model={loadPins?:PinPageSource,archive?:LegacyHistorySource,backup?:()=>void,retry?:()=>void,decryptFailed?:boolean,recoveryNote?:string,rights?:number,manage?:boolean,epoch?:number,art?:ExpressionScope["call"],title?:string,nav?:(name:string)=>void,uid:string,room:string,direct:boolean,me:string,selfName?:string,peer?:{uid:string;name:string;profile?:Partial<User>},readThrough?:number,rows:Row[],locked:boolean,observer:IntersectionObserver,
  send?:(body:string,files:File[],reply?:string,id?:string,attachmentStatus?:true | ((position:number,total:number)=>void))=>Promise<boolean|'pending'|'attachments-sent'>,waiting:boolean};
 function createAutomaticPreviews(){
@@ -350,7 +352,9 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
   if(!ok)warn('送信を取り消せませんでした。');
  }
  const disabled=busy||m.locked;
- function renderRow(r:Row,tile=false):React.ReactElement{
+ const dateHeader=useThreadDay(scroll);
+ const swipe=useSwipeReply(id=>{answer(id);focusChatComposer(input.current)},!!m.send&&!disabled);
+ function renderRow(r:Row,tile=false,grouped=false,showTime=true):React.ReactElement{
     const reacts=new Map<string,Set<string>>();
     reactionChoices.forEach((emoji,i)=>{
      const users=new Set((r.masks??[]).filter(([,mask])=>mask&(1<<i)).map(([who])=>who));
@@ -382,20 +386,24 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
       <div className="covo-attachment-album">{r.album.map(file=>renderRow(file,true))}</div>
      </>}
     </div>;
-    return <article data-mine={r.mine} data-dm={m.direct?'':undefined} key={r.id} id={'next-'+r.id} tabIndex={-1} className="covo-message min-w-0" style={tile?{padding:0,margin:0}:undefined}>
-     {tile?<span hidden/>:<AvatarWithStatus user={sender??profile(r.name,r.mine?m.uid:r.name)} size={32} showStatus={false}/>}
+    return <article data-thread-row="" data-grouped={grouped||undefined} data-reply-id={!r.pending&&m.send?r.id:undefined} data-mine={r.mine} data-dm={m.direct?'':undefined} key={r.id} id={'next-'+r.id} tabIndex={-1} className="covo-message min-w-0" style={tile?{padding:0,margin:0}:undefined}>
+     {tile?<span hidden/>:<span className="covo-thread-avatar"><AvatarWithStatus user={sender??profile(r.name,r.mine?m.uid:r.name)} size={32} showStatus={false}/></span>}
      <div className="min-w-0 flex-1" style={tile?{width:"100%",maxWidth:"100%"}:undefined}>
       {r.reply&&<SecureReplyLink removed={!parent} label={parent&&parent.name+' · '+parent.body} jump={parent?()=>jump(parent.id):undefined}/>}
-      {(!m.direct||r.mine)&&<p className="covo-message-author text-sm font-semibold" hidden={tile}><ChatEmojiText text={r.name} inline/></p>}
+      {(!m.direct||r.mine)&&!tile&&!grouped&&<header className="covo-message-heading"><span className="covo-message-author text-sm font-semibold"><ChatEmojiText text={r.name} inline/></span>{!!r.posted&&<time>{messageTime(r.posted)}</time>}</header>}
       {pinMarker}
       <div className="covo-receipted-content">
        <div ref={el=>{if(el&&!r.mine&&r.seq)m.observer.observe(el);return ()=>{if(el)m.observer.unobserve(el)}}} data-seq={r.seq} data-id={r.id}>
         {r.open?<Media row={r} queuePreview={queuePreview}/>:<p className="covo-message-body whitespace-pre-wrap break-words">{scope?<ServerExpressionText scope={scope} text={r.body}/>:<ChatEmojiText text={r.body}/>}</p>}
        </div>
-       {r.mine&&<ReadReceipt readers={r.read} profiles={profiles} group={!m.direct}/>}
+       <div className="covo-thread-meta">
+        {r.mine&&<ReadReceipt readers={r.read} profiles={profiles} group={!m.direct}/>}
+        {showTime&&!!r.posted&&<time>{messageTime(r.posted)}</time>}
+       </div>
       </div>
       <SecureReactions reactions={reacts} uid={m.me} busy={!r.react||disabled} toggle={react}/>
      </div>
+     <span className="covo-swipe-reply" aria-hidden="true"><CornerUpLeft size={17}/></span>
      {r.pending&&<span className="covo-pending-send" role="status">送信中</span>}
      {!r.pending&&(m.send||r.remove)&&<SecureMessageControls busy={disabled} direct={m.direct} readOnly={!m.send} pinned={!!r.pinned} onPin={r.pin}
       attachmentRemoval={r.open?'storage':undefined} onRetract={r.remove?()=>void retract(r):undefined}
@@ -404,7 +412,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
  }
  const peerProfile=m.peer?{...profile(m.peer.name,m.peer.uid),...m.peer.profile}:undefined;
  const profiles=Object.fromEntries(rows.flatMap(r=>r.read).map(n=>[n,n===m.peer?.uid&&peerProfile?peerProfile:profile(n)]));
- return <div {...attributes(prefs)} className="covo-app-shell dc-theme-surface flex flex-col min-w-0" style={{...attributes(prefs).style,height:'100%'}}
+ return <div {...attributes(prefs)} className="covo-app-shell covo-thread-surface dc-theme-surface flex flex-col min-w-0" style={{...attributes(prefs).style,height:'100%'}}
   data-bubbles={prefs.appSettings.bubbleMessageMode||undefined} data-compact-messages={prefs.appSettings.compactMessageMode||undefined}>
   <main className="relative covo-surface covo-view flex min-h-0 min-w-0 flex-1 flex-col text-[var(--dc-text-primary)]">
   {m.manage&&scope&&kind&&<dialog ref={editor} onClose={()=>edit(undefined)} aria-label="サーバーの絵文字とスタンプ" className="covo-section m-auto w-full max-w-xl max-h-[85dvh] overflow-auto text-[var(--dc-text-primary)]">
@@ -427,13 +435,19 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
    {(m.direct||m.loadPins)&&<SecurePins pins={rows.filter(r=>r.pinned).reverse().map(r=>({id:r.id,label:r.name+' · '+r.body}))}
     load={m.loadPins} canJump={id=>byId.has(id)} jump={jump}/>}
   </header>
-  <div className="relative min-h-0 flex-1"><div ref={scroll} role="log" className={m.direct?"covo-history covo-message-list flex h-full w-full flex-col overflow-y-auto p-4":"covo-history h-full overflow-y-auto px-4 py-5 sm:px-7"}>
+  <div className="relative min-h-0 flex-1"><div ref={scroll} {...swipe} role="log" className={m.direct?"covo-history covo-message-list flex h-full w-full flex-col overflow-y-auto p-4":"covo-history h-full overflow-y-auto px-4 py-5 sm:px-7"}>
    <List {...(m.direct?{}:{className:"covo-message-list flex flex-col"})}>
-   {!!rows.length&&<ChatTimeline lines={display} scroll={scroll} handle={timeline} prefix="next-" initialReadThrough={openingRead.current} roomKey={JSON.stringify([m.uid,m.room])} own={r=>r.mine} render={r=>{
-    return renderRow(r);
-   }}/>}
+   {!!rows.length&&<ChatTimeline lines={display} scroll={scroll} handle={timeline} prefix="next-" initialReadThrough={openingRead.current} roomKey={JSON.stringify([m.uid,m.room])} own={r=>r.mine} render={(r,index)=>{
+    const before=display[index-1],after=display[index+1];
+    const day=messageDay(r.posted);
+    const same=(other:Row|undefined)=>!!other&&!!r.posted&&messageDay(other.posted)===day&&other.mine===r.mine&&(m.direct||(other.actor??other.name)===(r.actor??r.name))&&!other.album&&!r.album&&messageTime(other.posted)===messageTime(r.posted);
+    return <div className="covo-thread-entry" data-message-day={day||undefined}>
+     {day&&day!==messageDay(before?.posted)&&<div className="covo-day-divider"><span>{dayLabel(day)}</span></div>}
+     {renderRow(r,false,same(before)&&!r.reply,!same(after))}
+    </div>;
+   }}/> }
    </List>
-  </div></div>
+  </div><div aria-hidden="true" className="covo-scroll-day" ref={dateHeader.chip} data-visible={dateHeader.visible||undefined}><span key={dateHeader.label}>{dateHeader.label}</span></div></div>
   {typing&&<div className="px-2 pb-1 text-[11px] font-medium text-[var(--dc-text-muted)] flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-[var(--dc-green)] animate-pulse"/><span>{typing}</span></div>}
   {m.recoveryNote&&<p className="mx-4 my-3 text-sm text-[var(--dc-text-secondary)]" role="status">{m.recoveryNote}</p>}
   {m.retry&&<button type="button" className="covo-secondary self-start mx-4 my-2" onClick={m.retry}>もう一度確認</button>}

@@ -78,7 +78,7 @@ export const UserDock: React.FC<UserDockProps> = ({ state, dispatch, className =
   return (
     <div
       ref={popoverRef}
-      className={`dc-theme-surface ${mobile ? 'covo-mobile-userdock relative mx-3 my-2 shrink-0' : 'covo-desktop-userdock fixed bottom-2 left-2'} z-30 rounded-xl border ${className}`}
+      className={`dc-theme-surface ${mobile ? 'covo-mobile-userdock relative mx-3 my-2 shrink-0' : 'covo-desktop-userdock absolute bottom-2 left-2'} z-30 rounded-xl border ${className}`}
       style={{
         width: mobile ? undefined : `min(calc(100vw - 16px), ${dockWidth}px)`,
         backgroundColor: 'color-mix(in srgb, var(--dc-bg-dock) 94%, transparent)',

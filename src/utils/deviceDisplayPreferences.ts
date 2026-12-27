@@ -20,7 +20,7 @@ export function loadDeviceDisplayPreferences(defaults: AppSettings): AppSettings
       ...defaults,
       bubbleMessageMode: saved.bubbleMessageMode === true,
       compactMessageMode: saved.bubbleMessageMode === true ? false : typeof saved.compactMessageMode === 'boolean' ? saved.compactMessageMode : defaults.compactMessageMode,
-      messageGroupSpacing: validInteger(saved.messageGroupSpacing, 8, 24) ? saved.messageGroupSpacing : defaults.messageGroupSpacing,
+      messageGroupSpacing: validInteger(saved.messageGroupSpacing, 0, 48) ? saved.messageGroupSpacing : defaults.messageGroupSpacing,
       zoomLevel: validInteger(saved.zoomLevel, 85, 115) ? saved.zoomLevel : defaults.zoomLevel,
       enterToSend: typeof saved.enterToSend === 'boolean' ? saved.enterToSend : defaults.enterToSend,
       unreadBadge: typeof saved.unreadBadge === 'boolean' ? saved.unreadBadge : defaults.unreadBadge,

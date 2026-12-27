@@ -1,0 +1,97 @@
+import {useEffect,useRef,useState,type PointerEvent,type RefObject} from 'react';
+
+const dayFormat=new Intl.DateTimeFormat('ja-JP',{month:'numeric',day:'numeric',weekday:'short'});
+const minuteFormat=new Intl.DateTimeFormat('ja-JP',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+function date(posted?:number){
+ return posted&&Number.isFinite(posted)&&posted<1e12?new Date(posted*1000):undefined;
+}
+export function messageDay(posted?:number){
+ const value=date(posted);
+ return value?[value.getFullYear(),value.getMonth()+1,value.getDate()].join('-'):'';
+}
+export function dayLabel(day:string){
+ const [year,month,number]=day.split('-').map(Number);
+ const value=new Date(year,month-1,number);
+ const today=new Date();
+ if(value.toDateString()===today.toDateString())return '今日';
+ today.setDate(today.getDate()-1);
+ if(value.toDateString()===today.toDateString())return '昨日';
+ return dayFormat.format(value);
+}
+export function messageTime(posted?:number){
+ const value=date(posted);
+ return value?minuteFormat.format(value):'';
+}
+
+export function useThreadDay(scroll:RefObject<HTMLDivElement|null>){
+ const [label,setLabel]=useState('');
+ const [visible,show]=useState(false);
+ const chip=useRef<HTMLDivElement>(null);
+ useEffect(()=>{
+  const viewport=scroll.current;
+  if(!viewport)return;
+  let frame=0,timer=0;
+  const update=()=>{
+   frame=0;
+   const top=viewport.getBoundingClientRect().top;
+   const rows=Array.from(viewport.querySelectorAll<HTMLElement>('[data-message-day]'));
+   const index=rows.findIndex(el=>el.getBoundingClientRect().bottom>top+8);
+   const row=rows[index];
+   if(!row?.dataset.messageDay){show(false);return}
+   const isMarkerVisible=row.querySelector('.covo-day-divider')?.getBoundingClientRect().top;
+   if(isMarkerVisible!==undefined&&isMarkerVisible>=top&&isMarkerVisible<top+34){show(false);return}
+   const next=rows.slice(index+1).find(el=>el.dataset.messageDay!==row.dataset.messageDay)?.querySelector('.covo-day-divider');
+   const offset=next?Math.min(0,next.getBoundingClientRect().top-top-32):0;
+   chip.current?.style.setProperty('--covo-day-offset',offset+'px');
+   setLabel(dayLabel(row.dataset.messageDay));
+   show(true);
+   window.clearTimeout(timer);
+   timer=window.setTimeout(()=>show(false),800);
+  };
+  const schedule=()=>{if(!frame)frame=requestAnimationFrame(update)};
+  viewport.addEventListener('scroll',schedule,{passive:true});
+  return ()=>{viewport.removeEventListener('scroll',schedule);cancelAnimationFrame(frame);window.clearTimeout(timer)};
+ },[scroll]);
+ return {label,visible,chip};
+}
+
+type Swipe={id:number;row:HTMLElement;x:number;y:number;accepted:boolean;distance:number};
+export function useSwipeReply(reply:(id:string)=>void,enabled:boolean){
+ const gesture=useRef<Swipe|null>(null);
+ const release=(event:PointerEvent<HTMLDivElement>,commit:boolean)=>{
+  const g=gesture.current;
+  if(!g||g.id!==event.pointerId)return;
+  gesture.current=null;
+  g.row.removeAttribute('data-swiping');
+  g.row.removeAttribute('data-swipe-right');
+  g.row.style.removeProperty('--covo-swipe-x');
+  if(g.accepted&&commit&&Math.abs(g.distance)>=58&&enabled&&g.row.dataset.replyId)reply(g.row.dataset.replyId);
+ };
+ return {
+  onPointerDown:(event:PointerEvent<HTMLDivElement>)=>{
+   if(!enabled||!event.isPrimary||event.pointerType!=='touch'||event.clientX<48||event.clientX>window.innerWidth-32)return;
+   const target=event.target;
+   if(!(target instanceof Element)||target.closest('button,a,input,textarea,video,audio,[role="button"]'))return;
+   const row=target.closest<HTMLElement>('[data-reply-id]');
+   if(row)gesture.current={id:event.pointerId,row,x:event.clientX,y:event.clientY,accepted:false,distance:0};
+  },
+  onPointerMove:(event:PointerEvent<HTMLDivElement>)=>{
+   const g=gesture.current;
+   if(!g||event.pointerId!==g.id)return;
+   const dx=event.clientX-g.x,dy=event.clientY-g.y;
+   if(!g.accepted){
+    if(Math.abs(dy)>9&&Math.abs(dy)>=Math.abs(dx)){release(event,false);return}
+    if(Math.abs(dx)<12||Math.abs(dx)<Math.abs(dy)*1.25)return;
+    g.accepted=true;
+    event.currentTarget.setPointerCapture?.(g.id);
+   }
+   g.distance=dx;
+   g.row.dataset.swiping=Math.abs(dx)>=58?'ready':'moving';
+   g.row.toggleAttribute('data-swipe-right',dx>0);
+   g.row.style.setProperty('--covo-swipe-x',Math.sign(dx)*Math.min(76,Math.abs(dx)*.78)+'px');
+  },
+  onPointerUp:(event:PointerEvent<HTMLDivElement>)=>release(event,true),
+  onPointerCancel:(event:PointerEvent<HTMLDivElement>)=>release(event,false),
+  onLostPointerCapture:(event:PointerEvent<HTMLDivElement>)=>release(event,false),
+ };
+}
