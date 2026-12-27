@@ -245,6 +245,12 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   await spacing.fill('48');
   assert.equal(await spacing.inputValue(),'48');
   await spacing.fill('20');
+  const bottom=dialog.getByRole('slider',{name:'画面下の余白'});
+  await bottom.fill('-6');
+  await bottom.press('ArrowRight');
+  assert.equal(await bottom.inputValue(),'-5');
+  await dialog.getByRole('button',{name:'標準の余白に戻す'}).click();
+  assert.equal(await bottom.inputValue(),'0');
   await dialog.getByRole('slider',{name:'ズームレベル'}).fill('105');
  }
  assert.equal(await preview.getAttribute('data-layout'),'bubbles');

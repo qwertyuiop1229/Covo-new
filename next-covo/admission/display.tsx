@@ -113,7 +113,8 @@ export function load(uid:string):Display{
   const x=JSON.parse(localStorage.getItem(key(uid))||'null');
   if(THEMES.some(t=>t.id===x?.theme)&&DENSITIES.some(t=>t.id===x.density)&&
      x.fontSize>=10&&x.fontSize<=30&&x.appSettings.zoomLevel>=50&&x.appSettings.zoomLevel<=200&&
-     x.appSettings.messageGroupSpacing>=0&&x.appSettings.messageGroupSpacing<=48)return {...x,appSettings:{...initial.appSettings,...x.appSettings}};
+     x.appSettings.messageGroupSpacing>=0&&x.appSettings.messageGroupSpacing<=48)return {...x,appSettings:{...initial.appSettings,...x.appSettings,
+      bottomSpacing:Number.isInteger(x.appSettings.bottomSpacing)&&x.appSettings.bottomSpacing>=-16&&x.appSettings.bottomSpacing<=24?x.appSettings.bottomSpacing:0}};
  }catch{}
  return initial;
 }
@@ -129,7 +130,7 @@ export function useDisplay(uid:string){
 }
 export function attributes(p:Display){
  return {'data-theme':p.theme,'data-density':p.density,'data-reduce-motion':String(p.appSettings.reduceMotion),
-  style:{'--covo-message-font':p.fontSize+'px','--covo-message-gap':p.appSettings.messageGroupSpacing+'px'} as React.CSSProperties};
+  style:{'--covo-message-font':p.fontSize+'px','--covo-message-gap':p.appSettings.messageGroupSpacing+'px','--covo-bottom-adjust':(p.appSettings.bottomSpacing??0)+'px'} as React.CSSProperties};
 }
 export function DisplaySettings({uid,me,tab}:{uid:string,me:User,tab:string}){
  const prefs=useDisplay(uid),state={...prefs,users:{} as Record<string,User>};
@@ -361,6 +362,21 @@ export function DisplaySettings({uid,me,tab}:{uid:string,me:User,tab:string}){
                     className="covo-settings-range"
                     style={{ '--covo-range-progress': `${Math.max(0, Math.min(100, state.appSettings.messageGroupSpacing * 100 / 48))}%` } as React.CSSProperties}
                   />
+                </div>
+
+                <div>
+                  <label className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 pb-1 text-xs font-bold text-[var(--dc-text-secondary)]">
+                    <span>画面下の余白</span>
+                    <span className="tabular-nums">{(state.appSettings.bottomSpacing ?? 0) > 0 ? '+' : ''}{state.appSettings.bottomSpacing ?? 0} px</span>
+                    <input type="range" min={-16} max={24} step={1}
+                      aria-label="画面下の余白"
+                      value={state.appSettings.bottomSpacing ?? 0}
+                      onChange={event => dispatch({type:'UPDATE_APP_SETTINGS',patch:{bottomSpacing:Number(event.target.value)}})}
+                      className="covo-settings-range col-span-2" style={{ '--covo-range-progress': `${((state.appSettings.bottomSpacing ?? 0) + 16) * 2.5}%` } as React.CSSProperties} />
+                  </label>
+                  <p className="text-xs text-[var(--dc-text-muted)]">入力欄とプロフィールの位置を調整できます。設定はこの端末に保存されます。</p>
+                  <button type="button" className="covo-secondary mt-2" disabled={!state.appSettings.bottomSpacing}
+                    onClick={() => dispatch({type:'UPDATE_APP_SETTINGS',patch:{bottomSpacing:0}})}>標準の余白に戻す</button>
                 </div>
 
                 <div>

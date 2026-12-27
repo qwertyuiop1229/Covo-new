@@ -1580,6 +1580,21 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                 </div>
 
                 <div>
+                  <label className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 pb-1 text-xs font-bold text-[var(--dc-text-secondary)]">
+                    <span>画面下の余白</span>
+                    <span className="tabular-nums">{(state.appSettings.bottomSpacing ?? 0) > 0 ? '+' : ''}{state.appSettings.bottomSpacing ?? 0} px</span>
+                    <input type="range" min={-16} max={24} step={1}
+                      aria-label="画面下の余白"
+                      value={state.appSettings.bottomSpacing ?? 0}
+                      onChange={event => dispatch({type:'UPDATE_APP_SETTINGS',patch:{bottomSpacing:Number(event.target.value)}})}
+                      className="covo-settings-range col-span-2" style={{ '--covo-range-progress': `${((state.appSettings.bottomSpacing ?? 0) + 16) * 2.5}%` } as React.CSSProperties} />
+                  </label>
+                  <p className="text-xs text-[var(--dc-text-muted)]">入力欄とプロフィールの位置を調整できます。設定はこの端末に保存されます。</p>
+                  <button type="button" className="covo-secondary mt-2" disabled={!state.appSettings.bottomSpacing}
+                    onClick={() => dispatch({type:'UPDATE_APP_SETTINGS',patch:{bottomSpacing:0}})}>標準の余白に戻す</button>
+                </div>
+
+                <div>
                   <div className="flex items-center justify-between mb-1.5">
                     <span className="text-xs font-bold text-[var(--dc-text-secondary)]">
                       ズームレベル

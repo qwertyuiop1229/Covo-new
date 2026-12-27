@@ -202,12 +202,14 @@ export default function App({ preview, serverDirectory }: { preview?: boolean; s
       state.appSettings.reduceMotion ? 'true' : 'false',
     );
     document.documentElement.style.setProperty('--covo-message-font', state.fontSize + 'px');
+    document.documentElement.style.setProperty('--covo-bottom-adjust', (state.appSettings.bottomSpacing ?? 0) + 'px');
     document.documentElement.style.setProperty('--covo-message-gap', state.appSettings.messageGroupSpacing + 'px');
   }, [
     state.theme,
     state.density,
     state.appSettings.reduceMotion,
     state.appSettings.messageGroupSpacing,
+    state.appSettings.bottomSpacing,
     state.fontSize,
   ]);
 

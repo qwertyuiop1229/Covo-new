@@ -3,8 +3,8 @@ import type { AppSettings } from '../types/covo';
 const storageKey = 'covo:device-display-preferences';
 
 export function pickDeviceDisplayPreferences(settings: AppSettings) {
-  const { bubbleMessageMode, compactMessageMode, messageGroupSpacing, zoomLevel, enterToSend, unreadBadge } = settings;
-  return { bubbleMessageMode, compactMessageMode, messageGroupSpacing, zoomLevel, enterToSend, unreadBadge };
+  const { bubbleMessageMode, compactMessageMode, messageGroupSpacing, bottomSpacing, zoomLevel, enterToSend, unreadBadge } = settings;
+  return { bubbleMessageMode, compactMessageMode, messageGroupSpacing, bottomSpacing, zoomLevel, enterToSend, unreadBadge };
 }
 
 function validInteger(value: unknown, min: number, max: number): value is number {
@@ -21,6 +21,7 @@ export function loadDeviceDisplayPreferences(defaults: AppSettings): AppSettings
       bubbleMessageMode: saved.bubbleMessageMode === true,
       compactMessageMode: saved.bubbleMessageMode === true ? false : typeof saved.compactMessageMode === 'boolean' ? saved.compactMessageMode : defaults.compactMessageMode,
       messageGroupSpacing: validInteger(saved.messageGroupSpacing, 0, 48) ? saved.messageGroupSpacing : defaults.messageGroupSpacing,
+      bottomSpacing: validInteger(saved.bottomSpacing, -16, 24) ? saved.bottomSpacing : defaults.bottomSpacing,
       zoomLevel: validInteger(saved.zoomLevel, 85, 115) ? saved.zoomLevel : defaults.zoomLevel,
       enterToSend: typeof saved.enterToSend === 'boolean' ? saved.enterToSend : defaults.enterToSend,
       unreadBadge: typeof saved.unreadBadge === 'boolean' ? saved.unreadBadge : defaults.unreadBadge,
