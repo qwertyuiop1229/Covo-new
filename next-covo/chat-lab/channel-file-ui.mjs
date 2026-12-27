@@ -118,17 +118,33 @@ export function attachmentView(item,l,s,call,live){
  };
 }
 
+const downloadsInProgress=new WeakMap();
+
 export function downloadFor(s,line,call,valid){
  const info=fileInfo(line.payload);
  if(!info)return;
  const epoch=s.epoch;
+ const key=JSON.stringify([epoch,line.id,info.token]);
  return async()=>{
-  const parts=[];
   const check=()=>{if(!valid()||s.epoch!==epoch||!s.lines.some(row=>row.id===line.id))throw Error('membership')};
-  for(let i=0;i<info.meta.length;i++){
-   check();parts.push(await call('file',{cmd:'get',room:s.room,epoch,id:line.id,part:i}));
+  check();
+  let downloads=downloadsInProgress.get(s);
+  if(!downloads)downloadsInProgress.set(s,downloads=new Map());
+  let request=downloads.get(key);
+  if(!request){
+   request=(async()=>{
+    const parts=[];
+    for(let i=0;i<info.meta.length;i++){
+     check();parts.push(await call('file',{cmd:'get',room:s.room,epoch,id:line.id,part:i}));
+    }
+    check();
+    return openFile(s.room,line.payload,parts);
+   })().finally(()=>downloads.delete(key));
+   downloads.set(key,request);
   }
-  check();const blob=await openFile(s.room,line.payload,parts);check();return blob;
+  const blob=await request;
+  check();
+  return blob;
  };
 }
 export function sender(s,valid,run,refresh){

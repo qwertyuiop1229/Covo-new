@@ -1,5 +1,6 @@
 import {channelFiles} from './channel-files.mjs';
 import {encodeFile,openFile} from './media-file.mjs';
+import {downloadFor} from './channel-file-ui.mjs';
 import {relay} from './channel-relay.mjs';
 import {reserve,enroll,recoverEnrollment} from './channel-enrollment.mjs';
 import {chromium} from 'playwright';
@@ -15,6 +16,36 @@ import {sealPost,openPost} from './channel-crypto.mjs';
 import {encode} from '../../src/crypto/deviceKeys.ts';
 const src=name=>readFileSync(name+'.sql','utf8');
 const room='srv/'+crypto.randomUUID();
+{
+ const file=new File([new Uint8Array(25*1024*1024)],'preview.png');
+ const encoded=await encodeFile(room,0,file);
+ const line={id:'preview-post',payload:encoded.text};
+ const state={room,epoch:1,lines:[line]};
+ let requests=0,bytes=0;
+ const call=async (_op,{part})=>{
+  requests++;bytes+=encoded.parts[part].byteLength;
+  return encoded.parts[part];
+ };
+ const open=()=>downloadFor(state,line,call,()=>true)();
+ const copies=await Promise.all([open(),open()]);
+ assert.deepEqual(copies.map(blob=>blob.size),[file.size,file.size]);
+ assert.equal(requests,2);
+ assert.equal(bytes,file.size+32);
+ const received=Promise.withResolvers(),release=Promise.withResolvers();
+ const access=downloadFor(state,line,async(...args)=>{
+  received.resolve();await release.promise;return call(...args);
+ },()=>true);
+ const pending=access(),joined=access();
+ await received.promise;
+ state.lines=[];
+ release.resolve();
+ for(const result of await Promise.allSettled([pending,joined]))assert.equal(result.reason?.message,'membership');
+ assert.equal(requests,3);
+ state.lines=[line];
+ assert.equal((await open()).size,file.size);
+ assert.equal(requests,5);
+ console.log('25 MiB concurrent preview: two part requests and 26214432 bytes; removal and retry passed');
+}
 const pub=async pair=>encode(await crypto.subtle.exportKey('spki',pair.publicKey));
 async function make(uid,parent){
  const sender=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},false,['sign','verify']);
