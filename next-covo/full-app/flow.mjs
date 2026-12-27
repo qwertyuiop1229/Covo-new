@@ -363,6 +363,21 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   await click(mail,'セキュリティセンター');
   let item=mail.getByRole('listitem',{name:'持ち歩き用',exact:true});
   await item.getByRole('button',{name:'名前を変更',exact:true}).click();
+  const unchangedRequests=[];
+  const captureNameRequest=request=>{
+   if(/\/documents:(?:batchGet|commit)$/.test(new URL(request.url()).pathname))unchangedRequests.push(request.method());
+  };
+  mail.on('request',captureNameRequest);
+  try{
+   const save=item.getByRole('button',{name:'端末名を保存',exact:true});
+   assert.equal(await save.isDisabled(),true);
+   const name=item.getByLabel('端末名',{exact:true});
+   await name.fill(' 持ち歩き用 ');
+   assert.equal(await save.isDisabled(),true);
+   await name.press('Enter');
+   assert.deepEqual(unchangedRequests,[]);
+  }finally{mail.off('request',captureNameRequest)}
+  console.log('unchanged device name: no Firestore read or commit');
   await item.getByLabel('端末名',{exact:true}).fill('出先用');
   await item.getByRole('button',{name:'端末名を保存',exact:true}).click();
   item=mail.getByRole('listitem',{name:'出先用',exact:true});

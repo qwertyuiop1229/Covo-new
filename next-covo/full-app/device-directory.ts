@@ -32,8 +32,12 @@ export async function loadDeviceDirectory(user:User){
  })));
 }
 
+export function deviceNameForSave(id:string,draft:string){
+ return cleanDeviceName(draft)||deviceLabel({keys:{deviceId:id}});
+}
+
 export async function saveDeviceName(user:User,id:string,draft:string){
- const name=cleanDeviceName(draft)||deviceLabel({keys:{deviceId:id}});
+ const name=deviceNameForSave(id,draft);
  const db=getFirestore(auth.app);
  const first=doc(db,'applications',user.uid),second=doc(db,'secondDevice',user.uid);
  await runTransaction(db,async tx=>{

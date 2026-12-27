@@ -2,7 +2,7 @@ import {prepareHistory,rememberHistory} from './history-key';
 import {getFirestore,getDocFromServer,doc} from 'firebase/firestore';
 import {useEffect,useState,type FormEvent} from 'react';
 import {MonitorSmartphone} from 'lucide-react';
-import {labelDeviceRows,loadDeviceDirectory,saveDeviceName} from './device-directory';
+import {deviceNameForSave,labelDeviceRows,loadDeviceDirectory,saveDeviceName} from './device-directory';
 import {deviceNameLimit} from '../admission/device-name';
 import {savedPush,unsubscribeFromWebPush} from './push';
 import {auth} from '../admission/auth-bridge';
@@ -38,6 +38,7 @@ function LinkedDevices({onPrimary}:{onPrimary:(primary:boolean)=>void}){
   const row=rows?.find(entry=>entry.id===selected?.id);
   if(!user||auth.currentUser!==user||!row||!selected||busy)return;
   const {action}=selected;
+  if(action==='name'&&deviceNameForSave(row.id,draft)===row.name)return;
   if((action==='remove'&&(row.primary||(!row.current&&!canManage)))||(action==='logout'&&!row.current&&!canManage))return;
   setBusy(true);setNote('');
   try{
@@ -80,6 +81,7 @@ function LinkedDevices({onPrimary}:{onPrimary:(primary:boolean)=>void}){
    {rows?.map(row=>{
     const title='device-title-'+row.id;
     const action=selected?.id===row.id?selected.action:undefined;
+    const nameUnchanged=action==='name'&&deviceNameForSave(row.id,draft)===row.name;
     return <li key={row.id} aria-labelledby={title} className="space-y-3 rounded-lg border border-[var(--dc-border-subtle)] bg-[var(--dc-bg-sidebar)] p-3">
      <div className="flex min-w-0 gap-3">
       <MonitorSmartphone className="mt-0.5 size-5 shrink-0 text-[var(--dc-text-secondary)]" aria-hidden="true"/>
@@ -92,7 +94,7 @@ function LinkedDevices({onPrimary}:{onPrimary:(primary:boolean)=>void}){
       {action==='name'?<label className="grid gap-1 text-sm">端末名<input autoFocus className="covo-field w-full" value={draft} onChange={event=>setDraft(event.target.value)} maxLength={deviceNameLimit} placeholder={row.label} disabled={busy}/></label>
        :<p className="text-sm">{action==='remove'?'この端末の利用を停止します。次に使うには、端末の追加申請が必要です。':'この端末だけをログアウトします。同じ端末でまたログインできます。'}</p>}
       <div className="flex flex-wrap gap-2">
-       <button type="submit" disabled={busy} className="covo-primary min-h-11">{action==='name'?'端末名を保存':action==='remove'?'登録を削除する':'ログアウトする'}</button>
+       <button type="submit" disabled={busy||nameUnchanged} className="covo-primary min-h-11">{action==='name'?'端末名を保存':action==='remove'?'登録を削除する':'ログアウトする'}</button>
        <button type="button" disabled={busy} className={secondary} onClick={()=>{select(undefined);setNote('')}}>キャンセル</button>
       </div>
      </form>:<div className="flex flex-wrap gap-2">
