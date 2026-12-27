@@ -244,17 +244,37 @@ export function canDeleteMessage(
   return hasServerPermission(server, uid, 'manageMessages');
 }
 
-export function getMemberServerRoles(server: Server | undefined, uid: string): ServerRole[] {
+type RankedServerRole = Pick<ServerRole, 'id' | 'name' | 'color'> & { position?: number };
+const roleNameOrder = new Intl.Collator('ja');
+
+export function compareServerRolePriority(a: RankedServerRole, b: RankedServerRole): number {
+  return (b.position ?? 0) - (a.position ?? 0)
+    || roleNameOrder.compare(a.name, b.name)
+    || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
+type RoleDirectory<Role extends RankedServerRole> = {
+  roles?: readonly Role[];
+  memberRoles?: Record<string, string[]>;
+};
+
+export function getMemberServerRoles<Role extends RankedServerRole>(
+  server: RoleDirectory<Role> | undefined,
+  uid: string,
+): Role[] {
   if (!server || !server.roles?.length) return [];
   const ids = server.memberRoles?.[uid] ?? [];
   if (ids.length === 0) return [];
   const idSet = new Set(ids);
   return server.roles
     .filter((r) => idSet.has(r.id))
-    .sort((a, b) => b.position - a.position);
+    .sort(compareServerRolePriority);
 }
 
-export function getMemberTopRole(server: Server | undefined, uid: string): ServerRole | undefined {
+export function getMemberTopRole<Role extends RankedServerRole>(
+  server: RoleDirectory<Role> | undefined,
+  uid: string,
+): Role | undefined {
   return getMemberServerRoles(server, uid)[0];
 }
 

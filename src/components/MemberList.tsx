@@ -2,7 +2,7 @@ import React from 'react';
 import { Crown } from 'lucide-react';
 import type { CovoState } from '../state/covoReducer';
 import type { User } from '../types/covo';
-import { getMemberTopRole, serverRoleRank } from '../utils/covoModel';
+import { compareServerRolePriority, getMemberTopRole } from '../utils/covoModel';
 import { AvatarWithStatus } from './AvatarWithStatus';
 
 interface MemberListProps {
@@ -23,14 +23,15 @@ export const MemberList: React.FC<MemberListProps> = ({
   const server = state.servers.find((s) => s.id === state.activeServerId);
   if (!server) return null;
 
+  const highestRoles = new Map(server.memberIds.map(id => [id, getMemberTopRole(server, id)]));
   const members = server.memberIds
     .map((id) => state.users[id])
     .filter((u): u is User => Boolean(u))
-    .sort((a,b)=>serverRoleRank(server,b.id)-serverRoleRank(server,a.id));
+    .sort((a,b)=>(highestRoles.get(b.id)?.position ?? -1)-(highestRoles.get(a.id)?.position ?? -1));
 
   const hoistedRoles = [...(server.roles ?? [])]
     .filter((r) => r.hoist)
-    .sort((a, b) => b.position - a.position);
+    .sort(compareServerRolePriority);
 
   const onlineMembers = members.filter((u) => u.status !== 'offline');
   const offlineMembers = members.filter((u) => u.status === 'offline');
@@ -105,7 +106,7 @@ export const MemberList: React.FC<MemberListProps> = ({
           <div className="space-y-0.5">
             {group.list.map((member) => {
               const displayName = member.serverNicknames?.[server.id] || member.displayName;
-              const topRole = getMemberTopRole(server, member.id);
+              const topRole = highestRoles.get(member.id);
               const isOwner = server.ownerId === member.id;
               return (
                 <button
@@ -132,7 +133,7 @@ export const MemberList: React.FC<MemberListProps> = ({
                       <span
                         className="text-[14px] font-medium truncate leading-tight"
                         style={{
-                          color: !group.isOffline && topRole?.color ? topRole.color : 'var(--dc-text-primary)',
+                          color: topRole?.color ?? 'var(--dc-text-primary)',
                         }}
                       >
                         {displayName}

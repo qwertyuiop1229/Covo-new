@@ -1,10 +1,11 @@
 import {channelUI} from './channel-ui.mjs';
+import {getMemberTopRole} from '../../src/utils/covoModel.ts';
 const labels={owner:'所有者',mod:'管理者',member:'メンバー',reader:'閲覧のみ',ban:'BAN中'};
 const notices={membership:'参加状況や権限が変わりました。最新の一覧をご確認ください。',invitation:'招待できませんでした。招待済みか、参加条件が変わりました。',full:'満員か、招待の有効期限が切れています。',title:'名前は1〜40文字で入力してください。'};
 export function guildUI({secondary,profiles,local,leave,uid,client,call,keys,agreement,sign,live,run,action,form,header,list,chat,hint,back,navigate,connection}){
  let room=null,active=false,draft='',share;
- let displayNames=new Map(),serverProfiles={},renderedRoom,renderedRevision;
- const channel=channelUI({secondary,profiles:()=>Object.fromEntries(Object.entries({...profiles?.(),...serverProfiles}).map(([id,p])=>[id,p.value])),nickname:actor=>displayNames.get(actor),local,leave,client,call,keys,agreement,sign,live,run,chat,hint,form,action});
+ let displayNames=new Map(),nameColors={},serverProfiles={},renderedRoom,renderedRevision;
+ const channel=channelUI({secondary,profiles:()=>Object.fromEntries(Object.entries({...profiles?.(),...serverProfiles}).map(([id,p])=>[id,p.value])),nickname:actor=>displayNames.get(actor),nameColors:()=>nameColors,local,leave,client,call,keys,agreement,sign,live,run,chat,hint,form,action});
  let talking=false,selected=null,overviewGeneration=0;
  const overviews=new Map();
  function invalidateOverview(){overviews.clear();overviewGeneration++}
@@ -41,6 +42,10 @@ export function guildUI({secondary,profiles,local,leave,uid,client,call,keys,agr
   if(selected&&selected!==room&&!child){clear();selected=null}
   serverProfiles=data.profiles??{};
   displayNames=new Map((data.people??[]).filter(p=>p.nickname).map(p=>[p.uid,p.nickname]));
+  const memberRoles=Object.create(null);
+  for(const grant of data.grants??[])(memberRoles[grant.uid]??=[]).push(grant.role);
+  const directory={roles:data.roles,memberRoles};
+  nameColors=Object.fromEntries(Object.keys(memberRoles).map(id=>[id,getMemberTopRole(directory,id)?.color]));
   const sameMembership=room===renderedRoom&&data.rev===renderedRevision;
   renderedRoom=room;renderedRevision=data.rev;
   navigate?.(room,{...data,selected:talking?selected:null});

@@ -233,8 +233,8 @@ export function SecureReplyDraft({ name, cancel }: { name?: string; cancel: () =
   </div>;
 }
 
-export function SecureReplyLink({ author, preview, label, avatar, icon, jump, removed, removing }: {
-  author?: string; preview?: string; label?: string; avatar?: React.ReactNode; icon?: React.ReactNode;
+export function SecureReplyLink({ author, authorColor, preview, label, avatar, icon, jump, removed, removing }: {
+  author?: string; authorColor?: string; preview?: string; label?: string; avatar?: React.ReactNode; icon?: React.ReactNode;
   jump?: () => void; removed?: boolean; removing?: boolean;
 }) {
   if (!jump) return <p className="covo-reply-reference covo-reply-unavailable">
@@ -242,7 +242,7 @@ export function SecureReplyLink({ author, preview, label, avatar, icon, jump, re
   </p>;
   return <button type="button" className="covo-reply-reference covo-secure-reply" onClick={jump}>
     {avatar&&<span className="covo-reply-avatar" aria-hidden="true">{avatar}</span>}
-    {author&&<strong className="covo-reply-author"><ChatEmojiText text={author} inline /></strong>}
+    {author&&<strong className="covo-reply-author" style={{color:authorColor}}><ChatEmojiText text={author} inline /></strong>}
     <span className="covo-reply-preview"><ChatEmojiText text={preview ?? label ?? ''} inline /></span>
     {icon}
   </button>;

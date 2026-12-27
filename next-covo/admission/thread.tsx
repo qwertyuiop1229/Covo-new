@@ -34,7 +34,7 @@ import {attributes,load,useDisplay} from './display';
 
 type Row={actor?:string,id:string,seq:number,mine:boolean,name:string,body:string,reply?:string,read:string[],likes:string[],pinned?:boolean,
  posted?:number,pending?:boolean,open?:(signal?:AbortSignal)=>Promise<Blob>,thumbnail?:(signal?:AbortSignal)=>Promise<Blob>,remove?:()=>Promise<boolean>,pin?:()=>void,batch?:string,album?:Row[],masks?:[string,number][],react?:(bit:number,on:boolean)=>Promise<boolean>};
-type Model={profiles?:Record<string,Partial<User>|undefined>,loadPins?:PinPageSource,archive?:LegacyHistorySource,backup?:()=>void,retry?:()=>void,decryptFailed?:boolean,recoveryNote?:string,rights?:number,manage?:boolean,epoch?:number,art?:ExpressionScope["call"],title?:string,nav?:(name:string)=>void,uid:string,room:string,direct:boolean,me:string,selfName?:string,peer?:{uid:string;name:string;profile?:Partial<User>},readThrough?:number,rows:Row[],locked:boolean,observer:IntersectionObserver,
+type Model={nameColors?:Record<string,string|undefined>,profiles?:Record<string,Partial<User>|undefined>,loadPins?:PinPageSource,archive?:LegacyHistorySource,backup?:()=>void,retry?:()=>void,decryptFailed?:boolean,recoveryNote?:string,rights?:number,manage?:boolean,epoch?:number,art?:ExpressionScope["call"],title?:string,nav?:(name:string)=>void,uid:string,room:string,direct:boolean,me:string,selfName?:string,peer?:{uid:string;name:string;profile?:Partial<User>},readThrough?:number,rows:Row[],locked:boolean,observer:IntersectionObserver,
  send?:(body:string,files:File[],reply?:string,id?:string,attachmentStatus?:true | ((position:number,total:number)=>void))=>Promise<boolean|'pending'|'attachments-sent'>,waiting:boolean};
 function createAutomaticPreviews(){
  const pending=new Set<()=>Promise<void>>();
@@ -384,13 +384,15 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
     const parentAuthor=parent&&authorFor(parent);
     const expression=parent&&parseExpressionToken(parent.body);
     const stamp=expression&&expressionKind(expression.slot)==='sticker';
-    const quote=r.reply&&<SecureReplyLink author={parentAuthor?.displayName} removing={retracted.has(r.reply)}
+    const quote=r.reply&&<SecureReplyLink author={parentAuthor?.displayName}
+     authorColor={!m.direct&&parentAuthor?m.nameColors?.[parentAuthor.id]:undefined} removing={retracted.has(r.reply)}
      preview={parent?.open?'添付ファイル':stamp?'スタンプ':parent?.body.replace(/\s+/g,' ').slice(0,180)}
      icon={stamp?<Sticker size={13} aria-hidden="true"/>:undefined}
      avatar={parentAuthor&&<AvatarWithStatus user={parentAuthor} size={16} showStatus={false}/>}
      jump={parent?()=>jump(parent.id):undefined}/>;
     const author=authorFor(r);
     const authorId=r.mine?m.uid:r.actor??(m.direct?m.peer?.uid:undefined);
+    const nameColor=authorId&&!m.direct?m.nameColors?.[authorId]:undefined;
     const showProfile=(event:React.MouseEvent<HTMLButtonElement>)=>{
      event.currentTarget.dispatchEvent(new CustomEvent('covo-thread-profile',{bubbles:true,composed:true,
       detail:{uid:authorId,rect:event.currentTarget.getBoundingClientRect()}}));
@@ -402,7 +404,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
       {avatarControl}
       <div className="min-w-0 flex-1 covo-attachment-album">{r.album.map(file=>renderRow(file,true))}</div>
      </div>:<>
-      <p className="text-sm font-semibold"><ChatEmojiText text={r.name} inline/></p>
+      <p className="text-sm font-semibold" style={{color:nameColor}}><ChatEmojiText text={r.name} inline/></p>
       <div className="covo-attachment-album">{r.album.map(file=>renderRow(file,true))}</div>
      </>}
     </div>;
@@ -411,7 +413,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
      {quote&&<div className="covo-thread-quote">{quote}</div>}
      <div className="min-w-0 flex-1" style={tile?{width:"100%",maxWidth:"100%"}:undefined}>
       {(!m.direct||r.mine)&&!tile&&!grouped&&<header className="covo-message-heading">
-       {authorId?<button type="button" className="covo-message-author covo-thread-author-trigger text-sm font-semibold" onClick={showProfile}><ChatEmojiText text={r.name} inline/></button>
+       {authorId?<button type="button" className="covo-message-author covo-thread-author-trigger text-sm font-semibold" style={{color:nameColor}} onClick={showProfile}><ChatEmojiText text={r.name} inline/></button>
         :<span className="covo-message-author text-sm font-semibold"><ChatEmojiText text={r.name} inline/></span>}
        {!!r.posted&&<time>{messageTime(r.posted)}</time>}
       </header>}

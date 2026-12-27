@@ -29,7 +29,7 @@ import {
   canModerateServerMember,
   canEditServerRole,
   canOpenServerChannel,
-  serverRoleRank, serverRoleManagementRank,
+  serverRoleRank, serverRoleManagementRank, compareServerRolePriority,
   hasServerPermission,
   isValidHexColor,
   isValidRoleName,
@@ -130,7 +130,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
   }
 
   // Roles state
-  const sortedRoles = [...(server.roles ?? [])].sort((a, b) => b.position - a.position);
+  const sortedRoles = [...(server.roles ?? [])].sort(compareServerRolePriority);
   const [selectedRoleId, setSelectedRoleId] = useState<string>(sortedRoles[0]?.id ?? '');
   const [draftRole, setDraftRole] = useState<ServerRole | null>(sortedRoles[0] ?? null);
   const [roleDirty, setRoleDirty] = useState(false);

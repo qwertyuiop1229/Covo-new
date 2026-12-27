@@ -1577,6 +1577,7 @@ export const UserProfilePopout: React.FC<{
       : undefined;
   const displayName =
     activeServer ? user.serverNicknames?.[activeServer.id] || user.displayName : user.displayName;
+  const serverRoles = getMemberServerRoles(activeServer, user.id);
 
   return (
     <div className="fixed inset-0 z-40" onPointerDown={onClose}>
@@ -1661,7 +1662,7 @@ export const UserProfilePopout: React.FC<{
 
             <div className="mb-3">
               <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-base font-bold text-[var(--dc-text-primary)]">
+                <span className="text-base font-bold text-[var(--dc-text-primary)]" style={{ color: serverRoles[0]?.color }}>
                   {displayName}
                 </span>
                 {user.pronouns && (
@@ -1710,7 +1711,6 @@ export const UserProfilePopout: React.FC<{
                 <div className="text-[var(--dc-text-secondary)]">{user.joinedAt}</div>
               </div>
               {(() => {
-                const serverRoles = getMemberServerRoles(activeServer, user.id);
                 if (serverRoles.length > 0) {
                   return (
                     <div>
@@ -1739,7 +1739,7 @@ export const UserProfilePopout: React.FC<{
                     </div>
                   );
                 }
-                if (user.roles && user.roles.length > 0) {
+                if (!activeServer && user.roles && user.roles.length > 0) {
                   return (
                     <div>
                       <div className="text-[11px] font-bold text-[var(--dc-text-muted)] mb-1">

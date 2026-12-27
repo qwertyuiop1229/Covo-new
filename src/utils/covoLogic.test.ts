@@ -12,7 +12,24 @@ import {
   toggleMessageReaction,
 } from './covoLogic';
 import type { FriendRelation, Message, Server, User } from '../types/covo';
+import { getMemberServerRoles, getMemberTopRole } from './covoModel';
 import { covoReducer, INITIAL_STATE } from '../state/covoReducer';
+
+test('server role display uses numeric priority and ignores grant order', () => {
+  const highest = { id: 'high', name: '最上位', position: 20, color: '#456789' };
+  const lower = { id: 'low', name: '下位', position: 2, color: '#abcdef' };
+  const tied = { id: 'tie', name: 'あ', position: 2, color: '#234567' };
+  const directory = {
+    roles: [lower, highest, tied],
+    memberRoles: { member: ['low', 'deleted', 'tie', 'high'], another: ['low', 'tie'] },
+  };
+  assert.equal(getMemberTopRole(directory, 'member')?.color, highest.color);
+  assert.deepEqual(getMemberServerRoles(directory, 'member').map(role => role.id), ['high', 'tie', 'low']);
+  assert.equal(getMemberTopRole(directory, 'another')?.id, 'tie');
+  const reordered = { ...directory, roles: [lower, { ...highest, position: 1 }, { ...tied, position: 0 }] };
+  assert.equal(getMemberTopRole(reordered, 'member')?.color, lower.color);
+  assert.equal(getMemberTopRole(reordered, 'unassigned'), undefined);
+});
 
 const sampleUser: User = {
   id: 'u1',

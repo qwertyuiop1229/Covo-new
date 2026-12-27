@@ -1141,6 +1141,56 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  assert.equal(await g.getByRole('switch',{name:'管理者（全権限）'}).isDisabled(),true);
  await g.keyboard.press('Escape');
  console.log('owner admin toggle and delegated role settings passed');
+ if(process.env.COVO_ROLE_COLOR_TEST==='1'){
+  const rolesTab=mail.getByRole('button',{name:/^ロール・権限(?:\s*\d+)?$/});
+  await mail.locator('.covo-server-title').click();await click(mail,'サーバー設定');
+  await rolesTab.click();await click(mail,'ロールを作成');
+  await mail.locator('input[value="新しいロール"]').fill('先輩');
+  await mail.getByLabel('カスタムカラー').fill('#3376be');
+  await click(mail,'ロールを保存');
+  const discard=mail.getByRole('button',{name:'変更を破棄'});
+  await discard.waitFor({state:'hidden'});
+  await members.click();
+  await mail.getByPlaceholder('メンバーを検索...').fill('dev');
+  const higher=mail.getByRole('button',{name:/先輩/});
+  await higher.click();await higher.locator('svg.lucide-check').waitFor();
+  await mail.keyboard.press('Escape');await description.waitFor({state:'hidden'});
+  await click(mail,'一般');await click(g,'一般');
+  await post(g,'ロール色の確認');
+  const message=mail.getByRole('log').getByText('ロール色の確認',{exact:true});
+  await message.waitFor();
+  const author=mail.locator('article.covo-message').filter({hasText:'ロール色の確認'}).locator('.covo-message-author');
+  const member=mail.locator('.covo-member-list').getByText('dev',{exact:true});
+  const profile=mail.getByRole('dialog',{name:'devのプロフィール'});
+  async function verifyRoleDisplay(color,first,second){
+   await author.evaluate(async(el,color)=>{
+    const until=Date.now()+5000;
+    while(getComputedStyle(el).color!==color&&Date.now()<until)await new Promise(resolve=>setTimeout(resolve,50));
+   },color);
+   assert.equal(await author.evaluate(el=>getComputedStyle(el).color),color);
+   assert.equal(await member.evaluate(el=>getComputedStyle(el).color),color);
+   await author.click();
+   const name=profile.getByText('dev',{exact:true});
+   assert.equal(await name.evaluate(el=>getComputedStyle(el).color),color);
+   assert.equal(await profile.evaluate((el,[first,second])=>{
+    const labels=[...el.querySelectorAll('span')];
+    const higher=labels.find(node=>node.textContent===first);
+    const lower=labels.find(node=>node.textContent===second);
+    return Boolean(higher&&lower&&(higher.compareDocumentPosition(lower)&Node.DOCUMENT_POSITION_FOLLOWING));
+   },[first,second]),true);
+   await mail.keyboard.press('Escape');await profile.waitFor({state:'hidden'});
+  }
+  await verifyRoleDisplay('rgb(51, 118, 190)','先輩','部員');
+  await mail.locator('.covo-server-title').click();await click(mail,'サーバー設定');
+  await rolesTab.click();
+  await mail.getByRole('button',{name:'先輩',exact:true}).click();
+  await mail.getByLabel(/ロールの順位/).fill('0');
+  await click(mail,'ロールを保存');await discard.waitFor({state:'hidden'});
+  await mail.keyboard.press('Escape');await description.waitFor({state:'hidden'});
+  await click(mail,'一般');
+  await verifyRoleDisplay('rgb(148, 156, 247)','部員','先輩');
+  console.log('Role priority matches the member list, existing messages and profile after reordering');
+ }
  await mail.locator('.covo-server-title').click();await click(mail,'チャンネルを作成');
  const form=mail.locator('form').filter({has:mail.getByPlaceholder('新しいチャンネル')});
  await form.getByText('アナウンス',{exact:true}).click();

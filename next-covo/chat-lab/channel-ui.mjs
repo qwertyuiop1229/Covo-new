@@ -4,7 +4,7 @@ import {sender,downloadFor,attachmentPicker,attachmentView,upload} from './chann
 import {fileInfo,label} from './media-file.mjs';
 import {changes} from './channel-window.mjs';
 import {sealPost,openPost} from './channel-crypto.mjs';
-export function channelUI({secondary,profiles,nickname=()=>undefined,local,leave,call:request,client,keys,agreement,sign,live,run,chat,hint,form,action}){
+export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=()=>({}),local,leave,call:request,client,keys,agreement,sign,live,run,chat,hint,form,action}){
  let state;
  const call=(op,p,...args)=>request(op,op==="channel"?carry(state,p,Date.now()):p,...args);
  const queue=changes(run,()=>state&&live()&&!document.hidden?load(state.room):undefined);
@@ -299,7 +299,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,local,leave
    s.repaint=()=>{
     if(!valid())return;
     const me=panel.closest('[data-handle]')?.dataset.handle;
-    panel.renderThread(s.log,{uid:keys.uid,me,selfName:me,profiles:profiles?.(),room,title:chat.dataset.channelName,direct:false,readThrough:s.sent,manage:!!s.rights,rights:s.rights,epoch,art:async data=>{if(!valid()||epoch!==s.epoch)throw Error("changed");const r=await call("channel",{...data,room,epoch,cmd:"art",client});if(!valid()||epoch!==s.epoch||r.error)throw Error("changed");return r},observer:s.observer,locked:false,
+    panel.renderThread(s.log,{uid:keys.uid,me,selfName:me,profiles:profiles?.(),nameColors:nameColors(),room,title:chat.dataset.channelName,direct:false,readThrough:s.sent,manage:!!s.rights,rights:s.rights,epoch,art:async data=>{if(!valid()||epoch!==s.epoch)throw Error("changed");const r=await call("channel",{...data,room,epoch,cmd:"art",client});if(!valid()||epoch!==s.epoch||r.error)throw Error("changed");return r},observer:s.observer,locked:false,
      loadPins:async before=>{
       let result;
       // Share the operation queue with pin/unpin so the list never reads ahead of a local edit.
@@ -343,7 +343,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,local,leave
    for(const l of extend?lines:s.lines){
     const item=document.createElement('p'),author=document.createElement('strong');
     item.style.cssText='white-space:pre-wrap;margin:0 0 12px;line-height:1.55';
-    author.textContent=(l.pinned?'📌 ':'')+'@'+l.name;author.style.color=sameColor(l.mine);
+    author.textContent=(l.pinned?'📌 ':'')+'@'+l.name;author.style.color=nameColors()[l.actor]??sameColor(l.mine);
     if(l.reply){
      const parent=s.lines.find(x=>x.id===l.reply);
      const quote=document.createElement('small');
