@@ -512,7 +512,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    if(a.serverId||a.modal?.serverId)chat.dataset.nextLoading='';
    current=roomShown=null;delete panel.dataset.dmView;chat.replaceChildren();dirty=true;
    const id=a.serverId??a.modal?.serverId;
-   try{await servers.open(me,id,a.type!=='SET_MODAL',undefined,a.channelId??id,a.type==='SELECT_CHANNEL')}
+   try{await servers.open(me,id,a.type!=='SET_MODAL',undefined,a.channelId??id,a.type==='SELECT_CHANNEL',a.type==='SELECT_SERVER'&&!!servers.room&&servers.room!==id)}
    finally{delete chat.dataset.nextLoading}
    if(a.modal?.type==='invite'){const menu=list.querySelector('details[data-invite]');if(menu)menu.open=true}
    return;

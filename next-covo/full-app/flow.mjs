@@ -1204,6 +1204,59 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await mail.getByRole('log').click({position:{x:3,y:3}});
  await pinned.waitFor({state:'hidden'});
  console.log('server pin popover empty, populated, unpin and outside close passed');
+ if(process.env.COVO_SERVER_HOP==='1'){
+  const serverTitle=(await mail.locator('.covo-server-title').innerText()).trim();
+  const alternate='切り替え試験';
+  await click(mail,'サーバーを追加');
+  await mail.locator('input[name=serverName]').fill(alternate);
+  await click(mail,'新規作成');
+  await mail.locator('.covo-server-title').getByText(alternate,{exact:true}).waitFor();
+  await post(mail,'別サーバーの投稿');
+  const marker=mail.getByRole('log').getByText('サーバーテストB',{exact:true});
+  const alternatePost=mail.getByRole('log').getByText('別サーバーの投稿',{exact:true});
+  await alternatePost.waitFor();
+  await click(mail,serverTitle);await marker.waitFor();
+  const baseline=process.env.COVO_SERVER_HOP_BASELINE==='1';
+  const samples=[];
+  for(let i=0;i<7;i++){
+   await click(mail,alternate);await alternatePost.waitFor();
+   await marker.waitFor({state:'hidden'});
+   const result=await measureChatOpen(mail,'server',()=>click(mail,serverTitle),marker);
+   assert.deepEqual(result.calls,baseline?['guild/show','channel/history']:['channel/history']);
+   assert.equal(await alternatePost.count(),0);
+   samples.push(result);
+  }
+  const median=field=>samples.map(sample=>sample[field]).sort((a,b)=>a-b)[3];
+  console.log('server hop median',JSON.stringify({samples:samples.length,requestBytes:median('requestBytes'),
+   responseBytes:median('responseBytes'),visibleMs:median('visibleMs')}));
+  await click(mail,alternate);await alternatePost.waitFor();
+  if(!baseline){
+   const endpoint='http://127.0.0.1:8795/direct';
+   const stale=async route=>{
+    const request=route.request();
+    const body=request.method()==='POST'?request.postDataJSON():null;
+    if(body?.op!=='channel'||!body.overview)return route.fallback();
+    const {origin}=new URL(mail.url());
+    const response=await route.fetch();
+    const history=await response.json();
+    assert.ok(Number.isSafeInteger(history.guildRevision));
+    history.guildRevision++;
+    return route.fulfill({json:history,headers:{'Access-Control-Allow-Origin':origin}});
+   };
+   await mail.route(endpoint,stale);
+   try{
+    const result=await measureChatOpen(mail,'server',()=>click(mail,serverTitle),marker);
+    assert.deepEqual(result.calls,['channel/history','guild/show','channel/history']);
+    console.log('server hop refreshes mismatched overview revision');
+   }finally{await mail.unroute(endpoint,stale)}
+   await click(mail,alternate);await alternatePost.waitFor();
+  }
+  await mail.locator('.covo-server-title').click();await click(mail,'サーバーを削除');
+  await mail.getByRole('dialog',{name:'サーバーの削除確認'}).waitFor();
+  await click(mail,'完全に削除する');
+  await mail.locator('.dc-server-icon').and(mail.getByRole('button',{name:alternate,exact:true})).waitFor({state:'detached'});
+  await click(mail,serverTitle);await marker.waitFor();
+ }
  if(process.env.COVO_CHAT_OPEN==='1'){
   const serverTitle=(await mail.locator('.covo-server-title').innerText()).trim();
   const marker=mail.getByRole('log').getByText('サーバーテストB',{exact:true});

@@ -156,11 +156,11 @@ export function channelUI({secondary,nickname=()=>undefined,local,leave,call:req
   try{return await loadThread(room,options)}
   finally{delete chat.dataset.nextLoading}
  }
- async function loadThread(room,{post,before,edit,delta}={}){
+ async function loadThread(room,{post,before,edit,delta,initialHistory}={}){
   if(state?.room!==room){close();state={room,local,lines:[],after:0,seen:0,sent:0}}
   const s=state;
   const seen=(!edit&&!before&&!delta)?pending(s):undefined;
-  const result=delta?{revision:s.revision,epoch:s.epoch,since:s.since,role:s.role,page:[delta.row],last:delta.row.seq}:await call('channel',{room,push:true,seen,cursors:Date.now()>=(s.nextCursors??0),cmd:post?'publish':'history',client,post,...edit,revision:s.revision,epoch:s.epoch,since:s.since,after:before?0:s.after,before});
+  const result=initialHistory??(delta?{revision:s.revision,epoch:s.epoch,since:s.since,role:s.role,page:[delta.row],last:delta.row.seq}:await call('channel',{room,push:true,seen,cursors:Date.now()>=(s.nextCursors??0),cmd:post?'publish':'history',client,post,...edit,revision:s.revision,epoch:s.epoch,since:s.since,after:before?0:s.after,before}));
   if(!live()||state!==s)return;
   if(result.error){
    if(result.error==='changed'){

@@ -141,15 +141,17 @@ export async function channel(store,notify,s,p){
    WHERE s.room=? AND observed>=? AND (observed=? OR EXISTS(SELECT 1 FROM channel_posts t WHERE t.room=s.room AND t.seq=s.seq AND t.body<>'' AND json_extract(t.boxes,?) IS NOT NULL))
    AND EXISTS(${access} AND epoch=?)`;
  const cursorArgs=[room,since,epoch,'$."'+device+'"',...self,epoch];
- let rows,positions,rights;
+ let rows,positions,rights,guildRevision;
  if(cmd==='history'){
   const q=(sql,...args)=>store.db.prepare(sql).bind(...args);
   const [history,receipts,permissions]=await store.readBatch([
    q(historySql,...historyArgs),
    q(cursorSql,...cursorArgs),
-   q('SELECT rights FROM art_rights WHERE uid=? AND room=coalesce((SELECT server FROM team_channels WHERE id=?),?)',uid,room,room)
+   p.overview===true&&room.startsWith('srv/')
+    ?q('SELECT (SELECT rights FROM art_rights WHERE uid=? AND room=?) rights,rev AS guildRevision FROM guilds WHERE id=?',uid,room,room)
+    :q('SELECT rights FROM art_rights WHERE uid=? AND room=coalesce((SELECT server FROM team_channels WHERE id=?),?)',uid,room,room)
   ]);
-  rows=history;positions=receipts;rights=permissions[0]?.rights??0;
+  rows=history;positions=receipts;rights=permissions[0]?.rights??0;guildRevision=permissions[0]?.guildRevision;
  }else{
   rows=await run(historySql,...historyArgs);
   if(cmd==='publish'&&p.cursors)positions=await run(cursorSql,...cursorArgs);
@@ -171,5 +173,5 @@ export async function channel(store,notify,s,p){
   if((latest.get(k)?.seq??-1)<row.seq)latest.set(k,row);
  }
  const cursors=positions?[...latest.values()]:undefined;
- return {rights,cursors,epoch,since,role,remaining:me.remaining,revision,reset,roster:epoch===p.epoch?undefined:roster,page:page.filter(x=>x.box),first:page[0]?.seq,last,more:rows.length>limit};
+ return {rights,guildRevision,cursors,epoch,since,role,remaining:me.remaining,revision,reset,roster:epoch===p.epoch?undefined:roster,page:page.filter(x=>x.box),first:page[0]?.seq,last,more:rows.length>limit};
 }
