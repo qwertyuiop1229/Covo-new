@@ -53,7 +53,8 @@ const auditNames: Record<string, string> = {
   channelBan: 'チャンネルBAN', serverBan: 'サーバーBAN', serverUnban: 'サーバーBAN解除',
   timeout: 'タイムアウト', timeoutCleared: 'タイムアウト解除', kick: 'キック',
   roleCreated: 'ロール作成', roleUpdated: 'ロール変更', roleDeleted: 'ロール削除', rolesAssigned: 'ロール割り当て',
-  channelAccess: 'チャンネルの閲覧権限を変更', channelDeleted: 'チャンネル削除',
+  channelCreated: 'チャンネル作成', channelUpdated: 'チャンネル設定を変更', channelArranged: 'チャンネルの配置を変更',
+  channelAccess: 'チャンネルの閲覧権限を変更', channelDeleted: 'チャンネル削除', threadCreated: 'スレッド作成',
   messageRemoved: 'メッセージ削除',
 };
 

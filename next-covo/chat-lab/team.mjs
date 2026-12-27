@@ -36,7 +36,7 @@ export async function team({p,actor,uid,q,guard,tx,run,signal}){
  }
  const requireRole=id=>guard('SELECT 1 FROM team_roles WHERE server=? AND id=?',room,id);
  const requireChannel=id=>guard('SELECT 1 FROM team_channels WHERE server=? AND id=?',room,id);
- let created,invalidated=[];
+ let created,invalidated=[],auditLabel=title??'';
  if(cmd==='timeout'){
   if(!name(target,128)||target===uid||![0,1,5,10,60,1440,10080].includes(p.minutes))return denied;
   if(p.minutes){
@@ -89,8 +89,8 @@ export async function team({p,actor,uid,q,guard,tx,run,signal}){
   if(!name(id,64)||typeof p.category!=='string'||p.category!==''&&!name(p.category,32)||
      p.before!=null&&(!name(p.before,64)||p.before===id))return denied;
   const category=p.category.trim();
-  const ordered=await run(`SELECT c.id,c.gate,coalesce(l.category,'') category
-   FROM team_channels c LEFT JOIN next_channel_layout l ON l.id=c.id LEFT JOIN next_channel_order o ON o.id=c.id
+  const ordered=await run(`SELECT c.id,c.gate,g.title,coalesce(l.category,'') category
+   FROM team_channels c JOIN guilds g ON g.id=c.id LEFT JOIN next_channel_layout l ON l.id=c.id LEFT JOIN next_channel_order o ON o.id=c.id
    WHERE c.server=? AND NOT EXISTS(SELECT 1 FROM next_threads t WHERE t.id=c.id)
    ORDER BY coalesce(o.position,29),c.rowid`,room);
   const moving=ordered.find(c=>c.id===id);
@@ -100,6 +100,7 @@ export async function team({p,actor,uid,q,guard,tx,run,signal}){
   const last=next.findLastIndex(c=>c.category===category);
   next.splice(before?next.indexOf(before):last>=0?last+1:next.length,0,moving);
   if(moving.category===category&&next.every((c,index)=>c===ordered[index]))return {room};
+  auditLabel=moving.title;
   ops.push(q(`INSERT INTO next_channel_layout VALUES(?,?,'text')
     ON CONFLICT(id) DO UPDATE SET category=excluded.category WHERE category<>excluded.category`,id,category),
    ...next.map((c,index)=>q(`INSERT INTO next_channel_order VALUES(?,?)
@@ -159,8 +160,8 @@ export async function team({p,actor,uid,q,guard,tx,run,signal}){
   ops.push(requireRole(id),guard('SELECT 1 FROM guild_active WHERE room=? AND uid=?',room,target),
    q(p.on?'INSERT OR IGNORE INTO team_grants VALUES(?,?,?)':'DELETE FROM team_grants WHERE server=? AND uid=? AND role=?',room,target,id));
  }else return denied;
- const action=({timeout:'timeout',channelAdd:p.parent?'threadCreated':'channelCreated',channelEdit:'channelUpdated',channelArrange:'channelUpdated',channelDrop:'channelDeleted',roleSave:'roleUpdated',roleDrop:'roleDeleted',grant:'rolesAssigned'})[cmd];
- ops.push(q('UPDATE guilds SET rev=rev+1 WHERE id=?',room),auditEntry(q,room,uid,action,target??created??id??'',title??'',cmd==='timeout'?p.minutes:null));
+ const action=({timeout:'timeout',channelAdd:p.parent?'threadCreated':'channelCreated',channelEdit:'channelUpdated',channelArrange:'channelArranged',channelDrop:'channelDeleted',roleSave:'roleUpdated',roleDrop:'roleDeleted',grant:'rolesAssigned'})[cmd];
+ ops.push(q('UPDATE guilds SET rev=rev+1 WHERE id=?',room),auditEntry(q,room,uid,action,target??created??id??'',auditLabel,cmd==='timeout'?p.minutes:null));
  if(!await tx(ops))return denied;
  for(const i of invalidated)signal(i.recipient);
  for(const m of await run("SELECT uid FROM members WHERE room=? AND role NOT IN ('out','ban')",room))signal(m.uid);

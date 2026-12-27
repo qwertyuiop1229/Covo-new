@@ -53,7 +53,7 @@ files['/login.css']=['text/css','../site/login.css'];
 for(const p of paths)files['/'+p]=[p.endsWith('.svg')?'image/svg+xml':p.endsWith('.png')?'image/png':'application/json','../site/'+p];
 const server=createServer((req,res)=>{
  if(direct&&/^\/\?accountSlot=[012](?:&notice=\d+)?$/.test(req.url))req.url='/';
- if(direct&&/^\/\?invite=[a-zA-Z0-9_-]{4,32}$/.test(req.url))req.url='/';
+ if(direct&&/^\/\?invite=[a-zA-Z0-9_-]{4,32}(?:&accountSlot=[012])?$/.test(req.url))req.url='/';
  if(direct&&/^\/(?:admission\.html)?\?view=(?:chat|manage)(?:&session=personal)?$/.test(req.url))req.url='/friends';
  if(full&&req.url==='/shell.css')return res.writeHead(200,{'Content-Type':'text/css'}).end(css);
  if(req.url==='/direct'&&liveRoute)return res.writeHead(403).end();
@@ -188,7 +188,17 @@ walkthrough: try{
    await click(tab,'アカウントを切り替える');
    const chooser=tab.getByRole('dialog',{name:'アカウントを切り替える'});
    await chooser.getByText((slot+1)+' / 3 アカウント').waitFor();
-   if(slot<2)await chooser.getByRole('button',{name:'アカウントを追加'}).click();
+   if(slot<2){
+    await chooser.getByRole('button',{name:'アカウントを追加'}).click();
+    if(slot===0){
+     await password(tab,email,false);
+     await tab.waitForURL('**/?accountSlot=0#talk');
+     await tab.locator('.covo-app-shell').getByLabel('ユーザー設定',{exact:true}).click();
+     await click(tab,'アカウントを切り替える');
+     await chooser.getByText('1 / 3 アカウント').waitFor();
+     await chooser.getByRole('button',{name:'アカウントを追加'}).click();
+    }
+   }
    else assert.equal(await chooser.getByRole('button',{name:'アカウントを追加'}).count(),0);
   }
   const settings=tab.locator('.covo-app-shell').getByLabel('ユーザー設定',{exact:true});
@@ -217,7 +227,70 @@ walkthrough: try{
    assert.ok(await active.isDisabled());assert.match(await active.innerText(),new RegExp(names[slot]+'@example.com'));
    assert.equal(await tab.getByRole('button',{name:'ログイン',exact:true}).count(),0);
   }
-  console.log('three real Firebase sessions switched through the interface without signing in again');
+  await tab.reload();
+  await settings.click();
+  await click(tab,'アカウントを切り替える');
+  const afterReload=tab.getByRole('dialog',{name:'アカウントを切り替える'});
+  await afterReload.getByText('3 / 3 アカウント').waitFor();
+  assert.ok(await afterReload.locator('button[data-account-slot="0"]').isDisabled());
+  await afterReload.getByRole('button',{name:'切り替えを閉じる'}).click();
+  await tab.getByLabel('設定を閉じる',{exact:true}).click();
+  await click(tab,'サーバーを追加');
+  await tab.locator('input[name=serverName]').fill('チャンネル管理試験');
+  await click(tab,'新規作成');
+  const title=tab.locator('.covo-server-title');
+  await title.filter({hasText:'チャンネル管理試験'}).waitFor();
+  for(const name of ['配置前','配置後']){
+   await title.click();await click(tab,'チャンネルを作成');
+   const dialog=tab.getByRole('dialog',{name:'チャンネルを作成'});
+   await dialog.getByPlaceholder('新しいチャンネル').fill(name);
+   await dialog.getByRole('button',{name:'チャンネルを作成',exact:true}).click();
+   await dialog.waitFor({state:'hidden'});
+  }
+  await title.click();await click(tab,'サーバー設定');
+  const manage=tab.getByRole('region',{name:'チャンネル管理試験 のサーバー設定'});
+  await manage.getByRole('button',{name:'チャンネル管理',exact:true}).click();
+  await manage.getByRole('button',{name:'配置後を上へ'}).click();
+  await tab.getByRole('complementary',{name:'システム通知'}).getByText('チャンネルの配置を保存しました。',{exact:true}).waitFor();
+  assert.deepEqual(await manage.locator('[draggable]').evaluateAll(rows=>rows.map(row=>row.querySelector('.font-semibold')?.textContent?.trim())),['# 配置後','# 配置前']);
+  await manage.getByRole('button',{name:'配置後のカテゴリを変更'}).click();
+  await manage.getByRole('combobox',{name:'カテゴリ名'}).fill('移動先');
+  await manage.getByRole('button',{name:'移動',exact:true}).click();
+  await manage.getByRole('heading',{name:'移動先'}).waitFor();
+  await manage.getByRole('button',{name:'配置後を削除'}).click();
+  await manage.getByRole('region',{name:'チャンネル削除の確認'}).getByRole('button',{name:'削除する'}).click();
+  await manage.getByRole('button',{name:'配置後を削除'}).waitFor({state:'hidden'});
+  await manage.getByRole('button',{name:'チャンネルに戻る'}).click();
+  console.log('channel management through the protected workspace passed');
+  await title.click();await click(tab,'友達を招待');
+  await click(tab,'共有招待リンクを作成');
+  const linkBox=tab.getByRole('textbox',{name:'リンクを共有'});
+  await linkBox.waitFor();
+  const inviteUrl=new URL(await linkBox.inputValue());
+  inviteUrl.searchParams.set('accountSlot','1');
+  await tab.goto(inviteUrl.href);
+  const invite=tab.getByRole('dialog',{name:'サーバー招待'});
+  await invite.getByRole('button',{name:'招待を受ける'}).click();
+  await invite.waitFor({state:'hidden'});
+  await tab.getByRole('complementary',{name:'システム通知'}).getByText('サーバーに参加しました。',{exact:true}).waitFor();
+  await title.filter({hasText:'チャンネル管理試験'}).waitFor();
+  await settings.click();
+  await click(tab,'アカウントを切り替える');
+  await afterReload.locator('button[data-account-slot="0"]').click();
+  await settings.click();
+  await click(tab,'ログアウト');
+  await see(tab,'ログアウトしてログイン画面に戻ります。この端末の登録は残ります。');
+  await tab.getByRole('button',{name:'ログアウト',exact:true}).last().click();
+  await see(tab,'ログイン');
+  await click(tab,'アカウントを切り替える');
+  await afterReload.getByText('2 / 3 アカウント').waitFor();
+  assert.equal(await afterReload.locator('button[data-account-slot="0"]').count(),0);
+  await afterReload.locator('button[data-account-slot="1"]').click();
+  await settings.click();
+  await click(tab,'アカウントを切り替える');
+  await afterReload.getByText('2 / 3 アカウント').waitFor();
+  assert.ok(await afterReload.locator('button[data-account-slot="1"]').isDisabled());
+  console.log('three isolated Firebase sessions, duplicate sign-in reuse, loading cover, reload and selective sign-out passed');
   break walkthrough;
  }
  if(full&&process.env.COVO_ADMIN_TEST){
@@ -478,6 +551,10 @@ walkthrough: try{
   assert.equal(probes,0);
   await click(mail,'接続先を確認');
   await see(mail,'確認結果を起動ログに追加しました。');
+  await mail.evaluate(()=>{
+   console.info('Covo startup context · probe completed');
+   console.error(new TypeError('Failed to start sync for fixture@example.com'));
+  });
   assert.equal(probes,1);
   assert.match(await localLog.inputValue(),/接続先の確認 · 応答なし/);
   await mail.unroute(releaseEndpoint);
@@ -501,9 +578,17 @@ walkthrough: try{
    if(!entry)await new Promise(resolve=>setTimeout(resolve,250));
   }
   assert.equal(entry?.environment.os,'ios-ipados');
+  let detailed;
+  for(let i=0;i<40&&!detailed;i++){
+   const {results}=await liveTest.db.prepare('SELECT report FROM next_reports WHERE uid=?').bind(uid).all();
+   detailed=results.map(row=>JSON.parse(row.report)).find(report=>report.errors.some(e=>e.detail?.message==='Failed to start sync for [メール]'));
+   if(!detailed)await new Promise(resolve=>setTimeout(resolve,250));
+  }
+  assert.ok(detailed?.logs?.some(log=>log.text.includes('startup context')));
+  assert.doesNotMatch(JSON.stringify(detailed),/fixture@example\.com/);
   await click(reviewer,'診断情報');
   const diagnostic=reviewer.locator('.control-diagnostic').filter({hasText:'HTTP 403'}).filter({hasText:uid}).first();
-  await diagnostic.locator('summary').click();
+  await diagnostic.getByText(/^エラーの内訳/).click();
   await diagnostic.getByText('HTTP 403',{exact:true}).waitFor();
   await reviewer.context().grantPermissions(['clipboard-read','clipboard-write']);
   await diagnostic.getByRole('button',{name:'この診断を文章コピー'}).click();

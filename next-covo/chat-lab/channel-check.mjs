@@ -372,6 +372,9 @@ await isolated(async(store,mf,restart)=>{
   const placed=(await api(a,'show')).channels.filter(c=>c.category==='会話');
   assert.deepEqual(placed.map(c=>c.id),[publicId,secondId]);
   assert.equal(placed[1].kind,'announcement');
+  const lastLayout=(await api(a,'audit')).rows[0];
+  assert.equal(lastLayout.action,'channelArranged');
+  assert.equal(lastLayout.label,'全員');
   const staleLayout=(await api(a,'show')).rev;
   assert.ok((await change('channelArrange',{id:secondId,category:'',before:null})).room);
   assert.ok((await api(a,'channelArrange',{id:publicId,category:'',rev:staleLayout})).error);
