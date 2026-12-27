@@ -32,6 +32,7 @@ export function useThreadDay(scroll:RefObject<HTMLDivElement|null>){
   if(!viewport)return;
   let frame=0,timer=0;
   let lastScrollTop=Math.max(0,viewport.scrollTop);
+  let scrollIntentUntil=0;
   let docked:Element|null=null;
   const undock=()=>{docked?.removeAttribute('data-day-docked');docked=null};
   const update=()=>{
@@ -64,14 +65,30 @@ export function useThreadDay(scroll:RefObject<HTMLDivElement|null>){
    window.clearTimeout(timer);
    timer=window.setTimeout(()=>{undock();show(false)},800);
   };
+  const markScrollIntent=()=>{scrollIntentUntil=performance.now()+700};
+  const scrollKey=(event:KeyboardEvent)=>{
+   if(['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].includes(event.key))markScrollIntent();
+  };
   const schedule=()=>{
    const top=Math.max(0,Math.min(viewport.scrollTop,viewport.scrollHeight-viewport.clientHeight));
    if(Math.abs(top-lastScrollTop)<1)return;
    lastScrollTop=top;
+   const now=performance.now();
+   if(now>scrollIntentUntil)return;
+   scrollIntentUntil=Math.max(scrollIntentUntil,now+250);
    if(!frame)frame=requestAnimationFrame(update);
   };
   viewport.addEventListener('scroll',schedule,{passive:true});
-  return ()=>{undock();viewport.removeEventListener('scroll',schedule);cancelAnimationFrame(frame);window.clearTimeout(timer)};
+  for(const event of ['wheel','touchmove','pointerdown'])viewport.addEventListener(event,markScrollIntent,{passive:true});
+  viewport.addEventListener('keydown',scrollKey);
+  return ()=>{
+   undock();
+   viewport.removeEventListener('scroll',schedule);
+   for(const event of ['wheel','touchmove','pointerdown'])viewport.removeEventListener(event,markScrollIntent);
+   viewport.removeEventListener('keydown',scrollKey);
+   cancelAnimationFrame(frame);
+   window.clearTimeout(timer);
+  };
  },[scroll]);
  return {label,visible,chip};
 }

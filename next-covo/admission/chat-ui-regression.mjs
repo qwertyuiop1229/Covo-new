@@ -314,6 +314,7 @@ for(const engine of [chromium,webkit]){
     for(let attempt=0;attempt<6;attempt++){
      await history.evaluate(async(el,index)=>{
       const row=el.querySelector('#next-history-'+index);
+      el.dispatchEvent(new WheelEvent('wheel',{deltaY:1}));
       el.scrollTop+=row.getBoundingClientRect().top-el.getBoundingClientRect().top+2;
       el.dispatchEvent(new Event('scroll'));
       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
