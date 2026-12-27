@@ -50,30 +50,17 @@ export function NotificationHistory({uid}:{uid:string}){
  </section>;
 }
 
-function Card({notice,remove}:{notice:Notice;remove:(id:string)=>void}){
- const [paused,pause]=useState(false);
- const [leaving,exit]=useState(false);
- const remaining=useRef(lifetime);
- useEffect(()=>{
-  if(leaving){
-   const timer=setTimeout(()=>remove(notice.id),180);
-   return ()=>clearTimeout(timer);
-  }
-  if(paused)return;
-  const started=performance.now();
-  const timer=setTimeout(()=>exit(true),remaining.current);
-  return ()=>{clearTimeout(timer);remaining.current=Math.max(0,remaining.current-(performance.now()-started));};
- },[paused,leaving,notice.id,remove]);
+function Card({notice,close,expand,count=1,meter=false}:{notice:Notice;close:()=>void;expand?:()=>void;count?:number;meter?:boolean}){
  const Icon=notice.kind==='message'?MessageCircle:Bell;
- return <article className="covo-notice-card" data-exit={leaving||undefined} data-paused={paused||undefined}
-  onPointerEnter={()=>pause(true)} onPointerLeave={event=>pause(event.currentTarget.matches(':focus-within'))}
-  onFocus={()=>pause(true)} onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))pause(event.currentTarget.matches(':hover'));}}>
+ const content=<><strong>{notice.text}</strong>{notice.detail&&<span>{notice.detail}</span>}</>;
+ return <article className="covo-notice-card">
   <span className="covo-notice-glyph" aria-hidden="true"><Icon size={17}/></span>
-  {notice.open?<button type="button" className="covo-notice-main" onClick={()=>{notice.open?.();exit(true)}}>
-   <strong>{notice.text}</strong><span>{notice.detail}</span>
-  </button>:<p className="covo-notice-main">{notice.text}</p>}
-  <button type="button" className="covo-icon covo-notice-close" aria-label="通知を閉じる" onClick={()=>exit(true)}><X size={16}/></button>
-  {notice.kind==='message'&&<span className="covo-notice-meter" aria-hidden="true"/>}
+  {expand?<button type="button" className="covo-notice-main covo-notice-expand" aria-expanded={false} onClick={expand}>
+   {content}<span className="covo-notice-count">{count}件の通知を表示</span>
+  </button>:notice.open?<button type="button" className="covo-notice-main" onClick={()=>{notice.open?.();close()}}>{content}</button>
+   :<p className="covo-notice-main">{notice.text}</p>}
+  <button type="button" className="covo-icon covo-notice-close" aria-label={expand?'この通知の束を閉じる':'通知を閉じる'} onClick={close}><X size={16}/></button>
+  {meter&&notice.kind==='message'&&<span className="covo-notice-meter" aria-hidden="true"/>}
  </article>;
 }
 
@@ -84,7 +71,7 @@ export function AppNotifications({state,dispatch,account,systemMessages,clearSys
  const uid=state?.currentUserId??account??'';
  const reduceMotion=state?.appSettings.reduceMotion??false;
 
- const remove=useCallback((id:string)=>setItems(rows=>rows.filter(row=>row.id!==id)),[]);
+ const remove=useCallback((ids:string[])=>setItems(rows=>rows.filter(row=>!ids.includes(row.id))),[]);
  const add=useCallback((notices:Omit<Notice,'id'|'at'>[])=>{
   const rows=notices.map(notice=>({...notice,id:crypto.randomUUID(),at:Date.now()})).reverse();
   const logs=rows.filter(row=>row.kind==='system').map(({id,text,at})=>({id,text,at}));
@@ -135,53 +122,89 @@ export function AppNotifications({state,dispatch,account,systemMessages,clearSys
  </>;
 }
 
-function NoticeStack({kind,items,remove,reduceMotion}:{kind:Notice['kind'];items:Notice[];remove:(id:string)=>void;reduceMotion:boolean}){
+function NoticeStack({kind,items,remove,reduceMotion}:{kind:Notice['kind'];items:Notice[];remove:(ids:string[])=>void;reduceMotion:boolean}){
  const bottom=kind==='message';
+ const [expanded,setExpanded]=useState(false);
+ const [closing,setClosing]=useState<string[]>([]);
  const [fade,setFade]=useState(false);
+ const stack=useRef<HTMLElement>(null);
  const region=useRef<HTMLDivElement>(null);
+ const returnFocus=useRef<HTMLElement|null>(null);
  const pinned=useRef(true);
- const positions=useRef(new Map<string,number>());
- const animations=useRef(new Map<string,Animation>());
+ const rows=items.filter(item=>item.kind===kind&&!closing.includes(item.id));
+ const latest=rows[0];
+ const leaving=!latest&&closing.length>0;
+ const visible=leaving?items.filter(item=>closing.includes(item.id)):rows;
+ const first=visible[0];
+ const currentIds=useRef<string[]>([]);
+ const beginClose=useCallback(()=>{
+  setClosing(prior=>[...new Set([...prior,...currentIds.current])]);
+  setExpanded(false);
+ },[]);
+ useLayoutEffect(()=>{currentIds.current=rows.map(row=>row.id)},[items,closing,kind]);
+ useEffect(()=>{
+  if(!latest&&expanded)setExpanded(false);
+ },[latest,expanded]);
+ useEffect(()=>{
+  if(expanded||!latest)return;
+  const timer=setTimeout(beginClose,Math.max(0,lifetime-(Date.now()-latest.at)));
+  return ()=>clearTimeout(timer);
+ },[expanded,latest,beginClose]);
+ useEffect(()=>{
+  if(!closing.length)return;
+  const timer=setTimeout(()=>{remove(closing);setClosing([])},reduceMotion?0:180);
+  return ()=>clearTimeout(timer);
+ },[closing,remove,reduceMotion]);
+ useEffect(()=>{
+  if(!expanded||!latest)return;
+  const onOutside=(event:PointerEvent)=>{
+   if(event.target instanceof Node&&!stack.current?.contains(event.target))beginClose();
+  };
+  const onEscape=(event:KeyboardEvent)=>{
+   if(event.key!=='Escape'||!stack.current?.contains(document.activeElement))return;
+   event.preventDefault();
+   event.stopPropagation();
+   beginClose();
+   returnFocus.current?.focus({preventScroll:true});
+  };
+  document.addEventListener('pointerdown',onOutside,true);
+  document.addEventListener('keydown',onEscape,true);
+  return ()=>{document.removeEventListener('pointerdown',onOutside,true);document.removeEventListener('keydown',onEscape,true)};
+ },[expanded,latest,beginClose]);
  const updateFade=useCallback(()=>{
   const el=region.current;
   setFade(!!el&&(bottom?el.scrollTop:el.scrollHeight-el.scrollTop-el.clientHeight)>1);
  },[bottom]);
- const scroll=()=>{
-  const el=region.current;
-  if(el)pinned.current=bottom?el.scrollHeight-el.scrollTop-el.clientHeight<4:el.scrollTop<4;
-  updateFade();
- };
- const rows=items.filter(item=>item.kind===kind);
- if(bottom)rows.reverse();
  useLayoutEffect(()=>{
   const box=region.current;
-  if(!box){positions.current.clear();pinned.current=true;return;}
+  if(!expanded||!box)return;
   if(pinned.current)box.scrollTop=bottom?box.scrollHeight:0;
-  const zoom=box.offsetHeight?box.getBoundingClientRect().height/box.offsetHeight:1;
-  const origin=box.getBoundingClientRect().top-box.scrollTop*zoom;
-  const previous=positions.current,next=new Map<string,number>();
-  const motion=!reduceMotion&&!matchMedia('(prefers-reduced-motion: reduce)').matches;
-  for(const el of box.querySelectorAll<HTMLElement>('[data-notice-id]')){
-   const id=el.dataset.noticeId!,top=origin+el.offsetTop*zoom,from=previous.get(id);
-   next.set(id,top);
-   if(!pinned.current||!motion||from===undefined||Math.abs(from-top)<1)continue;
-   const running=animations.current.get(id);
-   const progress=running?.playState==='running'?el.getBoundingClientRect().top-top:0;
-   const offset=from-top+progress;
-   running?.cancel();
-   const animation=el.animate([{transform:'translateY('+offset/zoom+'px)'},{transform:'none'}],{duration:190,easing:'cubic-bezier(.2,.75,.25,1)'});
-   animations.current.set(id,animation);
-   animation.onfinish=()=>{if(animations.current.get(id)===animation)animations.current.delete(id)};
-  }
-  for(const [id,animation] of animations.current){if(!next.has(id)||!motion){animation.cancel();animations.current.delete(id)}}
-  positions.current=next;
   updateFade();
-  const watcher=new ResizeObserver(updateFade);watcher.observe(box);
+  const watcher=new ResizeObserver(updateFade);
+  watcher.observe(box);
   return ()=>watcher.disconnect();
- },[bottom,items,reduceMotion,updateFade]);
- return rows.length>0&&<aside className={'covo-notice-stack covo-notice-'+kind} aria-label={bottom?'新着メッセージ通知':'システム通知'}>
-   <div ref={region} className='covo-notice-scroll' data-fade={fade||undefined} tabIndex={0} onScroll={scroll}>
-    {rows.map(item=><div key={item.id} data-notice-id={item.id}><Card notice={item} remove={remove}/></div>)}
-   </div>
-  </aside>;
+ },[bottom,expanded,latest,updateFade]);
+ useLayoutEffect(()=>{
+  if(expanded)region.current?.focus({preventScroll:true});
+ },[expanded]);
+ if(!first)return null;
+ const expand=()=>{
+  pinned.current=true;
+  setExpanded(true);
+ };
+ return <aside ref={stack} className={'covo-notice-stack covo-notice-'+kind} aria-label={bottom?'新着メッセージ通知':'システム通知'}
+  data-leaving={leaving||undefined} inert={leaving||undefined} onFocusCapture={event=>{
+   const previous=event.relatedTarget;
+   if(previous instanceof HTMLElement&&!stack.current?.contains(previous))returnFocus.current=previous;
+  }}>
+  {expanded?<div ref={region} className="covo-notice-scroll" data-fade={fade||undefined} tabIndex={0} onScroll={()=>{
+    const box=region.current;
+    if(box)pinned.current=bottom?box.scrollHeight-box.scrollTop-box.clientHeight<4:box.scrollTop<4;
+    updateFade();
+   }}>
+    {(bottom?[...visible].reverse():visible).map(item=><div key={item.id}><Card notice={item} close={()=>remove([item.id])}/></div>)}
+   </div>:<div className="covo-notice-deck" data-multiple={visible.length>1||undefined} data-deep={visible.length>2||undefined}>
+    <Card key={first.id} notice={first} close={beginClose} expand={visible.length>1?expand:undefined} count={visible.length} meter={!leaving}/>
+   </div>}
+ </aside>;
 }
