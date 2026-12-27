@@ -12,6 +12,7 @@ import {encode,decode} from '../../src/crypto/deviceKeys.ts';
 import {newMlsPackage,newMlsGroup,readMlsPackage,commitMlsChange,nextMlsRoster,acceptMlsWelcome,encryptMlsMessage,receiveMlsEvent} from '../../src/crypto/mlsGroup.ts';
 import {prove} from '../admission/device-proof.ts';
 import {signedBytes} from './store.mjs';
+import {queueWatchRefresh} from './watch-refresh.mjs';
 const text=new TextEncoder(),alg={name:'ECDSA',hash:'SHA-256'};
 const bytes=x=>text.encode(JSON.stringify(x));
 const check=value=>{if(!value)throw Error('changed')};
@@ -972,7 +973,23 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  let failures=0,reconnect;
  async function watch(){
   const c=stream=new AbortController();
-  let queued;
+  const invalidate=queueWatchRefresh(run,async rooms=>{
+   if(stream!==c)return;
+   if(home)window.dispatchEvent(new CustomEvent('next-invalid',{detail:[...rooms]}));
+   if(rooms.has('guild'))dirty=true;
+   if(rooms.has(null)||rooms.has(''))return refresh();
+   if(rooms.has('guild')){
+    if(home&&!servers.active){
+     const result=await call('guild',{cmd:'index',client});
+     if(live()&&result.rows){guilds=result.rows;dirty=false;home.show({...me,guilds},current)}
+    }
+    if(servers.active)return servers.show(me);
+    if(serverButton?.isConnected)serverButton.textContent='サーバー（更新あり）';
+   }
+   if(servers.active)return servers.update(rooms);
+   const peer=me.rows.find(x=>x.room===current&&x.accepted);
+   if(peer&&rooms.has(current))await showPeer(peer);
+  });
   try{
    const r=await call('watch',{client,push:true,ownRead:true,social:!!home},c.signal);
    let carry='';const decoder=new TextDecoder();
@@ -1009,31 +1026,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
      }
     }
     if(!rooms.size||!live()||stream!==c)continue;
-    const only=rooms.size===1?rooms.values().next().value:null;
-    const room=typeof only==='string'&&(only.startsWith('dm/')||only.startsWith('edit/'))?only:null;
-    // Repeated hints for the same room will read the same latest state when
-    // this work starts. A hint received during that read must run again.
-    if(room!==null&&queued?.room===room)continue;
-    const batch=queued={room};
-    void run(async()=>{
-     if(queued===batch)queued=undefined;
-     if(stream!==c)return;
-     if(home)window.dispatchEvent(new CustomEvent('next-invalid',{detail:[...rooms]}));
-     if(rooms.has('guild'))dirty=true;
-     if(rooms.has(null)||rooms.has(''))return refresh();
-     if(rooms.has('guild')){
-      dirty=true;
-      if(home&&!servers.active){
-       const result=await call('guild',{cmd:'index',client});
-       if(live()&&result.rows){guilds=result.rows;dirty=false;home.show({...me,guilds},current)}
-      }
-      if(servers.active)return servers.show(me);
-      if(serverButton?.isConnected)serverButton.textContent='サーバー（更新あり）';
-     }
-     if(servers.active)return servers.update(rooms);
-     const peer=me.rows.find(x=>x.room===current&&x.accepted);
-     if(peer&&rooms.has(current))await showPeer(peer);
-    });
+    invalidate(rooms);
    }
   }catch{}finally{if(stream===c){stream=null;if(live()&&!document.hidden&&!accessDenied&&navigator.onLine){
     if(c.ready&&Date.now()-c.opened>=15000)failures=0;
