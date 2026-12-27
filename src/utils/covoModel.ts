@@ -186,13 +186,13 @@ export function hasServerPermission(
   if (!server || !uid) return false;
   if (server.ownerId === uid) return true;
   if (!server.memberIds.includes(uid)) return false;
-  if (getMemberServerRoles(server, uid).some((role) => role.permissions.administrator)) return true;
-  if (permission === 'manageRoles') return getMemberServerRoles(server, uid).some((role) => role.delegation && role.permissions.manageRoles);
-
   const stored = server.memberPermissions?.[uid];
   if (stored) {
     return Boolean(stored.administrator || stored[permission]);
   }
+
+  if (getMemberServerRoles(server, uid).some((role) => role.permissions.administrator)) return true;
+  if (permission === 'manageRoles') return getMemberServerRoles(server, uid).some((role) => role.delegation && role.permissions.manageRoles);
 
   const roleIds = server.memberRoles?.[uid] ?? [];
   const roles = server.roles ?? [];
@@ -216,8 +216,12 @@ export function serverRoleRank(server: Server, uid: string): number {
   return getMemberServerRoles(server, uid)[0]?.position ?? -1;
 }
 
+export function serverRoleManagementRank(server: Server, uid: string): number {
+  return getMemberServerRoles(server, uid).find(role=>role.delegation&&role.permissions.manageRoles)?.position??0;
+}
+
 export function canEditServerRole(server: Server, uid: string, role: ServerRole): boolean {
-  return hasServerPermission(server, uid, 'administrator') || (hasServerPermission(server, uid, 'manageRoles') && role.position < serverRoleRank(server, uid)
+  return hasServerPermission(server, uid, 'administrator') || (hasServerPermission(server, uid, 'manageRoles') && role.position < serverRoleManagementRank(server, uid)
     && !role.permissions.administrator && !role.permissions.manageRoles
     && ALL_SERVER_PERMISSIONS.every(({ key }) => !role.permissions[key] || hasServerPermission(server, uid, key)));
 }

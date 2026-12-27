@@ -162,7 +162,30 @@ export default function App({ preview, serverDirectory }: { preview?: boolean; s
     selectServerWhenReady?.(server);
     closeMobile();
   };
-  const showMobileWorkspace = compact && mobileSection !== null && !serverDirectory;
+  const orderLocked = Boolean(state.serverOrderEdit);
+  const showMobileWorkspace = compact && (orderLocked || mobileSection !== null && !serverDirectory);
+  const workspace = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const root = workspace.current;
+    if (!orderLocked || !root) return;
+    const rail = root.querySelector<HTMLElement>(compact
+      ? '.covo-mobile-layer [data-server-rail]' : '.covo-wide-navigation [data-server-rail]');
+    const disabled: Array<{ element: HTMLElement; inert: boolean }> = [];
+    for (let child = rail; child && child !== root && child.parentElement; child = child.parentElement) {
+      for (const sibling of child.parentElement.children) {
+        if (sibling === child || !(sibling instanceof HTMLElement)) continue;
+        disabled.push({ element: sibling, inert: sibling.inert });
+        sibling.inert = true;
+        sibling.dataset.serverOrderMuted = '';
+      }
+    }
+    return () => {
+      for (const { element, inert } of disabled) {
+        element.inert = inert;
+        delete element.dataset.serverOrderMuted;
+      }
+    };
+  }, [orderLocked, compact]);
   const dispatchFromOverlay: typeof dispatch = (action) => {
     dispatch(action);
     if (action.type === 'OPEN_DM_WITH_USER' || action.type === 'SELECT_CHANNEL' ||
@@ -389,6 +412,7 @@ export default function App({ preview, serverDirectory }: { preview?: boolean; s
 
   return (
     <div
+      ref={workspace}
       className="covo-app-shell flex flex-col overflow-hidden"
       data-bubbles={state.appSettings.bubbleMessageMode || undefined}
       data-compact-messages={state.appSettings.compactMessageMode || undefined}

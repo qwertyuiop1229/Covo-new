@@ -210,15 +210,24 @@
 .covo-dm-unread { flex:none; inline-size:.55rem; block-size:.55rem; margin-inline:.3rem; border-radius:50%; background:#f23f42; }
 .covo-mobile-directory .covo-dm-unread { min-width:0; min-height:0; padding:0; background:#f23f42; }
 .covo-rail-dm-unread { position:absolute; inset:auto .55rem .15rem auto; pointer-events:none; box-shadow:0 0 0 2px var(--dc-bg-rail); }
-.covo-rail-sort-button {
-  display:grid; place-items:center; flex:none; width:40px; height:32px;
-  color:var(--dc-text-secondary); border-radius:10px;
+[data-server-order-muted] { filter:grayscale(1); opacity:.55; }
+[data-rail-sorting] button:not([data-rail-server] button,[data-server-order-controls] button) {
+  filter:grayscale(1); opacity:.45;
 }
-.covo-rail-sort-button:is(:hover,[aria-pressed="true"]) {
-  color:var(--dc-text-primary); background:var(--dc-bg-elevated);
+[data-server-rail] [data-rail-server] button { touch-action:none; -webkit-touch-callout:none; }
+[data-rail-sorting] [data-rail-server] button { cursor:grab; }
+.covo-rail-order-controls {
+  position:sticky; z-index:6; bottom:0; display:grid; justify-items:center; gap:4px;
+  width:100%; padding:5px; background:var(--dc-bg-rail);
 }
-[data-rail-sorting] [data-rail-server] { touch-action:none; }
-[data-rail-sorting] [data-rail-server] button { cursor:grab; -webkit-touch-callout:none; }
+.covo-rail-order-save {
+  display:grid; justify-items:center; width:100%; padding:6px 2px; gap:3px;
+  border-radius:8px; background:var(--dc-brand); color:white; font-size:10px; font-weight:700;
+}
+.covo-rail-order-save:disabled, .covo-rail-order-cancel:disabled { opacity:.6; cursor:wait; }
+.covo-rail-order-cancel { display:grid; place-items:center; width:30px; height:26px; border-radius:6px; color:var(--dc-text-secondary); }
+.covo-rail-order-cancel:hover { background:var(--dc-bg-elevated); }
+.covo-rail-order-controls [role="status"] { color:var(--dc-text-secondary); font-size:10px; }
 [data-rail-dragging] { z-index:5; }
 [data-rail-dragging] button { cursor:grabbing; }
 [data-rail-drop]::after {

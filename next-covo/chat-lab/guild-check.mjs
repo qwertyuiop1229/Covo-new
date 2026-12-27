@@ -154,6 +154,16 @@ await isolated(async(store,mf,restart)=>{
  await deny(api('u2','join',{ticket:blocked}));await add('u2');
  await act('u1','kick','u2');await deny(api('u2','show'));
  await add('u2');
+ const delegated=(await act('u0','roleSave',undefined,{...role,title:'Role manager',manageRoles:true,administrator:false})).created;
+ assert.ok(delegated);
+ assert.equal((await api('u1','index')).rows.find(row=>row.room===room).manageRoles,0);
+ assert.ok(!(await act('u0','grant','u1',{id:delegated,on:true})).error);
+ assert.equal((await api('u1','show')).power.manageRoles,1);
+ assert.equal((await api('u1','index')).rows.find(row=>row.room===room).manageRoles,1);
+ assert.ok(!(await act('u1','roleSave',undefined,{...role,title:'Lower',administrator:false,position:1})).error);
+ await deny(act('u1','roleSave',undefined,{...role,title:'Forbidden',administrator:true,position:1}));
+ assert.ok(!(await act('u0','grant','u1',{id:delegated,on:false})).error);
+ await deny(act('u1','roleSave',undefined,{...role,title:'Revoked',administrator:false,position:1}));
  const child={...session('u1'),device:'mobile',pub:'mp',link:'mobile'};
  const second=()=>dispatch(store,()=>{},child,{op:'guild',cmd:'show',room});
  const directory=()=>dispatch(store,()=>{},child,{op:'list',directory:true});

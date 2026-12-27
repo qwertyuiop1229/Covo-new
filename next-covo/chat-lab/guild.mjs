@@ -22,8 +22,14 @@ export async function guild(store,notify,s,p){
   catch(e){if(/UNIQUE constraint failed: (policy.id|guild_invites|servers.id|team_roles.server)|\blimit: SQLITE_CONSTRAINT/.test(e.message))return false;throw e}
  };
  if(cmd==='index'){
-  const rows=await run(`SELECT room,title,role,rev,NULL ticket,NULL sender,accent,(SELECT icon FROM guilds WHERE id=room) icon,(SELECT owner FROM servers WHERE id=room) ownerId FROM guild_active WHERE uid=? AND room LIKE 'srv/%'
-   UNION ALL SELECT room,title,NULL,NULL,ticket,name,NULL accent,NULL icon,NULL ownerId FROM guild_pending i WHERE recipient=? AND ${canInvite}`,uid,uid);
+  const rows=await run(`SELECT room,title,role,rev,NULL ticket,NULL sender,accent,(SELECT icon FROM guilds WHERE id=room) icon,(SELECT owner FROM servers WHERE id=room) ownerId,
+   CASE WHEN a.role='owner' THEN 1 WHEN a.role IN ('member','mod') AND NOT EXISTS(
+    SELECT 1 FROM team_timeout t WHERE t.server=a.room AND t.uid=a.uid AND t.until>unixepoch()
+   ) THEN EXISTS(
+    SELECT 1 FROM team_grants t JOIN guild_delegation d ON d.server=t.server AND d.id=t.role
+    WHERE t.server=a.room AND t.uid=a.uid
+   ) ELSE 0 END manageRoles FROM guild_active a WHERE uid=? AND room LIKE 'srv/%'
+   UNION ALL SELECT room,title,NULL,NULL,ticket,name,NULL accent,NULL icon,NULL ownerId,0 manageRoles FROM guild_pending i WHERE recipient=? AND ${canInvite}`,uid,uid);
   return {rows};
  }
  if(cmd==='create'){
@@ -102,7 +108,7 @@ export async function guild(store,notify,s,p){
     peopleQuery,channelsQuery,...(actor.role==='reader'?[]:[pendingQuery()])
    ]);
    if(!people.length)return changed;
-   const power=owner?{events:1,kick:1,manageServer:1}:actor.role==='reader'||people.some(x=>x.uid===uid&&x.timeout>Date.now())?{events:0,kick:0,invites:0}:await one(powers,room,uid);
+   const power=owner?{events:1,kick:1,manageServer:1,manageRoles:1}:actor.role==='reader'||people.some(x=>x.uid===uid&&x.timeout>Date.now())?{events:0,kick:0,invites:0,manageRoles:0}:await one(powers,room,uid);
    const roles=await run('SELECT id,name,color,writable,position,hoist,moderate,createArt,manageArt,events,kick,manageServer,NOT EXISTS(SELECT 1 FROM next_invite_flags f WHERE f.server=team_roles.server AND f.id=team_roles.id) createInvites,EXISTS(SELECT 1 FROM guild_delegation d WHERE d.server=team_roles.server AND d.id=team_roles.id) manageRoles,EXISTS(SELECT 1 FROM guild_administrator x WHERE x.server=team_roles.server AND x.id=team_roles.id) administrator FROM team_roles LEFT JOIN guild_overview USING(server,id) LEFT JOIN team_detail USING(server,id) LEFT JOIN team_art USING(server,id) LEFT JOIN guild_power USING(server,id) WHERE server=? ORDER BY coalesce(position,0) DESC, name, id',room);
    const grants=roles.length?await run('SELECT uid,role FROM team_grants WHERE server=?',room):[];
    const events=await scheduled(run,room,uid);

@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Plus, Compass, FolderOpen, ArrowDownUp } from 'lucide-react';
+import { Plus, Compass, FolderOpen, Check, X } from 'lucide-react';
 import type { CovoAction, CovoState } from '../state/covoReducer';
 import type { Server } from '../types/covo';
 import { Tooltip } from './Tooltip';
@@ -91,13 +91,14 @@ export const ServerRail: React.FC<ServerRailProps> = ({ state, dispatch, onSelec
   const [homeHovered, setHomeHovered] = useState(false);
   const [addHovered, setAddHovered] = useState(false);
   const [discoverHovered, setDiscoverHovered] = useState(false);
-  const [sorting,setSorting]=useState(false);
+  const sorting=Boolean(state.serverOrderEdit);
+  const saving=state.serverOrderEdit==='saving';
   const gesture=useRef<{row:HTMLElement;id:number;start:number;initialScroll:number;target?:HTMLElement;active:boolean}|null>(null);
   const suppressClick=useRef(false);
 
   function pointerDown(event:React.PointerEvent<HTMLElement>){
     suppressClick.current=false;
-    if(!event.isPrimary||event.button!==0||event.pointerType==='touch'&&!sorting)return;
+    if(saving||!event.isPrimary||event.button!==0)return;
     const row=(event.target as Element).closest<HTMLElement>('[data-rail-server]');
     if(row)gesture.current={row,id:event.pointerId,start:event.clientY,initialScroll:event.currentTarget.scrollTop,active:false};
   }
@@ -166,16 +167,23 @@ export const ServerRail: React.FC<ServerRailProps> = ({ state, dispatch, onSelec
   return (
     <nav
       aria-label="サーバー一覧"
+      data-server-rail=""
       data-rail-sorting={sorting||undefined}
       onPointerDown={pointerDown}
       onPointerMove={pointerMove}
       onPointerUp={event=>finish(event,true)}
       onPointerCancel={event=>finish(event,false)}
       onLostPointerCapture={event=>finish(event,false)}
-      onClickCapture={event=>{if(suppressClick.current){suppressClick.current=false;event.preventDefault();event.stopPropagation()}}}
+      onClickCapture={event=>{
+        const control=(event.target as Element).closest('[data-server-order-controls]');
+        if(!control&&(suppressClick.current||sorting)){
+          suppressClick.current=false;
+          event.preventDefault();event.stopPropagation();
+        }
+      }}
       onContextMenuCapture={event=>{if(sorting||gesture.current?.active){event.preventDefault();event.stopPropagation()}}}
       onKeyDown={event=>{
-        if(!event.altKey||!['ArrowUp','ArrowDown'].includes(event.key))return;
+        if(saving||!event.altKey||!['ArrowUp','ArrowDown'].includes(event.key))return;
         const row=(event.target as Element).closest<HTMLElement>('[data-rail-server]');
         if(!row)return;
         const group=state.servers.filter(server=>(server.folderId??'')===row.dataset.railGroup);
@@ -201,6 +209,7 @@ export const ServerRail: React.FC<ServerRailProps> = ({ state, dispatch, onSelec
         <Tooltip label="ダイレクトメッセージ" side="right">
           <button
             type="button"
+            disabled={sorting}
             onClick={onHome ?? (() => dispatch({ type: 'SELECT_HOME' }))}
             aria-label="ダイレクトメッセージ"
             aria-current={state.activeNav === 'dm' ? 'page' : undefined}
@@ -272,6 +281,7 @@ export const ServerRail: React.FC<ServerRailProps> = ({ state, dispatch, onSelec
               <Tooltip label={folder.name} side="right">
                 <button
                   type="button"
+                  disabled={sorting}
                   onClick={() => dispatch({ type: 'TOGGLE_FOLDER', folderId: folder.id })}
                   aria-label={`フォルダー ${folder.name}`}
                   aria-expanded={!folder.collapsed}
@@ -346,9 +356,6 @@ export const ServerRail: React.FC<ServerRailProps> = ({ state, dispatch, onSelec
       ))}
 
       {/* Add Server */}
-      {state.servers.length>1&&<button type="button" className="covo-rail-sort-button" aria-pressed={sorting}
-        aria-label={sorting?'並べ替えを終了':'サーバーを並べ替える'} title={sorting?'並べ替えを終了':'サーバーを並べ替える'}
-        onClick={()=>setSorting(value=>!value)}><ArrowDownUp size={18} aria-hidden="true"/></button>}
       <div
         className="dc-server-item relative w-[72px] flex items-center justify-center py-0.5"
         onMouseEnter={() => setAddHovered(true)}
@@ -357,6 +364,7 @@ export const ServerRail: React.FC<ServerRailProps> = ({ state, dispatch, onSelec
         <Tooltip label="サーバーを追加" side="right">
           <button
             type="button"
+            disabled={sorting}
             onClick={() => dispatch({ type: 'SET_MODAL', modal: { type: 'create_server' } })}
             aria-label="サーバーを追加"
             className="dc-server-icon w-11 h-11 flex items-center justify-center cursor-pointer transition-colors"
@@ -381,6 +389,7 @@ export const ServerRail: React.FC<ServerRailProps> = ({ state, dispatch, onSelec
         <Tooltip label="発見" side="right">
           <button
             type="button"
+            disabled={sorting}
             onClick={() => { dispatch({ type: 'SELECT_DISCOVER' }); onDiscover?.(); }}
             aria-label="公開サーバーを発見"
             className="dc-server-icon w-11 h-11 flex items-center justify-center cursor-pointer transition-colors"
@@ -397,6 +406,15 @@ export const ServerRail: React.FC<ServerRailProps> = ({ state, dispatch, onSelec
           </button>
         </Tooltip>
       </div>
+      {sorting&&<div className="covo-rail-order-controls" data-server-order-controls="" aria-busy={saving}>
+        <button type="button" className="covo-rail-order-save" disabled={saving}
+          onClick={()=>dispatch({type:'SAVE_SERVER_ORDER'})}>
+          <Check size={15} aria-hidden="true"/>{saving?'保存中':'並び順を保存'}
+        </button>
+        {state.serverOrderEdit==='failed'&&<span role="status">保存失敗</span>}
+        <button type="button" className="covo-rail-order-cancel" disabled={saving} aria-label="並べ替えを取り消す"
+          title="並べ替えを取り消す" onClick={()=>dispatch({type:'DISCARD_SERVER_ORDER'})}><X size={16} aria-hidden="true"/></button>
+      </div>}
     </nav>
   );
 };

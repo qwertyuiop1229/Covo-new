@@ -1010,6 +1010,54 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await mail.getByRole('menuitem',{name:'フォルダーから出す'}).click();
  await group.waitFor({state:'hidden',timeout:6000});
  console.log('folder creation and removal passed');
+ if(process.env.COVO_ORDER_TEST==='1'){
+  const title='並び順の試験';
+  await click(mail,'サーバーを追加');
+  await mail.locator('input[name=serverName]').fill(title);
+  await click(mail,'新規作成');
+  await mail.locator('.covo-server-title').getByText(title,{exact:true}).waitFor();
+  const serverButtons=mail.locator('.covo-wide-navigation [data-rail-server] button');
+  const railOrder=()=>serverButtons.evaluateAll(buttons=>buttons.map(button=>button.getAttribute('aria-label')));
+  const original=await railOrder();
+  const saveOrder=mail.getByRole('button',{name:'並び順を保存'});
+  assert.equal(await saveOrder.count(),0);
+  await serverButtons.first().press('Alt+ArrowDown');
+  await saveOrder.waitFor();
+  const draft=[...original].reverse();
+  assert.deepEqual(await railOrder(),draft);
+  assert.equal(await mail.locator('.covo-conversation').evaluate(el=>Boolean(el.closest('[inert][data-server-order-muted]'))),true);
+  assert.equal(await liveTest.db.prepare("SELECT definition FROM next_folders WHERE id='@server-order'").first(),null);
+  let writes=0;
+  const directRoute='http://127.0.0.1:8795/**';
+  async function failFirstSave(route){
+   let body;
+   try{body=route.request().postDataJSON()}catch{}
+   if(body?.op==='serverOrder'&&++writes===1)return route.abort();
+   return route.fallback();
+  }
+  await mail.route(directRoute,failFirstSave);
+  await saveOrder.click();
+  await mail.getByRole('status').filter({hasText:'保存失敗'}).waitFor();
+  assert.deepEqual(await railOrder(),draft);
+  assert.equal(await liveTest.db.prepare("SELECT definition FROM next_folders WHERE id='@server-order'").first(),null);
+  await saveOrder.click();
+  await mail.locator('[data-server-order-controls]').waitFor({state:'hidden'});
+  await mail.unroute(directRoute,failFirstSave);
+  assert.equal(writes,2);
+  assert.equal(await mail.locator('.covo-conversation').evaluate(el=>Boolean(el.closest('[inert][data-server-order-muted]'))),false);
+  await mail.reload();
+  await serverButtons.last().waitFor();
+  assert.deepEqual(await railOrder(),draft);
+  await click(mail,title);
+  await mail.locator('.covo-server-title').getByText(title,{exact:true}).waitFor();
+  await mail.locator('.covo-server-title').click();
+  await click(mail,'サーバーを削除');
+  await click(mail,'完全に削除する');
+  await mail.locator('.covo-server-title').waitFor({state:'detached'});
+  await click(mail,'放課後');
+  await mail.locator('.covo-server-title').getByText('放課後',{exact:true}).waitFor();
+  console.log('server order stays local until save, locks the workspace, retries and survives reload');
+ }
  await mail.getByText('イベント',{exact:true}).first().click();
  await click(mail,'イベントを作成');
  await mail.getByPlaceholder('例: 週末デザインレビュー会').fill('テスト予定');
@@ -1063,7 +1111,17 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
   await mail.setViewportSize({width:1280,height:800});
  }
  await mail.locator('input[value="新しいロール"]').fill('部員');
+ const administrator=mail.getByRole('switch',{name:'管理者（全権限）'});
+ await administrator.click();
+ assert.equal(await administrator.getAttribute('aria-checked'),'true');
  await click(mail,'ロールを保存');
+ await mail.getByRole('button',{name:'変更を破棄'}).waitFor({state:'hidden'});
+ assert.equal((await liveTest.db.prepare('SELECT count(*) n FROM guild_administrator').first()).n,1);
+ await administrator.click();
+ await mail.getByRole('switch',{name:'ロールの管理',exact:true}).click();
+ await click(mail,'ロールを保存');
+ await mail.getByRole('button',{name:'変更を破棄'}).waitFor({state:'hidden'});
+ assert.equal((await liveTest.db.prepare('SELECT count(*) n FROM guild_delegation').first()).n,1);
  await mail.getByText('部員',{exact:true}).first().waitFor();
  const members=mail.getByRole('button',{name:/メンバー管理/}).filter({has:mail.locator('span')});
  await members.click();
@@ -1077,7 +1135,12 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await grant.click();
  await mail.getByRole('button',{name:/部員/}).locator('svg.lucide-check').first().waitFor();
  await mail.keyboard.press('Escape');await description.waitFor({state:'hidden'});
- console.log('role granted');
+ await g.locator('.covo-server-title').click();await click(g,'サーバー設定');
+ const roleTab=g.getByRole('button',{name:/^ロール・権限(?:\s*\d+)?$/});
+ await roleTab.click();
+ assert.equal(await g.getByRole('switch',{name:'管理者（全権限）'}).isDisabled(),true);
+ await g.keyboard.press('Escape');
+ console.log('owner admin toggle and delegated role settings passed');
  await mail.locator('.covo-server-title').click();await click(mail,'チャンネルを作成');
  const form=mail.locator('form').filter({has:mail.getByPlaceholder('新しいチャンネル')});
  await form.getByText('アナウンス',{exact:true}).click();

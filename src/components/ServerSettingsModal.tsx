@@ -29,7 +29,7 @@ import {
   canModerateServerMember,
   canEditServerRole,
   canOpenServerChannel,
-  serverRoleRank,
+  serverRoleRank, serverRoleManagementRank,
   hasServerPermission,
   isValidHexColor,
   isValidRoleName,
@@ -155,6 +155,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
   const [threadName, setThreadName] = useState('');
   const channel = server.channels.find((item) => item.id === channelId && !item.parentId);
   const actorRank = serverRoleRank(server, myUid);
+  const roleManagementRank=serverRoleManagementRank(server,myUid);
   const canKick = hasServerPermission(server, myUid, 'kickMembers');
   const firebaseMode = state.appMode === 'firebase';
   const canCreateExpressions = hasServerPermission(server, myUid, 'createExpressions');
@@ -226,7 +227,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
   };
 
   const handleCreateRole = () => {
-    if (!canManageRoles || (!isOwner && actorRank <= 0)) return;
+    if (!canManageRoles || (!isOwner && roleManagementRank <= 0)) return;
     const maxPos = sortedRoles.reduce((acc, r) => Math.max(acc, r.position), 0);
     const newRole: ServerRole = {
       id: `role_${Date.now().toString(36)}`,
@@ -842,9 +843,9 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
                       </div>
 
                       <label className="grid gap-1.5 text-sm">ロールの順位
-                        <input type="number" inputMode="numeric" min={0} max={isOwner ? 1000 : actorRank - 1}
+                        <input type="number" inputMode="numeric" min={0} max={isOwner ? 1000 : roleManagementRank - 1}
                           className="covo-field min-h-11 w-full sm:w-32" value={draftRole.position} disabled={!canManageRoles || isRoleLockedForMe}
-                          onChange={(event) => { setDraftRole({ ...draftRole, position: Math.max(0, Math.min(isOwner ? 1000 : actorRank - 1, Math.trunc(Number(event.target.value)))) }); setRoleDirty(true); }} />
+                          onChange={(event) => { setDraftRole({ ...draftRole, position: Math.max(0, Math.min(isOwner ? 1000 : roleManagementRank - 1, Math.trunc(Number(event.target.value)))) }); setRoleDirty(true); }} />
                         <span className="text-xs text-[var(--dc-text-secondary)]">数字が大きいほど上位です。同順位のメンバーは管理できません。</span>
                       </label>
                       <div className="space-y-2.5">
@@ -881,6 +882,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
                                   <p className="text-[11px] text-[var(--dc-text-muted)] mt-0.5 leading-relaxed">
                                     {perm.description}
                                   </p>
+                                  {!isOwner&&perm.key==='administrator'&&<p className="text-[11px] text-[var(--dc-text-secondary)] mt-1">所有者または全権限の管理者が変更できます。</p>}
                                 </div>
                                 <ToggleSwitch
                                   checked={checked}
@@ -1059,7 +1061,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
                   const targetRoles = getMemberServerRoles(server, member.id);
                   const targetRoleIds = server.memberRoles?.[member.id] ?? [];
                   const targetIsAdmin = hasServerPermission(server, member.id, 'administrator');
-                  const canEditTargetRoles = canManageRoles && (isOwner || (!isSelf && !isTargetOwner && !targetIsAdmin && actorRank > serverRoleRank(server, member.id)));
+                  const canEditTargetRoles = canManageRoles && (isOwner || (!isSelf && !isTargetOwner && !targetIsAdmin && roleManagementRank > serverRoleRank(server, member.id)));
                   const canKickTarget = canModerateServerMember(server, myUid, member.id);
 
                   return (

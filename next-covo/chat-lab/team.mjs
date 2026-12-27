@@ -11,7 +11,7 @@ export async function team({p,actor,uid,q,guard,tx,run,signal}){
  if(rev!==actor.rev||delegated&&!forumTopic&&!roleTask&&(!['channelAdd','channelEdit','channelArrange','channelDrop'].includes(cmd)||gate!==null||actor.role==='reader'))return denied;
  const ops=[guard("SELECT 1 FROM guild_active WHERE room=? AND uid=? AND rev=? AND role=?",room,uid,rev,actor.role)];
  if(delegated&&roleTask){
-  if(actor.role!=='member'||p.manageRoles||p.administrator)return denied;
+  if(!['member','mod'].includes(actor.role)||p.manageRoles||p.administrator)return denied;
   // The revision guard below covers role/grant changes made after these reads.
   const roles=await run(`SELECT r.id,r.writable,NOT EXISTS(SELECT 1 FROM next_invite_flags f WHERE f.server=r.server AND f.id=r.id) createInvites,coalesce(t.position,0) position,t.moderate,b.createArt,b.manageArt,
    w.kick,w.events,o.manageServer,d.id IS NOT NULL manageRoles,x.id IS NOT NULL administrator,g.uid IS NOT NULL mine

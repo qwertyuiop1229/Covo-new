@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 
 const fixture=await build({
  stdin:{resolveDir:import.meta.dirname,loader:'tsx',contents:`
-  import {useReducer} from 'react';
+  import {useState} from 'react';
   import {createRoot} from 'react-dom/client';
   import {ServerRail} from '../../src/components/ServerRail';
   import {INITIAL_STATE,covoReducer} from '../../src/state/covoReducer';
@@ -13,11 +13,22 @@ const fixture=await build({
    id:name,name,shortName:name[0],channels:[],categories:[],accentColor:'#435f76',memberIds:[]
   }))};
   window.reorders=0;
+  window.writes=0;
   function Rail(){
-   const [state,dispatch]=useReducer(covoReducer,initial);
+   const [state,setState]=useState(initial);
+   const [saved,setSaved]=useState(initial.servers);
    return <ServerRail state={state} dispatch={action=>{
-    if(action.type==='REORDER_SERVERS')window.reorders++;
-    dispatch(action);
+    if(action.type==='REORDER_SERVERS'){
+     window.reorders++;
+     const next=covoReducer(state,action);
+     setState({...next,serverOrderEdit:next.servers.some((s,i)=>s!==saved[i])?'draft':undefined});
+    }
+    if(action.type==='SAVE_SERVER_ORDER'){
+     window.writes++;
+     setSaved(state.servers);
+     setState({...state,serverOrderEdit:undefined});
+    }
+    if(action.type==='DISCARD_SERVER_ORDER')setState({...state,servers:saved,serverOrderEdit:undefined});
    }} onSelectServer={()=>{window.reorders=-100}}/>;
   }
   createRoot(document.querySelector('#app')).render(<Rail/>);
@@ -39,6 +50,8 @@ for(const engine of [chromium,webkit]){
   const alpha=page.locator('[data-rail-server=Alpha]');
   const gamma=page.locator('[data-rail-server=Gamma]');
   await alpha.waitFor();
+  const save=page.getByRole('button',{name:'並び順を保存'});
+  assert.equal(await save.count(),0);
   const first=await alpha.boundingBox(),last=await gamma.boundingBox();
   await page.mouse.move(first.x+first.width/2,first.y+first.height/2);
   await page.mouse.down();
@@ -49,8 +62,14 @@ for(const engine of [chromium,webkit]){
   assert.deepEqual(await ordered(),['Beta','Gamma','Alpha']);
   assert.equal(await page.evaluate(()=>window.reorders),1);
 
-  await page.getByRole('button',{name:'サーバーを並べ替える'}).click();
-  assert.equal(await alpha.evaluate(el=>getComputedStyle(el).touchAction),'none');
+  await save.waitFor();
+  assert.equal(await page.evaluate(()=>window.writes),0);
+  await alpha.locator('button').click();
+  assert.equal(await page.evaluate(()=>window.reorders),1);
+  await save.click();
+  await save.waitFor({state:'hidden'});
+  assert.equal(await page.evaluate(()=>window.writes),1);
+  assert.equal(await alpha.locator('button').evaluate(el=>getComputedStyle(el).touchAction),'none');
   await page.waitForTimeout(350);
   const top=page.locator('[data-rail-server=Beta]');
   const bottom=await alpha.boundingBox(), before=await top.boundingBox();
@@ -69,6 +88,10 @@ for(const engine of [chromium,webkit]){
   },{bottom,before});
   assert.deepEqual(await ordered(),['Alpha','Beta','Gamma']);
   assert.equal(await page.evaluate(()=>window.reorders),2);
-  console.log(engine.name()+': vertical mouse and touch reordering');
+  await save.waitFor();
+  await page.getByRole('button',{name:'並べ替えを取り消す'}).click();
+  assert.deepEqual(await ordered(),['Beta','Gamma','Alpha']);
+  assert.equal(await page.evaluate(()=>window.writes),1);
+  console.log(engine.name()+': vertical mouse and touch reordering, explicit save and discard');
  }finally{await browser.close()}
 }

@@ -136,10 +136,18 @@ export function useCovoSession(){
  const snapshot=useSyncExternalStore(subscribeMute,()=>{try{return localStorage.getItem(muteKey)}catch{return null}});
  const index=useMemo(()=>hydrate(uid,data),[uid,data]);
  const [pendingOrder,setPendingOrder]=useState<string[]>();
- const queuedOrder=useRef<string[]|undefined>(undefined);
  const savingOrder=useRef(false);
- const orderRank=new Map((pendingOrder??data.serverOrder??[]).map((id,i)=>[id,i]));
- const servers=[...index.servers].sort((a,b)=>(orderRank.get(a.id)??orderRank.size)-(orderRank.get(b.id)??orderRank.size));
+ const [orderSaving,setOrderSaving]=useState(false);
+ const [orderFailed,setOrderFailed]=useState(false);
+ const sortedServers=(order:string[]=[]):typeof index.servers=>{
+  const rank=new Map(order.map((id,i)=>[id,i]));
+  return [...index.servers].sort((a,b)=>(rank.get(a.id)??rank.size)-(rank.get(b.id)??rank.size));
+ };
+ const savedServers=sortedServers(data.serverOrder);
+ const servers=pendingOrder?sortedServers(pendingOrder):savedServers;
+ const orderChanged=servers.some((server,i)=>server.id!==savedServers[i].id);
+ const serverOrderEdit=orderSaving?'saving' as const:orderChanged?(orderFailed?'failed' as const:'draft' as const):undefined;
+ useLayoutEffect(()=>{if(pendingOrder&&!orderChanged&&!orderSaving)setPendingOrder(undefined)},[pendingOrder,orderChanged,orderSaving]);
  const [ui,raw]=useReducer(covoReducer,index,s=>{
   const prefs=load(uid);
   let folders: (typeof s.folders[number]&{servers:string[]})[]=[];
@@ -196,7 +204,7 @@ export function useCovoSession(){
  const messages={...summary.messages};
  if(inbox?.uid===uid&&inbox.room===active&&!messages[inbox.room])messages[inbox.room]=inbox.messages;
  const hiddenItems=data.hiddenItems??[];
- const state={...ui,...displayPrefs,folders:folders.filter(f=>index.servers.some(g=>f.servers.includes(g.id))),messages,dismissedMentionIds:[...ui.dismissedMentionIds,...hiddenItems.map(h=>h.id).filter(Boolean)],...parseMutes(snapshot),users,friends:index.friends,dmThreads:index.dmThreads.filter(t=>(!closed.has(t.id)&&!hiddenItems.some(h=>!h.id&&h.room===t.id))||room===t.id||summary.dms.some(d=>d.room===t.id&&d.unread>0)).map(t=>({...t,unreadCount:t.id===active?0:summary.dms.find(x=>x.room===t.id)?.unread??0})),servers:servers.map(g=>withUnread({...g,folderId:folders.find(f=>(f as typeof f&{servers:string[]}).servers?.includes(g.id))?.id},summary,active)).map(g=>({...g,categories:g.categories.map(c=>({...c,collapsed:folded.has(g.id+'|'+c.id)}))})),
+ const state={...ui,...displayPrefs,serverOrderEdit,folders:folders.filter(f=>index.servers.some(g=>f.servers.includes(g.id))),messages,dismissedMentionIds:[...ui.dismissedMentionIds,...hiddenItems.map(h=>h.id).filter(Boolean)],...parseMutes(snapshot),users,friends:index.friends,dmThreads:index.dmThreads.filter(t=>(!closed.has(t.id)&&!hiddenItems.some(h=>!h.id&&h.room===t.id))||room===t.id||summary.dms.some(d=>d.room===t.id&&d.unread>0)).map(t=>({...t,unreadCount:t.id===active?0:summary.dms.find(x=>x.room===t.id)?.unread??0})),servers:servers.map(g=>withUnread({...g,folderId:folders.find(f=>(f as typeof f&{servers:string[]}).servers?.includes(g.id))?.id},summary,active)).map(g=>({...g,categories:g.categories.map(c=>({...c,collapsed:folded.has(g.id+'|'+c.id)}))})),
   activeNav:discover?'discover':guild?'server':'dm',activeServerId:guild?.id,activeChannelId:data.guilds.find(g=>g.room===room)?.selected??guild?.id,
   dmSubView:!guild&&room?{threadId:room}:'friends'} as typeof ui;
  useLayoutEffect(()=>{
@@ -220,26 +228,30 @@ export function useCovoSession(){
   return ()=>{for(const event of events)window.removeEventListener(event,failed)};
  },[uid,raw]);
  const dispatch=useCallback((a:CovoAction)=>{
-  if(a.type==='SELECT_DISCOVER'){explore(true);perform({type:'SELECT_HOME',subView:'friends'});return}
   if(a.type==='REORDER_SERVERS'){
-   if(a.order.every((id,index)=>id===servers[index]?.id))return;
-   queuedOrder.current=a.order;
-   setPendingOrder(a.order);
    if(!savingOrder.current){
-    savingOrder.current=true;
-    void (async()=>{
-     while(queuedOrder.current){
-      const order=queuedOrder.current;
-      queuedOrder.current=undefined;
-      try{await nextAction('serverOrder',{order})}
-      catch{raw({type:'SHOW_TOAST',message:'サーバーの並び順を保存できませんでした。'})}
-     }
-     savingOrder.current=false;
-     setPendingOrder(undefined);
-    })();
+    setOrderFailed(false);
+    setPendingOrder(a.order.every((id,i)=>id===savedServers[i]?.id)?undefined:a.order);
    }
    return;
   }
+  if(a.type==='DISCARD_SERVER_ORDER'){
+   if(!savingOrder.current){setPendingOrder(undefined);setOrderFailed(false)}
+   return;
+  }
+  if(a.type==='SAVE_SERVER_ORDER'){
+   if(savingOrder.current||!orderChanged)return;
+   savingOrder.current=true;
+   setOrderFailed(false);
+   setOrderSaving(true);
+   void nextAction('serverOrder',{order:servers.map(server=>server.id)})
+    .then(()=>{setPendingOrder(undefined)})
+    .catch(()=>setOrderFailed(true))
+    .finally(()=>{savingOrder.current=false;setOrderSaving(false)});
+   return;
+  }
+  if(orderChanged||savingOrder.current)return;
+  if(a.type==='SELECT_DISCOVER'){explore(true);perform({type:'SELECT_HOME',subView:'friends'});return}
   if(a.type==='BLOCK_USER'||a.type==='REMOVE_FRIEND_RELATION')raw({type:'SET_CONTEXT_MENU',menu:null});
   if(remote.has(a.type)||a.type==='SELECT_HOME'||a.type==='RESTORE_CHAT')explore(false);
   if(a.type==='RESTORE_CHAT'){
@@ -411,7 +423,7 @@ export function useCovoSession(){
   }
   if(local.has(a.type))return raw(a);
   raw({type:'SHOW_TOAST',message:'この機能は移行中です。'});
- },[ui,folders,data,uid,perform,room,index,guild,muteKey,own,summary,inbox]);
+ },[ui,folders,data,uid,perform,room,index,guild,muteKey,own,summary,inbox,pendingOrder,orderChanged]);
  const logout=async()=>{Array.from(document.querySelectorAll<HTMLButtonElement>('details[data-devices] button')).find(b=>b.textContent==='ログアウト')?.click()};
  const leaveServer=(serverId:string)=>{
   const item=data.guilds.find(x=>x.room===serverId);

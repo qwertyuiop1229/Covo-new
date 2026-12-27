@@ -124,9 +124,9 @@ export function AccountDeletionPanel`)
      const src=read(a.path).replace("const firebaseMode = state.appMode === 'firebase';","const firebaseMode = false;")
       .replace("activeTab === 'overview' && canManageServer && state.appMode === 'firebase'","activeTab === 'overview' && canManageServer")
       .replaceAll("state.appMode === 'firebase'","false")
-      .replace("if (firebaseMode && (canCreateExpressions","navItems.splice(isOwner?3:1); if (firebaseMode && (canCreateExpressions")
+      .replace("if (firebaseMode && (canCreateExpressions","if (!isOwner && !canManageRoles) navItems.splice(1); if (firebaseMode && (canCreateExpressions")
       .replace('maxLength={COVO_LIMITS.SERVER_NAME_MAX}','maxLength={40}');
-     assert.ok(src.includes('navItems.splice(isOwner?3:1)'));
+     assert.ok(src.includes('if (!isOwner && !canManageRoles) navItems.splice(1)'));
      return {contents:"import {ChannelManagement} from '../../next-covo/full-app/channel-management';\nimport {useModeration} from '../../next-covo/full-app/roles';\nimport {fetchGuildAudit} from '../../next-covo/full-app/actions';\n"+src
       .replace("if (firebaseMode && (canCreateExpressions","if (canManageChannels) navItems.splice(1,0,{id:'channels',label:'チャンネル管理',icon:<span aria-hidden='true'>#</span>}); if (firebaseMode && (canCreateExpressions")
       .replace("{activeTab === 'overview' && (","{activeTab === 'channels' && canManageChannels && <ChannelManagement key={server.id} dispatch={dispatch}/>} {activeTab === 'overview' && (")
@@ -143,7 +143,7 @@ export function AccountDeletionPanel`)
       .replace("{firebaseMode && activeTab === 'members'", "{isOwner && activeTab === 'members'")
       .replace('{canKickTarget && firebaseMode &&','{canKickTarget && isOwner &&')
       .replace('`role_${Date.now().toString(36)}`','crypto.randomUUID()')
-      .replace("const permDisabled =","const permDisabled = !['sendMessages','manageMessages','createExpressions','manageExpressions','kickMembers','manageChannels','manageServer','manageRoles','createInvites'].includes(perm.key) ||")
+      .replace("const permDisabled =","const permDisabled = !['administrator','sendMessages','manageMessages','createExpressions','manageExpressions','kickMembers','manageChannels','manageServer','manageRoles','createInvites'].includes(perm.key) ||")
       .replace('権限設定','権限設定（このロール限定のチャンネルに適用）')
       .replace("else { dispatch({ type: 'UPSERT_SERVER_ROLE', serverId: server.id, role: nextRole }); setRoleDirty(false); }",
        "else { dispatch({ type: 'UPSERT_SERVER_ROLE', serverId: server.id, role: nextRole, done: ok=>{if(ok)setRoleDirty(false)} }); }"),loader:'tsx'};

@@ -49,6 +49,7 @@ export interface CovoState {
 
   users: Record<string, User>;
   servers: Server[];
+  serverOrderEdit?: 'draft' | 'saving' | 'failed';
   folders: ServerFolder[];
   dmThreads: DirectMessageThread[];
   friends: FriendRelation[];
@@ -247,6 +248,8 @@ export type CovoAction =
     }
   | { type: 'SET_SERVERS'; servers: Server[] }
   | { type: 'REORDER_SERVERS'; order: string[] }
+  | { type: 'SAVE_SERVER_ORDER' }
+  | { type: 'DISCARD_SERVER_ORDER' }
   | { type: 'UPSERT_USERS'; users: Record<string, User> }
   | { type: 'SET_DM_THREADS'; dmThreads: DirectMessageThread[] }
   | { type: 'SET_CHANNEL_MESSAGES'; serverId: string; channelId: string; messages: Message[] }
