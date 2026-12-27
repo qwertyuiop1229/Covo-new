@@ -103,6 +103,13 @@ async function open(width=390,tablet=false){
  await page.goto(origin+(direct?"/friends":""));return page;
 }
 const click=async(p,name)=>{
+ if(name==='手元にないので管理者に頼む' || name==='バックアップから再開'){
+  const alternative=p.getByRole('button',{name:'元の端末が使えない',exact:true});
+  if(await alternative.isVisible()){
+   await alternative.click();
+   if(name==='手元にないので管理者に頼む')name='管理者に申請する';
+  }
+ }
  if(['端末の申請を確認','承認用の端末の紛失に備える','管理者用コードを再発行'].includes(name)){
   const tools=p.locator('details.admission-tools');
   if(name!=='端末の申請を確認')await tools.waitFor();
@@ -470,7 +477,15 @@ walkthrough: try{
   await see(mail,'ログイン');
   const newDevice=await open(375);
   await password(newDevice,email,false);
-  await see(newDevice,'新しい端末を登録するため、登録済みの端末で承認してください。ログアウトしている場合は、その端末でログインし直してください。手元にない場合は管理者に申請できます。');
+  await see(newDevice,'この端末でも使いますか？');
+  await click(newDevice,'元の端末で承認する');
+  await newDevice.getByText(/ログアウトしている場合は、同じアカウントでログインし直してください/).waitFor();
+  await newDevice.locator('input[name=deviceName]').fill('確認用タブレット');
+  await click(newDevice,'戻る');
+  await click(newDevice,'元の端末が使えない');
+  assert.equal(await newDevice.locator('input[name=deviceName]').inputValue(),'確認用タブレット');
+  await newDevice.getByRole('button',{name:'管理者に申請する',exact:true}).waitFor();
+  await newDevice.getByRole('button',{name:'バックアップから再開',exact:true}).waitFor();
   assert.equal(await newDevice.locator('output').count(),0);
   await newDevice.context().close();
   await password(mail,email,false);
@@ -818,12 +833,12 @@ walkthrough: try{
  console.log('40C approved');
  const second=await open();
  await password(second,email,false);await see(second,'この端末でも使いますか？');
- await click(second,'普段の端末に申請する');await see(second,'番号を確認してください');
+ await click(second,'元の端末で承認する');await click(second,'普段の端末に申請する');await see(second,'番号を確認してください');
  await click(mail,'端末の申請を確認');await see(mail,'端末を追加しますか？');
  assert.equal(await mail.locator('output').innerText(),await second.locator('output').innerText());
  await click(mail,'心当たりがない・断る');await see(second,'この端末でも使いますか？');
  await click(mail,'戻る');await see(mail,'承認と端末の確認が完了しました');
- await click(second,'普段の端末に申請する');await see(second,'番号を確認してください');
+ await click(second,'元の端末で承認する');await click(second,'普段の端末に申請する');await see(second,'番号を確認してください');
  await click(mail,'端末の申請を確認');await see(mail,'端末を追加しますか？');
  await click(mail,'許可する');await see(mail,'許可しました');await click(mail,'戻る');
  await see(second,'端末の確認が完了しました');

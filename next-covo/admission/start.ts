@@ -342,6 +342,7 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
   button('バックアップから再開',async()=>{
    const back=Array.from(box.childNodes);
    const nav=document.querySelector('nav')!,bars=Array.from(nav.childNodes),hidden=nav.hidden;
+   const main=box.closest('main')!,previousDeviceView=main.dataset.deviceView;
    const label=nav.getAttribute('aria-label');
    screen('バックアップから再開','保存した回復コードを貼り付けてください。次に、普段の端末か管理者に承認を頼みます。','code');
    const hint=box.querySelector('p')!;
@@ -382,6 +383,7 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
    button('戻る',async()=>{
     if(auth.currentUser!==u||!box.contains(input))return;
     input.value='';alert.textContent='';box.replaceChildren(...back);
+    if(previousDeviceView)main.dataset.deviceView=previousDeviceView;else delete main.dataset.deviceView;
     nav.replaceChildren(...bars);nav.hidden=hidden;
     if(label)nav.setAttribute('aria-label',label);
     box.querySelectorAll('button').forEach(b=>b.disabled=false);
@@ -490,10 +492,31 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
   nameFor=deviceNameField(existing);
   button('運営コンソールに申請する',()=>ask('admin'),true);lostApprovalDevice();recovery();leave();return;
  }
- screen('この端末でも使いますか？','新しい端末を登録するため、登録済みの端末で承認してください。ログアウトしている場合は、その端末でログインし直してください。手元にない場合は管理者に申請できます。','choose');
- nameFor=deviceNameField(existing);
- button('普段の端末に申請する',()=>ask('device'),true);
- button('手元にないので管理者に頼む',()=>ask('admin'));recovery();leave();
+ let draft:string|undefined;
+ const backToMethods=async()=>{
+  draft=box.querySelector<HTMLInputElement>('input[name="deviceName"]')?.value;
+  chooseMethod();
+ };
+ function chooseMethod(){
+  screen('この端末でも使いますか？','新しい端末の登録には承認が必要です。使える方法を選んでください。','choose');
+  button('元の端末で承認する',async()=>showMethod('device'),true);
+  button('元の端末が使えない',async()=>showMethod('admin'));
+  leave();
+ }
+ function showMethod(method:'device'|'admin'){
+  const hasOriginal=method==='device';
+  screen(hasOriginal?'元の端末で承認する':'元の端末が使えない',
+   hasOriginal?'元の端末でCovoを開いてください。ログアウトしている場合は、同じアカウントでログインし直してください。申請を送ったら、元の端末で「端末の申請を確認」を開きます。'
+    :'管理者に承認を依頼できます。回復コードを保存している場合は、バックアップから再開する方法もあります。','choose');
+  nameFor=deviceNameField(existing);
+  const name=box.querySelector<HTMLInputElement>('input[name="deviceName"]');
+  if(name&&draft!==undefined)name.value=draft;
+  button(hasOriginal?'普段の端末に申請する':'管理者に申請する',()=>ask(method),true);
+  if(!hasOriginal)recovery();
+  button('戻る',backToMethods);
+  leave();
+ }
+ chooseMethod();
 }
 
 async function updateStandby(user:User,key:CryptoKey,mode:'save'|'activate',backup:Standby,previous?:string){
