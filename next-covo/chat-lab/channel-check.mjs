@@ -262,11 +262,41 @@ await isolated(async(store,mf,restart)=>{
   assert.equal((await history(a)).page.length,2);
   const inboxFor=actor=>social(actor,'inbox',{details:true});
   const measure=async details=>{
-   const before=store.reads,writes=store.writes;
-   const result=await social(a,'inbox',{details});
-   console.log('inbox details, reads, writes, bytes',details,store.reads-before,store.writes-writes,Buffer.byteLength(JSON.stringify(result)));
-   assert.equal(store.writes,writes);
-   return result;
+   const db=store.db;
+   let calls=0,batchReads=0,batchWrites=0;
+   const hop=async action=>{
+    calls++;
+    await new Promise(resolve=>setTimeout(resolve,15));
+    return action();
+   };
+   store.db={
+    prepare:sql=>({bind:(...args)=>{
+     const statement=db.prepare(sql).bind(...args);
+     return {statement,all:()=>hop(()=>statement.all())};
+    }}),
+    batch:statements=>hop(async()=>{
+     const results=await db.batch(statements.map(item=>item.statement));
+     for(const result of results){batchReads+=result.meta.rows_read;batchWrites+=result.meta.rows_written}
+     return results;
+    })
+   };
+   try{
+    const samples=[];
+    let result;
+    for(let i=0;i<7;i++){
+     calls=batchReads=batchWrites=0;
+     const reads=store.reads,writes=store.writes,start=performance.now();
+     result=await social(a,'inbox',{details});
+     samples.push(performance.now()-start);
+     assert.equal(store.writes+batchWrites,writes);
+     const baseline=process.env.COVO_INBOX_D1_BASELINE==='1';
+     assert.equal(calls,baseline?(details?5:3):(details?3:2));
+     if(i===0)console.log('inbox database transfer',JSON.stringify({details,calls,rowsRead:store.reads-reads+batchReads,rowsWritten:store.writes-writes+batchWrites,responseBytes:Buffer.byteLength(JSON.stringify(result))}));
+    }
+    samples.sort((left,right)=>left-right);
+    console.log('inbox database median',details,Math.round(samples[3]),'ms with 15 ms per D1 call');
+    return result;
+   }finally{store.db=db}
   };
   const summary=await measure(false);
   assert.ok(!summary.rows);

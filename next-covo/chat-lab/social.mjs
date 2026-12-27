@@ -109,30 +109,39 @@ export async function social(store,notify,s,p){
   const cursor=data.before;
   if(cursor&&(!data.details||typeof cursor.room!=='string'||!Number.isSafeInteger(cursor.seq)||!Number.isSafeInteger(cursor.posted)))return invalid;
   const more=!!cursor;
-  const channels=more?[]:(await run(`SELECT a.room,coalesce(c.server,a.room) server,g.title,
+  const prepare=(sql,...args)=>store.db.prepare(sql).bind(...args);
+  const batch=async(...queries)=>(await store.db.batch(queries)).map(result=>result.results);
+  const channelsQuery=()=>prepare(`SELECT a.room,coalesce(c.server,a.room) server,g.title,
     coalesce((SELECT t.seq FROM channel_posts t JOIN channel_keys k ON k.device=t.device
      WHERE t.room=a.room AND t.seq>coalesce((SELECT max(seq) FROM channel_seen WHERE room=a.room AND uid=a.uid AND since=a.since),0)
      AND t.epoch>=a.since AND t.body<>'' AND k.uid<>a.uid AND json_extract(t.boxes,?) IS NOT NULL
      ORDER BY t.seq DESC LIMIT 1),0) unreadSeq
     FROM channel_roster a JOIN guilds g ON g.id=a.room LEFT JOIN team_channels c ON c.id=a.room
-    WHERE a.uid=? AND a.device=? AND a.pub=?`,path,uid,device,pub)).map(c=>({...c,unread:Number(c.unreadSeq>0)}));
-  const dms=more?[]:(await run(`SELECT a.room,(SELECT count(*) FROM events e WHERE e.room=a.room AND e.seq>coalesce(d.seq,0)
+    WHERE a.uid=? AND a.device=? AND a.pub=?`,path,uid,device,pub);
+  const dmsQuery=()=>prepare(`SELECT a.room,(SELECT count(*) FROM events e WHERE e.room=a.room AND e.seq>coalesce(d.seq,0)
     AND e.actor<>a.uid AND e.kind='post' AND e.grouped=0 AND e.wire<>'') unread
     FROM access a LEFT JOIN dm_seen d ON d.room=a.room AND d.uid=a.uid
-    WHERE a.server IS NULL AND a.frozen=0 AND a.uid=? AND a.device=? AND a.pub=? AND a.cutoff<?`,uid,device,pub,s.at)).filter(x=>x.unread);
+    WHERE a.server IS NULL AND a.frozen=0 AND a.uid=? AND a.device=? AND a.pub=? AND a.cutoff<?`,uid,device,pub,s.at);
+  const [channelRows,dmRows]=more?[[],[]]:await batch(channelsQuery(),dmsQuery());
+  const channels=channelRows.map(c=>({...c,unread:Number(c.unreadSeq>0)}));
+  const dms=dmRows.filter(x=>x.unread);
   const visible=channels.filter(c=>c.server!==c.room||c.unread);
   if(!data.details)return {channels:visible,dms};
-  const roles=more?[]:await run(`SELECT g.server,r.name,g.role,
+  const rolesQuery=()=>prepare(`SELECT g.server,r.name,g.role,
     (SELECT json_group_array(json_array(n.room,n.start,n.name)) FROM next_role_names n
      WHERE n.server=g.server AND n.uid=g.uid AND n.role=g.role AND n.room IN (SELECT value FROM json_each(?))) timeline
     FROM team_grants g JOIN team_roles r ON r.server=g.server AND r.id=g.role
     WHERE g.uid=? AND g.server IN (SELECT value FROM json_each(?))`,JSON.stringify(channels.map(x=>x.room)),uid,JSON.stringify(channels.filter(x=>x.server===x.room).map(x=>x.room)));
   // Return one recipient envelope only. Mentions are matched on the device.
-  const rows=await run(`SELECT a.room,t.id,t.seq,t.epoch,t.device,t.reply,t.posted,t.body,t.sig,k.pub,k.uid,json_extract(t.boxes,?) box
+  const postsSql=`SELECT a.room,t.id,t.seq,t.epoch,t.device,t.reply,t.posted,t.body,t.sig,k.pub,k.uid,json_extract(t.boxes,?) box
     FROM channel_roster a CROSS JOIN channel_posts t ON t.room=a.room JOIN channel_keys k ON k.device=t.device
     WHERE a.uid=? AND a.device=? AND a.pub=? AND t.epoch>=a.since AND t.body<>'' AND k.uid<>a.uid
     AND json_extract(t.boxes,?) IS NOT NULL AND NOT EXISTS(SELECT 1 FROM next_hidden h WHERE h.uid=a.uid AND h.room=t.room AND h.id=t.id)
-    ${more?'AND (t.posted,t.room,t.seq)<(?,?,?)':''} ORDER BY t.posted DESC,t.room DESC,t.seq DESC LIMIT 81`,path,uid,device,pub,path,...(more?[cursor.posted,cursor.room,cursor.seq]:[]));
+    ${more?'AND (t.posted,t.room,t.seq)<(?,?,?)':''} ORDER BY t.posted DESC,t.room DESC,t.seq DESC LIMIT 81`;
+  const postsArgs=[path,uid,device,pub,path];
+  const [roles,rows]=more
+   ?[[],await run(postsSql,...postsArgs,cursor.posted,cursor.room,cursor.seq)]
+   :await batch(rolesQuery(),prepare(postsSql,...postsArgs));
   let before;
   if(rows.length>80){rows.pop();const {posted,room,seq}=rows.at(-1);before={posted,room,seq}}
   return {channels:visible,dms,roles:roles.map(({timeline,...role})=>({...role,timeline:JSON.parse(timeline)})),rows,before};
