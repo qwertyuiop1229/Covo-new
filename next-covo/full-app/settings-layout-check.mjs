@@ -61,6 +61,20 @@ for(const engine of (process.argv.includes('--webkit')?[webkit]:[chromium,webkit
    await body.getByRole("button",{name:"サーバーごとのプロフィール",exact:true}).click();
    assert.deepEqual(await dimensions(),user);
    await open("外観");
+   const zoom=body.getByRole("slider",{name:"ズームレベル"});
+   await zoom.scrollIntoViewIfNeeded();
+   for(const level of [85,115,100]){
+    await zoom.fill(String(level));
+    await page.waitForFunction(scale=>Number(getComputedStyle(document.documentElement).zoom)===scale,level/100);
+    const dimensions=await page.locator(".covo-app-shell").evaluate(element=>{
+     const box=element.getBoundingClientRect();
+     return {top:box.top,left:box.left,right:box.right,bottom:box.bottom,width:window.innerWidth,height:window.innerHeight};
+    });
+    assert.ok(Math.abs(dimensions.top)<=2&&Math.abs(dimensions.left)<=2&&
+     Math.abs(dimensions.right-dimensions.width)<=2&&Math.abs(dimensions.bottom-dimensions.height)<=2,
+    JSON.stringify({engine:engine.name(),width,level,...dimensions}));
+   }
+   console.log(engine.name(),width,"workspace fills the viewport at 85%, 100%, and 115%");
    const scroll=await body.evaluate(el=>{
     el.style.paddingBottom="500px";
     el.scrollTop=100;

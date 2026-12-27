@@ -43,7 +43,7 @@ import {
 } from './components/ModalsAndPopovers';
 import { useAnimatedValue } from './components/AnimatedPresence';
 import { MobileWorkspace, type MobileSection } from './components/MobileWorkspace';
-import { useCompactWorkspace, useMobileViewport } from './hooks/useMobileViewport';
+import { useCompactWorkspace, useMobileViewport, useWorkspaceZoom } from './hooks/useMobileViewport';
 import { LegacyHistory } from './components/LegacyHistory';
 import { useCovoSession } from './hooks/useCovoSession';
 import { readChatLock, useChatLock } from './security/chatLock';
@@ -191,7 +191,9 @@ export default function App({ preview, serverDirectory }: { preview?: boolean; s
     130,
   );
 
-  // Sync theme, UI density, reduced motion & zoom on root element
+  useWorkspaceZoom(state.appSettings.zoomLevel);
+
+  // Sync theme, UI density and reduced motion on the root element
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', state.theme);
     document.documentElement.setAttribute('data-density', state.density);
@@ -201,13 +203,10 @@ export default function App({ preview, serverDirectory }: { preview?: boolean; s
     );
     document.documentElement.style.setProperty('--covo-message-font', state.fontSize + 'px');
     document.documentElement.style.setProperty('--covo-message-gap', state.appSettings.messageGroupSpacing + 'px');
-    document.documentElement.style.zoom =
-      state.appSettings.zoomLevel === 100 ? '' : String(state.appSettings.zoomLevel / 100);
   }, [
     state.theme,
     state.density,
     state.appSettings.reduceMotion,
-    state.appSettings.zoomLevel,
     state.appSettings.messageGroupSpacing,
     state.fontSize,
   ]);

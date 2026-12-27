@@ -495,14 +495,15 @@ body,
   --covo-safe-left: env(safe-area-inset-left, 0px);
   --covo-safe-right: env(safe-area-inset-right, 0px);
   --covo-status-color: var(--dc-bg-titlebar);
+  --covo-workspace-height: calc(var(--covo-visual-height, 100dvh) / var(--covo-ui-zoom, 1));
 }
 :root[data-theme="light"] { --covo-status-color: #1b2330; }
 :root[data-covo-keyboard] { --covo-safe-bottom: 0px; }
 
 .covo-app-shell, .covo-auth-shell, .covo-overlay-pane, .covo-dialog-backdrop {
-  top: var(--covo-visual-top, 0px);
-  height: 100vh;
-  height: var(--covo-visual-height, 100dvh);
+  top: calc(var(--covo-visual-top, 0px) / var(--covo-ui-zoom, 1));
+  height: calc(100vh / var(--covo-ui-zoom, 1));
+  height: var(--covo-workspace-height);
 }
 .covo-app-shell, .covo-auth-shell { position: relative; }
 html[data-covo-chat-private] body { opacity: 0; pointer-events: none; }

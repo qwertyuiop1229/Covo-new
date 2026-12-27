@@ -15,6 +15,22 @@ export function useCompactWorkspace() {
   return compact;
 }
 
+export function useWorkspaceZoom(level: number) {
+  useLayoutEffect(() => {
+    const style = document.documentElement.style;
+    const previous = style.zoom;
+    const previousScale = style.getPropertyValue('--covo-ui-zoom');
+    const scale = Number.isFinite(level) && level > 0 ? level / 100 : 1;
+    style.zoom = scale === 1 ? '' : String(scale);
+    style.setProperty('--covo-ui-zoom', String(scale));
+    return () => {
+      style.zoom = previous;
+      if (previousScale) style.setProperty('--covo-ui-zoom', previousScale);
+      else style.removeProperty('--covo-ui-zoom');
+    };
+  }, [level]);
+}
+
 export function useMobileViewport() {
   useLayoutEffect(() => {
     const viewport = window.visualViewport;

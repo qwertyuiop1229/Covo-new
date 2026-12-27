@@ -11,7 +11,7 @@ import {UserDock} from '../../src/components/UserDock';
 import {FriendsLoadingContext} from '../../src/components/LoadingSkeleton';
 import {FriendsView} from '../../src/components/FriendsView';
 import {MobileWorkspace,type MobileSection} from '../../src/components/MobileWorkspace';
-import {useCompactWorkspace,useMobileViewport} from '../../src/hooks/useMobileViewport';
+import {useCompactWorkspace,useMobileViewport,useWorkspaceZoom} from '../../src/hooks/useMobileViewport';
 import type {CovoAction,CovoState} from '../../src/state/covoReducer';
 
 type Row={uid:string,name:string,accepted:number,outgoing:number,room:string};
@@ -19,11 +19,7 @@ type Directory={blocked?:{uid:string;name:string}[];groups?:{id:string;name:stri
 export type WorkspaceProps={serverDirectory?:boolean,friendsLoading?:boolean,presence:()=>ReadonlySet<string>,container:HTMLElement,room?:string,uid:string,data:Directory,perform:(action:CovoAction)=>void,settings:()=>void};
 function DirectoryView({container,room,serverDirectory,uid,data,perform,settings}:WorkspaceProps){
  const prefs=useDisplay(uid);
- useLayoutEffect(()=>{
-  const style=document.documentElement.style,old=style.zoom;
-  style.zoom=prefs.appSettings.zoomLevel===100?'':String(prefs.appSettings.zoomLevel/100);
-  return ()=>{style.zoom=old};
- },[prefs.appSettings.zoomLevel]);
+ useWorkspaceZoom(prefs.appSettings.zoomLevel);
  useLayoutEffect(()=>{
   container.dataset.layout=prefs.appSettings.bubbleMessageMode?'bubbles':prefs.appSettings.compactMessageMode?'compact':'standard';
  },[container,prefs]);
