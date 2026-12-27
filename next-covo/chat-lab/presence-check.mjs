@@ -15,3 +15,46 @@ assert.equal(socketStatus({...s,hidden:true},now),'offline');
 assert.equal(socketStatus({...s,followers:[],friends:undefined},now),'offline');
 assert.equal(socketStatus({friends:[]},now),'online');
 console.log('15 and 30 minute thresholds, hidden, manual offline, expired connection and old browser tested');
+
+import {build} from 'esbuild';
+import {fileURLToPath} from 'node:url';
+const directory=fileURLToPath(new URL('.',import.meta.url));
+const {outputFiles:[bundle]}=await build({
+ stdin:{contents:"export {DirectSignals} from './live-worker.mjs';",resolveDir:directory},
+ bundle:true,write:false,format:'esm',platform:'browser',
+ plugins:[{name:'no-ui-artifacts',setup(builder){
+  builder.onResolve({filter:/\.(?:generated\.txt|generated\.json)$/},args=>({path:args.path,namespace:'test-ui'}));
+  builder.onLoad({filter:/.*/,namespace:'test-ui'},()=>({contents:'export default ""'}));
+ }}]
+});
+const {DirectSignals}=await import('data:text/javascript;base64,'+Buffer.from(bundle.contents).toString('base64'));
+const socket=session=>({
+ readyState:1, session, messages:[],
+ serializeAttachment(value){this.session=value},
+ deserializeAttachment(){return this.session},
+ send(value){this.messages.push(JSON.parse(value))},
+ close(){this.readyState=3},
+});
+const clock=Date.now();
+const recipient=socket({uid:'friend',friends:['person']});
+const stranger=socket({uid:'stranger',friends:['person']});
+const tablet=socket({uid:'person',device:'tablet',friends:['friend'],presenceLease:true,presenceStatus:'online',presenceUntil:clock-1});
+const phone=socket({uid:'person',device:'phone',friends:['friend'],presenceLease:true,presenceStatus:'idle',presenceUntil:clock+60000});
+let alarm=null,reminders=0;
+const signals=new DirectSignals({
+ getWebSockets:()=>[recipient,stranger,tablet,phone],
+ storage:{getAlarm:async()=>alarm,setAlarm:async value=>{alarm=value}}
+},{});
+signals._inbox={remind:async()=>{reminders++}};
+await signals.alarm();
+assert.equal(tablet.readyState,3);
+assert.equal(recipient.messages.at(-1).status,'idle');
+assert.equal(stranger.messages.length,0);
+assert.equal(reminders,1);
+await signals.webSocketMessage(phone,'presence:offline');
+assert.equal(recipient.messages.at(-1).status,'offline');
+await signals.webSocketMessage(phone,'presence:online');
+assert.equal(recipient.messages.at(-1).status,'online');
+assert.equal(alarm,phone.session.presenceUntil);
+assert.equal(signals.nextPresenceAlarm(),alarm);
+console.log('Silent disconnect expiry, remaining devices, mutual friends and alarm scheduling verified');

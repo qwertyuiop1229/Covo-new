@@ -91,7 +91,9 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   if(!stream?.ready||socket?.readyState!==WebSocket.OPEN)return;
   const now=Date.now(),status=localStatus(lastActivity,now,hidden||document.hidden);
   if(status!==sentStatus||status!=='offline'&&now-sentAt>=presencePulse){
-   socket.send('presence:'+status);sentStatus=status;sentAt=now;
+   socket.send('presence:'+status);
+   if(status!==sentStatus)window.dispatchEvent(new CustomEvent('next-local-presence',{detail:{uid,status}}));
+   sentStatus=status;sentAt=now;
   }
   if(status==='offline')return;
   const changeAt=lastActivity+(status==='online'?awayAfter:offlineAfter);

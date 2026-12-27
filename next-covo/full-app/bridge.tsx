@@ -108,6 +108,7 @@ export function useCovoSession(){
  const {uid,data,room,container,perform}=p;
  const [discover,explore]=useState(false);
  const [online,present]=useState(()=>new Map(p.presence()));
+ const [localPresence,setLocalPresence]=useState<'online'|'idle'|'offline'>('online');
  const [saved,save]=useState<{version:number,value:Partial<User>}>();
  const profiles=(data as typeof data & {profiles?:Record<string,{version:number,value:Partial<User>}>}).profiles??{};
  const own=(saved?.version??0)>(profiles[uid]?.version??0)?saved:profiles[uid];
@@ -120,9 +121,11 @@ export function useCovoSession(){
     const next=new Map(prev);if(x.connected)next.set(x.uid,x.status==='idle'?'idle':'online');else next.delete(x.uid);return next;
    });
   };
+  const local=(e:Event)=>{const value=(e as CustomEvent).detail;if(value?.uid===uid)setLocalPresence(value.status)};
   window.addEventListener('next-signal',signal);
+  window.addEventListener('next-local-presence',local);
   present(new Map(p.presence()));
-  return ()=>window.removeEventListener('next-signal',signal);
+  return ()=>{window.removeEventListener('next-signal',signal);window.removeEventListener('next-local-presence',local)};
  },[uid]);
  const muteKey='next-mute/'+uid;
  const snapshot=useSyncExternalStore(subscribeMute,()=>{try{return localStorage.getItem(muteKey)}catch{return null}});
@@ -163,7 +166,9 @@ export function useCovoSession(){
  },[data,uid]);
  const users=Object.fromEntries(Object.entries(index.users).map(([id,user])=>{
   const value=id===uid?own?.value:profiles[id]?.value;
-  return [id,{...user,...value,serverNicknames:nicknames[id],status:id===uid?value?.status??'online':online.has(id)?value?.status&&value.status!=='online'?value.status:online.get(id)!:'offline'}];
+  const presence=id===uid?localPresence:online.get(id)??'offline';
+  const status=presence==='offline'?'offline':value?.status&&value.status!=='online'?value.status:presence;
+  return [id,{...user,...value,serverNicknames:nicknames[id],status}];
  }));
  const inbox=useSyncExternalStore(mentions.subscribe,mentions.current);
  useLayoutEffect(()=>{
