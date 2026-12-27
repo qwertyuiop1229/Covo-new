@@ -1,11 +1,12 @@
 import {channelUI} from './channel-ui.mjs';
 const labels={owner:'所有者',mod:'管理者',member:'メンバー',reader:'閲覧のみ',ban:'BAN中'};
 const notices={membership:'参加状況や権限が変わりました。最新の一覧をご確認ください。',invitation:'招待できませんでした。招待済みか、参加条件が変わりました。',full:'満員か、招待の有効期限が切れています。',title:'名前は1〜40文字で入力してください。'};
-export function guildUI({secondary,local,leave,uid,client,call,keys,agreement,sign,live,run,action,form,header,list,chat,hint,back,navigate}){
+export function guildUI({secondary,local,leave,uid,client,call,keys,agreement,sign,live,run,action,form,header,list,chat,hint,back,navigate,connection}){
  let room=null,active=false,draft='',share;
  let displayNames=new Map();
  const channel=channelUI({secondary,nickname:actor=>displayNames.get(actor),local,leave,client,call,keys,agreement,sign,live,run,chat,hint,form,action});
- let talking=false,selected=null;
+ let talking=false,selected=null,overview,overviewGeneration=0;
+ function invalidateOverview(){overview=undefined;overviewGeneration++}
  const clear=()=>{talking=false;channel.close()};
  const api=(cmd,fields={})=>call('guild',{cmd,client,room,...fields});
  function text(parent,value,tag='p'){
@@ -24,9 +25,13 @@ export function guildUI({secondary,local,leave,uid,client,call,keys,agreement,si
   return el;
  }
  async function show(me,updated){
+  const source=connection(),generation=overviewGeneration;
+  const reusable=!updated||overview?.data===updated;
   let data=updated??await api(room?'show':'index');
-  if(data.error){hint.textContent=notices.membership;room=null;data=await api('index')}
+  if(data.error){invalidateOverview();hint.textContent=notices.membership;room=null;data=await api('index')}
   if(!active||!list.isConnected)return;
+  if(!room||!reusable)invalidateOverview();
+  else if(source&&source===connection()&&generation===overviewGeneration)overview={room,source,data};
   const child=data.channels?.find(c=>c.id===selected);
   if(selected&&selected!==room&&!child){clear();selected=null}
   displayNames=new Map((data.people??[]).filter(p=>p.nickname).map(p=>[p.uid,p.nickname]));
@@ -171,9 +176,22 @@ export function guildUI({secondary,local,leave,uid,client,call,keys,agreement,si
    if(confirm('「'+data.title+'」から退出しますか？ 再参加には新しい招待が必要です。'))await change('leave',{target:uid});
   });
  }
- return {observeTyping:channel.observeTyping,typing:channel.typing,cancelTyping:channel.cancelTyping,clear,update:async rooms=>{const room=selected;if(talking&&rooms.has('edit/'+room))await channel.load(room);else if(talking){if(rooms.has("starting/"+room))channel.starting();if(rooms.has("keys/"+room))channel.prepare();if(rooms.has(room))await channel.changed();for(const delta of rooms)if(delta?.room===room)await channel.push(delta)}},viewing:(id,which)=>active&&talking&&room===id&&selected===which&&!!chat.querySelector('[data-timeline]'),get active(){return active},get room(){return room},exit(){share=undefined;clear();active=false;room=null},show,open:async (me,id=null,talk=false,view,which=id)=>{
+ return {observeTyping:channel.observeTyping,typing:channel.typing,cancelTyping:channel.cancelTyping,clear,update:async rooms=>{const room=selected;if(talking&&rooms.has('edit/'+room))await channel.load(room);else if(talking){if(rooms.has("starting/"+room))channel.starting();if(rooms.has("keys/"+room))channel.prepare();if(rooms.has(room))await channel.changed();for(const delta of rooms)if(delta?.room===room)await channel.push(delta)}},viewing:(id,which)=>active&&talking&&room===id&&selected===which&&!!chat.querySelector('[data-timeline]'),get active(){return active},get room(){return room},exit(){share=undefined;invalidateOverview();clear();active=false;room=null},show,invalidateOverview,open:async (me,id=null,talk=false,view,which=id,reuse=false)=>{
+   let cached;
+   // Text and announcement histories authorize the selected channel themselves.
+   if(reuse&&active&&talking&&overview?.room===id&&overview.source===connection()&&
+      !overview.data.people.some(person=>person.timeout)){
+    const child=overview.data.channels?.find(item=>item.id===which);
+    if(which===id||child&&[null,undefined,'text','announcement'].includes(child.kind))cached=overview.data;
+   }
    if(room!==id||!talk||selected!==which)clear();
    selected=which;
-   active=true;room=id;talking=talk;await show(me,view)
+   active=true;room=id;talking=talk;
+   try{await show(me,cached??view)}
+   catch(error){
+    if(!cached||error.message!=='membership')throw error;
+    invalidateOverview();
+    await show(me);
+   }
   }};
 }

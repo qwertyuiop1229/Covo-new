@@ -403,7 +403,8 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   if(!/^[a-z0-9_]{3,24}$/.test(name))throw Error('name');
   return name;
  };
- const servers=guildUI({secondary:!!parent,local,leave:()=>{if(socket?.readyState===1)socket.send("leave")},uid,client,call,keys,agreement,sign,live,run,action,form,header,list,chat,hint,back:refresh,navigate:showServer});
+ const servers=guildUI({secondary:!!parent,local,leave:()=>{if(socket?.readyState===1)socket.send("leave")},uid,client,call,keys,agreement,sign,live,run,action,form,header,list,chat,hint,back:refresh,navigate:showServer,
+  connection:()=>stream?.ready&&!document.hidden&&navigator.onLine?stream:undefined});
  let serverButton,registeredForChannels=false;
  const entry=()=>{serverButton=action(list,'サーバー',()=>servers.open(me));};
  let guilds,dirty=true,restore=true;
@@ -511,7 +512,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    if(a.serverId||a.modal?.serverId)chat.dataset.nextLoading='';
    current=roomShown=null;delete panel.dataset.dmView;chat.replaceChildren();dirty=true;
    const id=a.serverId??a.modal?.serverId;
-   try{await servers.open(me,id,a.type!=='SET_MODAL',undefined,a.channelId??id)}
+   try{await servers.open(me,id,a.type!=='SET_MODAL',undefined,a.channelId??id,a.type==='SELECT_CHANNEL')}
    finally{delete chat.dataset.nextLoading}
    if(a.modal?.type==='invite'){const menu=list.querySelector('details[data-invite]');if(menu)menu.open=true}
    return;
@@ -1035,6 +1036,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
      }
     }
     if(!rooms.size||!live()||stream!==c)continue;
+    if(rooms.has('guild')||rooms.has(null)||rooms.has(''))servers.invalidateOverview();
     invalidate(rooms);
    }
   }catch{}finally{if(stream===c){stream=null;if(live()&&!document.hidden&&!accessDenied&&navigator.onLine){

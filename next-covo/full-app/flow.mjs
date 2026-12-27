@@ -1032,6 +1032,48 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await post(mail,'限定投稿');await see(g,'限定投稿');
  console.log('private delivered');
  await g.setViewportSize({width:1280,height:800});
+ if(process.env.COVO_CHANNEL_SWITCH==='1'){
+  const marker=g.getByRole('log').getByText('限定投稿',{exact:true});
+  const general=async()=>{
+   await click(g,'一般');
+   await marker.waitFor({state:'hidden'});
+   await g.getByLabel('グループメッセージ',{exact:true}).waitFor();
+  };
+  const baseline=process.env.COVO_CHANNEL_SWITCH_BASELINE==='1';
+  const samples=[];
+  for(let i=0;i<7;i++){
+   await general();
+   const result=await measureChatOpen(g,'server',()=>channelLink.click(),marker);
+   assert.deepEqual(result.calls,baseline?['guild/show','channel/history']:['channel/history']);
+   samples.push(result);
+  }
+  const median=field=>samples.map(x=>x[field]).sort((a,b)=>a-b)[3];
+  console.log('channel switch median',JSON.stringify({
+   samples:samples.length,calls:samples[0].calls,requestBytes:median('requestBytes'),
+   responseBytes:median('responseBytes'),visibleMs:median('visibleMs')
+  }));
+  if(!baseline){
+   await general();
+   const endpoint='http://127.0.0.1:8795/direct';
+   let denied=false;
+   const rejectFirstHistory=async route=>{
+    const request=route.request();
+    const body=request.method()==='POST'?request.postDataJSON():null;
+    if(!denied&&body?.op==='channel'&&body.cmd==='history'&&body.room.startsWith('chn/')){
+     denied=true;
+     return route.fulfill({json:{error:'membership'},headers:{'Access-Control-Allow-Origin':new URL(g.url()).origin}});
+    }
+    return route.fallback();
+   };
+   await g.route(endpoint,rejectFirstHistory);
+   try{
+    const result=await measureChatOpen(g,'server',()=>channelLink.click(),marker);
+    assert.deepEqual(result.calls,['channel/history','guild/show','channel/history']);
+    assert.ok(denied);
+    console.log('channel switch reloads server overview after membership rejection');
+   }finally{await g.unroute(endpoint,rejectFirstHistory)}
+  }
+ }
  await post(mail,'@部員 お知らせ');await see(g,'@部員 お知らせ');
  const roleInbox=g.getByRole('button',{name:'受信ボックス',exact:true}).first();
  await roleInbox.click();
