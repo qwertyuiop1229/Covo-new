@@ -19,6 +19,7 @@ writeFileSync('wrangler.live.generated.json',JSON.stringify({
   PRIVATE_UI_REV:createHash('sha256').update(ui).digest('hex')},observability:{enabled:false},
  kv_namespaces:[{binding:'CHANNEL_MEDIA',id:'714453df75b74450b7ac26d01111a17a'}],
  services:[{binding:'NEXT_AUTH_ADMIN',service:'covo-next-auth-admin'}],
+ analytics_engine_datasets:[{binding:'MEDIA_METRICS',dataset:'covo_media_transfer'}],
  d1_databases:[{binding:'DIRECT',database_name:'covo-next-chat',database_id:'7bfc63cd-fa58-4877-bee0-302adcc57075'}],
  durable_objects:{bindings:[{name:'SIGNALS',class_name:'DirectSignals'}]},
  migrations:[{tag:'v1',new_sqlite_classes:['DirectSignals']}]

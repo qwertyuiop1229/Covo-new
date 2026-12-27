@@ -40,14 +40,20 @@ function Media({row}:{row:Row}){
  const request=useRef<{controller:AbortController;automatic:boolean}|null>(null);
  const format=attachmentPreviewType(row.body),image=format?.kind==='image';
  const address=useRef(''),smallAddress=useRef('');
+ const thumbnailRetryAt=useRef(0);
  async function load(automatic=false){
   if(request.current||address.current||!row.open)return;
   const controller=new AbortController();
   const current=request.current={controller,automatic};
   lock(true);fail(false);
   try{
-   if(automatic&&row.thumbnail){
-    const thumb=await row.thumbnail(controller.signal).catch(()=>undefined);
+   if(automatic&&row.thumbnail&&Date.now()>=thumbnailRetryAt.current){
+    const thumb=await row.thumbnail(controller.signal).catch(reason=>{
+     // A preview can be absent during upload or skipped by the storage budget.
+     if(!controller.signal.aborted&&reason instanceof Error&&reason.message==='access'){
+      thumbnailRetryAt.current=Date.now()+15000;
+     }
+    });
     if(controller.signal.aborted||!button.current?.isConnected)return;
     if(thumb){
      smallAddress.current=URL.createObjectURL(thumb);

@@ -12,10 +12,10 @@ const entry=`
  renderThread(document.querySelector('#log'),{uid:'owner',room:'test',direct:true,me:'owner',
   title:'試験',locked:false,waiting:false,observer:new IntersectionObserver(()=>{}),
   rows:[{seq:1,id:'image',mine:false,name:'friend',body:'sample.png',read:[],likes:[],
-   thumbnail:missing?async()=>{++report.thumbnail;throw Error('thumbnail unavailable')}:undefined,
+   thumbnail:missing?async()=>{++report.thumbnail;throw Error('access')}:undefined,
    open:signal=>new Promise((resolve,reject)=>{
     ++report.starts;
-    if(!missing&&report.starts===1){
+    if(report.starts===1){
      signal.addEventListener('abort',()=>{++report.aborts;reject(signal.reason)},{once:true});
     } else{
      ++report.completed;
@@ -77,11 +77,17 @@ for(const engine of [chromium,webkit]){
   await tile.locator('img').waitFor();
   assert.deepEqual(await page.evaluate(()=>window.transfer),{starts:2,aborts:1,completed:1});
   await page.goto(origin+'/?missing');
+  await tile.waitFor();
+  await page.waitForFunction(()=>window.transfer.starts===1);
+  await tile.evaluate(el=>{el.style.transform='translateX(-200vw)'});
+  await page.waitForFunction(()=>window.transfer.aborts===1);
+  await tile.and(page.locator('[aria-busy="false"]')).waitFor();
+  await tile.evaluate(el=>{el.style.transform=''});
   await tile.locator('img').waitFor();
-  assert.deepEqual(await page.evaluate(()=>window.transfer),{starts:1,aborts:0,completed:1,thumbnail:1});
+  assert.deepEqual(await page.evaluate(()=>window.transfer),{starts:2,aborts:1,completed:1,thumbnail:1});
   await tile.click();
   await page.getByRole('dialog',{name:'sample.png'}).getByRole('link',{name:'表示中のファイルを保存'}).waitFor();
-  assert.equal(await page.evaluate(()=>window.transfer.starts),1);
+  assert.equal(await page.evaluate(()=>window.transfer.starts),2);
   console.log(engine.name()+': canceled one off-screen image transfer, resumed when visible.');
  }finally{await browser.close()}
 }
