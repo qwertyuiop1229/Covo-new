@@ -105,7 +105,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
   confirmDelete = false,
   onReturn,
 }) => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'roles' | 'members' | 'emoji' | 'sticker'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'overview' | 'channels' | 'roles' | 'members' | 'emoji' | 'sticker'>(initialTab);
   const myUid = state.currentUserId;
   const isOwner = server.ownerId === myUid;
   const canManageServer = hasServerPermission(server, myUid, 'manageServer');
@@ -262,7 +262,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
   };
 
   const navItems: Array<{
-    id: 'overview' | 'roles' | 'members' | 'emoji' | 'sticker';
+    id: 'overview' | 'channels' | 'roles' | 'members' | 'emoji' | 'sticker';
     label: string;
     icon: React.ReactNode;
     badge?: number;
@@ -281,6 +281,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
       badge: server.memberIds.length,
     },
   ];
+  // Channel management is provided by the connected workspace.
   if (firebaseMode && (canCreateExpressions || canManageExpressions)) navItems.push(
     { id: 'emoji', label: '絵文字', icon: <Smile size={17} /> },
     { id: 'sticker', label: 'スタンプ', icon: <Sticker size={17} /> },

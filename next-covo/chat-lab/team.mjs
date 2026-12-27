@@ -8,7 +8,7 @@ export async function team({p,actor,uid,q,guard,tx,run,signal}){
  if(p.administrator)return denied;
  const roleTask=['roleSave','roleDrop','grant'].includes(cmd);
  if(forumTopic&&(typeof p.parent!=='string'||actor.role==='reader'))return denied;
- if(rev!==actor.rev||delegated&&!forumTopic&&!roleTask&&(!['channelAdd','channelEdit','channelDrop'].includes(cmd)||gate!==null||actor.role==='reader'))return denied;
+ if(rev!==actor.rev||delegated&&!forumTopic&&!roleTask&&(!['channelAdd','channelEdit','channelArrange','channelDrop'].includes(cmd)||gate!==null||actor.role==='reader'))return denied;
  const ops=[guard("SELECT 1 FROM guild_active WHERE room=? AND uid=? AND rev=? AND role=?",room,uid,rev,actor.role)];
  if(delegated&&roleTask){
   if(actor.role!=='member'||p.manageRoles||p.administrator)return denied;
@@ -85,6 +85,25 @@ export async function team({p,actor,uid,q,guard,tx,run,signal}){
     if(cmd==='channelEdit')ops.push(q('DELETE FROM next_channel_layout WHERE id=?',channel));
    }else ops.push(q('INSERT INTO next_channel_layout VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET category=excluded.category,kind=excluded.kind WHERE category<>excluded.category OR kind<>excluded.kind',channel,p.category.trim(),kind));
   }
+ }else if(cmd==='channelArrange'){
+  if(!name(id,64)||typeof p.category!=='string'||p.category!==''&&!name(p.category,32)||
+     p.before!=null&&(!name(p.before,64)||p.before===id))return denied;
+  const category=p.category.trim();
+  const ordered=await run(`SELECT c.id,c.gate,coalesce(l.category,'') category
+   FROM team_channels c LEFT JOIN next_channel_layout l ON l.id=c.id LEFT JOIN next_channel_order o ON o.id=c.id
+   WHERE c.server=? AND NOT EXISTS(SELECT 1 FROM next_threads t WHERE t.id=c.id)
+   ORDER BY coalesce(o.position,29),c.rowid`,room);
+  const moving=ordered.find(c=>c.id===id);
+  const before=p.before==null?undefined:ordered.find(c=>c.id===p.before);
+  if(!moving||delegated&&moving.gate!==null||p.before!=null&&(!before||before.category!==category||delegated&&before.gate!==null))return denied;
+  const next=ordered.filter(c=>c.id!==id);
+  const last=next.findLastIndex(c=>c.category===category);
+  next.splice(before?next.indexOf(before):last>=0?last+1:next.length,0,moving);
+  if(moving.category===category&&next.every((c,index)=>c===ordered[index]))return {room};
+  ops.push(q(`INSERT INTO next_channel_layout VALUES(?,?,'text')
+    ON CONFLICT(id) DO UPDATE SET category=excluded.category WHERE category<>excluded.category`,id,category),
+   ...next.map((c,index)=>q(`INSERT INTO next_channel_order VALUES(?,?)
+    ON CONFLICT(id) DO UPDATE SET position=excluded.position WHERE position<>excluded.position`,c.id,index)));
  }else if(cmd==='channelDrop'&&name(id,64)){
   const ids=[id,...(await run('SELECT t.id FROM next_threads t JOIN team_channels c ON t.id=c.id WHERE t.parent=? AND c.server=?',id,room)).map(x=>x.id)];
   // Bound statement count even when one parent owns every thread.
@@ -140,7 +159,7 @@ export async function team({p,actor,uid,q,guard,tx,run,signal}){
   ops.push(requireRole(id),guard('SELECT 1 FROM guild_active WHERE room=? AND uid=?',room,target),
    q(p.on?'INSERT OR IGNORE INTO team_grants VALUES(?,?,?)':'DELETE FROM team_grants WHERE server=? AND uid=? AND role=?',room,target,id));
  }else return denied;
- const action=({timeout:'timeout',channelAdd:p.parent?'threadCreated':'channelCreated',channelEdit:'channelUpdated',channelDrop:'channelDeleted',roleSave:'roleUpdated',roleDrop:'roleDeleted',grant:'rolesAssigned'})[cmd];
+ const action=({timeout:'timeout',channelAdd:p.parent?'threadCreated':'channelCreated',channelEdit:'channelUpdated',channelArrange:'channelUpdated',channelDrop:'channelDeleted',roleSave:'roleUpdated',roleDrop:'roleDeleted',grant:'rolesAssigned'})[cmd];
  ops.push(q('UPDATE guilds SET rev=rev+1 WHERE id=?',room),auditEntry(q,room,uid,action,target??created??id??'',title??'',cmd==='timeout'?p.minutes:null));
  if(!await tx(ops))return denied;
  for(const i of invalidated)signal(i.recipient);

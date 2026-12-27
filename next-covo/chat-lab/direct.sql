@@ -122,4 +122,5 @@ CREATE TRIGGER IF NOT EXISTS next_session_retry AFTER UPDATE OF cutoff ON users 
  INSERT INTO next_session_pending VALUES(NEW.uid,NEW.cutoff) ON CONFLICT(uid) DO UPDATE SET cutoff=excluded.cutoff;
 END;
 
+CREATE TABLE IF NOT EXISTS next_channel_order(id TEXT PRIMARY KEY REFERENCES team_channels(id) ON DELETE CASCADE, position INTEGER NOT NULL CHECK(position BETWEEN 0 AND 28)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS next_channel_layout(id TEXT PRIMARY KEY REFERENCES team_channels(id) ON DELETE CASCADE, category TEXT NOT NULL CHECK(length(category)<=32), kind TEXT NOT NULL CHECK(kind IN ('text','announcement'))) WITHOUT ROWID;

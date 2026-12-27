@@ -123,7 +123,9 @@ export function AccountDeletionPanel`)
       .replace("if (firebaseMode && (canCreateExpressions","navItems.splice(isOwner?3:1); if (firebaseMode && (canCreateExpressions")
       .replace('maxLength={COVO_LIMITS.SERVER_NAME_MAX}','maxLength={40}');
      assert.ok(src.includes('navItems.splice(isOwner?3:1)'));
-     return {contents:"import {useModeration} from '../../next-covo/full-app/roles';\nimport {fetchGuildAudit} from '../../next-covo/full-app/actions';\n"+src
+     return {contents:"import {ChannelManagement} from '../../next-covo/full-app/channel-management';\nimport {useModeration} from '../../next-covo/full-app/roles';\nimport {fetchGuildAudit} from '../../next-covo/full-app/actions';\n"+src
+      .replace("if (firebaseMode && (canCreateExpressions","if (canManageChannels) navItems.splice(1,0,{id:'channels',label:'チャンネル管理',icon:<span aria-hidden='true'>#</span>}); if (firebaseMode && (canCreateExpressions")
+      .replace("{activeTab === 'overview' && (","{activeTab === 'channels' && canManageChannels && <ChannelManagement key={server.id} dispatch={dispatch}/>} {activeTab === 'overview' && (")
       .replace('const firebaseMode = false;', 'const firebaseMode = false; const moderation=useModeration();')
       .replace(/    const user = auth.currentUser;\s*if \(!user \|\| user.uid !== myUid \|\| adminBusy\)/,'    if (adminBusy)')
       .replace('await updateServerAdministration(user, server.id, action); return true;', "if(!await moderation.apply(action))throw Error('権限またはメンバーの状態が変わりました。'); return true;")

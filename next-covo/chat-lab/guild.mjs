@@ -68,7 +68,7 @@ export async function guild(store,notify,s,p){
    return manageShare({p,room,uid,actor,permissions,q,guard,tx,one,run});
   }
   if(['destroy','answer','eventAdd','eventDrop'].includes(cmd))return community({room,uid,p,actor,run,q,guard,tx,signal});
-  if(['timeout','channelAdd','channelEdit','channelDrop','roleSave','roleDrop','grant'].includes(cmd))
+  if(['timeout','channelAdd','channelEdit','channelArrange','channelDrop','roleSave','roleDrop','grant'].includes(cmd))
    return team({p,actor,uid,q,guard,tx,run,signal});
   if(cmd==='overview'){
    if(actor.role==='reader'||actor.rev!==p.rev)return changed;
@@ -94,9 +94,9 @@ export async function guild(store,notify,s,p){
     AND EXISTS(SELECT 1 FROM guild_active WHERE room=? AND uid=? AND rev=?)
     ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'mod' THEN 1 WHEN 'ban' THEN 3 ELSE 2 END,h.name`,room,+owner,room,uid,actor.rev);
    const pendingQuery=()=>q(`SELECT recipient,ticket FROM guild_pending i WHERE room=? AND sender=? AND ${canInvite}`,room,uid);
-   const channelsQuery=q(`SELECT c.id,c.gate,(SELECT parent FROM next_threads WHERE id=c.id) parentId,g.title,g.description AS topic,m.role,l.category,coalesce(k.kind,l.kind) kind FROM team_channels c LEFT JOIN next_channel_layout l ON l.id=c.id LEFT JOIN guild_channel_types k ON k.id=c.id
+   const channelsQuery=q(`SELECT c.id,c.gate,(SELECT parent FROM next_threads WHERE id=c.id) parentId,g.title,g.description AS topic,m.role,l.category,coalesce(k.kind,l.kind) kind FROM team_channels c LEFT JOIN next_channel_layout l ON l.id=c.id LEFT JOIN guild_channel_types k ON k.id=c.id LEFT JOIN next_channel_order o ON o.id=c.id
     JOIN guilds g ON g.id=c.id JOIN members m ON m.room=c.id AND m.uid=? AND m.role NOT IN ('out','ban')
-    WHERE c.server=? ORDER BY c.rowid`,uid,room);
+    WHERE c.server=? ORDER BY coalesce(o.position,29),c.rowid`,uid,room);
    const [people,channels,pending=[]]=await store.readBatch([
     peopleQuery,channelsQuery,...(actor.role==='reader'?[]:[pendingQuery()])
    ]);
