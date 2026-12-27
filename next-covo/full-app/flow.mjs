@@ -1794,7 +1794,8 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await mail.unroute(releaseRoute);
  await mail.route(releaseRoute,route=>route.fulfill({json:{version:newerVersion,revision}}));
  await click(mail,'更新を確認する');
- const applyUpdate=mail.getByRole('button',{name:'再読み込みして更新'});
+ const releaseBanner=mail.getByRole('complementary',{name:'Covo の更新'});
+ const applyUpdate=releaseBanner.getByRole('button',{name:'今すぐ更新'});
  await applyUpdate.waitFor();
  const unchanged=mail.url();
  mail.once('dialog',dialog=>dialog.dismiss());

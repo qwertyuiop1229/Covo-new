@@ -31,26 +31,41 @@ export function useThreadDay(scroll:RefObject<HTMLDivElement|null>){
   const viewport=scroll.current;
   if(!viewport)return;
   let frame=0,timer=0;
+  let docked:Element|null=null;
+  const undock=()=>{docked?.removeAttribute('data-day-docked');docked=null};
   const update=()=>{
    frame=0;
-   const top=viewport.getBoundingClientRect().top;
+   undock();
+   const pinTop=viewport.getBoundingClientRect().top+6;
    const rows=Array.from(viewport.querySelectorAll<HTMLElement>('[data-message-day]'));
-   const index=rows.findIndex(el=>el.getBoundingClientRect().bottom>top+8);
-   const row=rows[index];
-   if(!row?.dataset.messageDay){show(false);return}
-   const isMarkerVisible=row.querySelector('.covo-day-divider')?.getBoundingClientRect().top;
-   if(isMarkerVisible!==undefined&&isMarkerVisible>=top&&isMarkerVisible<top+34){show(false);return}
-   const next=rows.slice(index+1).find(el=>el.dataset.messageDay!==row.dataset.messageDay)?.querySelector('.covo-day-divider');
-   const offset=next?Math.min(0,next.getBoundingClientRect().top-top-32):0;
+   let index=rows.findIndex(el=>el.getBoundingClientRect().bottom>pinTop);
+   const marker=(index:number)=>rows[index]?.querySelector('.covo-day-divider span')?.getBoundingClientRect();
+   const divider=marker(index);
+   if(divider&&divider.top>pinTop){
+    if(index===0){show(false);return}
+    index--;
+   }
+   const day=rows[index]?.dataset.messageDay;
+   if(!day){show(false);return}
+   const currentMarker=marker(index);
+   if(currentMarker&&currentMarker.top<=pinTop&&currentMarker.bottom>pinTop){
+    docked=rows[index].querySelector('.covo-day-divider span');
+    docked?.setAttribute('data-day-docked','');
+   }
+   const upcoming=rows.findIndex((row,i)=>i>index&&row.dataset.messageDay!==day);
+   const next=marker(upcoming);
+   // The in-flow date pushes the previous pill under the header and takes
+   // over at the same position, with no independent animation to catch up.
+   const offset=next?Math.min(0,next.top-pinTop-next.height*1.6):0;
    chip.current?.style.setProperty('--covo-day-offset',offset+'px');
-   setLabel(dayLabel(row.dataset.messageDay));
+   setLabel(dayLabel(day));
    show(true);
    window.clearTimeout(timer);
-   timer=window.setTimeout(()=>show(false),800);
+   timer=window.setTimeout(()=>{undock();show(false)},800);
   };
   const schedule=()=>{if(!frame)frame=requestAnimationFrame(update)};
   viewport.addEventListener('scroll',schedule,{passive:true});
-  return ()=>{viewport.removeEventListener('scroll',schedule);cancelAnimationFrame(frame);window.clearTimeout(timer)};
+  return ()=>{undock();viewport.removeEventListener('scroll',schedule);cancelAnimationFrame(frame);window.clearTimeout(timer)};
  },[scroll]);
  return {label,visible,chip};
 }
@@ -92,6 +107,9 @@ export function useSwipeReply(reply:(id:string)=>void,enabled:boolean){
   },
   onPointerUp:(event:PointerEvent<HTMLDivElement>)=>release(event,true),
   onPointerCancel:(event:PointerEvent<HTMLDivElement>)=>release(event,false),
-  onLostPointerCapture:(event:PointerEvent<HTMLDivElement>)=>release(event,false),
+  onLostPointerCapture:(event:PointerEvent<HTMLDivElement>)=>{
+   // The touch target loses its implicit capture when the scroller takes it.
+   if(event.target===event.currentTarget)release(event,false);
+  },
  };
 }

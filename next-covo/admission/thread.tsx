@@ -353,6 +353,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
  }
  const disabled=busy||m.locked;
  const dateHeader=useThreadDay(scroll);
+ const avatarSize=Math.round(prefs.fontSize*32/15);
  const swipe=useSwipeReply(id=>{answer(id);focusChatComposer(input.current)},!!m.send&&!disabled);
  function renderRow(r:Row,tile=false,grouped=false,showTime=true):React.ReactElement{
     const reacts=new Map<string,Set<string>>();
@@ -379,7 +380,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
     const pinMarker=r.pinned&&<div className="covo-pin-marker"><Pin size={14} aria-label="ピン留め済み"/></div>;
     if(r.album)return <div className="min-w-0">
      {m.direct&&!r.mine?<div data-dm="" data-mine="false" className="covo-message">
-      <AvatarWithStatus user={sender??profile(r.name)} size={32} showStatus={false}/>
+      <AvatarWithStatus user={sender??profile(r.name)} size={avatarSize} showStatus={false}/>
       <div className="min-w-0 flex-1 covo-attachment-album">{r.album.map(file=>renderRow(file,true))}</div>
      </div>:<>
       <p className="text-sm font-semibold"><ChatEmojiText text={r.name} inline/></p>
@@ -387,7 +388,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
      </>}
     </div>;
     return <article data-thread-row="" data-grouped={grouped||undefined} data-reply-id={!r.pending&&m.send?r.id:undefined} data-mine={r.mine} data-dm={m.direct?'':undefined} key={r.id} id={'next-'+r.id} tabIndex={-1} className="covo-message min-w-0" style={tile?{padding:0,margin:0}:undefined}>
-     {tile?<span hidden/>:<span className="covo-thread-avatar"><AvatarWithStatus user={sender??profile(r.name,r.mine?m.uid:r.name)} size={32} showStatus={false}/></span>}
+     {tile?<span hidden/>:<span className="covo-thread-avatar"><AvatarWithStatus user={sender??profile(r.name,r.mine?m.uid:r.name)} size={avatarSize} showStatus={false}/></span>}
      <div className="min-w-0 flex-1" style={tile?{width:"100%",maxWidth:"100%"}:undefined}>
       {r.reply&&<SecureReplyLink removed={!parent} label={parent&&parent.name+' · '+parent.body} jump={parent?()=>jump(parent.id):undefined}/>}
       {(!m.direct||r.mine)&&!tile&&!grouped&&<header className="covo-message-heading"><span className="covo-message-author text-sm font-semibold"><ChatEmojiText text={r.name} inline/></span>{!!r.posted&&<time>{messageTime(r.posted)}</time>}</header>}
@@ -447,7 +448,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
     </div>;
    }}/> }
    </List>
-  </div><div aria-hidden="true" className="covo-scroll-day" ref={dateHeader.chip} data-visible={dateHeader.visible||undefined}><span key={dateHeader.label}>{dateHeader.label}</span></div></div>
+  </div><div className="covo-scroll-day-track" aria-hidden="true"><div className="covo-scroll-day" ref={dateHeader.chip} data-visible={dateHeader.visible||undefined}><span>{dateHeader.label}</span></div></div></div>
   {typing&&<div className="px-2 pb-1 text-[11px] font-medium text-[var(--dc-text-muted)] flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-[var(--dc-green)] animate-pulse"/><span>{typing}</span></div>}
   {m.recoveryNote&&<p className="mx-4 my-3 text-sm text-[var(--dc-text-secondary)]" role="status">{m.recoveryNote}</p>}
   {m.retry&&<button type="button" className="covo-secondary self-start mx-4 my-2" onClick={m.retry}>もう一度確認</button>}

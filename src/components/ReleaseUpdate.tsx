@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { registerSW } from 'virtual:pwa-register';
 import { recordDiagnostic } from '../security/diagnostics';
 import { DEMO_ONLY } from '../buildMode';
+import { version } from '../../package.json';
+import { currentRelease, hasNewRelease, readRelease, releaseAvailableEvent, reloadRelease } from '../utils/appRelease';
 
 // Reloads are handled by controllerchange so other tabs can keep their drafts.
 function onNeedReload() {}
@@ -12,6 +14,17 @@ export function ReleaseUpdate() {
   const [offline, setOffline] = useState(false);
   const attempt = useRef<AbortController | null>(null);
   const changed = useRef(false);
+  const offered = useRef<Awaited<ReturnType<typeof readRelease>> | undefined>(undefined);
+
+  useEffect(() => {
+    const found = (event: Event) => {
+      offered.current = (event as CustomEvent<Awaited<ReturnType<typeof readRelease>>>).detail;
+      setFailed(false);
+      setStatus(value => value === 'applying' ? value : 'ready');
+    };
+    window.addEventListener(releaseAvailableEvent, found);
+    return () => window.removeEventListener(releaseAvailableEvent, found);
+  }, []);
 
   useEffect(() => {
     if (DEMO_ONLY || !import.meta.env.PROD || !('serviceWorker' in navigator)) return;
@@ -46,6 +59,7 @@ export function ReleaseUpdate() {
       if (previouslyControlled) {
         changed.current = true;
         setFailed(false);
+        if (attempt.current && currentRelease()) return;
         if (attempt.current && navigator.onLine && !document.hidden) {
           attempt.current.abort();
           attempt.current = null;
@@ -79,6 +93,7 @@ export function ReleaseUpdate() {
   async function update() {
     if (attempt.current) return;
     if (!navigator.onLine) { setOffline(true); return; }
+    if (!window.confirm('更新すると画面を再読み込みします。入力中や未保存の内容を確認しましたか？')) return;
     const controller = new AbortController();
     attempt.current = controller;
     setFailed(false);
@@ -95,6 +110,19 @@ export function ReleaseUpdate() {
     window.addEventListener('offline', retry, { signal: controller.signal });
     controller.signal.addEventListener('abort', () => window.clearTimeout(timeout), { once: true });
     try {
+      if (currentRelease() || offered.current) {
+        const release = await readRelease(controller.signal);
+        if (controller.signal.aborted || document.hidden) { retry(); return; }
+        if (!hasNewRelease(release, version) && !changed.current) { retry(); return; }
+        controller.abort();
+        attempt.current = null;
+        // The production worker handles notifications and does not cache app code.
+        void navigator.serviceWorker?.getRegistration().then(registration => {
+          registration?.waiting?.postMessage({ type: 'SKIP_WAITING' });
+        }).catch(() => {});
+        reloadRelease(release.revision);
+        return;
+      }
       const registration = await navigator.serviceWorker.getRegistration();
       if (controller.signal.aborted) return;
       if (document.hidden || !navigator.onLine) { retry(); return; }

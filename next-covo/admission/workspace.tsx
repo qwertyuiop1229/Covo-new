@@ -95,10 +95,10 @@ export function mountDirectory(box:HTMLElement,uid:string,perform:WorkspaceProps
  const shadow=host.attachShadow({mode:'open'});
  const css=document.createElement('link');css.rel='stylesheet';css.href=releaseAsset(render?'/shell.css':'/account.css');
  const view=document.createElement("div"),slot=document.createElement("slot");
- const startup=document.createElement("div"),mark=new Image(84,84);
+ const startup=document.createElement("div"),mark=new Image(124,124);
  startup.style.cssText="position:absolute;inset:0;display:grid;place-content:center";
  startup.setAttribute("role","status");startup.setAttribute("aria-label","Covoを開いています");
- mark.src="/covo-splash-mark.png";mark.alt="";startup.append(mark);
+ mark.src="/covo-splash-mark.png";mark.alt="";mark.style.cssText="display:block;width:clamp(90px,14vw,124px);height:auto";startup.append(mark);
  let styled=false,committed=false;
  const reveal=()=>{if(styled&&committed){view.style.visibility="";startup.remove()}};
  css.onload=()=>{styled=true;reveal()};

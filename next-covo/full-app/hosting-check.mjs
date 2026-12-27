@@ -24,6 +24,7 @@ try{
    if(url.origin!==origin){external.add(url.hostname);return r.abort()}
    if(url.pathname==='/__/firebase/init.json'&&failConfiguration)return r.fulfill({status:503,body:''});
    if(url.pathname==='/__/firebase/init.json')return r.fulfill({json:{projectId:'covo-talk',apiKey:'test-only',authDomain:'covo-talk.firebaseapp.com'}});
+   if(url.pathname==='/release.json')return r.fulfill({headers,json:JSON.parse(read('site/release.json'))});
    if(url.pathname==='/start.js')await startModuleGate;
    const file=url.pathname.slice(1)||'index.html';
    if(!/^[\w.-]+$/.test(file))return r.abort();
@@ -67,6 +68,13 @@ try{
    assert.equal(await recovery.count(),0);
    await page.getByRole('button',{name:'すでにアカウントをお持ちの方'}).click();
    assert.equal(await recovery.getAttribute('aria-expanded'),'false');
+   await page.goto(origin+'/?covo-update='+'0'.repeat(64)+'.old&accountSlot=1#talk',{waitUntil:'commit'});
+   await google.waitFor();
+   assert.ok(paths.has('/release.json'));
+   const updated=new URL(page.url());
+   assert.equal(updated.searchParams.get('accountSlot'),'1');
+   assert.equal(updated.searchParams.has('covo-update'),false);
+   assert.equal(updated.hash,'#talk');
    failConfiguration=true;
    await page.reload();
    await page.getByRole('heading',{name:'接続できませんでした',exact:true}).waitFor();
@@ -77,28 +85,30 @@ try{
   }
   await page.close();
  }
- for(const file of ['test-ui.html','test-ui.css','test-ui.js']){
-  const response=await fetch(origin+'/'+file,{cache:'no-store',signal:AbortSignal.timeout(10000)});
-  assert.equal(response.status,404,file);
- }
- const release=await fetch(origin+'/release.json',{cache:'no-store',signal:AbortSignal.timeout(10000)});
- assert.equal(release.status,200);
- assert.match(release.headers.get('cache-control')??'',/no-store/);
- const manifest=await release.json();
- assert.deepEqual(manifest,JSON.parse(read('site/release.json')));
- assert.equal(manifest.version,JSON.parse(read('../package.json')).version);
- assert.match(manifest.revision,/^[a-f0-9]{64}$/);
- const suffix='?v='+manifest.revision;
- for(const [path,file] of [['/','index.html'],['/admission.html','admission.html']]){
-  const response=await fetch(origin+path+'?covo-update='+manifest.revision+'.hosting-check',{signal:AbortSignal.timeout(10000)});
-  assert.equal(response.status,200);
-  assert.match(response.headers.get('cache-control')??'',/no-store/);
-  assert.equal(await response.text(),read('site/'+file).toString());
- }
- for(const file of ['start.js','admission.css','welcome.css','login.css','account.css','shell.css']){
-  const response=await fetch(origin+'/'+file+suffix,{signal:AbortSignal.timeout(10000)});
-  assert.equal(response.status,200,file);
-  assert.equal(await response.text(),read('site/'+file).toString(),file);
+ if(!process.argv.includes('--local')){
+  for(const file of ['test-ui.html','test-ui.css','test-ui.js']){
+   const response=await fetch(origin+'/'+file,{cache:'no-store',signal:AbortSignal.timeout(10000)});
+   assert.equal(response.status,404,file);
+  }
+  const release=await fetch(origin+'/release.json',{cache:'no-store',signal:AbortSignal.timeout(10000)});
+  assert.equal(release.status,200);
+  assert.match(release.headers.get('cache-control')??'',/no-store/);
+  const manifest=await release.json();
+  assert.deepEqual(manifest,JSON.parse(read('site/release.json')));
+  assert.equal(manifest.version,JSON.parse(read('../package.json')).version);
+  assert.match(manifest.revision,/^[a-f0-9]{64}$/);
+  const suffix='?v='+manifest.revision;
+  for(const [path,file] of [['/','index.html'],['/admission.html','admission.html']]){
+   const response=await fetch(origin+path+'?covo-update='+manifest.revision+'.hosting-check',{signal:AbortSignal.timeout(10000)});
+   assert.equal(response.status,200);
+   assert.match(response.headers.get('cache-control')??'',/no-store/);
+   assert.equal(await response.text(),read('site/'+file).toString());
+  }
+  for(const file of ['start.js','admission.css','welcome.css','login.css','account.css','shell.css']){
+   const response=await fetch(origin+'/'+file+suffix,{signal:AbortSignal.timeout(10000)});
+   assert.equal(response.status,200,file);
+   assert.equal(await response.text(),read('site/'+file).toString(),file);
+  }
  }
  const appearance=await browser.newPage({viewport:{width:320,height:568}});
  await appearance.setContent('<div id="host"></div>');

@@ -5,7 +5,7 @@ import {chromium,webkit} from "playwright";
 import {adapted} from "../full-app/original-view.mjs";
 const fixture=await build({
  plugins:[{name:"production-thread",setup(b){b.onLoad({filter:/thread\.tsx$/},()=>({contents:adapted(),resolveDir:import.meta.dirname,loader:"tsx"}))}}],
- stdin:{resolveDir:import.meta.dirname,loader:"tsx",contents:"import {renderThread} from \"./thread\";\nimport {bindNext} from \"../full-app/actions\";\nbindNext(async(op,data)=>{if(op===\"diagnostic\"){if(window.failReport){window.failReport=false;throw Error(\"offline\")}window.sent=data;}return {ok:true,expires:Date.now()+3600000}});\nwindow.draw=(direct,failed)=>renderThread(document.querySelector(\"#log\"),{direct,title:\"会話\",uid:\"qa\",me:\"qa\",room:String(direct),peer:{uid:'fixture-peer',name:'peer',profile:{avatarColor:'#324961',avatarUrl:window.fixtureAvatar}},waiting:false,locked:false,rows:[{id:\"row\",name:\"qa\",mine:true,body:\"hello\",seq:1,read:direct?['fixture-peer']:[],likes:[],react:async()=>new Promise(resolve=>window.finishReaction=resolve),remove:async()=>new Promise(resolve=>window.finishRecall=resolve)},...(direct?[{id:'incoming',name:'peer',mine:false,body:'peer body',posted:1766801100,seq:2,read:[],likes:[]}]:[])],observer:new IntersectionObserver(()=>{}),send:async(text,files,reply,id,progress)=>{if(window.pauseAttachment&&files.length){progress(files.length,files.length);await new Promise(resolve=>window.finishUpload=resolve)}window.message=text;window.attachments=await Promise.all(files.map(async f=>({name:f.name,type:f.type,size:f.size,sha:Array.from(new Uint8Array(await crypto.subtle.digest(\"SHA-256\",await f.arrayBuffer()))).join(\",\")})));window.files=files;if(window.failSend){await new Promise(resolve=>window.releaseSend=resolve);return false}return true},backup:direct?()=>{window.backup=true}:undefined,decryptFailed:failed});"},
+ stdin:{resolveDir:import.meta.dirname,loader:"tsx",contents:"import {renderThread} from \"./thread\";\nimport {load} from \"./display\";\nwindow.setFont=fontSize=>{localStorage.setItem(\"next-display/qa\",JSON.stringify({...load(\"qa\"),fontSize}));window.dispatchEvent(new Event(\"next-display\"))};\nimport {bindNext} from \"../full-app/actions\";\nbindNext(async(op,data)=>{if(op===\"diagnostic\"){if(window.failReport){window.failReport=false;throw Error(\"offline\")}window.sent=data;}return {ok:true,expires:Date.now()+3600000}});\nwindow.draw=(direct,failed)=>renderThread(document.querySelector(\"#log\"),{direct,title:\"会話\",uid:\"qa\",me:\"qa\",room:String(direct),peer:{uid:'fixture-peer',name:'peer',profile:{avatarColor:'#324961',avatarUrl:window.fixtureAvatar}},waiting:false,locked:false,rows:[{id:\"row\",name:\"qa\",mine:true,body:\"hello\",seq:1,read:direct?['fixture-peer']:[],likes:[],react:async()=>new Promise(resolve=>window.finishReaction=resolve),remove:async()=>new Promise(resolve=>window.finishRecall=resolve)},...(direct?[{id:'incoming',name:'peer',mine:false,body:'peer body',posted:1766801100,seq:2,read:[],likes:[]}]:[])],observer:new IntersectionObserver(()=>{}),send:async(text,files,reply,id,progress)=>{if(window.pauseAttachment&&files.length){progress(files.length,files.length);await new Promise(resolve=>window.finishUpload=resolve)}window.message=text;window.attachments=await Promise.all(files.map(async f=>({name:f.name,type:f.type,size:f.size,sha:Array.from(new Uint8Array(await crypto.subtle.digest(\"SHA-256\",await f.arrayBuffer()))).join(\",\")})));window.files=files;if(window.failSend){await new Promise(resolve=>window.releaseSend=resolve);return false}return true},backup:direct?()=>{window.backup=true}:undefined,decryptFailed:failed});"},
  format:"iife",jsx:"automatic",bundle:true,write:false
 });
 let videoSource;
@@ -14,7 +14,7 @@ for(const engine of [chromium,webkit]){
  const browser=await engine.launch();
  try{
   for(const width of [375,1280]){
-   const page=await browser.newPage({viewport:{width,height:800}});
+   const page=await browser.newPage({viewport:{width,height:800},hasTouch:width===1280});
    let release;const paused=new Promise(resolve=>{release=resolve});
    await page.route("**/*",async route=>{
     const file=new URL(route.request().url()).pathname.slice(1);
@@ -33,7 +33,8 @@ for(const engine of [chromium,webkit]){
    await composer.waitFor();
    const pane=page.locator(".covo-thread-surface > .covo-view");
    await page.evaluate(()=>document.documentElement.style.setProperty("--covo-keyboard-safe-bottom","21px"));
-   assert.equal(await pane.evaluate(el=>getComputedStyle(el).paddingBottom),"21px");
+   const tabletBrowser=await page.evaluate(()=>matchMedia("(display-mode: browser) and (any-pointer: coarse) and (min-width: 48rem)").matches);
+   assert.equal(await pane.evaluate(el=>getComputedStyle(el).paddingBottom),tabletBrowser?"15px":"21px");
    await page.evaluate(()=>document.documentElement.style.setProperty("--covo-keyboard-safe-bottom","0px"));
    assert.equal(await pane.evaluate(el=>getComputedStyle(el).paddingBottom),"0px");
    assert.equal(await page.getByText("暗号化 DM",{exact:true}).count(),0);
@@ -51,19 +52,53 @@ for(const engine of [chromium,webkit]){
     const init={bubbles:true,composed:true,pointerType,isPrimary:true,pointerId:1,clientX:140,clientY:160};
     el.closest('[role=log]').setPointerCapture=()=>{};
     el.dispatchEvent(new PointerEvent('pointerdown',init));
+    el.dispatchEvent(new PointerEvent('pointermove',{...init,clientX:140+dx*.5,clientY:160+dy*.5}));
+    el.dispatchEvent(new PointerEvent('lostpointercapture',init));
     el.dispatchEvent(new PointerEvent('pointermove',{...init,clientX:140+dx,clientY:160+dy}));
+    const article=el.closest('article');
+    const state=article.dataset.swiping,offset=article.style.getPropertyValue('--covo-swipe-x');
+    const background=getComputedStyle(article.querySelector('.covo-swipe-reply')).backgroundColor;
     el.dispatchEvent(new PointerEvent(type,{...init,clientX:140+dx,clientY:160+dy}));
+    return {state,offset,background};
    },{pointerType,dx,dy,type});
    await swipe('mouse',88);await swipe('touch',8,75);await swipe('touch',88,0,'pointercancel');
    assert.equal(await page.getByRole('button',{name:'返信を取り消す'}).count(),0);
    for(const dx of [-90,90]){
-    await swipe('touch',dx);
+    const dragged=await swipe('touch',dx);
+    assert.equal(dragged.state,'ready');
+    assert.equal(Math.sign(parseFloat(dragged.offset)),Math.sign(dx));
+    assert.equal(dragged.background,'rgb(27, 48, 73)');
     const cancel=page.locator('.covo-composer .covo-secure-reply button');
     await cancel.waitFor();
     await cancel.click();
    }
+   if(engine===chromium&&width===1280){
+    const session=await page.context().newCDPSession(page);
+    try{
+     const body=await incoming.getByText('peer body').boundingBox();
+     const x=Math.round(body.x+18),y=Math.round(body.y+body.height/2);
+     const touch=(type,offset)=>session.send('Input.dispatchTouchEvent',{type,touchPoints:offset===undefined?[]:[{x:x+offset,y}]});
+     await touch('touchStart',0);
+     for(const dx of [14,32,52,74,90])await touch('touchMove',dx);
+     assert.equal(await incoming.getAttribute('data-swiping'),'ready');
+     await touch('touchEnd');
+     const cancel=page.locator('.covo-composer .covo-secure-reply button');
+     await cancel.waitFor();
+     await cancel.click();
+    }finally{await session.detach()}
+   }
    const read=page.getByRole('button',{name:'既読',exact:true});
    const body=page.getByRole('log').getByText('hello',{exact:true});
+   const avatar=incoming.locator('.covo-thread-avatar > div');
+   const time=incoming.locator('time');
+   const fontSize=el=>el.evaluate(node=>parseFloat(getComputedStyle(node).fontSize));
+   const baseFont=await fontSize(time),baseAvatar=(await avatar.boundingBox()).width;
+   await page.evaluate(()=>window.setFont(18));
+   await page.waitForFunction(()=>document.querySelector('[data-timeline]').shadowRoot.querySelector('.covo-thread-surface').style.getPropertyValue('--covo-message-font')==='18px');
+   assert.ok(await fontSize(time)>baseFont);
+   assert.equal(await fontSize(read),await fontSize(time));
+   assert.ok((await avatar.boundingBox()).width>baseAvatar);
+   await page.evaluate(()=>window.setFont(15));
    const [a,b]=await Promise.all([body.boundingBox(),read.boundingBox()]);
    assert.ok(a&&b&&Math.abs(a.y+a.height/2-b.y-b.height/2)<24&&a.x+a.width<=b.x+1);
    await page.evaluate(()=>{window.fixtureAvatar='/covo.png';window.draw(true,false)});
