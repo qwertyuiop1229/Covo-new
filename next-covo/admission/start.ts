@@ -7,7 +7,7 @@ import {openRecoveryBackup} from '../../src/crypto/deviceLifecycle';
 import {unsubscribeFromWebPush,savedPush} from '../full-app/push';
 import {bindNext} from '../full-app/actions';
 import {lockGate} from './auth-bridge';
-import {authSession,finishStartup,personal,personalConsole} from './auth-session';
+import {authSession,consoleRequested,finishStartup,personal,personalConsole} from './auth-session';
 import {showLogin,waitForLoginStyle} from './login-ui';
 import {reviewerPanel,clearUI,settings} from './auth-ui';
 import {prove} from './device-proof';
@@ -534,10 +534,22 @@ async function confirmReviewer(user:User){
  }
  if(auth.currentUser!==user)throw Error('changed');
 }
-async function admin(user:User){
- screen('登録申請');leave();
- const adminDoc=(await getDocFromServer(doc(db,'reviewers',user.uid))).data();
- if(auth.currentUser!==user)return;
+const returnToChat=async()=>{location.assign(personal?'/#chat':'/?view=chat#talk')};
+async function admin(user:User,explicitConsole:boolean){
+ screen('登録申請');
+ const reviewerDoc=await getDocFromServer(doc(db,'reviewers',user.uid)).catch((error:unknown)=>{
+  if(auth.currentUser!==user)return;
+  const denied=(error as {code?:string}|null)?.code==='permission-denied';
+  screen('運営コンソールを開けません',denied
+   ?'このアカウントの運営権限を確認できませんでした。'
+   :'運営権限の確認に失敗しました。接続を確認して、もう一度お試しください。');
+  if(!denied)button('もう一度確認',refresh,true);
+  if(explicitConsole)button('チャットに戻る',returnToChat,denied);
+  leave();
+ });
+ if(!reviewerDoc||auth.currentUser!==user)return;
+ const adminDoc=reviewerDoc.data();
+ leave();
  const restricted=()=>{add('p','登録申請の承認には登録済みの署名端末と承認権限が必要です。');return reviewerPanel(box,alert,false)};
  if(adminDoc?.registrationSigner!==true||!(adminDoc.manageGrants===true||adminDoc.registrationAllowed===true))return restricted();
  if(!TRUSTED_PIN){
@@ -551,11 +563,11 @@ async function admin(user:User){
   if(adminDoc.standby){
    screen('承認に使う端末を変更しますか？','承認に使っていた端末が手元になければ、保存した管理者用コードで引き継げます。チャットを使いたい場合は「チャットを開く」を選んでください。','choose');
    button('管理者用コードで引き継ぐ',async()=>restoreStandby(user,adminDoc.standby),true);
-   button('チャットを開く',async()=>{location.assign('/#talk')});leave();return reviewerPanel(box,alert,false);
+   button('チャットを開く',returnToChat);leave();return reviewerPanel(box,alert,false);
   }
-  if(location.hash==='#manage'){
+  if(explicitConsole){
    screen('この端末では申請を承認できません','管理者用コードの準備がまだです。承認に使っている端末が手元にある場合は、運営コンソールで「承認用の端末の紛失に備える」を選んでください。使えない場合は署名端末の再登録が必要です。','choose');
-   button('チャットに戻る',async()=>{location.hash='talk';await refresh()},true);leave();return;
+   button('チャットに戻る',returnToChat,true);leave();return;
   }
   return restricted();
  }
@@ -627,10 +639,9 @@ async function refresh(){
  }
  const manual=!u.emailVerified;
  const route=new URL(location.href);
- const wantsConsole=route.hash==='#manage'||route.searchParams.get('view')==='manage';
+ const wantsConsole=consoleRequested(route);
  if(wantsConsole&&(manual||token.claims.covoReviewer!==true||token.signInProvider!=='google.com')){
   const eligible=!manual&&token.claims.covoReviewer===true;
-  const chatUrl=personal?'/#chat':'/?view=chat#talk';
   screen(eligible?'Googleで本人確認してください':'運営コンソールを開けません',
    eligible?'このアカウントに連携したGoogleアカウントを選ぶと、運営コンソールを開けます。':'運営権限のあるGoogleアカウントでログインしてください。','choose');
   if(eligible)button('Googleで確認して開く',async()=>{
@@ -644,7 +655,7 @@ async function refresh(){
    await refresh();
   },true);
   button('アカウントを選び直す',async()=>{if(auth.currentUser===u){await signOut(auth);login()}});
-  button('チャットに戻る',async()=>{location.assign(chatUrl)});
+  button('チャットに戻る',returnToChat);
   return;
  }
  if(manual&&token.signInProvider!=='password')return verification(u);
@@ -654,7 +665,7 @@ async function refresh(){
  if(auth.currentUser!==u||locked(u))return;
  if(reviewer&&(!personal||personalConsole)&&(wantsConsole||(!preferChat&&location.hash!=='#talk'))){
   consoleUid=u.uid;
-  return admin(u);
+  return admin(u,wantsConsole);
  }
  if(reviewer&&!personal)box.dataset.reviewer=u.uid;else delete box.dataset.reviewer;
  const ref=doc(db,'applications',u.uid);

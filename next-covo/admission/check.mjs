@@ -53,7 +53,7 @@ files['/login.css']=['text/css','../site/login.css'];
 for(const p of paths)files['/'+p]=[p.endsWith('.svg')?'image/svg+xml':p.endsWith('.png')?'image/png':'application/json','../site/'+p];
 const server=createServer((req,res)=>{
  if(direct&&/^\/\?invite=[a-zA-Z0-9_-]{4,32}$/.test(req.url))req.url='/';
- if(direct&&/^\/(?:admission\.html)?\?view=(?:chat|manage)$/.test(req.url))req.url='/friends';
+ if(direct&&/^\/(?:admission\.html)?\?view=(?:chat|manage)(?:&session=personal)?$/.test(req.url))req.url='/friends';
  if(full&&req.url==='/shell.css')return res.writeHead(200,{'Content-Type':'text/css'}).end(css);
  if(req.url==='/direct'&&liveRoute)return res.writeHead(403).end();
  if(req.url==='/direct'&&friends)return void friends.handle(req,res);
@@ -387,6 +387,23 @@ walkthrough: try{
    await mine.getByRole('link',{name:'チャットに戻る'}).click();
    await mine.locator('.covo-app-shell').first().waitFor();
    console.log('password session opens explicit console confirmation, Google resumes console, and returns to chat');
+   await env.withSecurityRulesDisabled(async c=>updateDoc(doc(c.firestore(),'reviewers/'+localId),{active:false}));
+   try{
+    await mine.goto(origin+'/admission.html?view=manage#manage');
+    await see(mine,'このアカウントの運営権限を確認できませんでした。');
+    await mine.getByRole('button',{name:'チャットに戻る'}).waitFor();
+    assert.equal(await mine.locator('.covo-app-shell').count(),0);
+   }finally{
+    await env.withSecurityRulesDisabled(async c=>updateDoc(doc(c.firestore(),'reviewers/'+localId),{active:true}));
+   }
+   await click(mine,'チャットに戻る');
+   await mine.locator('.covo-app-shell').first().waitFor();
+   await mine.goto(origin+'/admission.html?view=manage&session=personal');
+   await see(mine,'Googleで続ける');
+   assert.equal(await mine.getByRole('heading',{name:'運営コンソール'}).count(),0);
+   await mine.goto(origin+'/?view=chat#talk');
+   await mine.locator('.covo-app-shell').first().waitFor();
+   console.log('revoked console returns to chat after access is restored; personal console without hash uses its own login');
   }
   if(process.env.COVO_STANDBY_CHECK){
    await click(reviewer,'承認用の端末の紛失に備える');

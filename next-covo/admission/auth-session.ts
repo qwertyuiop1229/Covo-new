@@ -4,7 +4,8 @@ import {bindAuth} from './auth-bridge';
 
 declare const LOCAL:boolean;
 const url=new URL(location.href);
-export const personalConsole=url.pathname==='/admission.html'&&url.hash==='#manage'&&url.searchParams.get('session')==='personal';
+export const consoleRequested=(route:URL)=>route.hash==='#manage'||route.searchParams.get('view')==='manage';
+export const personalConsole=url.pathname==='/admission.html'&&consoleRequested(url)&&url.searchParams.get('session')==='personal';
 export const personal=url.hash==='#chat'||personalConsole;
 export const finishStartup=()=>document.documentElement.removeAttribute('data-covo-starting');
 
