@@ -105,6 +105,7 @@ async function open(width=390,tablet=false){
 const click=async(p,name)=>{
  if(name==='手元にないので管理者に頼む' || name==='バックアップから再開'){
   const alternative=p.getByRole('button',{name:'元の端末が使えない',exact:true});
+  await alternative.or(p.getByRole('button',{name,exact:true})).first().waitFor();
   if(await alternative.isVisible()){
    await alternative.click();
    if(name==='手元にないので管理者に頼む')name='管理者に申請する';
