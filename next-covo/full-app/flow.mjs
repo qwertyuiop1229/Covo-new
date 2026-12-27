@@ -57,6 +57,56 @@ async function composerSettings(sender,receiver,label,tabLabel){
  await quick.waitFor({state:'hidden'});
  console.log(tabLabel+' composer, IME, motion and keyboard passed');
 }
+async function resumeBurst(page,event,change,verify,isHistory){
+ const entered=Promise.withResolvers(),release=Promise.withResolvers(),received=Promise.withResolvers();
+ const reads=[];
+ let frames=0;
+ const capture=socket=>{
+  if(!socket.url().endsWith('/watch'))return;
+  socket.on('framereceived',({payload})=>{
+   if(payload===JSON.stringify(event)&&++frames===3)received.resolve();
+  });
+ };
+ const hold=async route=>{
+  const request=route.request();
+  if(request.method()!=='POST')return route.continue();
+  const body=request.postDataJSON();
+  if(isHistory(body))reads.push(request.postDataBuffer().length);
+  if(body.op==='list'){
+   entered.resolve();
+   await release.promise;
+  }
+  return route.continue();
+ };
+ const endpoint='http://127.0.0.1:8795/direct';
+ page.on('websocket',capture);
+ await page.route(endpoint,hold);
+ try{
+  await page.evaluate(()=>{
+   window.dispatchEvent(new Event('pagehide'));
+   window.dispatchEvent(new Event('pageshow'));
+   document.dispatchEvent(new Event('visibilitychange'));
+   window.dispatchEvent(new Event('online'));
+  });
+  const deadline=(promise,label)=>new Promise((resolve,reject)=>{
+   const timeout=setTimeout(()=>reject(Error(label)),10000);
+   promise.then(value=>{clearTimeout(timeout);resolve(value)});
+  });
+  await deadline(entered.promise,'Reconnect did not fetch the directory');
+  await change();
+  await deadline(received.promise,'Missing chat refresh signals');
+  release.resolve();
+  await verify();
+  await page.waitForTimeout(900);
+  console.log('resume burst',event.startsWith('dm/')?'DM':'channel','history requests',reads.length,'body bytes',reads.reduce((a,b)=>a+b,0));
+  assert.equal(reads.length,2);
+ }finally{
+  release.resolve();
+  await page.unroute(endpoint,hold);
+  page.off('websocket',capture);
+ }
+}
+
 export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host,liveTest,count,reviewer,password,email,selectGoogle,expireDeviceRequest}){
  let requests=0;
  for(const p of [mail,g]){
@@ -562,6 +612,21 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   mail.off('request',measure);
   console.log('three resume events, directory calls',lists);
   assert.equal(lists,1);
+  if(liveTest){
+   const {room}=await liveTest.db.prepare('SELECT room FROM friends WHERE welcome IS NOT NULL').first();
+   const messages=['復帰試験 1','復帰試験 2','復帰試験 3'];
+   await resumeBurst(mail,room,async()=>{
+    for(const text of messages){
+     await g.getByLabel('メッセージ',{exact:true}).fill(text);
+     await click(g,'暗号化して送信');
+     await g.getByRole('log').getByText(text,{exact:true}).waitFor();
+    }
+   },async()=>{
+    const timeline=mail.getByRole('log');
+    await timeline.getByText(messages.at(-1),{exact:true}).waitFor();
+    assert.deepEqual(await timeline.getByText(/^復帰試験 [123]$/).allTextContents(),messages);
+   },body=>body.op==='pull'&&body.room===room);
+  }
  }
  if(process.env.COVO_SEVEN==='1'){
   const old=await mail.context().newPage();
@@ -965,6 +1030,25 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await post(mail,'サーバーテストA');await see(g,'サーバーテストA');
  await post(g,'サーバーテストB');await see(mail,'サーバーテストB');
  await see(g,'既読 1');
+ if(process.env.COVO_RESUME==='1'){
+  const {room}=await liveTest.db.prepare("SELECT id AS room FROM guilds WHERE title='放課後'").first();
+  const sent=mail.getByRole('log').getByText('サーバーテストB',{exact:true});
+  await resumeBurst(g,'edit/'+room,async()=>{
+   for(const name of ['ピン留め','ピン留めを外す','ピン留め']){
+    await sent.click({button:'right'});
+    await mail.getByLabel('メッセージの操作').getByRole('button',{name,exact:true}).click();
+    await mail.getByRole('log').getByLabel('ピン留め済み',{exact:true}).waitFor({state:name==='ピン留め'?'visible':'hidden'});
+   }
+  },async()=>{
+   await g.getByRole('log').getByLabel('ピン留め済み',{exact:true}).waitFor();
+   await g.getByRole('button',{name:'ピン留め一覧',exact:true}).click();
+   await g.getByLabel('ピン留め済みのメッセージ').getByText(/サーバーテストB/).waitFor();
+   await g.getByRole('button',{name:'ピン留め一覧',exact:true}).press('Escape');
+  },body=>body.op==='channel'&&body.cmd==='history'&&body.room===room);
+  await sent.click({button:'right'});
+  await mail.getByLabel('メッセージの操作').getByRole('button',{name:'ピン留めを外す',exact:true}).click();
+  await g.getByRole('log').getByLabel('ピン留め済み',{exact:true}).waitFor({state:'hidden'});
+ }
  const sentForPin=mail.getByRole('log').getByText('サーバーテストA',{exact:true});
  await sentForPin.click({button:'right'});
  await mail.getByLabel('メッセージの操作').getByRole('button',{name:'ピン留め',exact:true}).click();

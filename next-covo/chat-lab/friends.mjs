@@ -936,6 +936,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  let failures=0,reconnect;
  async function watch(){
   const c=stream=new AbortController();
+  let queued;
   try{
    const r=await call('watch',{client,push:true,ownRead:true,social:!!home},c.signal);
    let carry='';const decoder=new TextDecoder();
@@ -971,7 +972,15 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
       rooms.delete(event);
      }
     }
-    if(rooms.size&&live()&&stream===c)void run(async()=>{
+    if(!rooms.size||!live()||stream!==c)continue;
+    const only=rooms.size===1?rooms.values().next().value:null;
+    const room=typeof only==='string'&&(only.startsWith('dm/')||only.startsWith('edit/'))?only:null;
+    // Repeated hints for the same room will read the same latest state when
+    // this work starts. A hint received during that read must run again.
+    if(room!==null&&queued?.room===room)continue;
+    const batch=queued={room};
+    void run(async()=>{
+     if(queued===batch)queued=undefined;
      if(stream!==c)return;
      if(home)window.dispatchEvent(new CustomEvent('next-invalid',{detail:[...rooms]}));
      if(rooms.has('guild'))dirty=true;
