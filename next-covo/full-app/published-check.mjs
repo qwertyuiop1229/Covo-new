@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 const read=f=>readFileSync(new URL('../'+f,import.meta.url));
 const headers=Object.fromEntries(JSON.parse(read('firebase.json')).hosting.headers[0].headers.map(({key,value})=>[key,value]));
 const origin='https://covo-talk.web.app';
+const hosting=process.env.COVO_HOSTING_PREVIEW??origin;
+assert.ok(hosting===origin||/^https:\/\/covo-talk--[a-z0-9-]+\.web\.app$/.test(hosting),'Expected a Covo Hosting URL');
 const cache=new Map(),legacy=process.argv.includes('--legacy');
 async function asset(path){
  if(!cache.has(path)){
@@ -14,8 +16,11 @@ async function asset(path){
    cache.set(path,data);
    return data;
   }
-  const response=await fetch(origin+'/'+path,{redirect:'error'});
+  const response=await fetch(hosting+'/'+path,{redirect:'error'});
   assert.equal(response.status,200,path);
+  assert.equal(response.headers.get('content-security-policy'),headers['Content-Security-Policy'],path);
+  const expectedCache=/^app-[A-Z0-9]{8}\.js$/.test(path)?'private, max-age=604800, immutable':'no-store';
+  assert.equal(response.headers.get('cache-control'),expectedCache,path);
   cache.set(path,Buffer.from(await response.arrayBuffer()));
  }
  return cache.get(path);
@@ -60,8 +65,11 @@ try{
     const source=bytes.toString().replace(/\\u([0-9a-f]{4})/gi,(_,hex)=>String.fromCharCode(parseInt(hex,16)));
     assert.doesNotMatch(source,/通報センター|サーバー設定|ダイレクトメッセージ|チャットに戻る|新着メッセージ/);
    }
-   for(const file of ['workspace.js','operator.js','app-RSL6KESG.js','app-JDUKSFRO.js'])
-    assert.equal((await fetch(origin+'/'+file,{redirect:'error'})).status,404,file);
+   for(const file of ['workspace.js','operator.js','app-RSL6KESG.js','app-JDUKSFRO.js']){
+    const response=await fetch(hosting+'/'+file,{redirect:'error'});
+    assert.equal(response.status,404,file);
+    assert.equal(response.headers.get('cache-control'),'no-store',file);
+   }
   }
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await page.context().close();
