@@ -754,7 +754,16 @@ await isolated(async(store,mf,restart)=>{
   const uploadPreview=()=>media.put(a.s,room,post.id,0,-1,preview);
   await assert.rejects(uploadPreview(),/denied/);
   await run("INSERT INTO media_usage VALUES('put',unixepoch()/86400,799)");
+  const digest=Buffer.from(await crypto.subtle.digest('SHA-256',parts[0])).toString('hex');
+  const status=(session=a.s,hash=digest)=>media.status(session,room,post.id,0,0,hash);
+  assert.equal(await status(),false);
   await upload(0);await assert.rejects(get(last,1));await upload(0);
+  assert.equal(await status(),true);
+  assert.equal(await status(a.s,'0'.repeat(64)),false);
+  await assert.rejects(status(last.s),/denied/);
+  await run("INSERT INTO next_limits VALUES(?,'attachment',unixepoch()+60)",a.s.uid);
+  await assert.rejects(status(),/denied/);
+  await run('DELETE FROM next_limits WHERE uid=?',a.s.uid);
   await assert.rejects(upload(1),/media-limit/);
   assert.equal((await kv.list()).keys.length,1);
   await run("UPDATE media_usage SET day=day-1 WHERE op='put'");

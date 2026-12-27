@@ -41,7 +41,12 @@ await isolated(async(store,mf,restart)=>{
  const mediaKv=await mf.getKVNamespace('MEDIA');
  const trial=await channelFiles(store,mediaKv,false,true,{thumbnails:true});
  await assert.rejects(trial.put(base,room,id,0,-1,new ArrayBuffer(33)),/denied/);
- await trial.put(base,room,id,0,0,new ArrayBuffer(100));
+ const original=new ArrayBuffer(100);
+ const digest=Buffer.from(await crypto.subtle.digest('SHA-256',original)).toString('hex');
+ assert.equal(await trial.status(base,room,id,0,0,digest),false);
+ await trial.put(base,room,id,0,0,original);
+ assert.equal(await trial.status(base,room,id,0,0,digest),true);
+ await assert.rejects(trial.status(reader,room,id,0,0,digest),/denied/);
  await trial.put(base,room,id,0,-1,new ArrayBuffer(33));
  assert.equal((await trial.get(reader,room,id,0,-1)).byteLength,33);
  await run("UPDATE devices SET revoked=1 WHERE id='bb'");
@@ -54,6 +59,7 @@ await isolated(async(store,mf,restart)=>{
   op:'delete',reference:entry.actions.reference,reason:'thumbnail test cleanup',requestId:crypto.randomUUID(),
  });
  assert.equal(deletes.cleanupTags.length,2);
+ await assert.rejects(trial.status(base,room,id,0,0,digest),/denied/);
  for(const part of [0,-1])await assert.rejects(trial.get(reader,room,id,0,part),/denied/);
  await trial.sweep(deletes.cleanupTags);
  assert.equal((await mediaKv.list()).keys.length,0);

@@ -52,7 +52,7 @@ function appliesTo(c,tester){
 export function permitted(c,user,p){
  const tester=c.testers.includes(user),m=appliesTo(c,tester)?activeMaintenance(c):defaultServiceStatus().maintenance;
  const feature=p.op==='file'?'attachments':p.op==='reports'?'reports':p.op==='channel'?'groups':['send','pull','dmAction','restore','restored'].includes(p.op)?'dm':null;
- return !m.all&&!(m.registration&&p.op==='register')&&!(m.send&&(p.op==='send'&&p.event?.kind==='post'||p.op==='channel'&&p.cmd==='publish'||p.op==='guild'&&p.cmd==='channelAdd'&&p.forumTopic===true))&&!(m.attachment&&p.op==='file'&&p.cmd==='put')&&!(m.serverCreate&&p.op==='guild'&&p.cmd==='create')&&(!feature||isFeatureReleased({rollout:c.rollout,tester},feature));
+ return !m.all&&!(m.registration&&p.op==='register')&&!(m.send&&(p.op==='send'&&p.event?.kind==='post'||p.op==='channel'&&p.cmd==='publish'||p.op==='guild'&&p.cmd==='channelAdd'&&p.forumTopic===true))&&!(m.attachment&&p.op==='file'&&['put','status'].includes(p.cmd))&&!(m.serverCreate&&p.op==='guild'&&p.cmd==='create')&&(!feature||isFeatureReleased({rollout:c.rollout,tester},feature));
 }
 export async function moderate(db,actor,p,flags,onPending){
  const q=(sql,...args)=>db.prepare(sql).bind(...args);

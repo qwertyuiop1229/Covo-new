@@ -23,9 +23,27 @@ export async function channelFiles(store,kv,install=true,dm=false,{thumbnails=fa
  function validate(slot,part){
   if(!Number.isInteger(slot)||slot<0||slot>4||!(part===0||part===1||part===-1&&thumbnails))throw Error('part');
  }
+ const uploadAllowed=" AND NOT EXISTS(SELECT 1 FROM next_limits l WHERE l.uid=r.uid AND l.feature IN ('attachment','send') AND l.until>unixepoch())";
+ function uploadSource(original=''){
+  return dm?` FROM events t JOIN access r ON r.room=t.room AND r.uid=t.actor${original}
+     WHERE t.room=? AND t.id=? AND t.grouped=0 AND t.kind='post' AND t.wire<>'' AND r.frozen=0 AND r.epoch=t.epoch AND r.device=? AND r.uid=? AND r.pub=? AND json_extract(t.wire,'$.device')=r.device`:`
+    FROM channel_posts t JOIN channel_roster r ON r.room=t.room AND r.device=t.device${original}
+    WHERE t.room=? AND t.id=? AND t.body<>'' AND t.epoch=r.epoch AND r.device=? AND r.uid=? AND r.pub=? AND r.role<>'reader'
+   `;
+ }
+ const partTag=(room,id,slot,part,digest)=>['next',room,id,slot,part,digest].join('/');
  const activeOriginal=` AND EXISTS(SELECT 1 FROM channel_parts base WHERE base.room=x.room AND base.post=x.post
   AND base.slot=x.slot AND base.part=0 AND base.ready=1 AND base.expires>unixepoch())`;
  return {
+  async status(s,room,id,slot,part,digest){
+   validate(slot,part);
+   if(part<0)throw Error('part');
+   const [grant]=await run(`SELECT EXISTS(SELECT 1 FROM channel_parts x WHERE x.room=t.room AND x.post=t.id
+    AND x.slot=? AND x.part=? AND x.tag=? AND x.ready=1 AND x.expires>unixepoch()) ready
+    ${uploadSource()} ${uploadAllowed}`,slot,part,partTag(room,id,slot,part,digest),room,id,s.device,s.uid,s.pub);
+   if(!grant)throw Error('denied');
+   return !!grant.ready;
+  },
   async put(s,room,id,slot,part,data,expected){
    validate(slot,part);
    const thumbnail=part===-1;
@@ -33,19 +51,14 @@ export async function channelFiles(store,kv,install=true,dm=false,{thumbnails=fa
    if(!(data instanceof ArrayBuffer)||data.byteLength<=ATTACHMENT_TAG_BYTES||data.byteLength>limit+ATTACHMENT_TAG_BYTES)throw Error('size');
    const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),b=>b.toString(16).padStart(2,'0')).join('');
    if(expected!==undefined&&digest!==expected)throw Error('digest');
-   const tag=['next',room,id,slot,part,digest].join('/');
+   const tag=partTag(room,id,slot,part,digest);
    const args=[room,id,slot,part];
    await run('DELETE FROM channel_parts WHERE (room,post,slot,part) IN (SELECT room,post,slot,part FROM channel_parts WHERE expires<=unixepoch() ORDER BY expires LIMIT 12)');
    const quota=" AND ((SELECT coalesce(sum(bytes),0) FROM channel_parts WHERE expires>unixepoch())+?<=805306368 OR EXISTS(SELECT 1 FROM channel_parts WHERE room=? AND post=? AND tag=?))";
    const original=thumbnail?` JOIN channel_parts base ON base.room=t.room AND base.post=t.id
     AND base.slot=? AND base.part=0 AND base.ready=1 AND base.expires>unixepoch()`:'';
-   const source=dm?` FROM events t JOIN access r ON r.room=t.room AND r.uid=t.actor${original}
-     WHERE t.room=? AND t.id=? AND t.grouped=0 AND t.kind='post' AND t.wire<>'' AND r.frozen=0 AND r.epoch=t.epoch AND r.device=? AND r.uid=? AND r.pub=? AND json_extract(t.wire,'$.device')=r.device`:`
-    FROM channel_posts t JOIN channel_roster r ON r.room=t.room AND r.device=t.device${original}
-    WHERE t.room=? AND t.id=? AND t.body<>'' AND t.epoch=r.epoch AND r.device=? AND r.uid=? AND r.pub=? AND r.role<>'reader'
-   `;
    const expiry=thumbnail?'base.expires':'unixepoch()+259200';
-   const [saved]=await run(`INSERT INTO channel_parts SELECT t.room,t.id,?,?,?,${expiry},0,? ${source} AND NOT EXISTS(SELECT 1 FROM next_limits l WHERE l.uid=r.uid AND l.feature IN ('attachment','send') AND l.until>unixepoch()) ${quota}
+   const [saved]=await run(`INSERT INTO channel_parts SELECT t.room,t.id,?,?,?,${expiry},0,? ${uploadSource(original)} ${uploadAllowed} ${quota}
     ON CONFLICT(room,post,slot,part) DO UPDATE SET tag=excluded.tag WHERE channel_parts.tag=excluded.tag AND channel_parts.expires>unixepoch()
     RETURNING expires,ready`,slot,part,tag,data.byteLength,...(thumbnail?[slot]:[]),room,id,s.device,s.uid,s.pub,data.byteLength,room,id,tag);
    if(!saved){

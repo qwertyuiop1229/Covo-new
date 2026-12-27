@@ -388,7 +388,12 @@ export default {
      }
      return new Response(part,{headers:{...headers,'Content-Type':'application/octet-stream','X-Content-Type-Options':'nosniff'}});
     }
-    if(p.cmd!=='put'||!fileHeader||typeof p.digest!=='string'||!/^[0-9a-f]{64}$/.test(p.digest))return reject();
+    if(typeof p.digest!=='string'||!/^[0-9a-f]{64}$/.test(p.digest))return reject();
+    if(p.cmd==='status'&&!fileHeader){
+     const ready=await files.status(s,p.room,p.id,0,p.part,p.digest);
+     return Response.json({ready},{headers:{...headers,'Cache-Control':'no-store'}});
+    }
+    if(p.cmd!=='put'||!fileHeader)return reject();
     await files.put(s,p.room,p.id,0,p.part,await req.arrayBuffer(),p.digest);
     return Response.json({ok:true},{headers});
    }

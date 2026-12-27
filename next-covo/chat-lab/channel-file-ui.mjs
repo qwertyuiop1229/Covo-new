@@ -72,7 +72,7 @@ export async function attachmentPicker(s,hint,action){
    return;
   }
   const parts=await s.local.parts(queue);
-  s.files=stored.files.map(f=>({...f,data:{text:f.text,parts:parts[f.index],preview:parts.previews?.[f.index]},
+  s.files=stored.files.map(f=>({...f,resumePart:!!f.post,data:{text:f.text,parts:parts[f.index],preview:parts.previews?.[f.index]},
    file:{name:fileInfo(f.text).meta[0].name}}));
   s.warn('送信途中の添付があります。確認して送信を押すと続きから再開します。');
   draw();
@@ -103,8 +103,14 @@ export async function upload(s,call,publish,live){
   if(!live()||!s.lines.some(x=>x.id===f.post.id))throw Error('removed');
   for(let i=f.next??0;i<f.data.parts.length;i++){
    const part=f.data.parts[i];
-   await call('file',{cmd:'put',room:s.room,epoch:s.epoch,id:f.post.id,part:i,digest:await digest(part)},undefined,part);
+   const fields={room:s.room,epoch:s.epoch,id:f.post.id,part:i,digest:await digest(part)};
+   const ready=f.resumePart&&(await call('file',{cmd:'status',...fields})).ready===true;
+   if(!live())throw Error('removed');
+   // A lost response can leave the part committed remotely and unconfirmed here.
+   f.resumePart=true;
+   if(!ready)await call('file',{cmd:'put',...fields},undefined,part);
    f.next=i+1;await s.checkpoint();
+   f.resumePart=false;
   }
   if(f.data.preview&&live()){
    const part=f.data.preview;

@@ -1310,6 +1310,7 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
 
  await inbox.click();
  console.log('mention in original inbox passed');
+ if(process.env.COVO_UPLOAD_RESUME==='1')await verifyUploadResume(g,mail,liveTest);
  await mail.getByText('サーバーテストB',{exact:true}).click({button:'right'});
  await click(mail,'❤️ でリアクション');await g.locator('.covo-reaction-chip').waitFor();
  await click(mail,'メンバー管理');
@@ -1321,7 +1322,7 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await g.getByRole('log').waitFor({state:'detached'});
  assert.equal(await g.getByText('サーバーテストA',{exact:true}).count(),0);
  const posts=(await liveTest.db.prepare("SELECT * FROM channel_posts WHERE room LIKE 'srv/%'").all()).results;
- assert.equal(posts.length,(process.env.COVO_SETTINGS_TEST?6:4)+1+(process.env.COVO_ATTACHMENT_CHECK==='1'?7:0));assert.doesNotMatch(JSON.stringify(posts),/サーバーテスト|参加前の本文|@sora|の未読確認|のEnter送信/);
+ assert.equal(posts.length,(process.env.COVO_SETTINGS_TEST?6:4)+1+(process.env.COVO_ATTACHMENT_CHECK==='1'?7:0)+(process.env.COVO_UPLOAD_RESUME==='1'?3:0));assert.doesNotMatch(JSON.stringify(posts),/サーバーテスト|参加前の本文|@sora|の未読確認|のEnter送信/);
  await click(mail,'ダイレクトメッセージ');
  await mail.locator('.covo-dm-item .covo-directory-row').filter({hasText:'dev'}).first().click();
  await see(mail,'返信です');
@@ -1983,6 +1984,106 @@ async function verifyMediaTransport(sender,recipient,liveTest,operator){
  }
  recipient.off('request',measure);
  console.log('media transport: original checksums, compressed sizes, playback, default quality and fallback notice passed');
+}
+async function verifyUploadResume(sender,recipient,liveTest){
+ const {mkdtempSync,writeFileSync,rmSync}=await import('node:fs');
+ const {tmpdir}=await import('node:os');
+ const {join}=await import('node:path');
+ const {createHash}=await import('node:crypto');
+ const dir=mkdtempSync(join(tmpdir(),'covo-upload-resume-'));
+ const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
+ const beforeChange=process.env.COVO_UPLOAD_BASELINE==='1';
+ const size=32*1024**2;
+ const audio=Buffer.alloc(size);
+ audio.write('RIFF');audio.writeUInt32LE(size-8,4);audio.write('WAVEfmt ',8);
+ audio.writeUInt32LE(16,16);audio.writeUInt16LE(1,20);audio.writeUInt16LE(1,22);
+ audio.writeUInt32LE(48000,24);audio.writeUInt32LE(96000,28);
+ audio.writeUInt16LE(2,32);audio.writeUInt16LE(16,34);audio.write('data',36);audio.writeUInt32LE(size-44,40);
+ videoSample??=await makeVideoSample(sender);
+ const video=Buffer.alloc(size);
+ videoSample.copy(video);
+ // An EBML Void element pads the test video without changing its contents.
+ video[videoSample.length]=0xec;
+ video.writeUInt32BE(0x10000000+size-videoSample.length-5,videoSample.length+1);
+ const endpoint='http://127.0.0.1:8795/direct';
+ const send=sender.locator('.covo-send');
+ try{
+  for(const {name,file,cut,commit} of [
+   {name:'video-resume.webm',file:video,cut:0,commit:true},
+   {name:'audio-resume.wav',file:audio,cut:1,commit:true},
+   {name:'audio-unfinished.wav',file:audio,cut:1,commit:false}
+  ]){
+   const path=join(dir,name);
+   writeFileSync(path,file);
+   const transfers=[];
+   const budget=()=>liveTest.db.prepare("SELECT used FROM media_usage WHERE op='put'").first('used');
+   const used=await budget()??0;
+   let interrupted=false;
+   let post;
+   const intercept=async route=>{
+    const request=route.request();
+    if(request.method()!=='POST')return route.fallback();
+    const envelope=request.headers()['x-file'];
+    const fields=envelope?JSON.parse(envelope):request.postDataJSON();
+    if(fields?.op!=='file'||!['put','status'].includes(fields.cmd))return route.fallback();
+    post=fields.id;
+    transfers.push({cmd:fields.cmd,part:fields.part,bytes:request.postDataBuffer().length});
+    if(!interrupted&&fields.cmd==='put'&&fields.part===cut){
+     if(commit){
+      const response=await route.fetch();
+      assert.equal(response.status(),200);
+     }
+     interrupted=true;
+     return route.abort('connectionreset');
+    }
+    return route.continue();
+   };
+   await sender.route(endpoint,intercept);
+   try{
+    await sender.locator('input[type=file][multiple]').last().setInputFiles(path);
+    await sender.getByRole('combobox',{name:'添付の画質'}).selectOption('original');
+    await send.click();
+    await sender.getByRole('combobox',{name:'添付の画質'}).waitFor({state:'hidden',timeout:30000});
+    await send.waitFor({state:'visible'});
+    assert.ok(interrupted,'Expected a file transport interruption');
+    const firstAttempt=transfers.length;
+    const start=performance.now();
+    const finalCommand=commit&&cut===1&&!beforeChange?'status':'put';
+    const completed=sender.waitForResponse(response=>{
+     const request=response.request();
+     if(response.url()!==endpoint||request.method()!=='POST')return false;
+     const envelope=request.headers()['x-file'];
+     const fields=envelope?JSON.parse(envelope):request.postDataJSON();
+     return fields?.op==='file'&&fields.id===post&&fields.part===1&&fields.cmd===finalCommand;
+    },{timeout:30000});
+    await send.click();
+    assert.ok((await completed).ok());
+    await sender.getByText(/^ファイルを送信中/).waitFor({state:'hidden'});
+    const retry=transfers.slice(firstAttempt);
+    const expected=beforeChange?['put']:['status'];
+    if(cut===0||!commit&&!beforeChange)expected.push('put');
+    assert.deepEqual(retry.map(x=>x.cmd),expected,name);
+    assert.equal(retry.filter(x=>x.cmd==='put'&&x.part===cut).length,Number(!commit||beforeChange),name);
+    const recoveredMs=Math.round(performance.now()-start);
+    assert.equal((await budget())-used,2);
+    const stored=await liveTest.db.prepare("SELECT count(*) n FROM channel_parts WHERE post=? AND ready=1").bind(post).first('n');
+    assert.equal(stored,2);
+    console.log('attachment resume',JSON.stringify({name,commit,requests:transfers.length,retryRequests:retry.length,
+     binaryBytes:transfers.filter(x=>x.cmd==='put').reduce((n,x)=>n+x.bytes,0),
+     retryBytes:retry.reduce((n,x)=>n+x.bytes,0),recoveredMs,kvPuts:2}));
+    const preview=recipient.getByRole('log').getByRole('button',{name:'プレビュー '+name,exact:true});
+    await preview.scrollIntoViewIfNeeded();
+    await preview.click();
+    const player=preview.locator('..').locator(name.endsWith('.wav')?'audio':'video');
+    await player.waitFor();
+    const actual=await player.evaluate(async el=>{
+     const bytes=await (await fetch(el.src)).arrayBuffer();
+     return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),n=>n.toString(16).padStart(2,'0')).join('');
+    });
+    assert.equal(actual,hash(file));
+   }finally{await sender.unroute(endpoint,intercept)}
+  }
+ }finally{rmSync(dir,{recursive:true,force:true})}
 }
 async function makeVideoSample(page){
  const encoded=await page.evaluate(async()=>{
