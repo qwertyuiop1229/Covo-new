@@ -36,7 +36,7 @@ export async function unread(db:any,room:string,seq:number,targets:string[]){
 }
 export class NextPush {
  sql:Sql;
- constructor(private state:any,private db:any){
+ constructor(private state:any,private db:any,private isForeground:(uid:string,device:string)=>boolean=()=>false){
   this.sql=state.storage.sql;
   this.sql.exec('CREATE TABLE IF NOT EXISTS reminders(room TEXT,id TEXT,start INTEGER,PRIMARY KEY(room,id))');
   this.sql.exec('CREATE INDEX IF NOT EXISTS due ON reminders(start)');
@@ -190,6 +190,7 @@ export class NextPush {
   const now=Date.now(),event=room+'/'+seq;
   const work:Promise<boolean>[]=[];
   for(const {uid,device,server} of candidates){
+   if(this.isForeground(uid,device))continue;
    for(const row of this.sql.exec('SELECT * FROM subscribers WHERE uid=? AND device=?',uid,device).toArray()){
     const p=JSON.parse(row.prefs);
     if(p.quiet||row.event===event||(row.last>now-5000&&row.event.slice(0,row.event.lastIndexOf('/'))===room)||!(room.startsWith('dm/')?p.dm:p.group&&!p.muted.includes(room)&&!p.muted.includes(server)))continue;

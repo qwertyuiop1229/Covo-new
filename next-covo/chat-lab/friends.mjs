@@ -84,6 +84,9 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   check(await crypto.subtle.verify(alg,pub,decode(sig),binding(peer.room,peer.uid,uid,data)));
  }
  let socket;
+ const syncFocus=()=>{
+  if(stream?.ready&&socket?.readyState===WebSocket.OPEN)socket.send(!document.hidden&&document.hasFocus()?'foreground':'background');
+ };
  async function call(op,fields={},signal,binary){
   const token=await user.getIdToken(),body=JSON.stringify({op,...fields,...(['channel','watch','list','pull','dmAction','send','guild','typing'].includes(op)&&parent?{certificate:{keys:parent.keys,status:parent.status,email:parent.email,provider:parent.provider,signature:parent.signature,created:{seconds:parent.created.seconds,nanoseconds:parent.created.nanoseconds}}}:{})});
   const proof=await prove(key,JSON.stringify(['friends-v1',token,body]));
@@ -1010,7 +1013,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    let carry='';const decoder=new TextDecoder();
    for(;;){
     const {done,value}=await r.read();if(done)break;
-    if(!c.ready){c.ready=true;c.opened=Date.now()}
+    if(!c.ready){c.ready=true;c.opened=Date.now();syncFocus()}
     if(Date.now()-c.opened>=15000)failures=0;
     carry+=decoder.decode(value,{stream:true});
     const lines=carry.split('\n');carry=lines.pop();
@@ -1114,8 +1117,9 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   await refresh({resolvedNotice:selectedNotice?null:resolvedNotice,selectedNotice});
  })};
  window.addEventListener('next-notice',onNotice);
- const dispose=()=>{window.removeEventListener('next-notice',onNotice);window.removeEventListener('next-input',typing);unbind?.();home?.dispose();stop();observer.disconnect();document.removeEventListener('visibilitychange',visibility);window.removeEventListener('offline',stop);window.removeEventListener('online',online);window.removeEventListener('pagehide',stop);window.removeEventListener('pageshow',resume)};
+ const dispose=()=>{window.removeEventListener('focus',syncFocus);window.removeEventListener('blur',syncFocus);window.removeEventListener('next-notice',onNotice);window.removeEventListener('next-input',typing);unbind?.();home?.dispose();stop();observer.disconnect();document.removeEventListener('visibilitychange',visibility);window.removeEventListener('offline',stop);window.removeEventListener('online',online);window.removeEventListener('pagehide',stop);window.removeEventListener('pageshow',resume)};
  const observer=new MutationObserver(()=>{if(!live())dispose()});observer.observe(box,{childList:true});
+ window.addEventListener('focus',syncFocus);window.addEventListener('blur',syncFocus);
  document.addEventListener('visibilitychange',visibility);window.addEventListener('offline',stop);window.addEventListener('online',online);window.addEventListener('pagehide',stop);window.addEventListener('pageshow',resume);
  pendingResume=run(refresh).finally(finished);
  await pendingResume;

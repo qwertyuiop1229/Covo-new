@@ -26,7 +26,10 @@ const reject=(status=403)=>new Response(null,{status,headers});
 export class DirectSignals{
  constructor(state,env){this.state=state;this.env=env;this.afterCommit=generationQueue(generation)}
  async alarm(){await this.inbox.remind()}
- get inbox(){return this._inbox??=new NextPush(this.state,this.env.DIRECT)}
+ get inbox(){return this._inbox??=new NextPush(this.state,this.env.DIRECT,(uid,device)=>this.state.getWebSockets().some(ws=>{
+  const session=ws.deserializeAttachment();
+  return ws.readyState===1&&session?.uid===uid&&session.device===device&&session.foreground===true;
+ }))}
  presence(ws,closing=false){
   const a=ws.deserializeAttachment();
   if(!a?.friends)return;
@@ -156,6 +159,9 @@ export class DirectSignals{
  async webSocketMessage(ws,data){
   try{
    const a=ws.deserializeAttachment();
+   if(a.uid&&(data==='foreground'||data==='background')){
+    ws.serializeAttachment({...a,foreground:data==='foreground'});return;
+   }
    if(a.uid&&data==='leave'){ws.serializeAttachment({...a,room:null});return}
    if(a.ended||a.pending||a.uid||a.started<Date.now()-30000||typeof data!=='string'||data.length>12000)throw Error();
    const {token,proof,body}=JSON.parse(data);

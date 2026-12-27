@@ -11,7 +11,8 @@ const sql={exec:(q,...args)=>{operations++;const results=db.prepare(q).all(...ar
 const tasks=[];
 let lookups=0;
 const state={storage:{sql},waitUntil:task=>tasks.push(task)};
-const push=new NextPush(state,{prepare:q=>({bind:(...args)=>({all:()=>{lookups++;return {results:db.prepare(q).all(...args)}}})})});
+const focused=new Set();
+const push=new NextPush(state,{prepare:q=>({bind:(...args)=>({all:()=>{lookups++;return {results:db.prepare(q).all(...args)}}})})},(uid,device)=>focused.has(uid+'/'+device));
 const sent=[];push.send=async endpoint=>{sent.push(endpoint);return true};
 db.exec(`
  INSERT INTO users(uid) VALUES('u'),('p');
@@ -52,7 +53,11 @@ await channel();await dm();assert.equal(sent.length,0);
 savePause.run(JSON.stringify({maintenance:{all:true},maintenanceAudience:'except',testers:['p']}));
 await channel();await dm();assert.equal(sent.length,0);
 savePause.run(JSON.stringify({maintenance:{all:true},maintenanceUntil:Date.now()-1000}));
-await channel();await channel();assert.equal(sent.length,2);
+focused.add('u/pc');
+await channel();assert.deepEqual(sent.map(endpoint=>endpoint.endsWith('phone')),[true]);
+focused.clear();
+await channel();assert.equal(sent.length,2);
+console.log('Focused device uses in-app delivery and another device can receive push; blur restores push');
 const destinationEndpoint=sent.find(x=>x.endsWith('pc'));
 const route=(device='pc',received=Date.now())=>push.settings('u',device,{op:'destination',endpoint:destinationEndpoint,received});
 assert.deepEqual(await route(),{kind:'channel',server:'srv/1',channel:'chn/1'});

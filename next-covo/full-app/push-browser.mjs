@@ -40,6 +40,6 @@ try{
   for(let i=0;i<100&&!self.sent;i++)await new Promise(ok=>setTimeout(ok,20));
   return self.sent;
  });
- assert.deepEqual(notes,[['Covo','新着メッセージまたはイベントのお知らせです。','next-covo']]);
+ assert.deepEqual(notes,[['Covo','新しいお知らせがあります。','next-covo']]);
  console.log('Chromium synthetic push event to registered service worker and notification OK');
 }finally{await browser.close();http.close();rmSync(dir,{recursive:true,force:true,maxRetries:4})}
