@@ -2,7 +2,7 @@ import {prepareHistory,rememberHistory} from './history-key';
 import {getFirestore,getDocFromServer,doc} from 'firebase/firestore';
 import {useEffect,useState,type FormEvent} from 'react';
 import {MonitorSmartphone} from 'lucide-react';
-import {loadDeviceDirectory,saveDeviceName} from './device-directory';
+import {labelDeviceRows,loadDeviceDirectory,saveDeviceName} from './device-directory';
 import {deviceNameLimit} from '../admission/device-name';
 import {savedPush,unsubscribeFromWebPush} from './push';
 import {auth} from '../admission/auth-bridge';
@@ -43,7 +43,7 @@ function LinkedDevices({onPrimary}:{onPrimary:(primary:boolean)=>void}){
   try{
    if(action==='name'){
     const name=await saveDeviceName(user,row.id,draft);
-    setRows(list=>list?.map(entry=>entry.id===row.id?{...entry,name,label:name}:entry));
+    setRows(list=>list&&labelDeviceRows(list.map(entry=>entry.id===row.id?{...entry,name}:entry)));
     notify('端末名を保存しました。');
    }else if(action==='logout'&&row.current){
     if(savedPush(user))await Promise.race([unsubscribeFromWebPush(user).catch(()=>{}),new Promise(resolve=>setTimeout(resolve,1800))]);
@@ -52,7 +52,7 @@ function LinkedDevices({onPrimary}:{onPrimary:(primary:boolean)=>void}){
    }else{
     if(!(await nextAction(action==='remove'?'stopDevice':'logoutDevice',{old:row.id}))?.ok)throw Error('changed');
     if(action==='remove'&&row.current){if(auth.currentUser===user)await auth.signOut();return}
-    if(action==='remove')setRows(list=>list?.filter(entry=>entry.id!==row.id));
+    if(action==='remove')setRows(list=>list&&labelDeviceRows(list.filter(entry=>entry.id!==row.id)));
     notify(action==='remove'?'端末の登録を削除しました。':'選んだ端末からログアウトしました。');
    }
    select(undefined);

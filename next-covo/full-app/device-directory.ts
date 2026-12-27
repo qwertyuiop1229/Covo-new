@@ -6,6 +6,13 @@ import {cleanDeviceName,deviceLabel,sameDeviceName} from '../admission/device-na
 import type {Entry} from '../admission/approval';
 
 type Directory=Entry&{retired?:string[];extras?:Record<string,Entry>};
+type DeviceRow={id:string;name:string;created:number;current:boolean;primary:boolean};
+
+export function labelDeviceRows(rows:DeviceRow[]){
+ const names=rows.map(row=>({keys:{deviceId:row.id},deviceName:row.name}));
+ return rows.map((row,index)=>({...row,label:deviceLabel(names[index],names)}));
+}
+
 function entries(primary?:Entry,linked?:Directory){
  return [primary,...(linked?.status==='approved'?[linked,...Object.values(linked.extras??{})].filter(row=>!linked.retired?.includes(row.keys.deviceId)):[])].filter((row):row is Entry=>row?.status==='approved');
 }
@@ -19,11 +26,10 @@ export async function loadDeviceDirectory(user:User){
  ]);
  if(auth.currentUser!==user)throw Error('changed');
  const primary=first.data() as Entry|undefined,linked=second.data() as Directory|undefined;
- const all=entries(primary,linked);
- return all.map(row=>({
-  id:row.keys.deviceId,name:cleanDeviceName(row.deviceName),label:deviceLabel(row,all),created:row.created.toMillis(),
+ return labelDeviceRows(entries(primary,linked).map(row=>({
+  id:row.keys.deviceId,name:cleanDeviceName(row.deviceName),created:row.created.toMillis(),
   current:row.keys.deviceId===vault?.publicKeys.deviceId,primary:row.keys.deviceId===primary?.keys.deviceId,
- }));
+ })));
 }
 
 export async function saveDeviceName(user:User,id:string,draft:string){
