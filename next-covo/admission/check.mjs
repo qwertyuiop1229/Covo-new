@@ -36,7 +36,7 @@ const shell=full?await import('../full-app/build.mjs'):null;
 const opts=shell?.options(true,true);
 const css=full?shell.shadowStyles(await shell.styles())+
  ':host{display:block;text-align:left;color:var(--dc-text-primary)} ::slotted(p:empty){display:none}':'';
-const bundle=async pin=>(await build({jsx:'automatic',stdin:{contents:`import './start';import {getAuth,GoogleAuthProvider,signInWithCredential} from 'firebase/auth';globalThis.mockGoogle=async email=>{await signInWithCredential(getAuth(),GoogleAuthProvider.credential(JSON.stringify({sub:email,email,email_verified:true})))}`,resolveDir:process.cwd()},write:false,format:'esm',bundle:true,minify:true,
+const bundle=async pin=>(await build({jsx:'automatic',stdin:{contents:`import './start';import {getAuth,GoogleAuthProvider,signInWithCredential,signInWithEmailAndPassword} from 'firebase/auth';globalThis.mockPassword=(email,password)=>signInWithEmailAndPassword(getAuth(),email,password);globalThis.mockGoogle=async email=>{await signInWithCredential(getAuth(),GoogleAuthProvider.credential(JSON.stringify({sub:email,email,email_verified:true})))}`,resolveDir:process.cwd()},write:false,format:'esm',bundle:true,minify:true,
  plugins:[...(opts?.plugins??[]),...(liveRoute?[(await import('../chat-lab/live-check.mjs')).plugin]:direct?[]:[{
   name:'admission-local-worker',setup(b){
    b.onLoad({filter:/start\.ts$/},({path})=>({contents:readFileSync(path,'utf8').replaceAll('https://covo-next-chat.astro-fray-server.workers.dev/direct','http://127.0.0.1:8795/direct'),loader:'ts',resolveDir:process.cwd()}));
@@ -376,6 +376,18 @@ walkthrough: try{
   await mine.getByRole('heading',{name:'運営コンソール'}).waitFor();
   await mine.getByRole('link',{name:'チャットに戻る'}).click();
   await mine.locator('.covo-app-shell').first().waitFor();
+  if(process.env.COVO_DEVICE_SYNC_CHECK==='1'){
+   await api(admin+'update',{localId,password:'Only-for-local-test-352'});
+   await mine.evaluate(()=>window.mockPassword('reviewer@example.com','Only-for-local-test-352'));
+   await mine.goto(origin+'/admission.html?view=manage#manage');
+   await see(mine,'Googleで本人確認してください');
+   assert.equal(await mine.locator('.covo-app-shell').count(),0);
+   await selectGoogle(mine,'Googleで確認して開く','reviewer@example.com');
+   await mine.getByRole('heading',{name:'運営コンソール'}).waitFor();
+   await mine.getByRole('link',{name:'チャットに戻る'}).click();
+   await mine.locator('.covo-app-shell').first().waitFor();
+   console.log('password session opens explicit console confirmation, Google resumes console, and returns to chat');
+  }
   if(process.env.COVO_STANDBY_CHECK){
    await click(reviewer,'承認用の端末の紛失に備える');
    const obsolete=await reviewer.getByLabel('管理者用コード').inputValue();

@@ -626,12 +626,33 @@ async function refresh(){
   return;
  }
  const manual=!u.emailVerified;
+ const route=new URL(location.href);
+ const wantsConsole=route.hash==='#manage'||route.searchParams.get('view')==='manage';
+ if(wantsConsole&&(manual||token.claims.covoReviewer!==true||token.signInProvider!=='google.com')){
+  const eligible=!manual&&token.claims.covoReviewer===true;
+  const chatUrl=personal?'/#chat':'/?view=chat#talk';
+  screen(eligible?'Googleで本人確認してください':'運営コンソールを開けません',
+   eligible?'このアカウントに連携したGoogleアカウントを選ぶと、運営コンソールを開けます。':'運営権限のあるGoogleアカウントでログインしてください。','choose');
+  if(eligible)button('Googleで確認して開く',async()=>{
+   await reauthenticateWithPopup(u,google);
+   if(auth.currentUser!==u)return;
+   const verified=await u.getIdTokenResult(true);
+   if(verified.signInProvider!=='google.com'){
+    alert.textContent='Googleでのログインを確認できませんでした。「アカウントを選び直す」からGoogleで続けてください。';
+    return;
+   }
+   await refresh();
+  },true);
+  button('アカウントを選び直す',async()=>{if(auth.currentUser===u){await signOut(auth);login()}});
+  button('チャットに戻る',async()=>{location.assign(chatUrl)});
+  return;
+ }
  if(manual&&token.signInProvider!=='password')return verification(u);
  const reviewer=!manual&&token.claims.covoReviewer===true&&token.signInProvider==='google.com';
  const preferChat=consoleUid!==u.uid&&location.pathname!=='/admission.html'&&location.hash!=='#manage'&&
   (localStorage.getItem('next-use-chat/'+u.uid)==='1'||(reviewer&&!personal&&TRUSTED_PIN&&!(await reviewerKey(scope,u.uid).catch(()=>null))));
  if(auth.currentUser!==u||locked(u))return;
- if(reviewer&&(!personal||personalConsole)&&!preferChat&&location.hash!=='#talk'){
+ if(reviewer&&(!personal||personalConsole)&&(wantsConsole||(!preferChat&&location.hash!=='#talk'))){
   consoleUid=u.uid;
   return admin(u);
  }

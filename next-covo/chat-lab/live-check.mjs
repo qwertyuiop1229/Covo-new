@@ -10,7 +10,8 @@ const endpoint='http://127.0.0.1:8795';
 const remote='https://covo-next-chat.astro-fray-server.workers.dev';
 export const plugin={name:'local',setup(b){
  b.onLoad({filter:/login-entry\.ts$/},()=>({contents:source('../admission/login-entry.ts')+`
- import {getAuth,GoogleAuthProvider,signInWithCredential} from 'firebase/auth';
+ import {getAuth,GoogleAuthProvider,signInWithCredential,signInWithEmailAndPassword} from 'firebase/auth';
+ globalThis.mockPassword=(email,password)=>signInWithEmailAndPassword(getAuth(),email,password);
  globalThis.mockGoogle=async email=>{await signInWithCredential(getAuth(),GoogleAuthProvider.credential(JSON.stringify({sub:email,email,email_verified:true})))};
 `,loader:'ts',resolveDir:process.cwd()}));
  b.onLoad({filter:/removal\.ts$/},()=>({contents:source('../full-app/removal.ts').replace(":'/direct'",":'"+endpoint+"/direct'").replace(/await (?:batch\.commit\(\)|store\.remove!\(u.uid\));/g,m=>m+"if(localStorage.cut==='"+(m.includes('batch')?'batch':'vault')+"'){localStorage.cut='stop';await new Promise(()=>{});}"),loader:'ts',resolveDir:process.cwd()}));
