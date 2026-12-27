@@ -1,3 +1,4 @@
+import {releaseAsset} from '../../src/utils/appRelease';
 import {profileColors} from '../full-app/profile-colors';
 import {DisplaySettings,useDisplay,attributes} from "./display";
 import {Keyboard,Activity,MessageSquare,ShieldCheck,Paintbrush,Accessibility,ArrowLeft,ChevronRight,Search,X,User as UserIcon} from 'lucide-react';
@@ -21,7 +22,7 @@ function mount(parent:HTMLElement){
  host=document.createElement('div');parent.append(host);
  host.style.width='100%';
  const shadow=host.attachShadow({mode:'open'});
- const css=document.createElement('link');css.rel='stylesheet';css.href='/account.css';
+ const css=document.createElement('link');css.rel='stylesheet';css.href=releaseAsset('/account.css');
 
  const view=document.createElement('div');shadow.append(css,view);
  root=createRoot(view);return root;

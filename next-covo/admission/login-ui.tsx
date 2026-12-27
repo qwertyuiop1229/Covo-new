@@ -1,3 +1,4 @@
+import {releaseAsset} from '../../src/utils/appRelease';
 import {createRoot,type Root} from 'react-dom/client';
 import {flushSync} from 'react-dom';
 import type {User} from 'firebase/auth';
@@ -21,7 +22,7 @@ export function showLogin(user:User|null,confirmed:()=>Promise<void>,applyManual
   document.body.append(host);
   const shadow=host.attachShadow({mode:'open'}),css=document.createElement('link'),mount=document.createElement('div');
   css.rel='stylesheet';
-  css.href='/login.css';
+  css.href=releaseAsset('/login.css');
   shadow.append(css,mount);
   view={host,root:createRoot(mount)};
   host.hidden=true;

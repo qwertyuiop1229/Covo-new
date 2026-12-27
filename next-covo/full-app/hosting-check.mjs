@@ -83,7 +83,23 @@ try{
  }
  const release=await fetch(origin+'/release.json',{cache:'no-store',signal:AbortSignal.timeout(10000)});
  assert.equal(release.status,200);
- assert.deepEqual(await release.json(),{version:JSON.parse(read('../package.json')).version});
+ assert.match(release.headers.get('cache-control')??'',/no-store/);
+ const manifest=await release.json();
+ assert.deepEqual(manifest,JSON.parse(read('site/release.json')));
+ assert.equal(manifest.version,JSON.parse(read('../package.json')).version);
+ assert.match(manifest.revision,/^[a-f0-9]{64}$/);
+ const suffix='?v='+manifest.revision;
+ for(const [path,file] of [['/','index.html'],['/admission.html','admission.html']]){
+  const response=await fetch(origin+path+'?covo-update='+manifest.revision+'.hosting-check',{signal:AbortSignal.timeout(10000)});
+  assert.equal(response.status,200);
+  assert.match(response.headers.get('cache-control')??'',/no-store/);
+  assert.equal(await response.text(),read('site/'+file).toString());
+ }
+ for(const file of ['start.js','admission.css','welcome.css','login.css','account.css','shell.css']){
+  const response=await fetch(origin+'/'+file+suffix,{signal:AbortSignal.timeout(10000)});
+  assert.equal(response.status,200,file);
+  assert.equal(await response.text(),read('site/'+file).toString(),file);
+ }
  const appearance=await browser.newPage({viewport:{width:320,height:568}});
  await appearance.setContent('<div id="host"></div>');
  const preview=await appearance.evaluate(css=>{

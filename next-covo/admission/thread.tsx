@@ -1,3 +1,4 @@
+import {releaseAsset} from '../../src/utils/appRelease';
 import {LegacyHistoryView,type LegacyHistorySource} from '../full-app/legacy-history-view';
 import {ChatLoading} from './ChatLoading';
 import {showMentions} from '../full-app/mentions';
@@ -475,7 +476,7 @@ export function renderThread(log:HTMLElement,m:Model){
   delete host.dataset.timelinePending;
   placeholder.render(<div role="alert" style={{padding:16}}>画面を読み込めませんでした。<button type="button" onClick={()=>location.reload()}>再読み込み</button></div>);
  };
- link.rel="stylesheet";link.href="/account.css";shadow.append(link,el,loader);
+ link.rel="stylesheet";link.href=releaseAsset('/account.css');shadow.append(link,el,loader);
  const panel=log.closest('article')!,list=panel.children[1];
  host.dataset.timeline='true';
  const nav=(name:string)=>name==='フレンドに戻る'&&!panel.dispatchEvent(new Event('covo-back',{bubbles:true,cancelable:true}))?undefined:Array.from(list.querySelectorAll('button')).find(b=>b.textContent===name)?.click();

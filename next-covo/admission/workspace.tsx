@@ -1,3 +1,4 @@
+import {releaseAsset} from '../../src/utils/appRelease';
 import {profileColors} from '../full-app/profile-colors';
 import {renderThread} from './thread';
 import {attributes,useDisplay} from './display';
@@ -92,7 +93,7 @@ export function mountDirectory(box:HTMLElement,uid:string,perform:WorkspaceProps
  host.dataset.nextWorkspace='';
  host.style.cssText='position:fixed;inset:0;z-index:10;background:var(--dc-bg-canvas,#1b1c20)';
  const shadow=host.attachShadow({mode:'open'});
- const css=document.createElement('link');css.rel='stylesheet';css.href=render?'/shell.css':'/account.css';
+ const css=document.createElement('link');css.rel='stylesheet';css.href=releaseAsset(render?'/shell.css':'/account.css');
  const view=document.createElement("div"),slot=document.createElement("slot");
  const startup=document.createElement("div"),mark=new Image(84,84);
  startup.style.cssText="position:absolute;inset:0;display:grid;place-content:center";

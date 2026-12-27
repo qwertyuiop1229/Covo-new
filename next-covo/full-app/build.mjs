@@ -74,6 +74,7 @@ window.addEventListener('next-removal-panel',event=>{
 });
 `+(release?read(a.path):read(a.path).replace('const Console=Operator??','const Console=Operator??LocalConsole??'))}));
     if(release)b.onLoad({filter:/[\\/]full-app[\\/]bridge\.tsx$/},a=>({loader:'tsx',contents:`
+import {releaseAsset} from '../../src/utils/appRelease';
 import {ReleaseUpdate} from '../../src/components/ReleaseUpdate';
 import {createRoot} from 'react-dom/client';
 let updatesMounted=false;
@@ -83,7 +84,7 @@ function mountUpdates(){
  const host=document.createElement('div');
  document.body.append(host);
  const layer=host.attachShadow({mode:'open'}),style=document.createElement('link'),slot=document.createElement('div');
- style.rel='stylesheet';style.href='/shell.css';layer.append(style,slot);
+ style.rel='stylesheet';style.href=releaseAsset('/shell.css');layer.append(style,slot);
  createRoot(slot).render(<ReleaseUpdate/>);
 }
 `+read(a.path).replace(' const [box,uid,perform,hint,presence]=args;', ' mountUpdates();const [box,uid,perform,hint,presence]=args;')}));

@@ -1,3 +1,4 @@
+import {releaseAsset} from '../../src/utils/appRelease';
 import {useLayoutEffect} from 'react';
 import {createRoot,type Root} from 'react-dom/client';
 import type {User} from 'firebase/auth';
@@ -39,7 +40,7 @@ registerLockGate((user,stop,resume)=>{
   host=document.createElement('div');host.hidden=true;
   host.style.cssText='display:none;position:fixed;inset:0;z-index:2147483647;background:var(--bg)';
   const shadow=host.attachShadow({mode:'open'}),css=document.createElement('link'),view=document.createElement('div');
-  view.style.height='100%';css.rel='stylesheet';css.href='/shell.css';
+  view.style.height='100%';css.rel='stylesheet';css.href=releaseAsset('/shell.css');
   shadow.append(css,view);document.body.append(host);
   root=createRoot(view);
   const unsubscribe=auth.onAuthStateChanged(u=>{if(u!==user){unsubscribe();if(account===user)release()}});

@@ -22,7 +22,8 @@ const admission=await build({metafile:true,jsx:'automatic',entryPoints:['admissi
  minify:true,define:{LOCAL:'false',TRUSTED_PIN:JSON.stringify(pin)},legalComments:'inline'});
 auditUI(admission.metafile,process.argv.includes('--check'));
 const complete=process.argv.includes('--full');
-const shell=complete?await (await import('./full-app/candidate.mjs')).candidate(pin):null;
+const candidate=complete?await (await import('./full-app/candidate.mjs')).releaseCandidate(pin):null;
+const shell=candidate?.files;
 if(!process.argv.includes('--check')){
  for(const name of await readdir('site')){
   if(/^app-[A-Z0-9]{8}\.js$/.test(name)&&!shell?.[name])await unlink('site/'+name);
@@ -32,9 +33,18 @@ const script=shell?.['start.js']??admission.outputFiles[0].text;
 assert.ok(complete?Object.values(shell).some(text=>text.includes(pin)):script.includes(pin));
 assert.doesNotMatch(script,/enterLab|direct-v1|Covo lab v1|demo-covo|ai-studio-applet|covo-security-api|sourceMappingURL|BEGIN PRIVATE KEY|mockGoogle/);
 const page=await readFile('admission/index.html','utf8');
-const html=complete?page.replace(/<a href="https:\/\/covo-talk\.pages\.dev[^]*?<\/a>/,''):page;
+const version=JSON.parse(await readFile('../package.json','utf8')).version;
+assert.match(version,/^\d+\.\d+\.\d+$/);
+const revision=candidate?createHash('sha256').update(JSON.stringify(shell)).update(candidate.workspace.revision)
+ .update(candidate.operator.revision).update(version).update(page).update(await readFile('site/account.css'))
+ .update(await readFile('site/login.css')).update(await readFile('site/welcome.css')).update(await readFile('full-app/pwa-worker.js')).digest('hex'):null;
+const suffix=revision?'?v='+revision:'';
+const html=complete?page.replace('<title>Covo</title>', '<title>Covo</title><meta name="covo-release" content="'+revision+'">')
+ .replace('href="/welcome.css"','href="/welcome.css'+suffix+'"')
+ .replace('src="/start.js"','src="/start.js'+suffix+'"').replace(/<a href="https:\/\/covo-talk\.pages\.dev[^]*?<\/a>/,''):page;
+if(complete)assert.ok(html.includes('name="covo-release" content="'+revision+'"')&&html.includes('src="/start.js'+suffix+'"'));
 const style=html.match(/<style>([^]*?)<\/style>/)[0];
-for(const [name,text] of Object.entries({...shell,'start.js':script,'index.html':html.replace(style,'<link rel="stylesheet" href="/admission.css">'),'admission.html':html.replace(style,'<link rel="stylesheet" href="/admission.css">'),'admission.css':style.slice(7,-8)})){
+for(const [name,text] of Object.entries({...shell,'start.js':script,'index.html':html.replace(style,'<link rel="stylesheet" href="/admission.css'+suffix+'">'),'admission.html':html.replace(style,'<link rel="stylesheet" href="/admission.css'+suffix+'">'),'admission.css':style.slice(7,-8)})){
  if(process.argv.includes('--check'))assert.ok(await readFile('site/'+name,'utf8')===text);
  else await writeFile('site/'+name,text);
 }
@@ -44,9 +54,7 @@ if(process.argv.includes('--check'))assert.deepEqual(await readFile('site/covo-s
 else await writeFile('site/covo-splash-mark.png',mark);
 
 if(complete){
- const {version}=JSON.parse(await readFile('../package.json','utf8'));
- assert.match(version,/^\d+\.\d+\.\d+$/);
- const files={'release.json':JSON.stringify({version})};
+ const files={'release.json':JSON.stringify({version,revision})};
  const icons=[];
  for(const size of ['192x192','512x512','maskable-512x512']){
   const file='pwa-'+size+'.png';
@@ -55,7 +63,6 @@ if(complete){
  }
  files['manifest.webmanifest']=JSON.stringify({id:'/',name:'Covo',short_name:'Covo',lang:'ja',theme_color:'#19293b',background_color:'#19293b',display:'standalone',scope:'/',start_url:'/#talk',icons});
  files['apple-touch-icon.png']=await readFile('admission/icons/apple-touch-icon.png');
- const revision=createHash('sha256').update(script).update(html).update(shell['shell.css']).digest('hex');
  files['next-push.js']='// '+revision+'\n'+await readFile('full-app/pwa-worker.js','utf8');
  for(const [file,data] of Object.entries(files)){
   if(process.argv.includes('--check'))assert.deepEqual(await readFile('site/'+file),Buffer.from(data));

@@ -43,6 +43,7 @@ import { BadgePill } from './ModalsAndPopovers';
 import { DeviceLifecyclePanel } from './DeviceLifecyclePanel';
 import { lifecycleConfigured } from '../services/deviceLifecycleClient';
 import { version } from '../../package.json';
+import { currentRelease, updateDestination } from '../utils/appRelease';
 import { requestPlatform } from '../services/platformControlClient';
 import { DeviceSecurityPanel } from './DeviceSecurityPanel';
 import { TrustedDevicePanel } from './TrustedDevicePanel';
@@ -266,6 +267,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
   const licenses = useRef<HTMLDialogElement>(null);
   const closeSettings = useRef<() => void>(() => {});
   const [updateStatus, setUpdateStatus] = useState<'idle' | 'checking' | 'latest' | 'available' | 'failed'>('idle');
+  const [updateRevision, setUpdateRevision] = useState<string>();
   const updateRequest = useRef<AbortController | null>(null);
   useEffect(() => () => updateRequest.current?.abort(), []);
 
@@ -274,6 +276,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
     const controller = new AbortController();
     updateRequest.current = controller;
     setUpdateStatus('checking');
+    setUpdateRevision(undefined);
     try {
       const response = await fetch('/release.json', {
         cache: 'no-store',
@@ -282,7 +285,15 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
       if (!response.ok) throw Error('release');
       const release = await response.json();
       if (typeof release?.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(release.version)) throw Error('version');
-      if (!controller.signal.aborted) setUpdateStatus(release.version === version ? 'latest' : 'available');
+      if (!/^[a-f0-9]{64}$/.test(release.revision ?? '')) throw Error('revision');
+      if (controller.signal.aborted) return;
+      const published = release.version.split('.').map(Number);
+      const installed = version.split('.').map(Number);
+      const difference = published.findIndex((part: number, index: number) => part !== installed[index]);
+      const revision = currentRelease();
+      const available = difference < 0 ? Boolean(revision && release.revision !== revision) : published[difference] > installed[difference];
+      setUpdateRevision(available ? release.revision : undefined);
+      setUpdateStatus(available ? 'available' : 'latest');
     } catch {
       if (!controller.signal.aborted) setUpdateStatus('failed');
     } finally {
@@ -1309,7 +1320,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
               <p role="status" className="text-sm text-[var(--dc-text-secondary)]">
                 {updateStatus === 'checking' ? '確認しています…' : updateStatus === 'latest' ? '最新バージョンです。' : updateStatus === 'available' ? '利用できる更新があります。' : updateStatus === 'failed' ? '更新を確認できませんでした。通信状況を確認してください。' : ''}
               </p>
-              {updateStatus === 'available' && <button type="button" className="covo-secondary" onClick={() => { if (window.confirm(serverProfileDirty || userProfileDirty ? '未保存のプロフィール変更を破棄して、更新しますか？' : '更新のため画面を再読み込みしますか？')) window.location.reload(); }}>再読み込みして更新</button>}
+              {updateStatus === 'available' && <button type="button" className="covo-secondary" onClick={() => { if (updateRevision && window.confirm(serverProfileDirty || userProfileDirty ? '未保存のプロフィール変更を破棄して、更新しますか？' : '更新のため画面を再読み込みしますか？')) window.location.replace(updateDestination(location.href, updateRevision, crypto.randomUUID()).href); }}>再読み込みして更新</button>}
             </div>
             <div className="border-t border-[var(--dc-border-subtle)] pt-4">
               <button type="button" className="covo-secondary" onClick={() => licenses.current?.showModal()}>素材とライセンス</button>

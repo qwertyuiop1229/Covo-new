@@ -46,7 +46,8 @@ if (!live) {
   }finally{await env.cleanup()}
 }
 const server=createServer((req,res)=>{
-  const name=req.url==='/'?'index.html':req.url.slice(1);
+  const pathname=new URL(req.url,'http://localhost').pathname;
+  const name=pathname==='/'?'index.html':pathname.slice(1);
   if(!files.includes(name)){res.writeHead(404).end();return}
   for(const {key,value} of config.hosting.headers[0].headers)res.setHeader(key,value);
   res.setHeader('Content-Type',name.endsWith('.js')?'application/javascript':name.endsWith('.png')?'image/png':name.endsWith('.css')?'text/css':'text/html');
@@ -60,7 +61,7 @@ try{
     const page=await browser.newPage({viewport:{width,height},colorScheme});
     const external=[];
     page.on('request',r=>{if(new URL(r.url()).origin!==origin)external.push(r.resourceType())});
-    if(!live)await page.route('**/start.js',r=>r.fulfill({body:'',contentType:'application/javascript'}));
+    if(!live)await page.route(url=>url.pathname==='/start.js',r=>r.fulfill({body:'',contentType:'application/javascript'}));
     const response=await page.goto(origin);
     if(live)await page.getByRole('button',{name:'アカウントを作成する'}).waitFor({timeout:15000});
     assert.equal(response.status(),200);
