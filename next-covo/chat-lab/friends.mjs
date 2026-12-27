@@ -12,7 +12,7 @@ import {encode,decode} from '../../src/crypto/deviceKeys.ts';
 import {newMlsPackage,newMlsGroup,readMlsPackage,commitMlsChange,nextMlsRoster,acceptMlsWelcome,encryptMlsMessage,receiveMlsEvent} from '../../src/crypto/mlsGroup.ts';
 import {prove} from '../admission/device-proof.ts';
 import {signedBytes} from './store.mjs';
-import {localStatus,presencePulse,awayAfter,offlineAfter} from './presence.mjs';
+import {localStatus,presenceMaxAge,presencePulse,awayAfter,offlineAfter} from './presence.mjs';
 import {queueWatchRefresh} from './watch-refresh.mjs';
 const text=new TextEncoder(),alg={name:'ECDSA',hash:'SHA-256'};
 const bytes=x=>text.encode(JSON.stringify(x));
@@ -91,7 +91,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   if(!stream?.ready||socket?.readyState!==WebSocket.OPEN)return;
   const now=Date.now(),status=localStatus(lastActivity,now,hidden||document.hidden);
   if(status!==sentStatus||status!=='offline'&&now-sentAt>=presencePulse){
-   socket.send('presence:'+status);
+   socket.send('presence:'+status+(status==='offline'?'':':'+Math.max(0,Math.floor((now-lastActivity)/1000))));
    if(status!==sentStatus)window.dispatchEvent(new CustomEvent('next-local-presence',{detail:{uid,status}}));
    sentStatus=status;sentAt=now;
   }
@@ -491,7 +491,19 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   delete panel.dataset.dmView;
   home.show({...me,guilds},id);
  }
- let presence=new Map();
+ let presence=new Map(),presenceTimeout;
+ const freshPresence=new Map();
+ function expirePresence(){
+  clearTimeout(presenceTimeout);
+  const now=Date.now();
+  let next=Infinity;
+  for(const [friend,until] of freshPresence){
+   if(until>now){next=Math.min(next,until);continue}
+   freshPresence.delete(friend);presence.delete(friend);
+   window.dispatchEvent(new CustomEvent('next-signal',{detail:{account:uid,presence:[],uid:friend,status:'offline',connected:false}}));
+  }
+  if(Number.isFinite(next))presenceTimeout=setTimeout(expirePresence,next-now);
+ }
  const home=directory?.(box,uid,a=>void run(async()=>{
   if(!me?.name)return;
   if(a.type==='OPEN_SERVER_TOOLS'){
@@ -1098,9 +1110,13 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
      }
      if(event?.typing||event?.presence){
       if(Array.isArray(event.presence)){
-       if(!event.uid)presence=new Map(event.presence.map(id=>[id,event.away?.includes(id)?'idle':'online']));
-       else if(event.connected)presence.set(event.uid,event.status==='idle'?'idle':'online');
-       else presence.delete(event.uid);
+       const now=Date.now(),until=ttl=>now+(Number.isSafeInteger(ttl)?Math.max(0,Math.min(presenceMaxAge,ttl*1000)):presenceMaxAge);
+       if(!event.uid){
+        presence=new Map(event.presence.map(id=>[id,event.away?.includes(id)?'idle':'online']));
+        freshPresence.clear();event.presence.forEach((friend,index)=>freshPresence.set(friend,until(event.ttl?.[index])));
+       }else if(event.connected){presence.set(event.uid,event.status==='idle'?'idle':'online');freshPresence.set(event.uid,until(event.ttl))}
+       else{presence.delete(event.uid);freshPresence.delete(event.uid)}
+       expirePresence();
       }
       const name=me.rows.find(x=>x.accepted&&x.uid===event.uid)?.name??guilds?.flatMap(g=>g.people??[]).find(x=>x.uid===event.uid)?.name;
       if(event.typing&&name)servers.observeTyping(event.typing,event.uid);
@@ -1124,6 +1140,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  let background;
  const stop=()=>{updatePresence(true);clearTimeout(presenceTimer);clearTimeout(background);clearTimeout(reconnect);reconnect=undefined;stream?.abort();stream=null};
  const visibility=()=>{
+  expirePresence();
   syncFocus();
   clearTimeout(background);
   if(document.hidden){
@@ -1196,7 +1213,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  const activityEvents=['pointerdown','pointermove','keydown','touchstart','wheel'];
  const activityOptions={passive:true,capture:true};
  for(const type of activityEvents)window.addEventListener(type,activity,activityOptions);
- const dispose=()=>{for(const type of activityEvents)window.removeEventListener(type,activity,activityOptions);window.removeEventListener('focus',syncFocus);window.removeEventListener('blur',syncFocus);window.removeEventListener('next-notice',onNotice);window.removeEventListener('next-input',typing);unbind?.();home?.dispose();stop();observer.disconnect();document.removeEventListener('visibilitychange',visibility);window.removeEventListener('offline',stop);window.removeEventListener('online',online);window.removeEventListener('pagehide',stop);window.removeEventListener('pageshow',resume)};
+ const dispose=()=>{clearTimeout(presenceTimeout);for(const type of activityEvents)window.removeEventListener(type,activity,activityOptions);window.removeEventListener('focus',syncFocus);window.removeEventListener('blur',syncFocus);window.removeEventListener('next-notice',onNotice);window.removeEventListener('next-input',typing);unbind?.();home?.dispose();stop();observer.disconnect();document.removeEventListener('visibilitychange',visibility);window.removeEventListener('offline',stop);window.removeEventListener('online',online);window.removeEventListener('pagehide',stop);window.removeEventListener('pageshow',resume)};
  const observer=new MutationObserver(()=>{if(!live())dispose()});observer.observe(box,{childList:true});
  window.addEventListener('focus',syncFocus);window.addEventListener('blur',syncFocus);
  document.addEventListener('visibilitychange',visibility);window.addEventListener('offline',stop);window.addEventListener('online',online);window.addEventListener('pagehide',stop);window.addEventListener('pageshow',resume);
