@@ -1,3 +1,4 @@
+import {getMessageGroupSpacing} from './data/defaultAppSettings';
 import {AppNotifications} from './components/AppNotifications';
 import { LoginDeviceCheck } from './components/LoginDeviceCheck';
 import {hasLoginProof} from './sessionAdmission';
@@ -203,7 +204,7 @@ export default function App({ preview, serverDirectory }: { preview?: boolean; s
     );
     document.documentElement.style.setProperty('--covo-message-font', state.fontSize + 'px');
     document.documentElement.style.setProperty('--covo-bottom-adjust', (state.appSettings.bottomSpacing ?? 0) + 'px');
-    document.documentElement.style.setProperty('--covo-message-gap', state.appSettings.messageGroupSpacing + 'px');
+    document.documentElement.style.setProperty('--covo-message-gap', getMessageGroupSpacing(state.appSettings) + 'px');
   }, [
     state.theme,
     state.density,

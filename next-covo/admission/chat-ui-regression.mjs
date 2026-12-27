@@ -298,6 +298,12 @@ for(const engine of [chromium,webkit]){
     const image=quote.locator('.covo-reply-avatar img');
     await image.waitFor();
     assert.equal(await image.getAttribute('src'),'/covo.png');
+    const aligned=await quote.evaluate(el=>{
+     const center=node=>{const rect=node.getBoundingClientRect();return rect.top+rect.height/2};
+     return Math.abs(center(el.querySelector('.covo-reply-avatar'))-center(el.querySelector('.covo-reply-author')))<=1;
+    });
+    assert.ok(aligned);
+    assert.equal(await quote.evaluate(el=>getComputedStyle(el.closest('[data-chat-row]')).paddingBottom),bubble?'3px':'16px');
     assert.equal(await layout.locator('.covo-pin-marker').count(),0);
     if(width===375){
      const style=await quote.evaluate(el=>getComputedStyle(el).backgroundColor);
@@ -309,8 +315,9 @@ for(const engine of [chromium,webkit]){
     const target=layout.locator('#next-reference');
     assert.ok(await target.evaluate(el=>el.getRootNode().activeElement===el));
     if(bubble)assert.deepEqual(await target.locator('[data-id="reference"]').evaluate(el=>
-     el.getAnimations().find(animation=>animation.id==='covo-bubble-jump')?.effect?.getKeyframes().map(frame=>frame.transform)),
-     ['translateX(0px)','translateX(-7px)','translateX(6px)','translateX(-4px)','translateX(3px)','translateX(0px)']);
+     el.getAnimations().filter(animation=>animation.id==='covo-bubble-jump').map(({effect})=>[
+      effect.getTiming().duration,effect.getKeyframes().map(frame=>frame.transform)])),
+     [[680,['translateX(0px)','translateX(-7px)','translateX(6px)','translateX(-4px)','translateX(3px)','translateX(0px)']]]);
    }
    await page.close();console.log(engine.name(),width,"safe area, timestamps, date overlay, swipe, composer and attachments");
 

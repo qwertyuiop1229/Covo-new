@@ -188,6 +188,7 @@ export interface AppSettings {
   compactMessageMode: boolean;
   bubbleMessageMode?: boolean;
   messageGroupSpacing: number; // px
+  bubbleMessageGroupSpacing?: number; // px
   bottomSpacing?: number; // px relative to the device layout
   zoomLevel: number; // %
   reduceMotion: boolean;

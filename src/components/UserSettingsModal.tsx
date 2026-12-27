@@ -1,3 +1,4 @@
+import {getMessageGroupSpacing} from '../data/defaultAppSettings';
 import {NotificationHistory} from './AppNotifications';
 import {PublicContactCard} from './PublicContactCard';
 import {LoginMethods} from './LoginMethods';
@@ -1400,7 +1401,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                 </div>
                 <div
                   className="flex items-start gap-3 covo-settings-preview-own"
-                  style={{ marginTop: `${state.appSettings.messageGroupSpacing}px` }}
+                  style={{ marginTop: `${getMessageGroupSpacing(state.appSettings)}px` }}
                 >
                   <AvatarWithStatus user={me} size={38} showStatus={false} />
                   <div className="min-w-0 flex-1">
@@ -1557,7 +1558,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                       メッセージグループ間のスペース
                     </span>
                     <span className="text-xs font-mono-tabular text-[var(--dc-text-primary)]">
-                      {state.appSettings.messageGroupSpacing}px
+                      {getMessageGroupSpacing(state.appSettings)}px
                     </span>
                   </div>
                   <input
@@ -1565,17 +1566,19 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                     min={0}
                     max={48}
                     step={1}
-                    value={state.appSettings.messageGroupSpacing}
+                    value={getMessageGroupSpacing(state.appSettings)}
                     onChange={(e) =>
                       dispatch({
                         type: 'UPDATE_APP_SETTINGS',
-                        patch: { messageGroupSpacing: Number(e.target.value) },
+                        patch: state.appSettings.bubbleMessageMode
+                          ? { bubbleMessageGroupSpacing: Number(e.target.value) }
+                          : { messageGroupSpacing: Number(e.target.value) },
                       })
                     }
                     aria-label="メッセージグループ間のスペース"
-                    aria-valuetext={state.appSettings.messageGroupSpacing + 'ピクセル'}
+                    aria-valuetext={getMessageGroupSpacing(state.appSettings) + 'ピクセル'}
                     className="covo-settings-range"
-                    style={{ '--covo-range-progress': `${Math.max(0, Math.min(100, state.appSettings.messageGroupSpacing * 100 / 48))}%` } as React.CSSProperties}
+                    style={{ '--covo-range-progress': `${Math.max(0, Math.min(100, getMessageGroupSpacing(state.appSettings) * 100 / 48))}%` } as React.CSSProperties}
                   />
                 </div>
 
