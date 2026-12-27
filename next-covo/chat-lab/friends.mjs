@@ -186,7 +186,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   const existing=new Set(later.map(l=>l.id));
   return [...earlier.filter(l=>!existing.has(l.id)),...later];
  };
- async function sync(peer,message,retry,idOverride){
+ async function sync(peer,message,retry,idOverride,background=false){
   const {room}=peer;
   let s=await local.get(room);
   if((me.child||me.replaced&&!s?.pack)&&!s?.state){
@@ -194,8 +194,8 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
     s={joining:await newMlsPackage(uid,device)};
     await local.save(room,s);
    }
-   const grant=await call('join',{room,client,version:2,join:s.joining.join});
-   if(grant.waiting)return {waiting:true,lines:await recoverLines(room)};
+   const grant=await call('join',{room,client,version:2,join:s.joining.join,...(background?{prepareDevice:true}:{})});
+   if(grant.waiting)return background?{waiting:true}:{waiting:true,lines:await recoverLines(room)};
    const e=grant.event;
    check([uid,peer.uid].includes(e.author)&&e.roster.at(-1).device===device&&e.roster.at(-1).uid===uid);
    const transferred=await openHistory(room,device,e.id,grant.history,uid,{privateKey:agreement,publicKey:await crypto.subtle.importKey("spki",decode(keys.agreementPublicKey),{name:"ECDH",namedCurve:"P-256"},true,[])},grant.source);
@@ -223,7 +223,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   async function pull(){
    for(;;){
     const checkpoint=[s.after,s.epoch];
-    const page=await call('pull',{room,version:2,multi:true,after:s.after,epoch:s.epoch,resume:roomShown!==room&&firstPage});
+    const page=await call('pull',{room,version:2,multi:true,prepareDevices:true,preparePeer:!background,after:s.after,epoch:s.epoch,resume:!background&&roomShown!==room&&firstPage});
     firstPage=false;
     s.pins=page.pins??[];s.reactions=page.reactions??[];s.reads=page.reads??[];
     const rows=page.events;
@@ -282,7 +282,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
      }
      s.rotation={steps,state};await local.save(room,s);
      const history=pack?await sealHistory(room,{device:pack.device,agreement:page.agreement},steps.at(-1).id,s.lines,uid,peer.uid,sign):[];
-     const answer=await call('rotate',{room,from:s.epoch,cut:s.after,steps,client,recipient:pack?.device,history});
+     const answer=await call('rotate',{room,prepareDevices:true,preparePeer:!background,from:s.epoch,cut:s.after,steps,client,recipient:pack?.device,history});
      if(answer.committed)continue;
      return false;
     }
@@ -313,7 +313,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    await call('send',{client,room,event:{...event,sig}});
    if(!await pull())return {waiting:true};
   }
-  if(!me.child)try{
+  if(!background&&!me.child)try{
    if((!me.replaced||s.createdHere)&&!await local.get('history/'+room)){
     const key=await (await db).get('local',scope+'history-key');
     if(key)await local.save('history/'+room,{code:await roomCode(key,uid,room),saved:[],lines:[]});
@@ -324,6 +324,34 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    hint.textContent='履歴の保存が止まりました。次にこの会話を開いたときに再開します。';
   }
   return s;
+ }
+ const preparing=new Map(),requested=new Set();
+ let preparationRunning=false;
+ function prepareConversations(rooms,newDevice=false){
+  for(const room of rooms)preparing.set(room,(preparing.get(room)??true)&&newDevice);
+  if(preparing.size&&!preparationRunning)void prepareNext();
+ }
+ async function prepareNext(){
+  preparationRunning=true;
+  try{
+   for(const [room,newDevice] of preparing){
+    if(!live()||document.hidden||!navigator.onLine)break;
+    preparing.delete(room);
+    await run(async()=>{
+     const peer=me?.rows.find(row=>row.accepted&&row.room===room);
+     if(!peer||!live()||document.hidden||!navigator.onLine)return;
+     try{
+      const saved=await local.get(room);
+      if(newDevice&&(saved?.state||saved?.pack)){requested.add(room);return}
+      if(!newDevice&&!saved?.state&&!saved?.pack)return;
+      await sync(peer,null,false,undefined,true);
+      if(newDevice)requested.add(room);
+     }catch{
+      // Keep the current view intact. A reconnect or explicit open can retry.
+     }
+    },false);
+   }
+  }finally{preparationRunning=false}
  }
  const panel=document.createElement('article'),header=document.createElement('h2'),list=document.createElement('div'),chat=document.createElement('div'),hint=document.createElement('p');
  panel.append(header,list,chat,hint);
@@ -523,7 +551,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   try{after=localStorage.getItem(cursorKey)??''}catch{}
   const cached=candidates.filter(id=>!id.startsWith('dm/')).sort().filter(id=>id>after).slice(0,256);
   const before=me?.rows?.filter(x=>x.accepted).map(x=>x.room)??[];
-  me=await call('list',{social:!!home,versions,client,channels:!registeredForChannels,directory:!!home&&dirty,
+  me=await call('list',{social:!!home,versions,client,channels:!registeredForChannels,prepareDevices:dirty||!registeredForChannels,directory:!!home&&dirty,
    cached:cached.length?cached:undefined});check(live());
   if(me.name&&me.rows){
    // A complete directory already contains the caller's DM visibility.
@@ -570,6 +598,8 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   }
   accessDenied=false;
   if(!stream&&!document.hidden)void watch();
+  if(me.child)prepareConversations(me.rows.filter(row=>row.accepted&&!requested.has(row.room)).map(row=>row.room),true);
+  if(me.preparing?.length)prepareConversations(me.preparing);
   if(home&&(restore||sessionStorage.getItem('next-notice'))){
    const initial=restore&&!sessionStorage.getItem('next-notice');
    restore=false;
@@ -701,7 +731,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   if(s.waiting){
    roomShown=null;list.replaceChildren();chat.replaceChildren();
    header.textContent='個チャを準備しています';
-   chat.textContent=me.replaced?'もう1台の端末か相手がこの個チャを開くと、自動で会話を再開できます。':me.child?'普段の端末か、相手のメイン端末でこの会話を開くと自動で続きます。最近のメッセージも最大50件引き継ぎます。':'新しい端末でこの会話を開いたままお待ちください。完了すると自動で切り替わります。';
+   chat.textContent=me.replaced?'もう1台の端末か相手がこの個チャを開くと、自動で会話を再開できます。':me.child?'普段の端末がオンラインのときに自動で準備します。準備が終わると、最近のメッセージも最大50件引き継ぎます。':'新しい端末でこの会話を開いたままお待ちください。完了すると自動で切り替わります。';
    if(panel.renderThread){
     const message=s.decryptFailed?undefined:chat.textContent;
     const history=document.createElement("div");chat.replaceChildren(history);
@@ -717,7 +747,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    if(me.child||me.replaced){
     if(s.lines?.length){
      header.textContent='@'+peer.name+' の履歴';
-     const recoveryNote=me.child?'保存した履歴を表示しています。最初の端末か相手がこの個チャを開くと、送信できるようになります。':'保存した履歴を表示しています。もう1台の端末か相手がこの個チャを開くと、送信できるようになります。';
+     const recoveryNote=me.child?'保存した履歴を表示しています。自動準備が終わると、送信できるようになります。':'保存した履歴を表示しています。もう1台の端末か相手がこの個チャを開くと、送信できるようになります。';
      chat.textContent=recoveryNote;
      const history=document.createElement('section');history.setAttribute('role','log');
      history.style.cssText='max-height:38dvh;overflow:auto;overflow-wrap:anywhere';
@@ -886,8 +916,8 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   if(s.pending){input.value='';log.append('送信待ち　'+label(s.pending.body));action(log,'確認して再送',async()=>{await draw(peer,await sync(peer,null,true));if(input.value.trim()===s.pending.body)input.value=''},true);}
   log.scrollTop=atBottom?log.scrollHeight:top;
  }
- function run(fn){
-  chain=chain.then(()=>navigator.locks.request(scope,async()=>{if(live()){hint.textContent='';await fn()}})).catch(e=>{
+ function run(fn,clearHint=true){
+  chain=chain.then(()=>navigator.locks.request(scope,async()=>{if(live()){if(clearHint)hint.textContent='';await fn()}})).catch(e=>{
    if(e.message==='channelChanged')return;
    if(servers.active){servers.clear();list.replaceChildren();chat.replaceChildren()}
    if(e.message==='access'){accessDenied=true;servers.exit();delete panel.dataset.dmView;home?.hide();stop();header.textContent='端末と利用権限の確認が必要です';guilds=[];dirty=true;list.replaceChildren();chat.replaceChildren();current=roomShown=null;}
@@ -915,6 +945,11 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
     const lines=carry.split('\n');carry=lines.pop();
     const rooms=new Set(lines.map(line=>JSON.parse(line)));
     if(live()&&stream===c)for(const event of rooms){
+     if(typeof event==='string'&&event.startsWith('device-sync/')){
+      rooms.delete(event);
+      prepareConversations([event.slice('device-sync/'.length)]);
+      continue;
+     }
      if(event?.service){rooms.delete(event);applyService(event.service);continue}
      if(event?.ownRead){
       if(dm&&event.room===current&&dm.room===current)dm.confirmed=Math.max(dm.confirmed??0,event.ownRead);
@@ -969,7 +1004,10 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   if(document.hidden){
    if(stream?.ready)background=setTimeout(()=>{if(document.hidden)stop()},10000);
    else stop();
-  }else resume();
+  }else{
+   resume();
+   prepareConversations([]);
+  }
  };
  let pendingResume,retryVisible=false,accessDenied=false;
  const finished=()=>{

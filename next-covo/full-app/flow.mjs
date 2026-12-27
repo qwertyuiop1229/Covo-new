@@ -293,6 +293,43 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   await g.getByRole('log').getByText('個チャの未読確認',{exact:true}).waitFor();
   console.log('DM unread badge hidden and restored');
  }
+ if(process.env.COVO_DEVICE_SYNC_CHECK==='1'){
+  const folder=mail.getByRole('button',{name:'ダイレクトメッセージ',exact:true}).first();
+  await folder.click();
+  await mail.getByLabel('メッセージ',{exact:true}).waitFor({state:'hidden'});
+  await mail.context().setOffline(true);
+  await g.context().setOffline(true);
+  const phone=await newBrowser(375);
+  await password(phone,email,false);
+  await click(phone,'手元にないので管理者に頼む');
+  const code=await phone.locator('output').innerText();
+  assert.match(code,/^[0-9]{3} [0-9]{3}$/);
+  await click(reviewer,'端末の申請を確認');
+  assert.equal(await reviewer.locator('output').innerText(),code);
+  await click(reviewer,'許可する');
+  await phone.locator('.covo-app-shell').first().waitFor();
+  const read=()=>liveTest.db.prepare("SELECT l.joined,r.frozen FROM links l JOIN rooms r ON r.id=l.room WHERE l.uid=(SELECT uid FROM handles WHERE name='sora')").first();
+  async function waitForState(predicate){
+   for(let i=0;i<60;i++){
+    const state=await read();
+    if(state&&predicate(state))return state;
+    await new Promise(resolve=>setTimeout(resolve,200));
+   }
+   assert.fail('Unexpected DM device state: '+JSON.stringify(await read()));
+  }
+  assert.equal((await waitForState(s=>s.joined===null)).frozen,0);
+  await mail.bringToFront();
+  await mail.context().setOffline(false);
+  const state=await waitForState(s=>s.joined>1);
+  assert.equal(state.frozen,0);
+  assert.equal(await mail.getByLabel('メッセージ',{exact:true}).count(),0);
+  await open(phone,'dev');
+  await phone.getByRole('log').getByText('返信です',{exact:true}).waitFor();
+  await g.context().setOffline(false);
+  await send(phone,g,'自動で準備した端末から');
+  console.log('DM device prepared without opening either thread, offline did not freeze the room, existing history and new send passed');
+  return;
+ }
  if(process.env.COVO_SIX_TEST){
   const family=[mail];
   for(let n=2;n<=8;n++){

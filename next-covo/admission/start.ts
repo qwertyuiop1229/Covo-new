@@ -229,6 +229,12 @@ async function review(user:User,key:CryptoKey,uid:string,p:Pair){
    };
    await finish();return;
   }
+  if(ok&&uid===user.uid&&!p.primary&&(!LOCAL||location.pathname==='/friends')){
+   if(location.pathname==='/admission.html'&&!personal){location.assign('/?view=chat#talk');return}
+   if(!personal)location.hash='talk';
+   await refresh();
+   return;
+  }
   screen(ok?'許可しました':'申請を断りました',ok?'新しい端末に戻ってください。画面が変わらないときは「結果を確認」を押してください。':'端末は追加されていません。');
   button('戻る',refresh,true);
  }
@@ -355,7 +361,7 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
   }
   const unlocked=await unlockDeviceVault(local,await openGeneratedDeviceSecret(namespace,local));
   if(auth.currentUser!==u)return;
-  screen('端末の確認が完了しました','この端末では次回から番号の確認は不要です。','complete');leave();
+  screen('端末の確認が完了しました','開ける個チャを自動で準備します。この端末では次回から番号の確認は不要です。','complete');leave();
 
   if(!LOCAL||location.pathname==='/friends'){
    const title=box.querySelector('h1');

@@ -409,7 +409,12 @@ walkthrough: try{
    await click(reviewer,'端末の申請を確認');
    assert.equal(await reviewer.locator('output').innerText(),code);
    await click(reviewer,'許可する');
-   await click(reviewer,'戻る');
+   if(swap)await click(reviewer,'戻る');
+   else{
+    await reviewer.locator('.covo-app-shell').first().waitFor();
+    await reviewer.goto(origin+'/friends#manage');
+    await reviewer.reload();
+   }
    await phone.locator('.covo-app-shell').first().waitFor();
    await phone.reload();await phone.locator('.covo-app-shell').first().waitFor();
    return phone;
@@ -550,7 +555,8 @@ walkthrough: try{
   };
   if(full)await verifyReviewer(false);
   await exercise({verifyReviewer,selectGoogle,count:()=>liveRequests,liveTest,mail,g,click,see,host,origin,open,password,email,reviewer});
-  if(liveRoute&&full&&process.env.COVO_SIX_TEST){console.log('six flow finished')}
+  if(liveRoute&&full&&process.env.COVO_DEVICE_SYNC_CHECK==='1'){console.log('device sync flow finished')}
+  else if(liveRoute&&full&&process.env.COVO_SIX_TEST){console.log('six flow finished')}
   else if(liveRoute&&full&&process.env.COVO_RECOVERY){
    await liveTest.checkRotation(uid);
   }else if(liveRoute&&full){

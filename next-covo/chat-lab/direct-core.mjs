@@ -55,6 +55,13 @@ export async function dispatch(store,notify,s,p){
     AND NOT EXISTS(SELECT 1 FROM blocks WHERE (uid=f.sender AND peer=f.recipient) OR (uid=f.recipient AND peer=f.sender))`,uid,uid,uid,uid);
    me.inactive=rows.filter(x=>x.inactive).map(x=>x.room);
    for(let i=rows.length-1;i>=0;i--)if(rows[i].inactive)rows.splice(i,1);else delete rows[i].inactive;
+   if(p.prepareDevices===true){
+    const rooms=JSON.stringify(rows.filter(r=>r.accepted).map(r=>r.room));
+    me.preparing=(await store.run(`SELECT DISTINCT l.room FROM json_each(?) r
+     JOIN links l ON l.room=r.value AND l.uid=? AND l.joined IS NULL
+     JOIN devices d ON d.id=l.device AND d.revoked=0
+     WHERE l.device<>?`,rooms,uid,device)).map(r=>r.room);
+   }
    const guilds=p.directory===true?(await guild(store,notify,s,{cmd:'index'})).rows:undefined;
    if(p.social&&p.directory&&Array.isArray(p.cached)&&p.cached.length&&p.cached.length<=256){
     // Report only the caller's absent memberships. Never disclose whether the channel exists.
@@ -102,7 +109,7 @@ export async function dispatch(store,notify,s,p){
   }
   if(row.welcome){
    const link=await one('SELECT * FROM links WHERE room=? AND uid=? AND device=?',room,uid,device);
-   if(store.dmRetention&&((p.op==='pull'&&p.resume!==false)||(p.op==='restore'&&p.before==null)||p.op==='join')&&await expireDirect(store,room)){
+   if(store.dmRetention&&((p.op==='pull'&&p.resume!==false)||(p.op==='restore'&&p.before==null)||p.op==='join'&&!p.prepareDevice)&&await expireDirect(store,room)){
     notify(peer,room);notify(uid,room,p.op==='pull'?p.client:undefined);
    }
    if(p.op==='archive'||p.op==='restore'){
@@ -161,18 +168,25 @@ export async function dispatch(store,notify,s,p){
      if(s.previous)ops.push(sql('UPDATE devices SET revoked=1 WHERE id=? AND uid=? AND revoked=0 AND id<>?',s.previous,uid,s.parent));
      ops.push(sql('INSERT OR IGNORE INTO devices(id,uid,pub) VALUES(?,?,?)',device,uid,pub),
       sql('INSERT INTO policy SELECT 1,0 WHERE NOT EXISTS(SELECT 1 FROM devices WHERE uid=? AND id=? AND pub=? AND revoked=0)',uid,device,pub),
-      sql('INSERT OR IGNORE INTO links VALUES(?,?,?,?,NULL)',room,uid,device,JSON.stringify({join,agreement:s.agreement})),
-      sql('UPDATE rooms SET frozen=1 WHERE id=?',room));
+      sql('INSERT OR IGNORE INTO links VALUES(?,?,?,?,NULL)',room,uid,device,JSON.stringify({join,agreement:s.agreement,...(p.prepareDevice===true?{deferred:true}:{})})));
+     if(p.prepareDevice!==true)ops.push(sql('UPDATE rooms SET frozen=1 WHERE id=?',room));
      await store.db.batch(ops);
     }
     if(link?.device!==device){
-     notify(uid,room,p.client);notify(peer,room);return {waiting:true};
+     if(p.prepareDevice===true)notify(uid,'device-sync/'+room,p.client);
+     else{notify(uid,room,p.client);notify(peer,room)}
+     return {waiting:true};
     }
     requireOk(await one('SELECT 1 FROM access WHERE room=? AND uid=? AND device=? AND pub=? AND cutoff<?',room,uid,device,pub,s.at));
     let epoch=link.joined;
     if(!epoch){
      const proposal=JSON.parse(link.pack).proposal;
-     if(!proposal){notify(uid,room,p.client);notify(peer,room);return {waiting:true}}
+     if(!proposal){
+      if(p.prepareDevice===true){if(!JSON.parse(link.pack).deferred)notify(uid,'device-sync/'+room,p.client)}
+      else if(JSON.parse(link.pack).deferred){notify(uid,'device-sync/'+room,p.client);notify(peer,room)}
+      else{notify(uid,room,p.client);notify(peer,room)}
+      return {waiting:true};
+     }
      const {steps,cut,from}=proposal;
 
      epoch=steps.at(-1).epoch;
@@ -183,7 +197,7 @@ export async function dispatch(store,notify,s,p){
       ...steps.map(e=>sql('INSERT INTO changes VALUES(?,?,?,?)',room,e.epoch,cut,JSON.stringify({cut,event:e}))),
       sql('UPDATE links SET joined=?,pack=NULL WHERE room=? AND uid=? AND device=? AND pack=? AND joined IS NULL',epoch,room,uid,device,link.pack),
       sql('INSERT INTO policy SELECT 1,0 WHERE changes()<>1'),
-      sql('UPDATE rooms SET frozen=0 WHERE id=? AND NOT EXISTS(SELECT 1 FROM links WHERE room=? AND joined IS NULL AND EXISTS(SELECT 1 FROM devices WHERE id=links.device AND revoked=0))',room,room)
+      sql("UPDATE rooms SET frozen=0 WHERE id=? AND NOT EXISTS(SELECT 1 FROM links WHERE room=? AND joined IS NULL AND coalesce(json_extract(pack,'$.deferred'),0)=0 AND EXISTS(SELECT 1 FROM devices WHERE id=links.device AND revoked=0))",room,room)
      ]);
      notify(peer,room);notify(uid,room,p.client);
     }
@@ -227,8 +241,12 @@ export async function dispatch(store,notify,s,p){
     return {ok:true};
    }
    let target=null,roster=[],removed=[];
-   if(access.frozen){
-    target=await one('SELECT l.* FROM links l JOIN devices d ON d.id=l.device AND d.revoked=0 WHERE l.room=? AND l.joined IS NULL ORDER BY l.rowid LIMIT 1',room);
+   if(access.frozen||p.prepareDevices===true){
+    target=await one(`SELECT l.* FROM links l JOIN devices d ON d.id=l.device AND d.revoked=0
+     WHERE l.room=? AND l.joined IS NULL AND (?=1 OR ((l.uid=? OR ?=1) AND l.device<>? AND json_extract(l.pack,'$.deferred')=1))
+     ORDER BY coalesce(json_extract(l.pack,'$.deferred'),0),l.rowid LIMIT 1`,room,access.frozen?1:0,uid,p.preparePeer===true?1:0,device);
+   }
+   if(access.frozen||target){
     const prev=JSON.parse(access.epoch===1?row.welcome:(await one('SELECT payload FROM changes WHERE room=? AND epoch=?',room,access.epoch)).payload);
     roster=prev.event.roster;
     const active=new Set((await store.run('SELECT d.id FROM devices d JOIN members m ON m.uid=d.uid WHERE m.room=? AND d.revoked=0',room)).map(x=>x.id));
@@ -236,7 +254,7 @@ export async function dispatch(store,notify,s,p){
    }
    const pending=target&&JSON.parse(target.pack);
    if(p.op==='rotate'){
-    if(!access.frozen||pending?.proposal||target?.device!==p.recipient||p.from!==access.epoch)return {waiting:true};
+    if((!access.frozen&&!pending?.deferred)||pending?.proposal||target?.device!==p.recipient||p.from!==access.epoch)return {waiting:true};
     const steps=p.steps;
     const kept=roster.filter(m=>!removed.includes(m.uid+':'+m.device));
     requireOk(kept.some(m=>m.device===device&&m.uid===uid));
@@ -254,7 +272,8 @@ export async function dispatch(store,notify,s,p){
     // Commit once, without keeping a room frozen until the recipient comes back.
     const epoch=steps.at(-1).epoch;
     try{await store.db.batch([
-     sql("UPDATE rooms SET epoch=? WHERE id=? AND frozen=1 AND epoch=? AND (SELECT head FROM room_head WHERE room=?)=? AND NOT EXISTS(SELECT 1 FROM json_each(?) j LEFT JOIN devices d ON d.id=json_extract(j.value,'$.device') AND d.uid=json_extract(j.value,'$.uid') WHERE d.id IS NULL OR d.revoked=1)",epoch,room,p.from,room,p.cut,JSON.stringify(steps.at(-1).roster)),
+     sql("UPDATE rooms SET epoch=? WHERE id=? AND frozen=? AND epoch=? AND (SELECT head FROM room_head WHERE room=?)=? AND NOT EXISTS(SELECT 1 FROM json_each(?) j LEFT JOIN devices d ON d.id=json_extract(j.value,'$.device') AND d.uid=json_extract(j.value,'$.uid') WHERE d.id IS NULL OR d.revoked=1) AND EXISTS(SELECT 1 FROM access WHERE room=? AND uid=? AND device=? AND pub=? AND cutoff<?) AND (? IS NULL OR EXISTS(SELECT 1 FROM access WHERE room=? AND uid=? AND device=?))",
+      epoch,room,access.frozen,p.from,room,p.cut,JSON.stringify(steps.at(-1).roster),room,uid,device,pub,s.at,target?.device??null,room,target?.uid??null,target?.device??null),
      sql('INSERT INTO policy SELECT 1,0 WHERE changes()<>1'),
      ...steps.map(e=>sql('INSERT INTO changes VALUES(?,?,?,?)',room,e.epoch,p.cut,JSON.stringify({cut:p.cut,event:e}))),
      ...(target?[
@@ -262,10 +281,11 @@ export async function dispatch(store,notify,s,p){
       sql('INSERT INTO policy SELECT 1,0 WHERE changes()<>1'),
       sql(`INSERT OR IGNORE INTO dm_transfer SELECT ?,?,e.id,j.value FROM json_each(?) j JOIN events e ON e.room=? AND e.grouped=0 AND e.id=json_extract(j.value,'$.id') WHERE e.kind='post' AND e.wire<>'' AND e.seq<=?`,room,target.device,JSON.stringify(p.history),room,p.cut)
      ]:[]),
-     sql('UPDATE rooms SET frozen=0 WHERE id=? AND NOT EXISTS(SELECT 1 FROM links WHERE room=? AND joined IS NULL)',room,room)
+     sql("UPDATE rooms SET frozen=0 WHERE id=? AND NOT EXISTS(SELECT 1 FROM links WHERE room=? AND joined IS NULL AND coalesce(json_extract(pack,'$.deferred'),0)=0)",room,room)
     ])}catch(error){
-     // Another active replica may have already committed this rotation.
-     if((await one('SELECT epoch FROM rooms WHERE id=?',room))?.epoch>p.from)return {committed:true};
+     // Catch up if another replica rotated or posted while the deferred join was prepared.
+     const current=await one('SELECT epoch,head FROM rooms JOIN room_head ON room_head.room=rooms.id WHERE id=?',room);
+     if(current&&(current.epoch>p.from||pending?.deferred&&current.head>p.cut))return {committed:true};
      throw error;
     }
     notify(uid,room);notify(peer,room);

@@ -287,7 +287,7 @@ export async function exercise({count,liveTest,mail,g,click:press,see:waitText,h
  await click(phone,'普段の端末に申請する');await see(phone,'番号を確認してください');
  await click(mail,'端末の操作を開く');await click(mail,'端末の申請を確認');await see(mail,'端末を追加しますか？');
  assert.equal(await mail.locator('output').innerText(),await phone.locator('output').innerText());
- await click(mail,'許可する');await click(mail,'戻る');await click(mail,'@dev'+suffix+' と話す');await see(mail,'別タブ確認');
+ await click(mail,'許可する');await click(mail,'@dev'+suffix+' と話す');await see(mail,'別タブ確認');
  }
  if(liveTest){
   await click(phone,'サーバー');await click(phone,'放課後の部屋');await click(phone,'# 一般');await see(phone,'送信');
