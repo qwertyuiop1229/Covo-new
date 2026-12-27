@@ -69,8 +69,8 @@ function LinkedDevices({onPrimary}:{onPrimary:(primary:boolean)=>void}){
  return <section aria-labelledby="registered-devices-heading" className="covo-section space-y-3">
   <div className="flex flex-wrap items-start justify-between gap-2">
    <div>
-    <h3 id="registered-devices-heading" className="font-semibold">使える端末</h3>
-    <p className="text-sm text-[var(--dc-text-secondary)]">このアカウントで利用を許可した端末です。</p>
+    <h3 id="registered-devices-heading" className="font-semibold">登録済みの端末</h3>
+    <p className="text-sm text-[var(--dc-text-secondary)]">ログアウトしても端末の登録は残ります。次に同じ端末でログインすると、その登録を使えます。</p>
    </div>
    <button type="button" disabled={busy} className={secondary} onClick={()=>setReload(n=>n+1)}>一覧を更新</button>
   </div>

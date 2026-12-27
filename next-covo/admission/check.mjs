@@ -424,6 +424,11 @@ walkthrough: try{
   await mail.route(alternateEndpoint,verifyAlternate);
   await click(mail,'もう一度開く');
   await see(mail,'あなたのIDを決めましょう');
+  const setupCard=mail.locator('main[data-admission-step][data-auth-view="profile-setup"]');
+  assert.equal(await setupCard.getByRole('heading',{level:1}).innerText(),'あなたのIDを決めましょう');
+  const setupId=setupCard.getByRole('textbox',{name:'ユーザーID'});
+  assert.equal(await setupId.getAttribute('aria-describedby'),'covo-profile-id-help');
+  assert.ok(await mail.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   assert.equal(standardRequests,2);
   assert.equal(alternateRequests,1);
   await mail.unroute(endpoint,loseStartup);
@@ -457,6 +462,20 @@ walkthrough: try{
   await mail.getByLabel('ユーザーID',{exact:true}).fill('ipad_user');
   await click(mail,'このIDで始める');
   await mail.locator('.covo-app-shell').first().waitFor();
+  assert.equal(await setupCard.count(),0);
+  await mail.locator('.covo-app-shell').getByLabel('ユーザー設定',{exact:true}).click();
+  await click(mail,'ログアウト');
+  await see(mail,'ログアウトしてログイン画面に戻ります。この端末の登録は残ります。');
+  await mail.getByRole('button',{name:'ログアウト',exact:true}).last().click();
+  await see(mail,'ログイン');
+  const newDevice=await open(375);
+  await password(newDevice,email,false);
+  await see(newDevice,'新しい端末を登録するため、登録済みの端末で承認してください。ログアウトしている場合は、その端末でログインし直してください。手元にない場合は管理者に申請できます。');
+  assert.equal(await newDevice.locator('output').count(),0);
+  await newDevice.context().close();
+  await password(mail,email,false);
+  await mail.locator('.covo-app-shell').first().waitFor();
+  console.log('Signed-out browser stayed registered, and a new browser showed the device approval choices');
   console.log('iPad WebKit resumed approval, retried startup and sent the HTTP diagnostic before chat opened');
   console.log('console diagnostic detail, per-report text and export, page JSON and deletion passed');
  }else{

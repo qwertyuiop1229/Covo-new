@@ -358,9 +358,19 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  }
  const panel=document.createElement('article'),header=document.createElement('h2'),list=document.createElement('div'),chat=document.createElement('div'),hint=document.createElement('p');
  panel.append(header,list,chat,hint);
- const title=box.querySelector('h1');
- title.hidden=true;title.nextElementSibling.hidden=true;
- box.prepend(panel);
+ const main=box.closest('main'),title=box.querySelector('h1'),description=title.nextElementSibling;
+ title.hidden=true;description.hidden=true;
+ function admissionCard(view,heading,text){
+  main.dataset.authView=view;
+  main.dataset.admissionStep='';
+  delete main.dataset.deviceView;
+  main.querySelector('nav').hidden=true;
+  title.textContent=heading;
+  description.textContent=text;
+  title.hidden=description.hidden=false;
+  header.hidden=true;
+ }
+ description.after(panel);
  const options=document.createElement('details'),summary=document.createElement('summary');
  summary.textContent='端末の確認・ログアウト';options.dataset.devices="";options.append(summary);
  for(const b of box.querySelectorAll(':scope > button'))options.append(b);
@@ -593,11 +603,31 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   registeredForChannels=!!me.name;
   if(me.guilds){guilds=me.guilds;dirty=false}
   if(!me.name){
-   header.textContent='あなたのIDを決めましょう';
-   list.textContent='友だちに伝える名前です。半角英数字と _ で3〜24文字。';
-   const handleInput=form(list,'ユーザーID','例　sora','このIDで始める',async v=>{await call('register',{name:handle(v)});localStorage.removeItem('next-handle/'+uid);await refresh()});
-   handleInput.value=localStorage.getItem('next-handle/'+uid)??'';
+   if(main.dataset.authView!=='profile-setup'||!list.querySelector('form')){
+    admissionCard('profile-setup','あなたのIDを決めましょう','友だちがあなたを探すときに使うIDです。半角英数字と _ で3〜24文字で入力してください。');
+    description.id='covo-profile-id-help';
+    list.replaceChildren();
+    const handleInput=form(list,'ユーザーID','例：sora','このIDで始める',async v=>{
+     await call('register',{name:handle(v)});
+     localStorage.removeItem('next-handle/'+uid);
+     await refresh();
+    });
+    handleInput.id='covo-profile-id';
+    handleInput.setAttribute('aria-describedby',description.id);
+    handleInput.value=localStorage.getItem('next-handle/'+uid)??'';
+    const label=document.createElement('label');
+    label.htmlFor=handleInput.id;
+    label.textContent='ユーザーID';
+    handleInput.before(label);
+   }
    return;
+  }
+  if(['profile-setup','chat-access'].includes(main.dataset.authView)){
+   delete main.dataset.authView;
+   delete main.dataset.admissionStep;
+   title.hidden=description.hidden=true;
+   header.hidden=false;
+   list.replaceChildren();
   }
   accessDenied=false;
   if(!stream&&!document.hidden)void watch();
@@ -923,7 +953,11 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   chain=chain.then(()=>navigator.locks.request(scope,async()=>{if(live()){if(clearHint)hint.textContent='';await fn()}})).catch(e=>{
    if(e.message==='channelChanged')return;
    if(servers.active){servers.clear();list.replaceChildren();chat.replaceChildren()}
-   if(e.message==='access'){accessDenied=true;servers.exit();delete panel.dataset.dmView;home?.hide();stop();header.textContent='端末と利用権限の確認が必要です';guilds=[];dirty=true;list.replaceChildren();chat.replaceChildren();current=roomShown=null;}
+   if(e.message==='access'){
+    accessDenied=true;servers.exit();delete panel.dataset.dmView;home?.hide();stop();
+    admissionCard('chat-access','端末と利用権限の確認が必要です','この端末の登録や利用許可を確認してから再接続してください。');
+    guilds=[];dirty=true;list.replaceChildren();chat.replaceChildren();current=roomShown=null;
+   }
    console.warn('direct',e.message.slice(0,70));
    hint.textContent=({limited:'この操作は管理者により制限されています。',changed:'IDが使用中か、承認待ちの申請があります。',membership:'参加状況が変わりました。サーバー一覧を開き直してください。',code:'この会話の復元コードを確認してください。',empty:'この会話には保存された履歴がありません。',name:'半角英数字と _ で3〜24文字にしてください。',taken:'このIDは使用中です。',unknown:'相手のIDを確認してください。',exists:'すでに申請済みか、フレンドになっています。'})[e.message]??'接続と利用許可を確認してください。';
    if(!['limited','changed','name','taken','unknown','exists','code','empty'].includes(e.message))action(hint,'再接続',refresh);

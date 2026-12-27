@@ -364,7 +364,7 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   console.log('expired device request returned to choices automatically and could be sent again');
   const other=await newBrowser(375);
   await password(other,email,false);
-  await other.getByText('別の端末で確認中です',{exact:true}).waitFor();
+  await other.getByText('別の端末の申請が残っています',{exact:true}).waitFor();
   assert.equal(await other.locator('output').count(),0);
   await click(phone,'戻る');
   await phone.getByText('端末の承認を待っています',{exact:true}).waitFor();

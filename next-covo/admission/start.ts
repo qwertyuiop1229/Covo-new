@@ -324,10 +324,11 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
     screen(title,(request.primary?'最初の端末を交換する申請です。':'')+guide,'approval');
     add('output',code).setAttribute('aria-label','6桁の確認番号');
    }else if(thisDevice)screen('端末の承認を待っています','申請はそのままです。承認待ちの間は番号をもう一度表示できます。','waiting');
-   else screen(swap?title:'別の端末で確認中です',request.method==='admin'
-    ?'別の端末から申請されています。心当たりがなければ管理者に連絡してください。'
-    :'別の端末から申請されています。心当たりがなければ、いつも使っている端末で断ってください。','waiting');
-   const hint=add('p','申請は10分間有効です。結果が出ると自動で切り替わります。');
+   else screen('別の端末の申請が残っています',request.method==='admin'
+    ?'端末を追加する申請が承認待ちです。心当たりがなければ管理者に連絡してください。'
+    :'端末を追加する申請が承認待ちです。心当たりがなければ、登録済みの端末で申請を断ってください。','waiting');
+   const hint=add('p',thisDevice?'申請は10分間有効です。結果が出ると自動で切り替わります。'
+    :'この端末から新しく申請する場合は、先の申請の期限が切れるまでお待ちください。申請の有効期間は10分間です。');
    followDecision(ref,u,Math.min(600000,request.created.toMillis()+600000-Date.now()),hint,{request,swap});
    if(thisDevice&&!showNumber)button('確認番号を表示',async()=>draw(true),true);
    button('結果を確認',refresh,showNumber);
@@ -413,7 +414,7 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
    }
    if(!recovered){
     screen(available?'この端末を追加しますか？':'交換する端末を選んでください',
-     available?'登録済み '+(1+[request,...Object.values(request.extras??{})].filter(r=>!request.retired?.includes(r.keys.deviceId)).length)+' / 6台。追加すると、今の端末も使い続けられます。':'使わなくなった端末を選んでください。ほかの端末はそのまま使えます。','choose');
+     available?'登録済み '+(1+[request,...Object.values(request.extras??{})].filter(r=>!request.retired?.includes(r.keys.deviceId)).length)+' / 6台。ログアウトした端末も登録数に含まれます。':'登録が上限に達しています。ログアウトした端末も登録数に含まれます。使わなくなった端末を選んでください。','choose');
    }
    if(!recovered)nameFor=deviceNameField(existing);
    if(available)button('この端末を追加する',()=>extra(available),!recovered);
@@ -439,7 +440,8 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
   const pin=request.method==='admin'?TRUSTED_PIN:parent.keys.deviceSigningPublicKey;
   if(request.parentId!==parent.keys.deviceId||request.email!==u.email||!local||!deviceKeysEqual(local.publicKeys,request.keys)
      ||!await valid(pin,pairScope(request),u.uid,request)){
-   screen('この端末を追加できません','すでに別の端末が登録されているか、確認が必要です。普段の端末で登録を確認してください。');leave();return;
+   screen('この端末の登録を確認できません','登録済みの端末で設定を確認してください。手元にない場合は、管理者にお問い合わせください。');
+   button('もう一度確認',refresh,true);leave();return;
   }
   const unlocked=await unlockDeviceVault(local,await openGeneratedDeviceSecret(namespace,local));
   if(auth.currentUser!==u)return;
@@ -488,7 +490,7 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
   nameFor=deviceNameField(existing);
   button('運営コンソールに申請する',()=>ask('admin'),true);lostApprovalDevice();recovery();leave();return;
  }
- screen('この端末でも使いますか？','普段使う端末から許可できます。手元になければ、管理者に頼んでください。','choose');
+ screen('この端末でも使いますか？','新しい端末を登録するため、登録済みの端末で承認してください。ログアウトしている場合は、その端末でログインし直してください。手元にない場合は管理者に申請できます。','choose');
  nameFor=deviceNameField(existing);
  button('普段の端末に申請する',()=>ask('device'),true);
  button('手元にないので管理者に頼む',()=>ask('admin'));recovery();leave();

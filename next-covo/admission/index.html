@@ -170,7 +170,8 @@ html:has(> body > main[data-admission-step]:not([hidden])) body {
  background: radial-gradient(ellipse at 22% 12%,#3d516d3d,transparent 54%),
              radial-gradient(ellipse at 85% 90%,#25374e33,transparent 52%),#1b1d21;
 }
-main[data-admission-step]:not(:has([data-reviewer-frame],[data-next-server-panel],[data-friends-app])) {
+main[data-admission-step]:not(:has([data-reviewer-frame],[data-next-server-panel],[data-friends-app])),
+main[data-auth-view="profile-setup"],main[data-auth-view="chat-access"] {
  color-scheme:dark;
  --fg:#f5f6f8;
  --muted:#b7bcc6;
@@ -187,10 +188,13 @@ main[data-admission-step] > header.covo-admission-brand { justify-content:start;
 main[data-admission-step] > nav:not([hidden]) { max-width:132px; margin:0 0 18px; }
 main[data-admission-step] > section > h1 { margin:0 0 8px; font-size:clamp(1.3rem,4vw,1.75rem); line-height:1.3; }
 main[data-admission-step] > section > p { font-size:.9rem; line-height:1.65; margin:0 0 18px; }
-main[data-admission-step] > section > button,main[data-admission-step] .admission-console-link {
+main[data-admission-step] > section > button,main[data-admission-step] .admission-console-link,
+main[data-auth-view="profile-setup"] form > :is(input,button) {
  min-height:44px; margin:8px 0 0; border-radius:10px; font-size:.875rem;
 }
-main[data-admission-step] > section > button.primary { background:#263d56; border-color:#55718f; color:#fff; }
+main[data-admission-step] > section > button.primary,
+main[data-auth-view="profile-setup"] form > .primary,
+main[data-auth-view="chat-access"] article button { background:#263d56; border-color:#55718f; color:#fff; }
 main[data-admission-step] > section > button:not(.primary),main[data-admission-step] .admission-console-link {
  color:var(--fg); background:#ffffff06; border:1px solid #ffffff22;
 }
@@ -198,6 +202,10 @@ main[data-admission-step] .admission-console-link { width:100%; max-width:none; 
 main[data-admission-step] .admission-console-link[hidden] { display:none; }
 main[data-admission-step] > [role=alert]:not(:empty) { margin:12px 0 0; padding:9px 12px; border:1px solid #e97a83; border-radius:10px; }
 main[data-admission-step] > section > .admission-maintenance-notice { background:#263548; border-color:#4d6784; }
+main[data-auth-view="profile-setup"] form label { color:var(--muted); font-weight:650; }
+main[data-auth-view="profile-setup"] form input { background:#191c22; color:var(--fg); border-color:#ffffff29; }
+main[data-auth-view="profile-setup"] details[data-devices] { border-top:1px solid #ffffff22; padding-top:12px; }
+main[data-auth-view="profile-setup"] article > p:empty { display:none; }
 </style>
 <div data-covo-splash role="status" aria-label="Covoを開いています"><img src="/covo-splash-mark.png" width="124" height="124" alt=""></div>
 <main><header class="covo-admission-brand">Covo</header>
