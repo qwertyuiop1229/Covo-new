@@ -1959,7 +1959,7 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
   if(!r.request().postData()?.includes('"op":"erase"'))return r.fallback();
   const response=await r.fetch();
   assert.equal((await response.json()).ok,true);
-  await r.abort();cut();
+  await r.fulfill({status:503,body:'',headers:{'Access-Control-Allow-Origin':new URL(url).origin}});cut();
  });
  await panel.locator('input[name=password]').fill('Only-for-local-test-352');
  await click(mail,'本人確認して削除を開始');
@@ -1968,6 +1968,15 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  assert.equal(await liveTest.media.get(tag),null);
  mail=await context.newPage();
  await mail.goto(url);
+ // Verify that a fresh tab resumes via the alternate host if the first
+ // request fails after the account data has already been removed.
+ let fellBack=false;
+ await mail.route(/:8795\/direct(?:\?via=alternate)?$/,async route=>{
+  if(route.request().postDataJSON()?.op!=='erase')return route.fallback();
+  if(!route.request().url().includes('?'))return route.abort('connectionreset');
+  fellBack=true;
+  return route.continue();
+ });
  for(const stage of ['batch','vault']){
   const pending=mail.locator('section[aria-label="アカウント削除"]');
   await pending.locator('input[autocomplete=off]').fill('アカウントを削除');
@@ -1975,6 +1984,7 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
   await pending.locator('input[name=password]').fill('Only-for-local-test-352');
   await click(mail,'本人確認して削除を開始');
   await mail.waitForFunction(()=>localStorage.cut==='stop',null,{timeout:12000});
+  assert.ok(fellBack,'The resumed erasure must have reached the alternate endpoint');
   await mail.close({runBeforeUnload:false});
   mail=await context.newPage();await mail.goto(url);
   console.log('cut at '+stage);

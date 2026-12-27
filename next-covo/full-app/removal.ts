@@ -23,17 +23,38 @@ export async function finishRemoval(u:User,confirmation:string){
   const token=await u.getIdToken(true),body=JSON.stringify({op:'erase',data:{confirmation}});
   const proof=await prove(unlocked.deviceSigningKey,JSON.stringify(['friends-v1',token,body]));
   localStorage.setItem(key,'pending');
+  let alternate=false;
+  const pagesStartup='https://covo-talk.pages.dev/_chat/startup';
+  const request=(endpoint:string)=>fetch(endpoint,{
+   method:'POST',body,headers:{Authorization:'Bearer '+token,'X-Device':proof},
+   cache:'no-store',redirect:'error',signal:AbortSignal.timeout(30000)
+  });
   for(let batchIndex=0;;batchIndex++){
-  const res=await fetch(project==='covo-talk'?'https://covo-next-chat.astro-fray-server.workers.dev/direct':'/direct',{method:'POST',body,headers:{Authorization:'Bearer '+token,'X-Device':proof},redirect:'error',signal:AbortSignal.timeout(30000)});
-  if(!res.ok)throw Error('retry')
-  const result=await res.json();
-  if(result.more){if(batchIndex>=7)throw Error('retry');continue}
-  if(!result.ok){localStorage.removeItem(key);throw Error(result.error)}
-  break;
+   const endpoint=project==='covo-talk'?'https://covo-next-chat.astro-fray-server.workers.dev/direct':'/direct';
+   const backup=project==='covo-talk'?pagesStartup.replace(/\/startup$/,'/direct'):'/direct?via=alternate';
+   let res;
+   try{res=await request(alternate?backup:endpoint)}
+   catch(error){
+    if(alternate||auth.currentUser!==u||!navigator.onLine||
+       !(error instanceof TypeError||error instanceof DOMException&&error.name==='TimeoutError'))throw error;
+    // Erase can be committed even when the response is lost. The server
+    // recognizes an already-erased account and resumes attachment cleanup.
+    alternate=true;
+    res=await request(backup);
+   }
+   if(!res.ok)throw Error('retry');
+   const result=await res.json();
+   if(result.more){if(batchIndex>=7)throw Error('retry');continue}
+   if(!result.ok){localStorage.removeItem(key);throw Error(result.error)}
+   break;
   }
   const batch=writeBatch(db);
   batch.delete(doc(db,'keyRecovery',u.uid));batch.delete(doc(db,'secondDevice',u.uid));batch.delete(ref);
-  await batch.commit();
+  try{await batch.commit();}
+  catch(error){
+   // A lost commit reply or another tab may already have cleared the registration.
+   if((await getDocFromServer(ref).catch(()=>null))?.exists()!==false)throw error;
+  }
  }else if(!localStorage.getItem(key))throw Error('missing');
  await store.remove!(u.uid);
  if(!indexedDB.databases||(await indexedDB.databases()).some(d=>d.name==='covo-next-direct')){
