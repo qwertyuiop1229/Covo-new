@@ -45,6 +45,37 @@ const room='srv/'+crypto.randomUUID();
  assert.equal((await open()).size,file.size);
  assert.equal(requests,5);
  console.log('25 MiB concurrent preview: two part requests and 26214432 bytes; removal and retry passed');
+
+ const opened=Promise.withResolvers(),releasePart=Promise.withResolvers();
+ let abortedParts=0;
+ const shared=downloadFor(state,line,async (_op,{part},signal)=>{
+  abortedParts++;
+  if(part===0){opened.resolve();await releasePart.promise;}
+  signal.throwIfAborted();
+  return encoded.parts[part];
+ },()=>true);
+ const firstViewer=new AbortController(),lastViewer=new AbortController();
+ const leaving=shared(firstViewer.signal),staying=shared(lastViewer.signal);
+ const outcomes=Promise.allSettled([leaving,staying]);
+ await opened.promise;
+ firstViewer.abort();
+ releasePart.resolve();
+ assert.deepEqual((await outcomes).map(r=>r.status),['rejected','fulfilled']);
+ assert.equal(abortedParts,2);
+
+ const firstPart=Promise.withResolvers();
+ const stop=downloadFor(state,line,async (_op,{part},signal)=>{
+  assert.equal(part,0,'a closed preview must not request the second part');
+  firstPart.resolve();
+  return new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}));
+ },()=>true);
+ const closed=new AbortController();
+ const canceled=assert.rejects(stop(closed.signal),{name:'AbortError'});
+ await firstPart.promise;
+ closed.abort();
+ await canceled;
+ assert.equal((await open()).size,file.size);
+ console.log('closing a preview cancels its only transfer, leaves a shared transfer running, and allows a fresh retry');
 }
 const pub=async pair=>encode(await crypto.subtle.exportKey('spki',pair.publicKey));
 async function make(uid,parent){

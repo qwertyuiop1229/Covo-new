@@ -137,7 +137,28 @@ for(const engine of [chromium,webkit]){
     await alert.getByRole("button",{name:"閉じる",exact:true}).click();
     if(width===1280)await verifyAttachments(page,engine===chromium);
    }
-   await page.close();console.log(engine.name(),width,"stylesheet gate, emoji editing and categories, DM and channel diagnostic");
+   await page.evaluate(()=>{
+    const host=document.querySelector('#log');
+    const model={direct:true,title:'会話',uid:'qa',me:'qa',room:'attachment-abort',waiting:false,locked:false,
+     observer:new IntersectionObserver(()=>{})};
+    window.clearMedia=()=>host.renderThread({...model,rows:[]});
+    host.renderThread({...model,rows:[{id:'audio',name:'qa',mine:true,body:'音声.mp3',seq:1,read:[],likes:[],open:signal=>{
+     window.mediaStarted=true;
+     return new Promise((_resolve,reject)=>signal.addEventListener('abort',()=>{
+      window.mediaAborted=true;
+      reject(signal.reason);
+     },{once:true}));
+    }}]});
+   });
+   const preview=page.getByRole('button',{name:'プレビュー 音声.mp3'});
+   await preview.waitFor();
+   assert.equal(await page.evaluate(()=>window.mediaStarted),undefined);
+   await preview.click();
+   await page.waitForFunction(()=>window.mediaStarted===true);
+   await page.evaluate(()=>window.clearMedia());
+   await page.waitForFunction(()=>window.mediaAborted===true);
+   await preview.waitFor({state:'hidden'});
+   await page.close();console.log(engine.name(),width,"stylesheet gate, emoji editing, diagnostic and attachment cancellation");
   }
  }finally{await browser.close()}
 }

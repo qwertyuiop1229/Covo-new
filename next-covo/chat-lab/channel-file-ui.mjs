@@ -125,26 +125,52 @@ export function downloadFor(s,line,call,valid){
  if(!info)return;
  const epoch=s.epoch;
  const key=JSON.stringify([epoch,line.id,info.token]);
- return async()=>{
+ return async(signal)=>{
   const check=()=>{if(!valid()||s.epoch!==epoch||!s.lines.some(row=>row.id===line.id))throw Error('membership')};
+  signal?.throwIfAborted();
   check();
   let downloads=downloadsInProgress.get(s);
   if(!downloads)downloadsInProgress.set(s,downloads=new Map());
-  let request=downloads.get(key);
-  if(!request){
-   request=(async()=>{
+  let job=downloads.get(key);
+  if(!job){
+   const controller=new AbortController();
+   const run={controller,users:0,result:null};
+   downloads.set(key,run);
+   run.result=(async()=>{
     const parts=[];
     for(let i=0;i<info.meta.length;i++){
-     check();parts.push(await call('file',{cmd:'get',room:s.room,epoch,id:line.id,part:i}));
+     controller.signal.throwIfAborted();
+     check();
+     const timeout=setTimeout(()=>controller.abort(new DOMException('Request timeout','TimeoutError')),90000);
+     try{parts.push(await call('file',{cmd:'get',room:s.room,epoch,id:line.id,part:i},controller.signal))}
+     finally{clearTimeout(timeout)}
     }
+    controller.signal.throwIfAborted();
     check();
     return openFile(s.room,line.payload,parts);
-   })().finally(()=>downloads.delete(key));
-   downloads.set(key,request);
+   })().finally(()=>{if(downloads.get(key)===run)downloads.delete(key)});
+   job=run;
   }
-  const blob=await request;
-  check();
-  return blob;
+  job.users++;
+  let released=false;
+  const release=()=>{
+   if(released)return;
+   released=true;
+   if(--job.users===0&&downloads.get(key)===job){
+    downloads.delete(key);
+    job.controller.abort();
+   }
+  };
+  signal?.addEventListener('abort',release,{once:true});
+  try{
+   const blob=await job.result;
+   signal?.throwIfAborted();
+   check();
+   return blob;
+  }finally{
+   signal?.removeEventListener('abort',release);
+   release();
+  }
  };
 }
 export function sender(s,valid,run,refresh){

@@ -28,25 +28,28 @@ import {ReadReceipt} from './ReadReceipt';
 import {attributes,load,useDisplay} from './display';
 
 type Row={id:string,seq:number,mine:boolean,name:string,body:string,reply?:string,read:string[],likes:string[],pinned?:boolean,
- pending?:boolean,open?:()=>Promise<Blob>,remove?:()=>Promise<boolean>,pin?:()=>void,batch?:string,album?:Row[],masks?:[string,number][],react?:(bit:number,on:boolean)=>Promise<boolean>};
+ pending?:boolean,open?:(signal?:AbortSignal)=>Promise<Blob>,remove?:()=>Promise<boolean>,pin?:()=>void,batch?:string,album?:Row[],masks?:[string,number][],react?:(bit:number,on:boolean)=>Promise<boolean>};
 type Model={loadPins?:PinPageSource,archive?:LegacyHistorySource,backup?:()=>void,retry?:()=>void,decryptFailed?:boolean,recoveryNote?:string,rights?:number,manage?:boolean,epoch?:number,art?:ExpressionScope["call"],title?:string,nav?:(name:string)=>void,uid:string,room:string,direct:boolean,me:string,selfName?:string,rows:Row[],locked:boolean,observer:IntersectionObserver,
  send?:(body:string,files:File[],reply?:string,id?:string,attachmentStatus?:true | ((position:number,total:number)=>void))=>Promise<boolean|'pending'|'attachments-sent'>,waiting:boolean};
 function Media({row}:{row:Row}){
  const [url,set]=useState(''),[busy,lock]=useState(false),[broken,fail]=useState(false);
  const [opened,show]=useState(false),[ready,setReady]=useState(false);
  useEffect(()=>{if(opened&&!dialog.current?.open)dialog.current?.showModal()},[opened]);
- const dialog=useRef<HTMLDialogElement>(null),button=useRef<HTMLButtonElement>(null),guard=useRef(false);
+ const dialog=useRef<HTMLDialogElement>(null),button=useRef<HTMLButtonElement>(null),request=useRef<AbortController|null>(null);
  const format=attachmentPreviewType(row.body),image=format?.kind==='image';
  const address=useRef('');
  async function load(){
-  if(guard.current||address.current||!row.open)return;
-  guard.current=true;lock(true);fail(false);
+  if(request.current||address.current||!row.open)return;
+  const current=request.current=new AbortController();
+  lock(true);fail(false);
   try{
-   const blob=await row.open();
-   if(!button.current?.isConnected)return;
+   const blob=await row.open(current.signal);
+   if(current.signal.aborted||!button.current?.isConnected)return;
    address.current=URL.createObjectURL(blob.slice(0,blob.size,format&&format.kind!=='text'?format.mime:'application/octet-stream'));
    set(address.current);
-  }catch{fail(true)}finally{guard.current=false;lock(false)}
+  }catch{if(!current.signal.aborted)fail(true)}finally{
+   if(request.current===current){request.current=null;lock(false)}
+  }
  }
  useEffect(()=>{
   let timer:number|undefined;
@@ -57,7 +60,11 @@ function Media({row}:{row:Row}){
   });
   const start=()=>{cancel();io.disconnect();if(!document.hidden&&image&&button.current&&!address.current)io.observe(button.current)};
   start();document.addEventListener('visibilitychange',start);
-  return ()=>{clearTimeout(timer);document.removeEventListener('visibilitychange',start);io.disconnect();if(address.current)URL.revokeObjectURL(address.current)};
+  return ()=>{
+   clearTimeout(timer);document.removeEventListener('visibilitychange',start);io.disconnect();
+   request.current?.abort();request.current=null;
+   if(address.current)URL.revokeObjectURL(address.current);
+  };
  },[]);
  return <div className="min-w-0">
   <button ref={button} type="button" className={image?'covo-inline-image':'covo-secondary'} aria-label={'プレビュー '+row.body} aria-busy={busy} data-ready={ready||undefined} disabled={busy}
