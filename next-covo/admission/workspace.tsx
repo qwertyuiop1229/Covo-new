@@ -11,6 +11,7 @@ import {UserDock} from '../../src/components/UserDock';
 import {FriendsLoadingContext} from '../../src/components/LoadingSkeleton';
 import {FriendsView} from '../../src/components/FriendsView';
 import {MobileWorkspace,type MobileSection} from '../../src/components/MobileWorkspace';
+import {styleDeviceDialog} from "./device-dialog";
 import {useCompactWorkspace,useMobileViewport,useWorkspaceZoom} from '../../src/hooks/useMobileViewport';
 import type {CovoAction,CovoState} from '../../src/state/covoReducer';
 
@@ -88,6 +89,7 @@ export function directory(...args:[HTMLElement,string,WorkspaceProps['perform'],
 }
 export function mountDirectory(box:HTMLElement,uid:string,perform:WorkspaceProps['perform'],hint:HTMLElement,presence:WorkspaceProps['presence']=()=>new Set(),render?:(props:WorkspaceProps)=>React.ReactNode){
  const host=document.createElement('div');
+ host.dataset.nextWorkspace='';
  host.style.cssText='position:fixed;inset:0;z-index:10;background:var(--dc-bg-canvas,#1b1c20)';
  const shadow=host.attachShadow({mode:'open'});
  const css=document.createElement('link');css.rel='stylesheet';css.href=render?'/shell.css':'/account.css';
@@ -115,12 +117,15 @@ export function mountDirectory(box:HTMLElement,uid:string,perform:WorkspaceProps
  Object.assign(panel,{renderThread});
  const options=box.querySelector<HTMLDetailsElement>("details[data-devices]")!;
  const tools=document.createElement("dialog");
- tools.className="covo-utility-dialog";
+ tools.className="covo-utility-dialog covo-device-dialog";
  tools.setAttribute("aria-labelledby","covo-device-title");
  const title=document.createElement("h2"); title.id="covo-device-title"; title.textContent="この端末";
  const close=document.createElement("button"); close.type="button";close.textContent="閉じる";
  close.className="covo-utility-close";close.onclick=()=>tools.close();
- tools.append(title,close);box.append(tools);
+ const description=document.createElement("p");description.textContent="端末追加の申請を確認したり、この端末からログアウトしたりできます。";
+ const feedback=document.createElement('p');feedback.dataset.deviceFeedback='';feedback.setAttribute('role','status');
+ tools.append(title,close,description,feedback);box.append(tools);
+ tools.addEventListener('keydown',event=>{if(event.key==='Escape')event.stopPropagation()});
  const summary=options.querySelector("summary")!;
  function placeDevices(inDialog:boolean){
   summary.hidden=inDialog;
@@ -129,11 +134,8 @@ export function mountDirectory(box:HTMLElement,uid:string,perform:WorkspaceProps
  }
  const open=()=>{
   if(!host.isConnected||tools.open)return;
-  const theme=getComputedStyle(host);
-  for(const name of ["bg-floating","text-primary","text-secondary","border-strong","scrollbar-thumb"]){
-   const token="--dc-"+name;
-   tools.style.setProperty(token,theme.getPropertyValue(token));
-  }
+  feedback.textContent='';
+  styleDeviceDialog(tools,host);
   tools.showModal();
  };
  window.addEventListener("covo-open-device-tools",open);

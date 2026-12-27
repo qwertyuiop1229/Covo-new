@@ -74,7 +74,8 @@ const origin='http://127.0.0.1:'+server.address().port;
 const host=direct?friends=await friendsHost(origin,()=>activePin):await labHost(env,origin);
 let activePin;
 const browser=await chromium.launch({headless:!interactive});
-const ipad=process.env.COVO_IPAD_APPROVAL==='1'?await webkit.launch():null;
+const ipadStartup=process.env.COVO_IPAD_APPROVAL==='1';
+const ipad=ipadStartup||process.env.COVO_PAIR_WEBKIT==='1'?await webkit.launch():null;
 const bad=[],pages=[];
 let firestoreRequests=0;
 async function open(width=390,tablet=false){
@@ -203,7 +204,7 @@ walkthrough: try{
   await menu.waitFor();
   console.log('all ten operations tabs, width 320 and 1280, no popup passed');
  }
- const mail=await open(interactive?720:320,!!ipad),g=await open(interactive?720:390);
+ const mail=await open(interactive?720:320,ipadStartup),g=await open(interactive?720:390);
  if(interactive){
   console.log('ローカル体験版。テスト用アカウントだけでお試しください。管理者画面で一覧を更新し、申請を承認してください。管理者画面を閉じると終了します。');
   await reviewer.waitForEvent('close',{timeout:0});
@@ -261,7 +262,7 @@ walkthrough: try{
    await api(admin+'update',{localId:googleUser.localId,validSince:Math.floor(Number(googleUser.createdAt)/1000)-1});
   }
  }
- if(!ipad){
+ if(!ipadStartup){
  await env.withSecurityRulesDisabled(async c=>setDoc(doc(c.firestore(),'serviceState/admission'),{revision:0,paused:true}));
  await click(mail,'管理者に申請する');await see(mail,'現在、新規申請の受付を停止しています');
  const setDeadline=until=>env.withSecurityRulesDisabled(async c=>setDoc(doc(c.firestore(),'serviceState/admission'),{revision:1,paused:true,until}));
@@ -296,12 +297,12 @@ walkthrough: try{
   await deleteDoc(doc(c.firestore(),'serviceState/admission'));
   await deleteDoc(doc(c.firestore(),'serviceState/admissionScope'));
  });
- if(!ipad)console.log('Firestore registration denied before the deadline and allowed after it');
+ if(!ipadStartup)console.log('Firestore registration denied before the deadline and allowed after it');
  await new Promise(r=>setTimeout(r,850));
  const before=firestoreRequests;
  await new Promise(r=>setTimeout(r,3000));
  console.log('40C waiting extra requests (3s)',firestoreRequests-before);
- if(!ipad)assert.equal(firestoreRequests,before);
+ if(!ipadStartup)assert.equal(firestoreRequests,before);
  await g.context().setOffline(true);await g.context().setOffline(false);
  console.log('40C both pending');
  const target='applications/'+uid;
@@ -342,7 +343,7 @@ walkthrough: try{
   }
   await reviewer.setViewportSize({width:320,height:800});
  }
- if(ipad){
+ if(ipadStartup){
   await mail.context().setOffline(true);
   await env.withSecurityRulesDisabled(async c=>updateDoc(doc(c.firestore(),target),{created:new Date(Date.now()-30*60000)}));
   await mail.clock.setFixedTime(new Date(Date.now()+30*60000));
@@ -357,7 +358,7 @@ walkthrough: try{
   await reviewer.setViewportSize({width:1280,height:800});
  }
  if(full){await reviewer.locator('.control-shell li').first().waitFor({state:'detached'});await reviewer.getByText('承認待ちの申請はありません。',{exact:true}).waitFor()}
- if(ipad){
+ if(ipadStartup){
   await mail.clock.setFixedTime(new Date());
   await mail.evaluate(key=>localStorage.setItem(key,'0'),'covo:auto-diagnostic:'+uid);
   let attempts=0;
@@ -832,17 +833,20 @@ walkthrough: try{
  await tab.goto(origin);await see(tab,'承認と端末の確認が完了しました');
  await assertFails(deleteDoc(doc(reviewerDb,target)));
  console.log('40C approved');
- const second=await open();
+ const second=await open(390,!!ipad);
  await password(second,email,false);await see(second,'この端末でも使いますか？');
  await click(second,'元の端末で承認する');await click(second,'普段の端末に申請する');await see(second,'番号を確認してください');
- await click(mail,'端末の申請を確認');await see(mail,'端末を追加しますか？');
+ await mail.bringToFront();await see(mail,'端末を追加しますか？');
  assert.equal(await mail.locator('output').innerText(),await second.locator('output').innerText());
  await click(mail,'心当たりがない・断る');await see(second,'この端末でも使いますか？');
- await click(mail,'戻る');await see(mail,'承認と端末の確認が完了しました');
+ await mail.getByRole('dialog',{name:'端末の申請'}).waitFor({state:'hidden'});
  await click(second,'元の端末で承認する');await click(second,'普段の端末に申請する');await see(second,'番号を確認してください');
- await click(mail,'端末の申請を確認');await see(mail,'端末を追加しますか？');
- await click(mail,'許可する');await see(mail,'許可しました');await click(mail,'戻る');
+ await mail.bringToFront();await see(mail,'端末を追加しますか？');
+ const approvedAt=performance.now();
+ await click(mail,'許可する');
+ await second.bringToFront();
  await see(second,'端末の確認が完了しました');
+ console.log('automatic same-account device approval',Math.round(performance.now()-approvedAt),'ms');
  await second.reload();await see(second,'端末の確認が完了しました');await roundtrip(second);
  await click(mail,'個チャ');await mail.locator('[data-room^="dm/"]').waitFor();
  const room=await mail.locator('[data-room]').getAttribute('data-room');
