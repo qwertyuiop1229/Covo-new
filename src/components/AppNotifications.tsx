@@ -68,7 +68,7 @@ function Card({notice,remove}:{notice:Notice;remove:(id:string)=>void}){
  return <article className="covo-notice-card" data-exit={leaving||undefined} data-paused={paused||undefined}
   onPointerEnter={()=>pause(true)} onPointerLeave={event=>pause(event.currentTarget.matches(':focus-within'))}
   onFocus={()=>pause(true)} onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))pause(event.currentTarget.matches(':hover'));}}>
-  <Icon size={18} className="covo-notice-icon" aria-hidden="true"/>
+  <span className="covo-notice-glyph" aria-hidden="true"><Icon size={17}/></span>
   {notice.open?<button type="button" className="covo-notice-main" onClick={()=>{notice.open?.();exit(true)}}>
    <strong>{notice.text}</strong><span>{notice.detail}</span>
   </button>:<p className="covo-notice-main">{notice.text}</p>}
@@ -90,7 +90,10 @@ export function AppNotifications({state,dispatch,account,systemMessages,clearSys
   const logs=rows.filter(row=>row.kind==='system').map(({id,text,at})=>({id,text,at}));
   if(logs.length)write(uid,[...logs,...read(uid)]);
   announce(rows.map(row=>row.text).join('　'));
-  setItems(current=>[...rows,...current].slice(0,recent));
+  setItems(current=>{
+   const count={system:0,message:0};
+   return [...rows,...current].filter(item=>++count[item.kind]<=recent);
+  });
  },[uid]);
  const handled=useRef<string|string[]|null>(null);
  useEffect(()=>{
@@ -133,32 +136,51 @@ export function AppNotifications({state,dispatch,account,systemMessages,clearSys
 }
 
 function NoticeStack({kind,items,remove,reduceMotion}:{kind:Notice['kind'];items:Notice[];remove:(id:string)=>void;reduceMotion:boolean}){
+ const bottom=kind==='message';
  const [fade,setFade]=useState(false);
  const region=useRef<HTMLDivElement>(null);
+ const pinned=useRef(true);
  const positions=useRef(new Map<string,number>());
+ const animations=useRef(new Map<string,Animation>());
  const updateFade=useCallback(()=>{
   const el=region.current;
-  setFade(!!el&&el.scrollHeight-el.scrollTop-el.clientHeight>1);
- },[]);
+  setFade(!!el&&(bottom?el.scrollTop:el.scrollHeight-el.scrollTop-el.clientHeight)>1);
+ },[bottom]);
+ const scroll=()=>{
+  const el=region.current;
+  if(el)pinned.current=bottom?el.scrollHeight-el.scrollTop-el.clientHeight<4:el.scrollTop<4;
+  updateFade();
+ };
  const rows=items.filter(item=>item.kind===kind);
+ if(bottom)rows.reverse();
  useLayoutEffect(()=>{
   const box=region.current;
-  if(!box){positions.current.clear();return;}
+  if(!box){positions.current.clear();pinned.current=true;return;}
+  if(pinned.current)box.scrollTop=bottom?box.scrollHeight:0;
+  const zoom=box.offsetHeight?box.getBoundingClientRect().height/box.offsetHeight:1;
+  const origin=box.getBoundingClientRect().top-box.scrollTop*zoom;
   const previous=positions.current,next=new Map<string,number>();
+  const motion=!reduceMotion&&!matchMedia('(prefers-reduced-motion: reduce)').matches;
   for(const el of box.querySelectorAll<HTMLElement>('[data-notice-id]')){
-   const id=el.dataset.noticeId!,top=el.offsetTop,from=previous.get(id);
+   const id=el.dataset.noticeId!,top=origin+el.offsetTop*zoom,from=previous.get(id);
    next.set(id,top);
-   if(from!==undefined&&from!==top&&!reduceMotion&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
-    el.animate([{transform:'translateY('+(from-top)+'px)'},{transform:'translateY(0)'}],{duration:220,easing:'ease-out'});
-   }
+   if(!pinned.current||!motion||from===undefined||Math.abs(from-top)<1)continue;
+   const running=animations.current.get(id);
+   const progress=running?.playState==='running'?el.getBoundingClientRect().top-top:0;
+   const offset=from-top+progress;
+   running?.cancel();
+   const animation=el.animate([{transform:'translateY('+offset/zoom+'px)'},{transform:'none'}],{duration:190,easing:'cubic-bezier(.2,.75,.25,1)'});
+   animations.current.set(id,animation);
+   animation.onfinish=()=>{if(animations.current.get(id)===animation)animations.current.delete(id)};
   }
+  for(const [id,animation] of animations.current){if(!next.has(id)||!motion){animation.cancel();animations.current.delete(id)}}
   positions.current=next;
   updateFade();
   const watcher=new ResizeObserver(updateFade);watcher.observe(box);
   return ()=>watcher.disconnect();
- },[items,reduceMotion,updateFade]);
- return rows.length>0&&<aside className={`covo-notice-stack covo-notice-${kind} ${kind==='message'?'covo-safe-toast':''}`} aria-label={kind==='system'?'システム通知':'新着メッセージ通知'}>
-   <div ref={region} className="covo-notice-scroll" data-fade={fade||undefined} tabIndex={0} onScroll={updateFade}>
+ },[bottom,items,reduceMotion,updateFade]);
+ return rows.length>0&&<aside className={'covo-notice-stack covo-notice-'+kind} aria-label={bottom?'新着メッセージ通知':'システム通知'}>
+   <div ref={region} className='covo-notice-scroll' data-fade={fade||undefined} tabIndex={0} onScroll={scroll}>
     {rows.map(item=><div key={item.id} data-notice-id={item.id}><Card notice={item} remove={remove}/></div>)}
    </div>
   </aside>;
