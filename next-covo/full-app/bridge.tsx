@@ -107,7 +107,7 @@ export function useCovoSession(){
  const p=useContext(Session)!;
  const {uid,data,room,container,perform}=p;
  const [discover,explore]=useState(false);
- const [online,present]=useState(()=>new Set(p.presence()));
+ const [online,present]=useState(()=>new Map(p.presence()));
  const [saved,save]=useState<{version:number,value:Partial<User>}>();
  const profiles=(data as typeof data & {profiles?:Record<string,{version:number,value:Partial<User>}>}).profiles??{};
  const own=(saved?.version??0)>(profiles[uid]?.version??0)?saved:profiles[uid];
@@ -116,12 +116,12 @@ export function useCovoSession(){
    const x=(e as CustomEvent).detail;
    if(x.account!==uid||!x.presence)return;
    present(prev=>{
-    if(!x.uid)return new Set<string>(x.presence);
-    const next=new Set(prev);if(x.connected)next.add(x.uid);else next.delete(x.uid);return next;
+    if(!x.uid)return new Map<string,'online'|'idle'>(x.presence.map((id:string)=>[id,x.away?.includes(id)?'idle':'online']));
+    const next=new Map(prev);if(x.connected)next.set(x.uid,x.status==='idle'?'idle':'online');else next.delete(x.uid);return next;
    });
   };
   window.addEventListener('next-signal',signal);
-  present(new Set(p.presence()));
+  present(new Map(p.presence()));
   return ()=>window.removeEventListener('next-signal',signal);
  },[uid]);
  const muteKey='next-mute/'+uid;
@@ -163,7 +163,7 @@ export function useCovoSession(){
  },[data,uid]);
  const users=Object.fromEntries(Object.entries(index.users).map(([id,user])=>{
   const value=id===uid?own?.value:profiles[id]?.value;
-  return [id,{...user,...value,serverNicknames:nicknames[id],status:id===uid||online.has(id)?value?.status??'online':'offline'}];
+  return [id,{...user,...value,serverNicknames:nicknames[id],status:id===uid?value?.status??'online':online.has(id)?value?.status&&value.status!=='online'?value.status:online.get(id)!:'offline'}];
  }));
  const inbox=useSyncExternalStore(mentions.subscribe,mentions.current);
  useLayoutEffect(()=>{

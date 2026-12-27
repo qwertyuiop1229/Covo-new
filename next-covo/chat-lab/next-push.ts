@@ -36,7 +36,7 @@ export async function unread(db:any,room:string,seq:number,targets:string[]){
 }
 export class NextPush {
  sql:Sql;
- constructor(private state:any,private db:any,private isForeground:(uid:string,device:string)=>boolean=()=>false){
+ constructor(private state:any,private db:any,private isForeground:(uid:string,device:string)=>boolean=()=>false,private presenceAlarm:()=>number=()=>Infinity){
   this.sql=state.storage.sql;
   this.sql.exec('CREATE TABLE IF NOT EXISTS reminders(room TEXT,id TEXT,start INTEGER,PRIMARY KEY(room,id))');
   this.sql.exec('CREATE INDEX IF NOT EXISTS due ON reminders(start)');
@@ -130,7 +130,8 @@ export class NextPush {
  private pending=new Map<string,Map<string,number>>();
  private async arm(){
   const first=this.sql.exec<{start:number}>('SELECT start FROM reminders ORDER BY start LIMIT 1').toArray()[0];
-  if(first)await this.state.storage.setAlarm(first.start);
+  const next=Math.min(first?.start??Infinity,this.presenceAlarm());
+  if(Number.isFinite(next))await this.state.storage.setAlarm(next);
   else await this.state.storage.deleteAlarm();
  }
  async plan({room,id,start}:{room:string;id:string;start:number}){

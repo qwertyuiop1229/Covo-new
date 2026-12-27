@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import {localStatus,socketStatus,awayAfter,offlineAfter,presenceLease} from './presence.mjs';
+const now=1e9;
+assert.equal(localStatus(now,now,false),'online');
+assert.equal(localStatus(now,now+awayAfter-1,false),'online');
+assert.equal(localStatus(now,now+awayAfter,false),'idle');
+assert.equal(localStatus(now,now+offlineAfter-1,false),'idle');
+assert.equal(localStatus(now,now+offlineAfter,false),'offline');
+assert.equal(localStatus(now,now,true),'offline');
+const s={friends:[],presenceLease:true,presenceStatus:'online',presenceUntil:now+presenceLease};
+assert.equal(socketStatus(s,now+presenceLease-1),'online');
+assert.equal(socketStatus(s,now+presenceLease),'offline');
+assert.equal(socketStatus({...s,presenceStatus:'idle'},now),'idle');
+assert.equal(socketStatus({...s,hidden:true},now),'offline');
+assert.equal(socketStatus({...s,followers:[],friends:undefined},now),'offline');
+assert.equal(socketStatus({friends:[]},now),'online');
+console.log('15 and 30 minute thresholds, hidden, manual offline, expired connection and old browser tested');

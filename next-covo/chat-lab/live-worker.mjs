@@ -8,6 +8,7 @@ import {settleSession} from './session-finish.mjs';
 import {moderate,submitCase,config,permitted,statusFor} from './moderator.mjs';
 import {authorize,authority} from './authority.mjs';
 import {erase} from './erase.mjs';
+import {presenceLease,socketStatus} from './presence.mjs';
 import {NextPush} from './next-push.ts';
 import {control,report,pruneDiagnostics,blocked,revoke} from './control.mjs';
 import {channelFiles} from './channel-files.mjs';
@@ -25,21 +26,46 @@ const headers={'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Method
 const reject=(status=403)=>new Response(null,{status,headers});
 export class DirectSignals{
  constructor(state,env){this.state=state;this.env=env;this.afterCommit=generationQueue(generation)}
- async alarm(){await this.inbox.remind()}
+ async alarm(){
+  const now=Date.now();
+  for(const ws of this.state.getWebSockets()){
+   const s=ws.deserializeAttachment();
+   if(s?.presenceUntil&&s.presenceUntil<=now){
+    ws.serializeAttachment({...s,presenceStatus:'offline',presenceUntil:0,foreground:false});
+    this.presence(ws,true);ws.close(1000,'presence expired');
+   }
+  }
+  await this.inbox.remind();
+ }
+ nextPresenceAlarm(){
+  return Math.min(...this.state.getWebSockets().map(ws=>ws.deserializeAttachment()?.presenceUntil||Infinity));
+ }
+ async armPresence(deadline){
+  const next=await this.state.storage.getAlarm();
+  if(next===null||deadline<next)await this.state.storage.setAlarm(deadline);
+ }
  get inbox(){return this._inbox??=new NextPush(this.state,this.env.DIRECT,(uid,device)=>this.state.getWebSockets().some(ws=>{
-  const session=ws.deserializeAttachment();
-  return ws.readyState===1&&session?.uid===uid&&session.device===device&&session.foreground===true;
- }))}
+  const s=ws.deserializeAttachment();
+  return ws.readyState===1&&s?.uid===uid&&s.device===device&&s.foreground===true&&(!s.presenceLease||s.presenceUntil>Date.now());
+ }),()=>this.nextPresenceAlarm())}
  presence(ws,closing=false){
   const a=ws.deserializeAttachment();
   if(!a?.friends)return;
+  const now=Date.now();
   const peers=this.state.getWebSockets().filter(w=>w!==ws&&w.readyState===1);
-  const online=new Set(peers.map(w=>w.deserializeAttachment()).filter(x=>x?.friends&&!x.hidden).map(x=>x.uid));
-  if(!closing)ws.send(JSON.stringify({presence:a.friends.filter(uid=>online.has(uid))}));
-  if(online.has(a.uid)||a.hidden)return;
+  const presence=new Map();
+  for(const w of peers){
+   const b=w.deserializeAttachment(),status=socketStatus(b,now);
+   if(b?.uid!==a.uid&&!b?.friends?.includes(a.uid))continue;
+   if(status==='online'||status==='idle'&&!presence.has(b.uid))presence.set(b.uid,status);
+  }
+  if(!closing)try{ws.send(JSON.stringify({presence:a.friends.filter(uid=>presence.has(uid)),away:a.friends.filter(uid=>presence.get(uid)==='idle')}))}catch{}
+  const own=closing?'offline':socketStatus(a,now);
+  const others=presence.get(a.uid)??'offline';
+  const status=own==='online'||others==='online'?'online':own==='idle'||others==='idle'?'idle':'offline';
   for(const w of peers){
    const b=w.deserializeAttachment();
-   if(a.friends.includes(b?.uid)&&b?.friends?.includes(a.uid))try{w.send(JSON.stringify({presence:[],uid:a.uid,connected:!closing}))}catch{}
+   if(a.friends.includes(b?.uid)&&b?.friends?.includes(a.uid))try{w.send(JSON.stringify({presence:[],uid:a.uid,status,connected:status!=='offline'}))}catch{}
   }
  }
  async fetch(req){
@@ -159,13 +185,20 @@ export class DirectSignals{
  async webSocketMessage(ws,data){
   try{
    const a=ws.deserializeAttachment();
+   if(a.uid&&a.presenceLease&&typeof data==='string'&&/^presence:(online|idle|offline)$/.test(data)){
+    const presenceStatus=data.slice(9),presenceUntil=presenceStatus==='offline'?0:Date.now()+presenceLease;
+    ws.serializeAttachment({...a,presenceStatus,presenceUntil});
+    if(a.presenceStatus!==presenceStatus)this.presence(ws);
+    if(presenceUntil&&!a.presenceUntil)await this.armPresence(presenceUntil);
+    return;
+   }
    if(a.uid&&(data==='foreground'||data==='background')){
     ws.serializeAttachment({...a,foreground:data==='foreground'});return;
    }
    if(a.uid&&data==='leave'){ws.serializeAttachment({...a,room:null});return}
    if(a.ended||a.pending||a.uid||a.started<Date.now()-30000||typeof data!=='string'||data.length>12000)throw Error();
    const {token,proof,body}=JSON.parse(data);
-   const {op,client,push,social,ownRead}=JSON.parse(body);
+   const {op,client,push,social,ownRead,presenceLease:clientLease}=JSON.parse(body);
    if(op!=='watch'||!/^[-a-f0-9]{36}$/.test(client))throw Error();
    ws.serializeAttachment({pending:true});
    const s=await session(token,proof,policy(this.env),fetch,body);
@@ -174,7 +207,7 @@ export class DirectSignals{
    ws.serializeAttachment({pending:s.uid,device:s.device,at:s.at});
    if(await blocked(this.env.DIRECT,s.uid,s.at))return ws.close(4004,"access");
    if(ws.deserializeAttachment()?.pending!==s.uid)return;
-   ws.serializeAttachment({uid:s.uid,at:s.at,...(social?{friends:[]}:{}),device:s.device,client,ownRead:ownRead===true,push:push===true,linked:s.parent!==s.device});
+   ws.serializeAttachment({uid:s.uid,at:s.at,...(social?{friends:[]}:{}),device:s.device,client,presenceLease:clientLease===true,ownRead:ownRead===true,push:push===true,linked:s.parent!==s.device});
    ws.send('null');
   }catch{ws.close(4003,'access')}
  }

@@ -12,6 +12,7 @@ import {encode,decode} from '../../src/crypto/deviceKeys.ts';
 import {newMlsPackage,newMlsGroup,readMlsPackage,commitMlsChange,nextMlsRoster,acceptMlsWelcome,encryptMlsMessage,receiveMlsEvent} from '../../src/crypto/mlsGroup.ts';
 import {prove} from '../admission/device-proof.ts';
 import {signedBytes} from './store.mjs';
+import {localStatus,presencePulse,awayAfter,offlineAfter} from './presence.mjs';
 import {queueWatchRefresh} from './watch-refresh.mjs';
 const text=new TextEncoder(),alg={name:'ECDSA',hash:'SHA-256'};
 const bytes=x=>text.encode(JSON.stringify(x));
@@ -84,8 +85,27 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   check(await crypto.subtle.verify(alg,pub,decode(sig),binding(peer.room,peer.uid,uid,data)));
  }
  let socket;
+ let lastActivity=Date.now(),presenceTimer,sentStatus,sentAt=0;
+ const updatePresence=(hidden=false)=>{
+  clearTimeout(presenceTimer);
+  if(!stream?.ready||socket?.readyState!==WebSocket.OPEN)return;
+  const now=Date.now(),status=localStatus(lastActivity,now,hidden||document.hidden);
+  if(status!==sentStatus||status!=='offline'&&now-sentAt>=presencePulse){
+   socket.send('presence:'+status);sentStatus=status;sentAt=now;
+  }
+  if(status==='offline')return;
+  const changeAt=lastActivity+(status==='online'?awayAfter:offlineAfter);
+  presenceTimer=setTimeout(updatePresence,Math.max(1,Math.min(changeAt,sentAt+presencePulse)-now));
+ };
+ const activity=event=>{
+  if(!event.isTrusted||document.hidden||!document.hasFocus())return;
+  const now=Date.now();
+  if(now-lastActivity<1000)return;
+  lastActivity=now;updatePresence();
+ };
  const syncFocus=()=>{
   if(stream?.ready&&socket?.readyState===WebSocket.OPEN)socket.send(!document.hidden&&document.hasFocus()?'foreground':'background');
+  updatePresence();
  };
  async function call(op,fields={},signal,binary){
   const token=await user.getIdToken(),body=JSON.stringify({op,...fields,...(['channel','watch','list','pull','dmAction','send','guild','typing'].includes(op)&&parent?{certificate:{keys:parent.keys,status:parent.status,email:parent.email,provider:parent.provider,signature:parent.signature,created:{seconds:parent.created.seconds,nanoseconds:parent.created.nanoseconds}}}:{})});
@@ -448,7 +468,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   delete panel.dataset.dmView;
   home.show({...me,guilds},id);
  }
- let presence=new Set();
+ let presence=new Map();
  const home=directory?.(box,uid,a=>void run(async()=>{
   if(!me?.name)return;
   if(a.type==='OPEN_SERVER_TOOLS'){
@@ -1009,11 +1029,11 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    if(peer&&rooms.has(current))await showPeer(peer);
   });
   try{
-   const r=await call('watch',{client,push:true,ownRead:true,social:!!home},c.signal);
+   const r=await call('watch',{client,push:true,ownRead:true,presenceLease:true,social:!!home},c.signal);
    let carry='';const decoder=new TextDecoder();
    for(;;){
     const {done,value}=await r.read();if(done)break;
-    if(!c.ready){c.ready=true;c.opened=Date.now();syncFocus()}
+    if(!c.ready){c.ready=true;c.opened=Date.now();sentStatus=undefined;syncFocus()}
     if(Date.now()-c.opened>=15000)failures=0;
     carry+=decoder.decode(value,{stream:true});
     const lines=carry.split('\n');carry=lines.pop();
@@ -1033,8 +1053,8 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
      }
      if(event?.typing||event?.presence){
       if(Array.isArray(event.presence)){
-       if(!event.uid)presence=new Set(event.presence);
-       else if(event.connected)presence.add(event.uid);
+       if(!event.uid)presence=new Map(event.presence.map(id=>[id,event.away?.includes(id)?'idle':'online']));
+       else if(event.connected)presence.set(event.uid,event.status==='idle'?'idle':'online');
        else presence.delete(event.uid);
       }
       const name=me.rows.find(x=>x.accepted&&x.uid===event.uid)?.name??guilds?.flatMap(g=>g.people??[]).find(x=>x.uid===event.uid)?.name;
@@ -1057,8 +1077,9 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    }}}
  }
  let background;
- const stop=()=>{clearTimeout(background);clearTimeout(reconnect);reconnect=undefined;stream?.abort();stream=null};
+ const stop=()=>{updatePresence(true);clearTimeout(presenceTimer);clearTimeout(background);clearTimeout(reconnect);reconnect=undefined;stream?.abort();stream=null};
  const visibility=()=>{
+  syncFocus();
   clearTimeout(background);
   if(document.hidden){
    if(stream?.ready)background=setTimeout(()=>{if(document.hidden)stop()},10000);
@@ -1117,7 +1138,10 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   await refresh({resolvedNotice:selectedNotice?null:resolvedNotice,selectedNotice});
  })};
  window.addEventListener('next-notice',onNotice);
- const dispose=()=>{window.removeEventListener('focus',syncFocus);window.removeEventListener('blur',syncFocus);window.removeEventListener('next-notice',onNotice);window.removeEventListener('next-input',typing);unbind?.();home?.dispose();stop();observer.disconnect();document.removeEventListener('visibilitychange',visibility);window.removeEventListener('offline',stop);window.removeEventListener('online',online);window.removeEventListener('pagehide',stop);window.removeEventListener('pageshow',resume)};
+ const activityEvents=['pointerdown','pointermove','keydown','touchstart','wheel'];
+ const activityOptions={passive:true,capture:true};
+ for(const type of activityEvents)window.addEventListener(type,activity,activityOptions);
+ const dispose=()=>{for(const type of activityEvents)window.removeEventListener(type,activity,activityOptions);window.removeEventListener('focus',syncFocus);window.removeEventListener('blur',syncFocus);window.removeEventListener('next-notice',onNotice);window.removeEventListener('next-input',typing);unbind?.();home?.dispose();stop();observer.disconnect();document.removeEventListener('visibilitychange',visibility);window.removeEventListener('offline',stop);window.removeEventListener('online',online);window.removeEventListener('pagehide',stop);window.removeEventListener('pageshow',resume)};
  const observer=new MutationObserver(()=>{if(!live())dispose()});observer.observe(box,{childList:true});
  window.addEventListener('focus',syncFocus);window.addEventListener('blur',syncFocus);
  document.addEventListener('visibilitychange',visibility);window.addEventListener('offline',stop);window.addEventListener('online',online);window.addEventListener('pagehide',stop);window.addEventListener('pageshow',resume);

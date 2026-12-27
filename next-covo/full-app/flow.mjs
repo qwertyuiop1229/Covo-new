@@ -252,6 +252,20 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
  if(liveTest){
   await mail.locator('body[data-connected=yes]').waitFor({timeout:7000});
   console.log('friend online via active sockets');
+  if(process.env.COVO_PRESENCE_TEST==='1'){
+   await mail.evaluate(()=>window.addEventListener('next-signal',event=>{
+    if(event.detail.name==='dev'&&event.detail.status)document.body.dataset.friendStatus=event.detail.status;
+   }));
+   const visibility=hidden=>g.evaluate(hidden=>{
+    if(hidden)Object.defineProperty(document,'hidden',{configurable:true,value:true});else delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+   },hidden);
+   await visibility(true);
+   await mail.locator('body[data-friend-status=offline]').waitFor({timeout:5000});
+   await visibility(false);
+   await mail.locator('body[data-friend-status=online]').waitFor({timeout:5000});
+   console.log('hidden tab immediately disappeared from friend presence and resumed on return');
+  }
  }
  const open=async(p,name)=>p.locator('.covo-dm-item .covo-directory-row').filter({hasText:name}).first().click();
  const home=mail.locator('.dc-server-item').filter({has:mail.getByRole('button',{name:'ダイレクトメッセージ',exact:true})}).first();
