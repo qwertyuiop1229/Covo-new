@@ -18,9 +18,11 @@ export function ReleaseUpdate() {
 
   useEffect(() => {
     const found = (event: Event) => {
-      offered.current = (event as CustomEvent<Awaited<ReturnType<typeof readRelease>>>).detail;
+      const release = (event as CustomEvent<Awaited<ReturnType<typeof readRelease>>>).detail;
+      const available = hasNewRelease(release, version);
+      offered.current = available ? release : undefined;
       setFailed(false);
-      setStatus(value => value === 'applying' ? value : 'ready');
+      setStatus(value => value === 'applying' ? value : available ? 'ready' : 'idle');
     };
     window.addEventListener(releaseAvailableEvent, found);
     return () => window.removeEventListener(releaseAvailableEvent, found);
@@ -33,8 +35,29 @@ export function ReleaseUpdate() {
     let registration: ServiceWorkerRegistration | undefined;
     let installation: ServiceWorker | null = null;
     let previouslyControlled = Boolean(workers.controller);
+    const checked = new WeakSet<ServiceWorker>();
     const offerUpdate = () => {
-      if (!subscriptions.signal.aborted) setStatus((current) => current === 'idle' ? 'waiting' : current);
+      if (subscriptions.signal.aborted) return;
+      if (!currentRelease()) {
+        setStatus(current => current === 'idle' ? 'waiting' : current);
+        return;
+      }
+      const candidate = registration?.waiting ?? workers.controller;
+      if (!candidate || checked.has(candidate)) return;
+      checked.add(candidate);
+      void readRelease(AbortSignal.any([subscriptions.signal, AbortSignal.timeout(10_000)])).then(release => {
+        if (subscriptions.signal.aborted || attempt.current) return;
+        if (hasNewRelease(release, version)) {
+          offered.current = release;
+          setFailed(false);
+          setStatus('ready');
+        } else {
+          offered.current = undefined;
+          setFailed(false);
+          setStatus('idle');
+          if (registration?.waiting === candidate) candidate.postMessage({ type: 'SKIP_WAITING' });
+        }
+      }).catch(() => checked.delete(candidate));
     };
     const inspectWaiting = () => {
       const next = registration?.installing ?? null;
@@ -56,10 +79,10 @@ export function ReleaseUpdate() {
     };
     const onControllerChange = () => {
       if (!workers.controller) return;
+      if (currentRelease()) { previouslyControlled = true; offerUpdate(); return; }
       if (previouslyControlled) {
         changed.current = true;
         setFailed(false);
-        if (attempt.current && currentRelease()) return;
         if (attempt.current && navigator.onLine && !document.hidden) {
           attempt.current.abort();
           attempt.current = null;
@@ -93,7 +116,6 @@ export function ReleaseUpdate() {
   async function update() {
     if (attempt.current) return;
     if (!navigator.onLine) { setOffline(true); return; }
-    if (!window.confirm('更新すると画面を再読み込みします。入力中や未保存の内容を確認しましたか？')) return;
     const controller = new AbortController();
     attempt.current = controller;
     setFailed(false);
@@ -113,7 +135,13 @@ export function ReleaseUpdate() {
       if (currentRelease() || offered.current) {
         const release = await readRelease(controller.signal);
         if (controller.signal.aborted || document.hidden) { retry(); return; }
-        if (!hasNewRelease(release, version) && !changed.current) { retry(); return; }
+        if (!hasNewRelease(release, version)) {
+          controller.abort();
+          attempt.current = null;
+          offered.current = undefined;
+          setStatus('idle');
+          return;
+        }
         controller.abort();
         attempt.current = null;
         // The production worker handles notifications and does not cache app code.
@@ -165,6 +193,7 @@ export function ReleaseUpdate() {
         : failed && <p role="alert" className="mt-1 text-xs">更新を確認できませんでした。接続を確認してもう一度お試しください。</p>}
       <p className="mt-1 text-xs text-[var(--dc-text-secondary)]">更新すると画面を再読み込みします。入力中の内容をご確認ください。</p>
     </div>
+    <button type="button" className="covo-icon shrink-0" aria-label="更新通知を閉じる" disabled={status === 'applying'} onClick={() => setStatus('idle')}>×</button>
     <button type="button" className="covo-primary shrink-0" disabled={offline || status === 'applying'} onClick={update}>今すぐ更新</button>
   </aside>;
 }

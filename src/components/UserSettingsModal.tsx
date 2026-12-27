@@ -279,7 +279,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
       const release = await readRelease(AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]));
       if (controller.signal.aborted) return;
       const available = hasNewRelease(release, version);
-      if (available) window.dispatchEvent(new CustomEvent(releaseAvailableEvent, { detail: release }));
+      window.dispatchEvent(new CustomEvent(releaseAvailableEvent, { detail: release }));
       setUpdateStatus(available ? 'available' : 'latest');
     } catch {
       if (!controller.signal.aborted) setUpdateStatus('failed');
