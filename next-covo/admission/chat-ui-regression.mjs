@@ -57,9 +57,12 @@ for(const engine of [chromium,webkit]){
     el.dispatchEvent(new PointerEvent('pointermove',{...init,clientX:140+dx,clientY:160+dy}));
     const article=el.closest('article');
     const state=article.dataset.swiping,offset=article.style.getPropertyValue('--covo-swipe-x');
-    const background=getComputedStyle(article.querySelector('.covo-swipe-reply')).backgroundColor;
+    const chip=article.querySelector('.covo-swipe-reply');
+    const background=getComputedStyle(chip,'::before').backgroundColor;
+    const bounds=chip.getBoundingClientRect(),moved=article.getBoundingClientRect();
+    const onTrailingSide=dx>0?bounds.right<=moved.left:bounds.left>=moved.right;
     el.dispatchEvent(new PointerEvent(type,{...init,clientX:140+dx,clientY:160+dy}));
-    return {state,offset,background};
+    return {state,offset,background,onTrailingSide};
    },{pointerType,dx,dy,type});
    await swipe('mouse',88);await swipe('touch',8,75);await swipe('touch',88,0,'pointercancel');
    assert.equal(await page.getByRole('button',{name:'返信を取り消す'}).count(),0);
@@ -67,7 +70,8 @@ for(const engine of [chromium,webkit]){
     const dragged=await swipe('touch',dx);
     assert.equal(dragged.state,'ready');
     assert.equal(Math.sign(parseFloat(dragged.offset)),Math.sign(dx));
-    assert.equal(dragged.background,'rgb(27, 48, 73)');
+    assert.equal(dragged.background,'rgb(37, 71, 113)');
+    assert.ok(dragged.onTrailingSide);
     const cancel=page.locator('.covo-composer .covo-secure-reply button');
     await cancel.waitFor();
     await cancel.click();
@@ -87,13 +91,31 @@ for(const engine of [chromium,webkit]){
      await cancel.click();
     }finally{await session.detach()}
    }
+   const replyButton=page.locator('.covo-composer .covo-secure-reply button');
+   await incoming.getByText('peer body').dblclick();
+   await replyButton.waitFor();
+   await replyButton.click();
+   await swipe('touch',0);
+   await incoming.getByText('peer body').dispatchEvent('dblclick');
+   assert.equal(await replyButton.count(),0);
+   const held=await incoming.getByText('peer body').evaluate(el=>{
+    const rect=el.getBoundingClientRect(),x=rect.left+12,y=rect.top+8;
+    el.dispatchEvent(new PointerEvent('pointerdown',{pointerType:'touch',isPrimary:true,pointerId:31,bubbles:true,composed:true,clientX:x,clientY:y}));
+    return {x,y};
+   });
+   const touchMenu=page.getByLabel('メッセージの操作',{exact:true});
+   await touchMenu.waitFor();
+   const menuBounds=await touchMenu.boundingBox();
+   assert.ok(held.y-menuBounds.y-menuBounds.height>=30||menuBounds.y-held.y>=30);
+   await page.mouse.click(5,55);
+   await touchMenu.waitFor({state:'hidden'});
    const read=page.getByRole('button',{name:'既読',exact:true});
    const body=page.getByRole('log').getByText('hello',{exact:true});
    const bottom=await composer.evaluate(el=>el.closest('form').getBoundingClientRect().bottom);
    await page.evaluate(()=>window.setFont(15,12));
    await page.waitForFunction(()=>document.querySelector('[data-timeline]').shadowRoot.querySelector('.covo-thread-surface').style.getPropertyValue('--covo-bottom-adjust')==='12px');
    assert.equal(Math.round(bottom-await composer.evaluate(el=>el.closest('form').getBoundingClientRect().bottom)),12);
-   const avatar=incoming.locator('.covo-thread-avatar > div');
+   const avatar=incoming.locator('.covo-thread-avatar > button > div');
    const time=incoming.locator('time');
    const fontSize=el=>el.evaluate(node=>parseFloat(getComputedStyle(node).fontSize));
    const baseFont=await fontSize(time),baseAvatar=(await avatar.boundingBox()).width;

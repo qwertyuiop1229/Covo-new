@@ -22,7 +22,7 @@ export function directory(...args:[HTMLElement,string,Props['perform'],HTMLEleme
  const [box,uid,perform,hint,presence]=args;
  return mountDirectory(box,uid,perform,hint,presence,p=><Session.Provider value={p}><App key={p.uid} preview serverDirectory={p.serverDirectory}/></Session.Provider>);
 }
-export function ChatArea({onOpenMobileMenu,state,dispatch,onSelectProfilePopout}:{onOpenMobileMenu?:()=>void,state:Parameters<typeof MemberList>[0]['state'],dispatch:(a:CovoAction)=>void,onSelectProfilePopout:(uid:string,rect:DOMRect)=>void}){
+export function ChatArea({onOpenMobileMenu,state,dispatch,onSelectProfilePopout}:{onOpenMobileMenu?:()=>void,state:Parameters<typeof MemberList>[0]['state'],dispatch:(a:CovoAction)=>void,onSelectProfilePopout:(uid:string,rect:DOMRect,compact?:boolean)=>void}){
  const [compactList,setList]=useState(false);
  const [memberWidth,setMemberWidth]=useState(()=>{try{return Math.min(380,Math.max(184,Number(localStorage.getItem('covo-member-width'))||240))}catch{return 240}});
  const [resizing,markResize]=useState(false);
@@ -43,10 +43,15 @@ export function ChatArea({onOpenMobileMenu,state,dispatch,onSelectProfilePopout}
    else p.perform({type:'SELECT_HOME',subView:'friends'});
   };
   const toggle=()=>{if(onOpenMobileMenu||window.innerWidth<1024)setList(x=>!x);else dispatch({type:'TOGGLE_MEMBER_LIST'})};
+  const profile=(event:Event)=>{
+   const {uid,rect}=(event as CustomEvent<{uid:string;rect:DOMRect}>).detail;
+   if(state.users[uid])onSelectProfilePopout(uid,rect,true);
+  };
+  node.addEventListener('covo-thread-profile',profile);
   node.addEventListener('covo-members',toggle);
   node.addEventListener('covo-back',back);
-  return ()=>{node.removeEventListener('covo-members',toggle);node.removeEventListener('covo-back',back)};
- },[p,onOpenMobileMenu,dispatch]);
+  return ()=>{node.removeEventListener('covo-thread-profile',profile);node.removeEventListener('covo-members',toggle);node.removeEventListener('covo-back',back)};
+ },[p,onOpenMobileMenu,dispatch,onSelectProfilePopout,state.users]);
  const loading=useSyncExternalStore(useCallback((notify:()=>void)=>{
   if(!p?.room)return ()=>{};
   const o=new MutationObserver(notify);

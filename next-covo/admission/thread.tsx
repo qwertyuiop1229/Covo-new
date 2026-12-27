@@ -377,10 +377,16 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
     };
     const parent=r.reply?byId.get(r.reply):undefined;
     const sender=m.direct&&!r.mine?peerProfile:undefined;
+    const author=sender??profile(r.name,r.mine?m.uid:r.actor??r.name);
+    const authorId=!r.mine&&(sender?.id??r.actor);
+    const avatar=<AvatarWithStatus user={author} size={avatarSize} showStatus={false}/>;
+    const avatarControl=authorId?<button type="button" className="covo-thread-profile-trigger" aria-label={author.displayName+'のプロフィールを表示'} onClick={event=>{
+     event.currentTarget.dispatchEvent(new CustomEvent('covo-thread-profile',{bubbles:true,composed:true,detail:{uid:authorId,rect:event.currentTarget.getBoundingClientRect()}}));
+    }}>{avatar}</button>:avatar;
     const pinMarker=r.pinned&&<div className="covo-pin-marker"><Pin size={14} aria-label="ピン留め済み"/></div>;
     if(r.album)return <div className="min-w-0">
      {m.direct&&!r.mine?<div data-dm="" data-mine="false" className="covo-message">
-      <AvatarWithStatus user={sender??profile(r.name)} size={avatarSize} showStatus={false}/>
+      {avatarControl}
       <div className="min-w-0 flex-1 covo-attachment-album">{r.album.map(file=>renderRow(file,true))}</div>
      </div>:<>
       <p className="text-sm font-semibold"><ChatEmojiText text={r.name} inline/></p>
@@ -388,7 +394,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
      </>}
     </div>;
     return <article data-thread-row="" data-grouped={grouped||undefined} data-reply-id={!r.pending&&m.send?r.id:undefined} data-mine={r.mine} data-dm={m.direct?'':undefined} key={r.id} id={'next-'+r.id} tabIndex={-1} className="covo-message min-w-0" style={tile?{padding:0,margin:0}:undefined}>
-     {tile?<span hidden/>:<span className="covo-thread-avatar"><AvatarWithStatus user={sender??profile(r.name,r.mine?m.uid:r.name)} size={avatarSize} showStatus={false}/></span>}
+     {tile?<span hidden/>:<span className="covo-thread-avatar">{avatarControl}</span>}
      <div className="min-w-0 flex-1" style={tile?{width:"100%",maxWidth:"100%"}:undefined}>
       {r.reply&&<SecureReplyLink removed={!parent} label={parent&&parent.name+' · '+parent.body} jump={parent?()=>jump(parent.id):undefined}/>}
       {(!m.direct||r.mine)&&!tile&&!grouped&&<header className="covo-message-heading"><span className="covo-message-author text-sm font-semibold"><ChatEmojiText text={r.name} inline/></span>{!!r.posted&&<time>{messageTime(r.posted)}</time>}</header>}
@@ -404,7 +410,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
       </div>
       <SecureReactions reactions={reacts} uid={m.me} busy={!r.react||disabled} toggle={react}/>
      </div>
-     <span className="covo-swipe-reply" aria-hidden="true"><CornerUpLeft size={17}/></span>
+     <span className="covo-swipe-reply" aria-hidden="true"><CornerUpLeft size={21}/></span>
      {r.pending&&<span className="covo-pending-send" role="status">送信中</span>}
      {!r.pending&&(m.send||r.remove)&&<SecureMessageControls busy={disabled} direct={m.direct} readOnly={!m.send} pinned={!!r.pinned} onPin={r.pin}
       attachmentRemoval={r.open?'storage':undefined} onRetract={r.remove?()=>void retract(r):undefined}

@@ -1,3 +1,5 @@
+export const touchContextEvents=new WeakSet<Event>();
+
 export function attachTouchMenus() {
   const controller = new AbortController();
   const options = { capture: true, signal: controller.signal };
@@ -19,7 +21,9 @@ export function attachTouchMenus() {
     timer = window.setTimeout(() => {
       timer = undefined;
       if (!target.isConnected || !target.contains((target.getRootNode() as ShadowRoot|Document).elementFromPoint(x,y))) return;
-      target.dispatchEvent(new MouseEvent('contextmenu', { bubbles:true, cancelable:true, clientX:x, clientY:y, button:2 }));
+      const event=new MouseEvent('contextmenu', { bubbles:true, cancelable:true, clientX:x, clientY:y, button:2 });
+      touchContextEvents.add(event);
+      target.dispatchEvent(event);
       held = target;
     }, 480);
   }, options);
@@ -37,7 +41,7 @@ export function attachTouchMenus() {
     const target = origin.closest(selector);
     if (!target) return;
     if (held === target && e.isTrusted) { e.preventDefault(); e.stopImmediatePropagation(); return; }
-    if (timer !== undefined) { held = target; cancel(); }
+    if (timer !== undefined) { held = target; touchContextEvents.add(e); cancel(); }
   }, options);
   for (const name of ['scroll','pointerup','pointercancel','blur','visibilitychange']) window.addEventListener(name,cancel,options);
   return () => { cancel(); controller.abort(); };

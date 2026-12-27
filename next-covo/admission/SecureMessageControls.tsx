@@ -4,6 +4,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAnimatedValue } from '../../src/components/AnimatedPresence';
 import { ChatEmojiText } from './ChatEmojiPicker';
+import {touchContextEvents} from './touchMenus';
 import { reactionChoices } from '../../src/utils/secureMessageActions';
 
 export function SecureMessageControls({ pinned, busy, readOnly, onReply, onPin, onReact, onHide, onRetract, onModerate, onReport, direct, attachmentRemoval }: {
@@ -12,7 +13,7 @@ export function SecureMessageControls({ pinned, busy, readOnly, onReply, onPin, 
   attachmentRemoval?: 'storage' | 'expiry';
   onModerate?: (reason: string) => void; onReport?: () => MessageReportDraft;
 }) {
-  const [anchorPoint, setAnchorPoint] = useState<{ x: number; y: number }>();
+  const [anchorPoint, setAnchorPoint] = useState<{ x: number; y: number; touch: boolean }>();
   const [bubbleMenu, setBubbleMenu] = useState(false);
   const open = anchorPoint !== undefined;
   const { rendered: renderedAnchor, isExiting } = useAnimatedValue(anchorPoint, 100);
@@ -29,7 +30,7 @@ export function SecureMessageControls({ pinned, busy, readOnly, onReply, onPin, 
     const context = (event: MouseEvent) => {
       if (!allow(event.target) || window.getSelection()?.toString()) return;
       event.preventDefault();
-      if (!busy) { row.dataset.menuPointer = ''; show(event.clientX, event.clientY); }
+      if (!busy) { row.dataset.menuPointer = ''; show(event.clientX, event.clientY, touchContextEvents.has(event) || (event as PointerEvent).pointerType === 'touch'); }
     };
     const keyboard = (event: KeyboardEvent) => {
       if (event.target !== row || (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10'))) return;
@@ -53,9 +54,9 @@ export function SecureMessageControls({ pinned, busy, readOnly, onReply, onPin, 
       row.removeEventListener('keydown', keyboard);
     };
   }, [busy]);
-  function show(x: number, y: number) {
+  function show(x: number, y: number, touch = false) {
     setBubbleMenu(Boolean(holder.current?.closest('[data-bubbles]')));
-    setAnchorPoint({ x, y });
+    setAnchorPoint({ x, y, touch });
   }
   useLayoutEffect(() => {
     const anchor = holder.current;
@@ -77,15 +78,16 @@ export function SecureMessageControls({ pinned, busy, readOnly, onReply, onPin, 
       const bottom = top + (viewport?.height ?? window.innerHeight) - 16;
       const x = Math.max(left, Math.min(right, anchorPoint.x));
       const y = Math.max(top, Math.min(bottom, anchorPoint.y));
-      const above = y - top - 6;
-      const below = bottom - y - 6;
-      const showBelow = below >= popup.scrollHeight || below >= above;
+      const gap = anchorPoint.touch ? 44 : 6;
+      const above = y - top - gap;
+      const below = bottom - y - gap;
+      const showBelow = anchorPoint.touch ? above < popup.scrollHeight && below > above : below >= popup.scrollHeight || below >= above;
       popup.style.maxHeight = Math.max(0, showBelow ? below : above) + 'px';
       popup.style.left = Math.max(left, Math.min(x + 6, right - popup.offsetWidth)) + 'px';
-      popup.style.top = (showBelow ? y + 6 : y - 6 - popup.offsetHeight) + 'px';
+      popup.style.top = (showBelow ? y + gap : y - gap - popup.offsetHeight) + 'px';
     };
     position();
-    popup.querySelector('button')?.focus({ preventScroll: true });
+    if (!anchorPoint.touch) popup.querySelector('button')?.focus({ preventScroll: true });
     window.addEventListener('resize', position);
     window.visualViewport?.addEventListener('resize', position);
     const container = anchor.closest('.covo-history');

@@ -216,12 +216,21 @@
 .covo-message[data-reply-id]:not([data-swiping]) { transition:translate 300ms cubic-bezier(.25,1.38,.42,1),background-color 140ms; }
 .covo-swipe-reply { display:none; }
 .covo-message[data-swiping] .covo-swipe-reply {
- position:absolute; display:grid; place-items:center; inset-inline-end:0; inset-block-start:0;
- width:28px; height:28px; border-radius:50%; color:var(--dc-text-primary);
- background:var(--dc-bg-elevated); pointer-events:none; opacity:.65;
+ --covo-swipe-reveal:calc(var(--covo-swipe-travel,0px) * .5);
+ position:absolute; display:grid; place-items:center; inset-block-start:50%;
+ inset-inline-end:calc(-38px - var(--covo-swipe-reveal));
+ translate:0 -50%; width:36px; height:36px; pointer-events:none;
+ color:var(--dc-text-primary); opacity:clamp(0,(var(--covo-swipe-travel,0px) - 14px) / 18px,1);
 }
-.covo-message[data-swipe-right] .covo-swipe-reply { inset-inline:0 auto; }
-.covo-message[data-swiping="ready"] .covo-swipe-reply { opacity:1; background:#1b3049; color:#fff; }
+.covo-message[data-swipe-right] .covo-swipe-reply { inset-inline:calc(-38px - var(--covo-swipe-reveal)) auto; }
+.covo-swipe-reply::before {
+ content:""; position:absolute; inset:0; z-index:-1; border-radius:50%; opacity:0;
+ background:#254771; box-shadow:0 2px 7px #101f3c55;
+}
+.covo-message[data-swiping="ready"] .covo-swipe-reply { opacity:1; color:#fff; }
+.covo-message[data-swiping="ready"] .covo-swipe-reply::before { opacity:1; animation:covo-swipe-pop 170ms cubic-bezier(.2,.85,.37,1.3); }
+@keyframes covo-swipe-pop { from { opacity:0; scale:.62; } 65% { scale:1.09; } }
+@media (prefers-reduced-motion:reduce) { .covo-message[data-swiping="ready"] .covo-swipe-reply::before { animation:none; } }
 .covo-message-heading { display:flex; gap:.45rem; align-items:baseline; margin:0 0 .15rem; }
 .covo-message-heading > time,.covo-thread-meta { color:var(--dc-text-secondary); font-size:calc(var(--covo-message-font,15px) * .7); white-space:nowrap; }
 .covo-thread-meta:empty { display:none; }
@@ -252,3 +261,10 @@
  .covo-scroll-day,.covo-message[data-reply-id]:not([data-swiping]) { transition:none; }
  .covo-scroll-day span { translate:none; }
 }
+
+.covo-thread-profile-trigger { display:flex; cursor:pointer; border-radius:50%; }
+.covo-thread-profile-trigger:focus-visible { outline:2px solid var(--dc-text-link); outline-offset:3px; }
+.covo-thread-profile-card { position:fixed; width:min(17rem,calc(100vw - 24px)); max-height:min(16rem,60dvh); overflow:auto;
+ padding:.8rem; background:var(--dc-bg-elevated); color:var(--dc-text-primary);
+ border:1px solid var(--dc-border-strong); border-radius:.85rem; box-shadow:var(--dc-shadow-floating); }
+.covo-thread-profile-head { display:flex; align-items:center; gap:.65rem; }

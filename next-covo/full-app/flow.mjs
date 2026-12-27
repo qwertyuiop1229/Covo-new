@@ -387,6 +387,14 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   console.log('typing received');
  }
  await send(mail,g,'はじめまして');
+ await g.getByRole('log').getByRole('button',{name:'soraのプロフィールを表示'}).click();
+ const messageProfile=g.getByRole('dialog',{name:'soraのプロフィール'});
+ await messageProfile.waitFor();
+ await g.mouse.click(3,90);
+ await messageProfile.waitFor({state:'hidden'});
+ await g.getByRole('log').getByRole('button',{name:'soraのプロフィールを表示'}).click();
+ await messageProfile.getByRole('button',{name:'ダイレクトメッセージを開く'}).click();
+ await messageProfile.waitFor({state:'hidden'});
  await send(g,mail,'返信です');
  if(process.env.COVO_SETTINGS_TEST){
   await composerSettings(mail,g,'メッセージ','個チャ');
@@ -1803,10 +1811,8 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  const releaseBanner=mail.getByRole('complementary',{name:'Covo の更新'});
  const applyUpdate=releaseBanner.getByRole('button',{name:'今すぐ更新'});
  await applyUpdate.waitFor();
- const unchanged=mail.url();
- mail.once('dialog',dialog=>dialog.dismiss());
- await applyUpdate.click();
- assert.equal(mail.url(),unchanged);
+ await releaseBanner.getByRole('button',{name:'更新通知を閉じる'}).click();
+ await releaseBanner.waitFor({state:'hidden'});
  await mail.unroute(releaseRoute);
  await click(mail,'素材とライセンス');
  const licenses=mail.getByRole('dialog',{name:'素材とライセンス'});

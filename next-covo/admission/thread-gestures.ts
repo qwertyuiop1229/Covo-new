@@ -73,6 +73,9 @@ export function useThreadDay(scroll:RefObject<HTMLDivElement|null>){
 type Swipe={id:number;row:HTMLElement;x:number;y:number;accepted:boolean;distance:number};
 export function useSwipeReply(reply:(id:string)=>void,enabled:boolean){
  const gesture=useRef<Swipe|null>(null);
+ const mouseRow=useRef<HTMLElement|null>(null);
+ const replyRow=(target:EventTarget|null)=>target instanceof Element&&!target.closest('button,a,input,textarea,video,audio,[role="button"]')
+  ?target.closest<HTMLElement>('[data-reply-id]'):null;
  const release=(event:PointerEvent<HTMLDivElement>,commit:boolean)=>{
   const g=gesture.current;
   if(!g||g.id!==event.pointerId)return;
@@ -80,14 +83,18 @@ export function useSwipeReply(reply:(id:string)=>void,enabled:boolean){
   g.row.removeAttribute('data-swiping');
   g.row.removeAttribute('data-swipe-right');
   g.row.style.removeProperty('--covo-swipe-x');
+  g.row.style.removeProperty('--covo-swipe-travel');
   if(g.accepted&&commit&&Math.abs(g.distance)>=58&&enabled&&g.row.dataset.replyId)reply(g.row.dataset.replyId);
  };
  return {
+  onDoubleClick:(event:React.MouseEvent<HTMLDivElement>)=>{
+   const row=replyRow(event.target);
+   if(enabled&&row===mouseRow.current&&row?.dataset.replyId)reply(row.dataset.replyId);
+  },
   onPointerDown:(event:PointerEvent<HTMLDivElement>)=>{
+   const row=replyRow(event.target);
+   mouseRow.current=event.pointerType==='mouse'&&event.button===0?row:null;
    if(!enabled||!event.isPrimary||event.pointerType!=='touch'||event.clientX<48||event.clientX>window.innerWidth-32)return;
-   const target=event.target;
-   if(!(target instanceof Element)||target.closest('button,a,input,textarea,video,audio,[role="button"]'))return;
-   const row=target.closest<HTMLElement>('[data-reply-id]');
    if(row)gesture.current={id:event.pointerId,row,x:event.clientX,y:event.clientY,accepted:false,distance:0};
   },
   onPointerMove:(event:PointerEvent<HTMLDivElement>)=>{
@@ -103,7 +110,9 @@ export function useSwipeReply(reply:(id:string)=>void,enabled:boolean){
    g.distance=dx;
    g.row.dataset.swiping=Math.abs(dx)>=58?'ready':'moving';
    g.row.toggleAttribute('data-swipe-right',dx>0);
-   g.row.style.setProperty('--covo-swipe-x',Math.sign(dx)*Math.min(76,Math.abs(dx)*.78)+'px');
+   const travel=Math.min(84,Math.abs(dx)*.86);
+   g.row.style.setProperty('--covo-swipe-x',Math.sign(dx)*travel+'px');
+   g.row.style.setProperty('--covo-swipe-travel',travel+'px');
   },
   onPointerUp:(event:PointerEvent<HTMLDivElement>)=>release(event,true),
   onPointerCancel:(event:PointerEvent<HTMLDivElement>)=>release(event,false),
