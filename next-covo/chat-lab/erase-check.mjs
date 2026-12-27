@@ -35,8 +35,35 @@ await isolated(async(store,mf,restart)=>{
  await run("INSERT INTO members VALUES('srv/test','a','member',1)");
  assert.equal((await erase(store,actor,body)).error,'deletion-server-membership');
  await run("DELETE FROM members WHERE room='srv/test'");
- await run("INSERT INTO channel_parts VALUES('dm/multi/test','p',0,0,'tag',unixepoch()+600,1,20)");
  await run("UPDATE events SET wire=? WHERE seq=1",JSON.stringify({device:'aa'}));
+ const room='dm/multi/test';
+ const reader={uid:'b',device:'bb',pub:'y',at:10};
+ const mediaKv=await mf.getKVNamespace('MEDIA');
+ const trial=await channelFiles(store,mediaKv,false,true,{thumbnails:true});
+ await assert.rejects(trial.put(base,room,id,0,-1,new ArrayBuffer(33)),/denied/);
+ await trial.put(base,room,id,0,0,new ArrayBuffer(100));
+ await trial.put(base,room,id,0,-1,new ArrayBuffer(33));
+ assert.equal((await trial.get(reader,room,id,0,-1)).byteLength,33);
+ await run("UPDATE devices SET revoked=1 WHERE id='bb'");
+ for(const part of [0,-1])await assert.rejects(trial.get(reader,room,id,0,part),/denied/);
+ await run("UPDATE devices SET revoked=0 WHERE id='bb'");
+ const adminFlags={readStorage:true,deleteStorage:true,deleteMessages:true};
+ const [entry]=(await inspectStorage(store.db,{op:'list',kind:'attachment'},adminFlags)).entries;
+ assert.equal(entry.bytes,133);
+ const deletes=await storageAction(store.db,'operator',null,adminFlags,{
+  op:'delete',reference:entry.actions.reference,reason:'thumbnail test cleanup',requestId:crypto.randomUUID(),
+ });
+ assert.equal(deletes.cleanupTags.length,2);
+ for(const part of [0,-1])await assert.rejects(trial.get(reader,room,id,0,part),/denied/);
+ await trial.sweep(deletes.cleanupTags);
+ assert.equal((await mediaKv.list()).keys.length,0);
+ console.log('DM thumbnail and original share device revocation, console deletion and KV cleanup');
+
+ await run("UPDATE rooms SET frozen=0 WHERE id=?",room);
+ const interruptedPost=crypto.randomUUID();
+ await run("INSERT INTO events(room,seq,raw_id,actor,epoch,kind,target,wire) VALUES(?,3,?,'a',1,'post','',?)",
+  room,interruptedPost,JSON.stringify({device:'aa'}));
+ await run("INSERT INTO channel_parts VALUES('dm/multi/test','p',0,0,'tag',unixepoch()+600,1,20)");
  const delayed=new Set();
  const interrupted=await channelFiles(store,{
   async put(tag){
@@ -44,7 +71,7 @@ await isolated(async(store,mf,restart)=>{
    delayed.add(tag);
   },async delete(tag){delayed.delete(tag)}
  },false,true);
- await assert.rejects(()=>interrupted.put(base,'dm/multi/test',id,0,0,new ArrayBuffer(64)),/denied/);
+ await assert.rejects(()=>interrupted.put(base,room,interruptedPost,0,0,new ArrayBuffer(64)),/denied/);
  assert.equal(delayed.size,0);
  assert.equal((await run("SELECT count(*) n FROM team_cleanup"))[0].n,0);
  assert.equal((await run("SELECT * FROM handles"))[0].uid,'b');
@@ -128,4 +155,4 @@ await isolated(async(store,mf,restart)=>{
  assert.ok((await erase(store,actor,body)).ok);
  await assert.rejects(()=>dispatch(store,()=>{},actor,{op:'register',name:'again'}));
  console.log('erase transaction and replay passed');
-});
+},{kvNamespaces:['MEDIA'],kvPersist:false});

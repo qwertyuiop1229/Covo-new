@@ -1,6 +1,8 @@
 // Isolated channel attachment adapter. KV never contains file keys or names.
+import {ATTACHMENT_PREVIEW_MAX_BYTES,ATTACHMENT_TAG_BYTES} from '../../src/security/attachmentLimits.ts';
 const chunk=24*1024*1024;
-export async function channelFiles(store,kv,install=true,dm=false){
+// Preview parts stay opt-in until the production uploader and reader support them together.
+export async function channelFiles(store,kv,install=true,dm=false,{thumbnails=false}={}){
  const run=(...args)=>store.run(...args);
  if(install)await run('CREATE TABLE IF NOT EXISTS channel_parts(room TEXT,post TEXT,slot INTEGER,part INTEGER,tag TEXT,expires INTEGER,ready INTEGER,bytes INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(room,post,slot,part)) WITHOUT ROWID');
  if(install)await run('CREATE TABLE IF NOT EXISTS media_usage(op TEXT PRIMARY KEY,day INTEGER NOT NULL,used INTEGER NOT NULL) WITHOUT ROWID');
@@ -20,26 +22,33 @@ export async function channelFiles(store,kv,install=true,dm=false){
    WHERE x.room=? AND x.post=? AND x.slot=? AND x.part=? AND x.ready=1 AND x.expires>unixepoch()
     AND t.body<>'' AND t.epoch>=r.since AND json_extract(t.boxes,'$."'||r.device||'"') IS NOT NULL`;
  function validate(slot,part){
-  if(!Number.isInteger(slot)||slot<0||slot>4||![0,1].includes(part))throw Error('part');
+  if(!Number.isInteger(slot)||slot<0||slot>4||!(part===0||part===1||part===-1&&thumbnails))throw Error('part');
  }
+ const activeOriginal=` AND EXISTS(SELECT 1 FROM channel_parts base WHERE base.room=x.room AND base.post=x.post
+  AND base.slot=x.slot AND base.part=0 AND base.ready=1 AND base.expires>unixepoch())`;
  return {
   async put(s,room,id,slot,part,data,expected){
    validate(slot,part);
-   if(!(data instanceof ArrayBuffer)||data.byteLength<=16||data.byteLength>chunk+16)throw Error('size');
+   const thumbnail=part===-1;
+   const limit=thumbnail?ATTACHMENT_PREVIEW_MAX_BYTES:chunk;
+   if(!(data instanceof ArrayBuffer)||data.byteLength<=ATTACHMENT_TAG_BYTES||data.byteLength>limit+ATTACHMENT_TAG_BYTES)throw Error('size');
    const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),b=>b.toString(16).padStart(2,'0')).join('');
    if(expected!==undefined&&digest!==expected)throw Error('digest');
    const tag=['next',room,id,slot,part,digest].join('/');
    const args=[room,id,slot,part];
    await run('DELETE FROM channel_parts WHERE (room,post,slot,part) IN (SELECT room,post,slot,part FROM channel_parts WHERE expires<=unixepoch() ORDER BY expires LIMIT 12)');
    const quota=" AND ((SELECT coalesce(sum(bytes),0) FROM channel_parts WHERE expires>unixepoch())+?<=805306368 OR EXISTS(SELECT 1 FROM channel_parts WHERE room=? AND post=? AND tag=?))";
-   const source=dm?` FROM events t JOIN access r ON r.room=t.room AND r.uid=t.actor
+   const original=thumbnail?` JOIN channel_parts base ON base.room=t.room AND base.post=t.id
+    AND base.slot=? AND base.part=0 AND base.ready=1 AND base.expires>unixepoch()`:'';
+   const source=dm?` FROM events t JOIN access r ON r.room=t.room AND r.uid=t.actor${original}
      WHERE t.room=? AND t.id=? AND t.grouped=0 AND t.kind='post' AND t.wire<>'' AND r.frozen=0 AND r.epoch=t.epoch AND r.device=? AND r.uid=? AND r.pub=? AND json_extract(t.wire,'$.device')=r.device`:`
-    FROM channel_posts t JOIN channel_roster r ON r.room=t.room AND r.device=t.device
+    FROM channel_posts t JOIN channel_roster r ON r.room=t.room AND r.device=t.device${original}
     WHERE t.room=? AND t.id=? AND t.body<>'' AND t.epoch=r.epoch AND r.device=? AND r.uid=? AND r.pub=? AND r.role<>'reader'
    `;
-   const [saved]=await run(`INSERT INTO channel_parts SELECT t.room,t.id,?,?,?,unixepoch()+259200,0,? ${source} AND NOT EXISTS(SELECT 1 FROM next_limits l WHERE l.uid=r.uid AND l.feature IN ('attachment','send') AND l.until>unixepoch()) ${quota}
+   const expiry=thumbnail?'base.expires':'unixepoch()+259200';
+   const [saved]=await run(`INSERT INTO channel_parts SELECT t.room,t.id,?,?,?,${expiry},0,? ${source} AND NOT EXISTS(SELECT 1 FROM next_limits l WHERE l.uid=r.uid AND l.feature IN ('attachment','send') AND l.until>unixepoch()) ${quota}
     ON CONFLICT(room,post,slot,part) DO UPDATE SET tag=excluded.tag WHERE channel_parts.tag=excluded.tag AND channel_parts.expires>unixepoch()
-    RETURNING expires,ready`,slot,part,tag,data.byteLength,room,id,s.device,s.uid,s.pub,data.byteLength,room,id,tag);
+    RETURNING expires,ready`,slot,part,tag,data.byteLength,...(thumbnail?[slot]:[]),room,id,s.device,s.uid,s.pub,data.byteLength,room,id,tag);
    if(!saved){
     if((await run("SELECT 1 FROM next_limits WHERE uid=? AND feature IN ('attachment','send') AND until>unixepoch()",s.uid)).length)throw Error('feature restricted');
     throw Error('denied');
@@ -58,15 +67,16 @@ export async function channelFiles(store,kv,install=true,dm=false){
      throw Error('denied');
     }
    }
-   if(!(await run(read,s.device,s.uid,s.pub,...args)).length){await remove(tag);throw Error('denied')}
+   if(!(await run(thumbnail?read+activeOriginal:read,s.device,s.uid,s.pub,...args)).length){await remove(tag);throw Error('denied')}
   },
   async get(s,room,id,slot,part){
    validate(slot,part);
    const args=[s.device,s.uid,s.pub,room,id,slot,part];
-   const [item]=await run(read,...args);
+   const query=part===-1?read+activeOriginal:read;
+   const [item]=await run(query,...args);
    if(!item)throw Error('denied');
    const data=await kv.get(item.tag,'arrayBuffer');
-   if(!data||(await run(read,...args))[0]?.tag!==item.tag)throw Error('denied');
+   if(!data||(await run(query,...args))[0]?.tag!==item.tag)throw Error('denied');
    return data;
   },
   async eraseBatch(uid){

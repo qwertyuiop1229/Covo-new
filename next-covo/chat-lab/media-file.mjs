@@ -1,5 +1,5 @@
 import {encryptAttachment,decryptAttachment} from '../../src/crypto/dmAttachment.ts';
-import {CHAT_ATTACHMENT_MAX_BYTES,CHAT_ATTACHMENT_BATCH} from '../../src/security/attachmentLimits.ts';
+import {ATTACHMENT_PREVIEW_MAX_BYTES,ATTACHMENT_TAG_BYTES,CHAT_ATTACHMENT_MAX_BYTES,CHAT_ATTACHMENT_BATCH} from '../../src/security/attachmentLimits.ts';
 const chunk=24*1024*1024;
 const prefix='COVO-LAB-FILE/2\n';
 const domain=(room,slot,token,total,i)=>JSON.stringify(['lab-parts',room,slot,token,total,i]);
@@ -15,7 +15,7 @@ export async function encodeFile(room,slot,file,thumbnail,batch){
   if(!offset)meta[0].name=metadata.name;
  }
  let thumb,preview;
- if(thumbnail&&thumbnail.size>0&&thumbnail.size<=32768&&thumbnail.size<file.size){
+ if(thumbnail&&thumbnail.size>0&&thumbnail.size<=ATTACHMENT_PREVIEW_MAX_BYTES&&thumbnail.size<file.size){
   const x=await encryptAttachment(domain(room,slot,token,file.size,'preview'),new File([thumbnail],'preview.webp'));
   thumb=x.metadata;preview=x.ciphertext;
  }
@@ -46,7 +46,7 @@ export function entries(text){
 export const label=text=>text.startsWith(album)?entries(text).map(t=>fileInfo(t).meta[0].name).join(' · ')||'添付を開けません':text.startsWith(prefix)?fileInfo(text)?.meta[0].name??'添付を開けません':text;
 export async function openThumb(room,text,bytes){
  const f=fileInfo(text);
- if(!f?.thumb||bytes.byteLength>32784)throw Error('invalid preview');
+ if(!f?.thumb||bytes.byteLength>ATTACHMENT_PREVIEW_MAX_BYTES+ATTACHMENT_TAG_BYTES)throw Error('invalid preview');
  return new Blob([await decryptAttachment(domain(room,f.slot,f.token,f.total,'preview'),f.thumb,bytes)],{type:'image/webp'});
 }
 export async function openFile(room,text,parts){

@@ -1,4 +1,4 @@
-import { DM_ATTACHMENT_MAX_BYTES } from '../security/attachmentLimits';
+import { ATTACHMENT_PREVIEW_MAX_BYTES, DM_ATTACHMENT_MAX_BYTES } from '../security/attachmentLimits';
 
 const imageExtensions = /\.(?:jpe?g|jfif|png|apng|webp|avif|heic|heif|gif|bmp|tiff?|jxl|ico|svg)$/i;
 const videoExtensions = /\.(?:mp4|m4v|mov|webm|mkv|avi|mpg|mpeg|3gp|3g2|ogv|wmv|mts|m2ts)$/i;
@@ -75,6 +75,36 @@ async function compressImage(file: File, signal: AbortSignal) {
   } finally {
     bitmap.close();
     canvas.width = canvas.height = 0;
+  }
+}
+
+export async function createAttachmentThumbnail(file: File, signal: AbortSignal) {
+  if (file.size < 96 * 1024 || file.size > MEDIA_COMPRESSION_INPUT_LIMIT ||
+      !/\.(?:jpe?g|png|webp)$/i.test(file.name)) return;
+  signal.throwIfAborted();
+  let bitmap: ImageBitmap | undefined;
+  try {
+    await checkStillImage(file, signal);
+    bitmap = await createImageBitmap(file);
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d');
+    if (!context) return;
+    for (const edge of [512, 384, 288]) {
+      signal.throwIfAborted();
+      const ratio = Math.min(1, edge / Math.max(bitmap.width, bitmap.height));
+      canvas.width = Math.max(1, Math.round(bitmap.width * ratio));
+      canvas.height = Math.max(1, Math.round(bitmap.height * ratio));
+      context.imageSmoothingQuality = 'high';
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const result = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/webp', .78));
+      signal.throwIfAborted();
+      if (result?.type !== 'image/webp') return;
+      if (result.size && result.size <= ATTACHMENT_PREVIEW_MAX_BYTES) return result;
+    }
+  } catch {
+    signal.throwIfAborted();
+  } finally {
+    bitmap?.close();
   }
 }
 
