@@ -63,9 +63,13 @@ for(const engine of (process.argv.includes('--webkit')?[webkit]:[chromium,webkit
    await open("外観");
    const zoom=body.getByRole("slider",{name:"ズームレベル"});
    await zoom.scrollIntoViewIfNeeded();
+   const unscaledBounds=await dialog.boundingBox();
    for(const level of [85,115,100]){
     await zoom.fill(String(level));
     await page.waitForFunction(scale=>Number(getComputedStyle(document.documentElement).zoom)===scale,level/100);
+    const settingBounds=await dialog.boundingBox();
+    for(const dimension of ['width','height'])assert.ok(Math.abs(settingBounds[dimension]-unscaledBounds[dimension])<=2,
+     JSON.stringify({engine:engine.name(),width,level,dimension,unscaledBounds,settingBounds}));
     const dimensions=await page.locator(".covo-app-shell").evaluate(element=>{
      const box=element.getBoundingClientRect();
      return {top:box.top,left:box.left,right:box.right,bottom:box.bottom,width:window.innerWidth,height:window.innerHeight};

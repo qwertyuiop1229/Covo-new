@@ -1042,6 +1042,8 @@ details.contact-check > summary {color:var(--dc-text-primary); font-size:15px;}
  pointer-events:none;
  max-width:calc(100% - 2rem - var(--covo-safe-left,0px) - var(--covo-safe-right,0px));
 }
+.covo-notice-system { inset-block-start:calc(var(--covo-safe-top, 0px) + 1rem); inset-inline-start:50%; translate:-50% 0; }
+.covo-notice-message .covo-notice-card { animation-name:covo-message-notice-in; }
 .covo-notice-scroll {
  pointer-events:auto; position:relative; display:grid; gap:8px; padding:3px 4px 8px;
  max-height:min(40dvh, 19rem); overflow:hidden auto; overscroll-behavior:contain;
@@ -1067,6 +1069,14 @@ button.covo-notice-main { cursor:pointer; }
  transform-origin:left; animation:covo-notice-time 7s linear forwards;
 }
 .covo-notice-card[data-paused] .covo-notice-meter { animation-play-state:paused; }
+.covo-history-setting { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; }
+.covo-history-setting button { display:inline-flex; align-items:center; gap:7px; }
+.covo-history-dialog { position:fixed; inset:0; margin:auto; width:min(34rem, calc(100% - 2rem)); max-height:min(75dvh, 37rem); padding:0; border:1px solid var(--dc-border-strong); border-radius:15px; background:var(--dc-bg-floating); color:var(--dc-text-primary); overflow:hidden; box-shadow:0 16px 65px #0005; }
+.covo-history-dialog[open] { display:flex; flex-direction:column; }
+.covo-history-dialog::backdrop { background:#0008; }
+.covo-history-dialog header { display:flex; align-items:center; gap:7px; padding:12px 14px; border-bottom:1px solid var(--dc-border-subtle); }
+.covo-history-dialog h2 { flex:1; font-weight:650; }
+.covo-history-body { padding:10px 14px; min-height:0; overflow:auto; overscroll-behavior:contain; }
 .covo-notice-history-row { display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:6px; align-items:center; padding:8px 0; border-top:1px solid var(--dc-border-subtle); overflow-wrap:anywhere; }
 .covo-notice-history-row time { color:var(--dc-text-secondary); font-size:.75rem; }
 .covo-inline-server-settings .covo-server-confirm, .covo-server-confirm { width:min(100%, 26rem); max-width:26rem; flex:none; }
@@ -1079,6 +1089,7 @@ button.covo-notice-main { cursor:pointer; }
 .covo-server-access label { min-inline-size:0; }
 .covo-server-access select { max-inline-size:100%; }
 @keyframes covo-notice-in { from { opacity:0; transform:translateY(-10px); } }
+@keyframes covo-message-notice-in { from { opacity:0; transform:translateY(14px); } }
 @keyframes covo-notice-out { to { opacity:0; transform:translateY(5px); } }
 @keyframes covo-notice-time { to { transform:scaleX(0); } }
 @media(prefers-reduced-motion:reduce) {

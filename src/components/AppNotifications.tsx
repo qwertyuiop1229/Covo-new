@@ -1,5 +1,5 @@
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
-import {Bell,Copy,MessageCircle,Trash2,X} from 'lucide-react';
+import {Bell,Copy,History,MessageCircle,Minus,Trash2,X} from 'lucide-react';
 import type {CovoAction,CovoState} from '../state/covoReducer';
 
 type Entry={id:string;text:string;at:number};
@@ -21,15 +21,22 @@ function write(uid:string,entries:Entry[]){
 export function NotificationHistory({uid}:{uid:string}){
  const [rows,setRows]=useState(()=>read(uid));
  const [feedback,setFeedback]=useState('');
+ const dialog=useRef<HTMLDialogElement>(null);
  useEffect(()=>{
   const reload=()=>setRows(read(uid));
   reload();
   window.addEventListener('covo-notice-history',reload);window.addEventListener('storage',reload);
   return ()=>{window.removeEventListener('covo-notice-history',reload);window.removeEventListener('storage',reload)};
  },[uid]);
- return <section className="covo-section grid gap-2" aria-label="システム通知の履歴">
-  <h3 className="font-semibold">システム通知の履歴</h3>
-  <p className="text-sm text-[var(--dc-text-secondary)]">この端末の最新20件を表示します。</p>
+ return <section className="covo-section covo-history-setting" aria-label="システム通知の履歴">
+  <div><h3 className="font-semibold">システム通知の履歴</h3>
+  <p className="text-sm text-[var(--dc-text-secondary)]">この端末に最新20件を保存します。</p></div>
+  <button type="button" className="covo-secondary" onClick={()=>{setFeedback('');dialog.current?.showModal()}}><History size={16}/>履歴を開く</button>
+  <dialog ref={dialog} className="covo-history-dialog" aria-labelledby="covo-history-heading" onKeyDown={event=>{if(event.key==='Escape')event.stopPropagation()}}>
+   <header><h2 id="covo-history-heading">システム通知の履歴</h2>
+   <button type="button" className="covo-icon" aria-label="履歴を最小化" title="最小化" onClick={()=>dialog.current?.close()}><Minus size={18}/></button>
+   <button type="button" className="covo-icon" aria-label="履歴を閉じる" onClick={()=>dialog.current?.close()}><X size={18}/></button></header>
+   <div className="covo-history-body">
   {feedback&&<p role="status" className="text-sm">{feedback}</p>}
   {!rows.length&&<p className="text-sm">通知はまだありません。</p>}
   <ul>{rows.map(row=><li className="covo-notice-history-row" key={row.id}>
@@ -38,7 +45,8 @@ export function NotificationHistory({uid}:{uid:string}){
     try{await navigator.clipboard.writeText(row.text);setFeedback('通知をコピーしました。')}catch{setFeedback('コピーできませんでした。')}
    }}><Copy size={16}/></button>
    <button type="button" className="covo-icon" aria-label="通知を削除" onClick={()=>{write(uid,read(uid).filter(item=>item.id!==row.id));setFeedback('通知を削除しました。')}}><Trash2 size={16}/></button>
-  </li>)}</ul>
+  </li>)}</ul></div>
+  </dialog>
  </section>;
 }
 
@@ -72,15 +80,10 @@ function Card({notice,remove}:{notice:Notice;remove:(id:string)=>void}){
 export function AppNotifications({state,dispatch,account,systemMessages,clearSystemMessages}:{state?:CovoState;dispatch?:(action:CovoAction)=>void;account?:string;systemMessages?:string[];clearSystemMessages?:()=>void}){
  const [items,setItems]=useState<Notice[]>([]);
  const [announcement,announce]=useState('');
- const [fade,setFade]=useState(false);
- const region=useRef<HTMLDivElement>(null);
- const positions=useRef(new Map<string,number>());
+
  const uid=state?.currentUserId??account??'';
  const reduceMotion=state?.appSettings.reduceMotion??false;
- const updateFade=useCallback(()=>{
-  const el=region.current;
-  setFade(!!el&&el.scrollHeight-el.scrollTop-el.clientHeight>1);
- },[]);
+
  const remove=useCallback((id:string)=>setItems(rows=>rows.filter(row=>row.id!==id)),[]);
  const add=useCallback((notices:Omit<Notice,'id'|'at'>[])=>{
   const rows=notices.map(notice=>({...notice,id:crypto.randomUUID(),at:Date.now()})).reverse();
@@ -122,6 +125,22 @@ export function AppNotifications({state,dispatch,account,systemMessages,clearSys
   window.addEventListener('covo-foreground-message',receive);
   return ()=>window.removeEventListener('covo-foreground-message',receive);
  },[state,uid,add,dispatch]);
+ return <>
+  <div className="covo-notice-announcement" role="status" aria-atomic="true">{announcement}</div>
+  <NoticeStack kind="system" items={items} remove={remove} reduceMotion={reduceMotion}/>
+  <NoticeStack kind="message" items={items} remove={remove} reduceMotion={reduceMotion}/>
+ </>;
+}
+
+function NoticeStack({kind,items,remove,reduceMotion}:{kind:Notice['kind'];items:Notice[];remove:(id:string)=>void;reduceMotion:boolean}){
+ const [fade,setFade]=useState(false);
+ const region=useRef<HTMLDivElement>(null);
+ const positions=useRef(new Map<string,number>());
+ const updateFade=useCallback(()=>{
+  const el=region.current;
+  setFade(!!el&&el.scrollHeight-el.scrollTop-el.clientHeight>1);
+ },[]);
+ const rows=items.filter(item=>item.kind===kind);
  useLayoutEffect(()=>{
   const box=region.current;
   if(!box){positions.current.clear();return;}
@@ -138,12 +157,9 @@ export function AppNotifications({state,dispatch,account,systemMessages,clearSys
   const watcher=new ResizeObserver(updateFade);watcher.observe(box);
   return ()=>watcher.disconnect();
  },[items,reduceMotion,updateFade]);
- return <>
-  <div className="covo-notice-announcement" role="status" aria-atomic="true">{announcement}</div>
-  {items.length>0&&<aside className="covo-safe-toast covo-notice-stack" aria-label="新着通知">
+ return rows.length>0&&<aside className={`covo-notice-stack covo-notice-${kind} ${kind==='message'?'covo-safe-toast':''}`} aria-label={kind==='system'?'システム通知':'新着メッセージ通知'}>
    <div ref={region} className="covo-notice-scroll" data-fade={fade||undefined} tabIndex={0} onScroll={updateFade}>
-    {items.map(item=><div key={item.id} data-notice-id={item.id}><Card notice={item} remove={remove}/></div>)}
+    {rows.map(item=><div key={item.id} data-notice-id={item.id}><Card notice={item} remove={remove}/></div>)}
    </div>
-  </aside>}
- </>;
+  </aside>;
 }

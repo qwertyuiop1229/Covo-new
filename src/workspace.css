@@ -1,5 +1,6 @@
 
-.settings-shade { position:fixed; inset:0; z-index:50; background:rgb(5 7 11 / .74); }
+.settings-shade { zoom:calc(1 / var(--covo-ui-zoom, 1)); --covo-workspace-height:var(--covo-visual-height, 100dvh); position:fixed; inset:0; z-index:50; background:rgb(5 7 11 / .74); }
+.settings-shade .covo-overlay-pane, .settings-shade .covo-dialog-backdrop { top:var(--covo-visual-top, 0px); }
 .settings-shade > .covo-settings-dialog, .covo-settings-body { background:var(--dc-bg-sidebar); }
 .covo-settings-nav { padding:18px clamp(14px,3vw,22px) 28px; }
 .covo-settings-nav-inner { display:grid; grid-template-columns:minmax(0,1fr); gap:16px; }

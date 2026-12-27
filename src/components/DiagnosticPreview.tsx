@@ -29,6 +29,8 @@ export function DiagnosticPreview({ compact = false, account, onSubmit, automati
   const [report, setReport] = useState<ReturnType<typeof createDiagnosticReport>>();
   const [send, setSend] = useState<SendState>();
   const attempt = useRef<AbortController | undefined>(undefined);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const separate = automaticRequired && !compact;
   const submissionId = useRef<string | undefined>(undefined);
   useEffect(() => () => attempt.current?.abort(), []);
 
@@ -37,6 +39,7 @@ export function DiagnosticPreview({ compact = false, account, onSubmit, automati
     submissionId.current = undefined;
     setSend(undefined);
     setReport(show ? createDiagnosticReport() : undefined);
+    if (separate && show && !dialog.current?.open) dialog.current?.showModal();
   }
 
   async function submit() {
@@ -66,27 +69,7 @@ export function DiagnosticPreview({ compact = false, account, onSubmit, automati
       attempt.current = undefined;
     }
   }
-  return <section className={compact ? 'min-w-0 space-y-3 text-left' : 'covo-section min-w-0 space-y-4'} aria-label="診断情報">
-    {!compact && <div className="flex items-center gap-2"><Activity size={19} aria-hidden="true" />
-      <h2 className="font-semibold">診断情報</h2></div>}
-    {automaticRequired&&<p className="rounded-xl bg-[var(--dc-bg-input)] p-4 text-sm">エラーが起きたときは、エラーの種類・時刻・認識できた原因や発生場所と動作環境を運営に自動送信します。通信が戻ると再試行します。閲覧期限は最大3日です。</p>}
-    {!automaticRequired && account && onSubmit && <label className="flex items-start gap-3 rounded-xl bg-[var(--dc-bg-input)] p-4 text-sm">
-      <input className="mt-1" type="checkbox" checked={auto} onChange={e=>{
-        if(setEnabled(account,e.currentTarget.checked)) setAuto(enabled(account));
-        else setSend({state:'failed',message:'このブラウザーでは設定を保存できません。'});
-      }}/>
-      <span><strong>エラーが起きたら診断を自動送信する</strong>
-        <span className="mt-1 block text-[var(--dc-text-secondary)]">この端末で検出した直近30分のエラーの種類・件数・時刻と動作環境、アカウントIDを運営に共有します。同じ種類はまとめて送信します。自動送信はここでオフにできます。手動送信に1日の回数制限はありません。本文やパスワードは送りません。閲覧期限は最大3日です。</span>
-      </span>
-    </label>}
-    <p className="text-sm text-[var(--dc-text-secondary)]">このタブの最近のエラーと、端末の動作環境を端末内で確認できます。</p>
-    <div className="flex flex-wrap gap-2">
-      <button type="button" className="covo-secondary min-h-11" disabled={send?.state === 'sending'} onClick={() => changePreview(true)}>
-        {report ? '診断を更新' : '診断内容を確認'}
-      </button>
-      {report && <button type="button" className="covo-secondary min-h-11" disabled={send?.state === 'sending'} onClick={() => changePreview(false)}>診断を閉じる</button>}
-    </div>
-    {report && <div className="min-w-0 space-y-3 rounded-xl border border-[var(--dc-border-subtle)] p-3 sm:p-4">
+  const preview=report && <div className="min-w-0 space-y-3 rounded-xl border border-[var(--dc-border-subtle)] p-3 sm:p-4">
       <p role="status" className="text-sm">{report.errors.length
         ? '最近30分の診断を表示しています。' : '最近30分のエラー記録はありません。'}</p>
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-2 text-sm">
@@ -116,6 +99,37 @@ export function DiagnosticPreview({ compact = false, account, onSubmit, automati
         </button>}
         {send && send.state !== 'sending' && <p role={send.state === 'failed' ? 'alert' : 'status'} className="text-sm">{send.message}</p>}
       </div>}
-    </div>}
+    </div>;
+  return <section className={compact ? 'min-w-0 space-y-3 text-left' : 'covo-section min-w-0 space-y-4'} aria-label="診断情報">
+    {!compact && <div className="flex items-center gap-2"><Activity size={19} aria-hidden="true" />
+      <h2 className="font-semibold">診断情報</h2></div>}
+    {automaticRequired&&<p className="rounded-xl bg-[var(--dc-bg-input)] p-4 text-sm">エラーが起きたときは、エラーの種類・時刻・認識できた原因や発生場所と動作環境を運営に自動送信します。通信が戻ると再試行します。閲覧期限は最大3日です。</p>}
+    {!automaticRequired && account && onSubmit && <label className="flex items-start gap-3 rounded-xl bg-[var(--dc-bg-input)] p-4 text-sm">
+      <input className="mt-1" type="checkbox" checked={auto} onChange={e=>{
+        if(setEnabled(account,e.currentTarget.checked)) setAuto(enabled(account));
+        else setSend({state:'failed',message:'このブラウザーでは設定を保存できません。'});
+      }}/>
+      <span><strong>エラーが起きたら診断を自動送信する</strong>
+        <span className="mt-1 block text-[var(--dc-text-secondary)]">この端末で検出した直近30分のエラーの種類・件数・時刻と動作環境、アカウントIDを運営に共有します。同じ種類はまとめて送信します。自動送信はここでオフにできます。手動送信に1日の回数制限はありません。本文やパスワードは送りません。閲覧期限は最大3日です。</span>
+      </span>
+    </label>}
+    <p className="text-sm text-[var(--dc-text-secondary)]">このタブの最近のエラーと、端末の動作環境を端末内で確認できます。</p>
+    <div className="flex flex-wrap gap-2">
+      <button type="button" className="covo-secondary min-h-11" disabled={send?.state === 'sending'} onClick={() => changePreview(true)}>
+        {report && !separate ? '診断を更新' : '診断内容を確認'}
+      </button>
+      {report && !separate && <button type="button" className="covo-secondary min-h-11" disabled={send?.state === 'sending'} onClick={() => changePreview(false)}>診断を閉じる</button>}
+    </div>
+    {separate ? <dialog ref={dialog} className="covo-history-dialog" aria-label="診断内容"
+      onKeyDown={event=>{if(event.key==='Escape')event.stopPropagation()}}
+      onCancel={event=>{if(attempt.current)event.preventDefault()}}
+      onClose={()=>changePreview(false)}>
+      <header><h2>診断内容</h2>
+        <button type="button" className="covo-secondary" disabled={send?.state==='sending'} onClick={()=>changePreview(true)}>診断を更新</button>
+        <button type="button" className="covo-secondary" disabled={send?.state==='sending'} onClick={()=>dialog.current?.close()}>診断を閉じる</button>
+      </header>
+      <div className="covo-history-body">{preview}</div>
+    </dialog> : preview}
+
   </section>;
 }

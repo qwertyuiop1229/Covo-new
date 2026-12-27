@@ -353,7 +353,7 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   if(process.env.COVO_NOTICE_TEST==='1'){
    await g.bringToFront();
    await mail.getByRole('button',{name:'暗号化して送信'}).dispatchEvent('click');
-   const notice=g.getByRole('complementary',{name:'新着通知'}).getByRole('button',{name:/ダイレクトメッセージ.*新着/});
+   const notice=g.getByRole('complementary',{name:'新着メッセージ通知'}).getByRole('button',{name:/ダイレクトメッセージ.*新着/});
    await notice.waitFor();
    assert.equal(await notice.locator('..').locator('.covo-notice-meter').count(),1);
   }else await click(mail,'暗号化して送信');
@@ -789,8 +789,9 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  const description=mail.getByPlaceholder('サーバーの雰囲気や参加ルールなどを記入...');
  await description.fill('テスト用の部屋');
  await click(mail,'変更を保存');
- const noticeStack=mail.getByRole('complementary',{name:'新着通知'});
+ const noticeStack=mail.getByRole('complementary',{name:'システム通知'});
  await noticeStack.getByText('設定を保存しました。',{exact:true}).last().waitFor();
+ assert.ok((await noticeStack.boundingBox()).y<80);
  if(process.env.COVO_NOTICE_TEST==='1'){
   const viewport=mail.viewportSize();
   await mail.setViewportSize({width:390,height:600});
@@ -817,7 +818,9 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
   await mail.locator('.covo-app-shell').getByLabel('ユーザー設定',{exact:true}).click();
   const dialog=mail.getByRole('dialog',{name:'ユーザー設定'});
   await dialog.getByRole('button',{name:'通知',exact:true}).click();
-  const archive=dialog.getByRole('region',{name:'システム通知の履歴'});
+  const settings=dialog.getByRole('region',{name:'システム通知の履歴'});
+  await settings.getByRole('button',{name:'履歴を開く'}).click();
+  const archive=mail.getByRole('dialog',{name:'システム通知の履歴'});
   assert.equal(await archive.getByRole('listitem').count(),20);
   const first=archive.getByRole('listitem').first();
   await mail.bringToFront();
@@ -826,6 +829,12 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
   assert.equal(await mail.evaluate(()=>navigator.clipboard.readText()),'通知テスト 24');
   await first.getByRole('button',{name:'通知を削除'}).click();
   assert.equal(await archive.getByRole('listitem').count(),19);
+  await archive.getByLabel('履歴を最小化').click();
+  await archive.waitFor({state:'hidden'});
+  await settings.getByRole('button',{name:'履歴を開く'}).click();
+  assert.equal(await archive.getByRole('listitem').count(),19);
+  await mail.keyboard.press('Escape');
+  await archive.waitFor({state:'hidden'});
   await dialog.getByLabel('設定を閉じる',{exact:true}).click();
   await mail.locator('.covo-server-title').click();
   await click(mail,'サーバー設定');
@@ -1285,7 +1294,7 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
    await sendButton.waitFor();
    await sendButton.dispatchEvent('click');
    await mail.getByRole('log').getByText('サーバーの未読確認',{exact:true}).waitFor();
-   await g.getByRole('complementary',{name:'新着通知'}).getByRole('button',{name:/サーバーの新着メッセージ/}).waitFor();
+   await g.getByRole('complementary',{name:'新着メッセージ通知'}).getByRole('button',{name:/サーバーの新着メッセージ/}).waitFor();
   }else await post(mail,'サーバーの未読確認');
   const badge=g.locator('.dc-server-item').filter({has:g.getByRole('button',{name:server,exact:true})}).locator('[data-unread-marker=true]');
   await badge.waitFor();
