@@ -225,6 +225,7 @@ walkthrough: try{
    await click(tab,'アカウントを切り替える');
    const active=tab.getByRole('dialog',{name:'アカウントを切り替える'}).locator('button[data-account-slot="'+slot+'"]');
    assert.ok(await active.isDisabled());assert.match(await active.innerText(),new RegExp(names[slot]+'@example.com'));
+   await tab.locator('[data-handle="'+names[slot]+'"] .covo-app-shell').first().waitFor();
    assert.equal(await tab.getByRole('button',{name:'ログイン',exact:true}).count(),0);
   }
   await tab.reload();
@@ -235,6 +236,30 @@ walkthrough: try{
   assert.ok(await afterReload.locator('button[data-account-slot="0"]').isDisabled());
   await afterReload.getByRole('button',{name:'切り替えを閉じる'}).click();
   await tab.getByLabel('設定を閉じる',{exact:true}).click();
+  const localAccounts=await tab.evaluate(async()=>{
+   const db=await new Promise((resolve,reject)=>{
+    const request=indexedDB.open('covo-device-vault-demo-covo-40b-(default)');
+    request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);
+   });
+   try{
+    const vaults=await new Promise((resolve,reject)=>{
+     const request=db.transaction('vaults').objectStore('vaults').getAll();
+     request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);
+    });
+    return vaults.map(v=>({uid:v.uid,device:v.publicKeys.deviceId}));
+   }finally{db.close()}
+  });
+  const accounts=(await Promise.all(names.map(name=>api(admin+'lookup',{email:[name+'@example.com']})))).map(result=>result.users[0].localId);
+  const ownVaults=localAccounts.filter(value=>accounts.includes(value.uid));
+  assert.equal(new Set(ownVaults.map(value=>value.uid)).size,3);
+  assert.equal(new Set(ownVaults.map(value=>value.device)).size,3);
+  await tab.getByRole('button',{name:'プロフィールとアカウント',exact:true}).click();
+  const dock=tab.locator('.covo-dock-switch');
+  await dock.getByRole('button',{name:'アカウントを切り替える'}).click();
+  assert.equal(await dock.getByRole('group',{name:'保存済みのアカウント'}).getByRole('button').count(),4);
+  await dock.getByRole('button',{name:'アカウントの管理'}).click();
+  await dock.getByRole('dialog').getByRole('button',{name:'切り替えを閉じる'}).click();
+  await tab.getByRole('button',{name:'プロフィールとアカウント',exact:true}).click();
   await click(tab,'サーバーを追加');
   await tab.locator('input[name=serverName]').fill('チャンネル管理試験');
   await click(tab,'新規作成');

@@ -4,6 +4,7 @@ const color=s=>typeof s==='string'&&/^#[a-f0-9]{6}$/i.test(s);
 function clean(input){
  const out={},limits={displayName:32,bio:256,pronouns:40,customStatus:128};
  for(const [k,v] of Object.entries(input)){
+  if(k==='status')continue; // Older clients may still submit this obsolete profile field.
   if(Object.hasOwn(limits,k)){
    if(typeof v!=='string'||v.length>limits[k]||/[\x00-\x08\x0b-\x1f\u202a-\u202e\u2066-\u2069]/.test(v))return;
    if(v.trim())out[k]=v.trim();
@@ -13,7 +14,6 @@ function clean(input){
   if(!((k==='avatarColor'||k==='bannerColor')&&color(v)
    ||k==='profileThemeColors'&&Array.isArray(v)&&v.length===2&&v.every(color)
    ||k==='avatarDecoration'&&['none','neon','sakura','aurora','gold','frost','orbit','tide','prism'].includes(v)
-   ||k==='status'&&['online','offline','idle','dnd'].includes(v)
    ||k==='avatarUrl'&&profileImage(v,87000)||k==='bannerUrl'&&profileImage(v,32000)))return;
   out[k]=v;
  }
@@ -180,7 +180,7 @@ export async function social(store,notify,s,p){
  if(p.op==='typing'){
   const dm=room.startsWith('dm/');
   const table=dm?'access':'channel_roster';
-  const recipients=await run("SELECT DISTINCT uid FROM "+table+" WHERE room=? AND uid<>? AND EXISTS(SELECT 1 FROM "+table+" WHERE room=? AND uid=? AND device=? AND pub=? AND role<>'reader' AND NOT EXISTS(SELECT 1 FROM next_profiles WHERE uid=? AND json_extract(profile,'$.status')='offline')"+(dm?' AND frozen=0':'')+")",room,uid,room,uid,device,pub,uid);
+  const recipients=await run("SELECT DISTINCT uid FROM "+table+" WHERE room=? AND uid<>? AND EXISTS(SELECT 1 FROM "+table+" WHERE room=? AND uid=? AND device=? AND pub=? AND role<>'reader'"+(dm?' AND frozen=0':'')+")",room,uid,room,uid,device,pub);
   for(const r of recipients)notify(r.uid,{typing:room,uid});
   return {ok:true};
  }

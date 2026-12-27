@@ -37,12 +37,21 @@ export function rememberAccountSelection(slot:AccountSlot){
   try { sessionStorage.setItem(selected,String(slot)); } catch { /* The URL still selects the account. */ }
 }
 export function switchAccount(slot: AccountSlot, notice?: {received:number;ticket?:string}) {
+  const current = new URL(location.href);
+  if (!current.searchParams.has('accountSlot')) {
+    current.searchParams.set('accountSlot', String(selectedAccount(current)));
+    history.replaceState(history.state, '', current);
+  }
   try {
     sessionStorage.setItem(selected, String(slot));
     sessionStorage.removeItem('next-notice');
     sessionStorage.removeItem('next-ticket');
   } catch { /* The URL also carries the selection. */ }
   document.documentElement.setAttribute('data-covo-starting', '');
+  // Revalidate the previous account if Back restores its old document from memory.
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) location.reload();
+  }, {once:true});
   const route = new URL('/', location.origin);
   route.searchParams.set('accountSlot', String(slot));
   if (notice) route.searchParams.set('notice', String(notice.received));

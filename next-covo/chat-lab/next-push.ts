@@ -24,13 +24,13 @@ export async function unread(db:any,room:string,seq:number,targets:string[],allo
  const dm=room.startsWith('dm/');
  const sql=dm?`SELECT a.uid,a.device,a.room server FROM access a
  JOIN events e ON e.room=a.room AND e.seq=? AND e.kind='post' AND e.wire<>'' AND e.actor<>a.uid
- WHERE NOT EXISTS(SELECT 1 FROM next_profiles p WHERE p.uid=a.uid AND json_extract(p.profile,'$.status')='dnd') AND a.room=? AND a.frozen=0 AND a.uid IN (SELECT value FROM json_each(?))
+ WHERE a.room=? AND a.frozen=0 AND a.uid IN (SELECT value FROM json_each(?))
  AND NOT EXISTS(SELECT 1 FROM next_mutes m WHERE m.uid=a.uid AND m.room=a.room)
  ${allowRead?'':'AND NOT EXISTS(SELECT 1 FROM dm_seen d WHERE d.room=a.room AND d.uid=a.uid AND d.seq>=e.seq)'}`:
  `SELECT a.uid,a.device,coalesce(c.server,a.room) server FROM channel_roster a
  JOIN channel_posts e ON e.room=a.room AND e.seq=? AND e.body<>'' AND e.epoch>=a.since
  LEFT JOIN team_channels c ON c.id=a.room
- WHERE NOT EXISTS(SELECT 1 FROM next_profiles p WHERE p.uid=a.uid AND json_extract(p.profile,'$.status')='dnd') AND NOT EXISTS(SELECT 1 FROM next_mutes m WHERE m.uid=a.uid AND m.room IN (a.room,'server:'||coalesce(c.server,a.room))) AND a.room=? AND a.uid IN (SELECT value FROM json_each(?))
+ WHERE NOT EXISTS(SELECT 1 FROM next_mutes m WHERE m.uid=a.uid AND m.room IN (a.room,'server:'||coalesce(c.server,a.room))) AND a.room=? AND a.uid IN (SELECT value FROM json_each(?))
  AND json_extract(e.boxes,'$."'||a.device||'"') IS NOT NULL
  ${allowRead?'':'AND NOT EXISTS(SELECT 1 FROM channel_seen d WHERE d.room=a.room AND d.uid=a.uid AND d.seq>=e.seq AND d.since<=e.epoch)'}`;
  return (await db.prepare(sql+' AND '+appAvailable).bind(seq,room,JSON.stringify(targets)).all()).results;
@@ -155,7 +155,6 @@ export class NextPush {
   return (await this.db.prepare(`SELECT a.uid,a.device FROM guild_events e JOIN guild_answers g USING(room,id)
    JOIN channel_roster a ON a.room=e.room AND a.uid=g.uid
    WHERE e.room=? AND e.id=? AND e.startAt=?
-   AND NOT EXISTS(SELECT 1 FROM next_profiles p WHERE p.uid=a.uid AND json_extract(p.profile,'$.status')='dnd')
    AND NOT EXISTS(SELECT 1 FROM next_mutes m WHERE m.uid=a.uid AND m.room IN (a.room,'server:'||a.room)) AND ${appAvailable}`)
    .bind(room,id,new Date(start).toISOString()).all()).results;
  }

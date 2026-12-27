@@ -77,9 +77,8 @@ export async function dispatch(store,notify,s,p){
    }
    if(p.social){
     const ids=JSON.stringify([uid,...rows.filter(x=>x.accepted).map(x=>x.uid)]);
-    const profiles=await store.run(`SELECT uid,version,json_extract(profile,'$.status') status,CASE WHEN version=coalesce(json_extract(?,'$."'||uid||'"'),0) THEN NULL ELSE profile END profile
+    const profiles=await store.run(`SELECT uid,version,CASE WHEN version=coalesce(json_extract(?,'$."'||uid||'"'),0) THEN NULL ELSE profile END profile
      FROM next_profiles WHERE uid IN (SELECT value FROM json_each(?))`,JSON.stringify(p.versions??{}),ids);
-    me.hidden=profiles.some(x=>x.uid===uid&&x.status==='offline');
     me.profiles=Object.fromEntries(profiles.map(x=>[x.uid,{version:x.version,value:x.profile?JSON.parse(x.profile):null}]));
     me.aliases=Object.fromEntries((await store.run('SELECT room,nickname FROM next_alias WHERE uid=?',uid)).map(x=>[x.room,x.nickname]));
     const folders=await store.run('SELECT id,collapsed,definition FROM next_folders WHERE uid=? ORDER BY coalesce(json_extract(definition,\'$.rank\'),10000),id',uid);

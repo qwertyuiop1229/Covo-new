@@ -18,5 +18,26 @@
 .covo-account-switch-list small { display:block; }
 .covo-switch-avatar { display:grid; place-items:center; width:36px; height:36px; border-radius:11px; flex:none; background:#324963; color:#f1f5fb; font-weight:700; }
 .covo-switch-help { padding:0 18px 14px; }
+.covo-dock-switch { position:relative; margin-block:.25rem .65rem; }
+.covo-dock-switch button:not(.covo-account-switch-dialog button) {
+ display:flex; align-items:center; gap:.55rem; width:100%; text-align:start; padding:.55rem .65rem; border-radius:.55rem;
+}
+.covo-dock-switch-trigger { background:var(--dc-bg-elevated); font-size:.8rem; }
+.covo-dock-switch-trigger > :last-child { margin-inline-start:auto; }
+.covo-dock-switch-panel {
+ position:absolute; inset:auto auto 0 calc(100% + 18px); z-index:1; width:14.5rem;
+ border:1px solid var(--dc-border-strong); border-radius:.8rem; padding:.35rem;
+ background:var(--dc-bg-floating); box-shadow:var(--dc-shadow-floating); font-size:.8rem;
+}
+.covo-dock-switch-panel strong { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.covo-dock-switch-panel .covo-switch-avatar { width:26px; height:26px; border-radius:50%; }
+.covo-dock-switch-panel button:disabled { background:var(--dc-bg-elevated); }
+.covo-dock-switch-panel button:enabled:hover,.covo-dock-switch-trigger:hover { background:var(--dc-bg-modifier-hover); }
+.covo-dock-switch-current { font-size:.67rem; color:var(--dc-text-secondary); }
+.covo-dock-switch .covo-dock-switch-manage { margin-top:.25rem; border-top:1px solid var(--dc-border-subtle); border-radius:.25rem; }
+@media(max-width:50rem) {
+ .covo-dock-switch-panel { position:static; width:auto; margin-top:.35rem; box-shadow:none; }
+ .covo-dock-switch-trigger[aria-expanded=true] > :last-child { rotate:90deg; }
+}
 @keyframes covo-switch-enter { from { opacity:0; transform:translateY(8px) scale(.985); } }
 @media(prefers-reduced-motion:reduce) { .covo-account-switch-dialog[open] { animation:none; } }

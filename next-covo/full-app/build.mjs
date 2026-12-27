@@ -56,7 +56,10 @@ export function options(next,admitted=false,release=false){
     `}));
     b.onLoad({filter:/[\\/]src[\\/]authClient\.ts$/},()=>({loader:'ts',resolveDir:here,contents:"export * from '../admission/auth-bridge'"}));
     b.onLoad({filter:/[\\/]admission[\\/]thread\.tsx$/},()=>({contents:adapted(!release),loader:'tsx',resolveDir:resolve(here,'../admission')}));
-    b.onLoad({filter:/(TitleBar|UserDock)\.tsx$/},a=>({loader:'tsx',contents:read(a.path).replace('!popoverRef.current.contains(e.target as Node)','!e.composedPath().includes(popoverRef.current)')}));
+    b.onLoad({filter:/TitleBar\.tsx$/},a=>({loader:'tsx',contents:read(a.path).replace('!popoverRef.current.contains(e.target as Node)','!e.composedPath().includes(popoverRef.current)')}));
+    b.onLoad({filter:/UserDock\.tsx$/},a=>({loader:'tsx',contents:admitted
+     ? "import {AccountSwitcher} from '../../next-covo/admission/AccountSwitcher';\n"+read(a.path).replace('{!isExiting && accountControl}', '{!isExiting && (accountControl ?? <AccountSwitcher dock/>)}')
+     :read(a.path)}));
     b.onLoad({filter:/InboxPopover\.tsx$/},a=>({loader:'tsx',contents:read(a.path).replace('const [tab, setTab]',`const scrollBox=React.useRef<HTMLDivElement>(null);const activate=()=>{
       window.dispatchEvent(new CustomEvent("next-inbox-open",{detail:{tab,el:scrollBox.current}}));
 

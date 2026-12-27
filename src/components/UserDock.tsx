@@ -11,11 +11,9 @@ import {
   Monitor,
   Sparkles,
   Signal,
-  Check,
   Smile,
 } from 'lucide-react';
 import type { CovoAction, CovoState } from '../state/covoReducer';
-import type { UserStatus } from '../types/covo';
 import { AvatarWithStatus } from './AvatarWithStatus';
 import { Tooltip } from './Tooltip';
 import { AnimatedPresence } from './AnimatedPresence';
@@ -26,26 +24,10 @@ interface UserDockProps {
   dispatch: React.Dispatch<CovoAction>;
   className?: string;
   mobile?: boolean;
+  accountControl?: React.ReactNode;
 }
 
-const STATUS_OPTIONS: Array<{ value: UserStatus; label: string; desc?: string; color: string }> = [
-  { value: 'online', label: 'オンライン', color: 'var(--dc-green)' },
-  { value: 'idle', label: '退席中', color: 'var(--dc-yellow)' },
-  {
-    value: 'dnd',
-    label: '取り込み中',
-    desc: 'デスクトップ通知を受信しません',
-    color: 'var(--dc-red)',
-  },
-  {
-    value: 'offline',
-    label: 'オンライン状態を隠す',
-    desc: 'オフラインとして表示されます',
-    color: 'var(--dc-offline)',
-  },
-];
-
-export const UserDock: React.FC<UserDockProps> = ({ state, dispatch, className = '', mobile = false }) => {
+export const UserDock: React.FC<UserDockProps> = ({ state, dispatch, className = '', mobile = false, accountControl }) => {
   const me = state.users[state.currentUserId];
   const [statusPopoverOpen, setStatusPopoverOpen] = useState(false);
   const [customStatusDraft, setCustomStatusDraft] = useState(me?.customStatus ?? '');
@@ -57,7 +39,7 @@ export const UserDock: React.FC<UserDockProps> = ({ state, dispatch, className =
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
-      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
+      if (popoverRef.current && !e.composedPath().includes(popoverRef.current)) {
         setStatusPopoverOpen(false);
       }
     };
@@ -121,40 +103,7 @@ export const UserDock: React.FC<UserDockProps> = ({ state, dispatch, className =
               </button>
             </div>
 
-            {/* Status Options */}
-            <div className="space-y-0.5 mb-2.5">
-              {STATUS_OPTIONS.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => {
-                    dispatch({ type: 'SET_USER_STATUS', status: opt.value });
-                    setStatusPopoverOpen(false);
-                  }}
-                  className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-[var(--dc-bg-modifier-hover)] text-left transition-colors cursor-pointer"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span
-                      className="w-2.5 h-2.5 rounded-full shrink-0"
-                      style={{ backgroundColor: opt.color }}
-                    />
-                    <div className="min-w-0">
-                      <div className="text-xs font-medium text-[var(--dc-text-primary)]">
-                        {opt.label}
-                      </div>
-                      {opt.desc && (
-                        <div className="text-[10px] text-[var(--dc-text-muted)] truncate">
-                          {opt.desc}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                  {me.status === opt.value && (
-                    <Check className="w-3.5 h-3.5 text-[var(--dc-brand)] shrink-0" />
-                  )}
-                </button>
-              ))}
-            </div>
+            {!isExiting && accountControl}
 
             {/* Custom Status Quick Input */}
             <form
@@ -269,7 +218,8 @@ export const UserDock: React.FC<UserDockProps> = ({ state, dispatch, className =
         <button
           type="button"
           onClick={() => setStatusPopoverOpen((prev) => !prev)}
-          aria-label="プロフィールとステータスを変更"
+          aria-label="プロフィールとアカウント"
+          aria-expanded={statusPopoverOpen}
           className="flex items-center gap-2.5 min-w-0 flex-1 px-1.5 py-1 rounded-lg hover:bg-[var(--dc-bg-modifier-hover)] transition-colors text-left cursor-pointer"
         >
           <AvatarWithStatus

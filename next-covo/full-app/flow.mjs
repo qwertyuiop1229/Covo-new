@@ -258,14 +258,14 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
  await mail.getByLabel('設定を閉じる',{exact:true}).click();
  await dialog.waitFor({state:'hidden'});
  if(liveTest){
-  await mail.getByLabel('プロフィールとステータスを変更',{exact:true}).first().click();
-  await mail.getByText('退席中',{exact:true}).first().click();
-  await mail.waitForTimeout(400);
+  await mail.getByLabel('プロフィールとアカウント',{exact:true}).first().click();
+  assert.equal(await mail.getByRole('button',{name:'退席中',exact:true}).count(),0);
+  await mail.getByLabel('プロフィールとアカウント',{exact:true}).first().click();
   const value=await liveTest.db.prepare("SELECT profile FROM next_profiles LIMIT 1").first('profile');
   assert.equal(JSON.parse(value).avatarDecoration,'frost');
   assert.equal(JSON.parse(value).bannerColor.toUpperCase(),'#5485CE');
   assert.match(JSON.parse(value).avatarUrl,/^data:image\/(webp|jpeg);base64,/);
-  assert.equal(JSON.parse(value).status,'idle');assert.equal(JSON.parse(value).bio,'新環境でプロフィールを確認');
+  assert.equal(JSON.parse(value).status,undefined);assert.equal(JSON.parse(value).bio,'新環境でプロフィールを確認');
  }
  await click(mail,'フレンドを追加');
  await g.getByRole('button',{name:/保留中/}).first().click();
@@ -636,7 +636,10 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   await mail.getByRole('log').getByText('返信です',{exact:true}).click({button:'right'});
  }
  await click(mail,'ピン留め');
- await g.getByLabel('ピン留め済み',{exact:true}).first().waitFor({timeout:7000});
+ await click(g,'ピン留め一覧');
+ await g.getByLabel('ピン留め済みのメッセージ').getByText(/返信です/).waitFor();
+ assert.equal(await g.getByRole('log').getByLabel('ピン留め済み',{exact:true}).count(),0);
+ await click(g,'ピン留め一覧');
  console.log('DM pin received');
  await mail.reload();
  await mail.getByRole('log').getByText('返信です',{exact:true}).waitFor();
@@ -1245,22 +1248,24 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
    for(const name of ['ピン留め','ピン留めを外す','ピン留め']){
     await sent.click({button:'right'});
     await mail.getByLabel('メッセージの操作').getByRole('button',{name,exact:true}).click();
-    await mail.getByRole('log').getByLabel('ピン留め済み',{exact:true}).waitFor({state:name==='ピン留め'?'visible':'hidden'});
+    await sent.click({button:'right'});
+    await mail.getByLabel('メッセージの操作').getByRole('button',{name:name==='ピン留め'?'ピン留めを外す':'ピン留め',exact:true}).waitFor();
+    await mail.keyboard.press('Escape');
    }
   },async()=>{
-   await g.getByRole('log').getByLabel('ピン留め済み',{exact:true}).waitFor();
    await g.getByRole('button',{name:'ピン留め一覧',exact:true}).click();
    await g.getByLabel('ピン留め済みのメッセージ').getByText(/サーバーテストB/).waitFor();
    await g.getByRole('button',{name:'ピン留め一覧',exact:true}).press('Escape');
   },body=>body.op==='channel'&&body.cmd==='history'&&body.room===room);
   await sent.click({button:'right'});
   await mail.getByLabel('メッセージの操作').getByRole('button',{name:'ピン留めを外す',exact:true}).click();
-  await g.getByRole('log').getByLabel('ピン留め済み',{exact:true}).waitFor({state:'hidden'});
+  await g.getByRole('button',{name:'ピン留め一覧',exact:true}).click();
+  await g.getByLabel('ピン留め済みのメッセージ').getByText('表示できるピン留めはありません。').waitFor();
+  await g.getByRole('button',{name:'ピン留め一覧',exact:true}).press('Escape');
  }
  const sentForPin=mail.getByRole('log').getByText('サーバーテストA',{exact:true});
  await sentForPin.click({button:'right'});
  await mail.getByLabel('メッセージの操作').getByRole('button',{name:'ピン留め',exact:true}).click();
- await mail.getByRole('log').getByLabel('ピン留め済み',{exact:true}).waitFor();
  await pinToggle.click();
  await pinned.getByText(/サーバーテストA/).waitFor();
  await pinned.getByRole('button',{name:/ピン留めを解除.*サーバーテストA/}).click();

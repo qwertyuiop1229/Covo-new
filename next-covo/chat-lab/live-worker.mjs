@@ -501,12 +501,8 @@ export default {
     ctx.waitUntil(signals.fetch('https://signals.internal/',{method:'POST',body:JSON.stringify({retired,notices:[]})}));
    }
    if(p.op==='list'&&p.social&&result.rows&&p.client){
-    const roster={uid:s.uid,client:p.client,hidden:result.hidden,friends:result.rows.filter(r=>r.accepted).map(r=>r.uid)};
+    const roster={uid:s.uid,client:p.client,hidden:false,friends:result.rows.filter(r=>r.accepted).map(r=>r.uid)};
     ctx.waitUntil(signals.fetch('https://signals.internal/',{method:'POST',body:JSON.stringify({roster})}));
-   }
-   if(p.op==='profile'&&result.profile){
-    const visibility={uid:s.uid,hidden:result.profile.status==='offline'};
-    ctx.waitUntil(signals.fetch('https://signals.internal/',{method:'POST',body:JSON.stringify({visibility})}));
    }
    const version=s.checked;
    if(env.CHANNEL_MEDIA&&p.op==='channel'&&p.cmd==='remove'&&!result.error){

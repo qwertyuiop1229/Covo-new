@@ -22,7 +22,7 @@ export function directory(...args:[HTMLElement,string,Props['perform'],HTMLEleme
  const [box,uid,perform,hint,presence]=args;
  return mountDirectory(box,uid,perform,hint,presence,p=><Session.Provider value={p}><App key={p.uid} preview serverDirectory={p.serverDirectory}/></Session.Provider>);
 }
-export function ChatArea({onOpenMobileMenu,state,dispatch,onSelectProfilePopout}:{onOpenMobileMenu?:()=>void,state:Parameters<typeof MemberList>[0]['state'],dispatch:(a:CovoAction)=>void,onSelectProfilePopout:(uid:string,rect:DOMRect,compact?:boolean)=>void}){
+export function ChatArea({onOpenMobileMenu,state,dispatch,onSelectProfilePopout}:{onOpenMobileMenu?:()=>void,state:Parameters<typeof MemberList>[0]['state'],dispatch:(a:CovoAction)=>void,onSelectProfilePopout:(uid:string,rect:DOMRect)=>void}){
  const [compactList,setList]=useState(false);
  const [memberWidth,setMemberWidth]=useState(()=>{try{return Math.min(380,Math.max(184,Number(localStorage.getItem('covo-member-width'))||240))}catch{return 240}});
  const [resizing,markResize]=useState(false);
@@ -45,7 +45,7 @@ export function ChatArea({onOpenMobileMenu,state,dispatch,onSelectProfilePopout}
   const toggle=()=>{if(onOpenMobileMenu||window.innerWidth<1024)setList(x=>!x);else dispatch({type:'TOGGLE_MEMBER_LIST'})};
   const profile=(event:Event)=>{
    const {uid,rect}=(event as CustomEvent<{uid:string;rect:DOMRect}>).detail;
-   if(state.users[uid])onSelectProfilePopout(uid,rect,true);
+   if(state.users[uid])onSelectProfilePopout(uid,rect);
   };
   node.addEventListener('covo-thread-profile',profile);
   node.addEventListener('covo-members',toggle);
@@ -172,7 +172,7 @@ export function useCovoSession(){
  const users=Object.fromEntries(Object.entries(index.users).map(([id,user])=>{
   const value=id===uid?own?.value:profiles[id]?.value;
   const presence=id===uid?localPresence:online.get(id)??'offline';
-  const status=presence==='offline'?'offline':value?.status&&value.status!=='online'?value.status:presence;
+  const status=presence;
   return [id,{...user,...value,serverNicknames:nicknames[id],status}];
  }));
  const inbox=useSyncExternalStore(mentions.subscribe,mentions.current);
@@ -269,7 +269,7 @@ export function useCovoSession(){
    }).catch(()=>{a.done?.(false);raw({type:'SHOW_TOAST',message:'ニックネームを保存できませんでした。'})});
    return;
   }
-  if(a.type==='UPDATE_MY_PROFILE_FULL'||a.type==='UPDATE_MY_PROFILE'||a.type==='SET_CUSTOM_STATUS'||a.type==='SET_USER_STATUS'){
+  if(a.type==='UPDATE_MY_PROFILE_FULL'||a.type==='UPDATE_MY_PROFILE'||a.type==='SET_CUSTOM_STATUS'){
    const version=own?.version??0;
    const profile={...own?.value};
    if(a.type==='UPDATE_MY_PROFILE_FULL'){
@@ -277,7 +277,6 @@ export function useCovoSession(){
     Object.assign(profile,rest);
    }else if(a.type==='UPDATE_MY_PROFILE')Object.assign(profile,{displayName:a.displayName,bio:a.bio});
    else if(a.type==='SET_CUSTOM_STATUS')profile.customStatus=a.text;
-   else profile.status=a.status;
    void nextAction('profile',{version,profile}).then(r=>{
     if(!r?.profile||!Number.isSafeInteger(r.version))throw Error('profile');
     save({version:r.version,value:r.profile});
