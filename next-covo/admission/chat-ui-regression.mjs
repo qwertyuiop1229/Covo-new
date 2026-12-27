@@ -50,7 +50,9 @@ for(const engine of [chromium,webkit]){
    for(const zoom of [.85,1.15]){
     await page.evaluate(value=>{document.documentElement.style.zoom=String(value)},zoom);
     const message=incoming.getByText('peer body');
-    const press=await message.evaluate(el=>{
+    await message.scrollIntoViewIfNeeded();
+    const press=await message.evaluate(async el=>{
+     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
      const rect=el.getBoundingClientRect();
      const point={clientX:rect.left+Math.min(12,rect.width/2),clientY:rect.top+rect.height/2};
      el.dispatchEvent(new PointerEvent('pointerdown',{...point,bubbles:true,composed:true,isPrimary:true,pointerId:7,pointerType:'touch'}));

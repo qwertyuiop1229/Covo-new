@@ -70,7 +70,7 @@ function listenForHolds() {
       if (!hold.opened && event.isTrusted) openHold(hold);
     }
   }, options);
-  window.addEventListener('scroll', () => { if (!hold?.opened) clear(); }, options);
+  window.addEventListener('wheel', () => { if (!hold?.opened) clear(); }, options);
   for (const name of ['blur', 'visibilitychange']) window.addEventListener(name, clear, options);
   return () => { clear(); controller.abort(); };
 }
