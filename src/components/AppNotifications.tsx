@@ -50,10 +50,11 @@ export function NotificationHistory({uid}:{uid:string}){
  </section>;
 }
 
-function Card({notice,close,expand,count=1,meter=false}:{notice:Notice;close:()=>void;expand?:()=>void;count?:number;meter?:boolean}){
+function Card({notice,close,expand,count=1,meter=false,ghost=false}:{notice:Notice;close:()=>void;expand?:()=>void;count?:number;meter?:boolean;ghost?:boolean}){
+ const Frame=ghost?'div':'article';
  const Icon=notice.kind==='message'?MessageCircle:Bell;
  const content=<><strong>{notice.text}</strong>{notice.detail&&<span>{notice.detail}</span>}</>;
- return <article className="covo-notice-card">
+ return <Frame className="covo-notice-card">
   <span className="covo-notice-glyph" aria-hidden="true"><Icon size={17}/></span>
   {expand?<button type="button" className="covo-notice-main covo-notice-expand" aria-expanded={false} onClick={expand}>
    {content}<span className="covo-notice-count">{count}件の通知を表示</span>
@@ -61,7 +62,7 @@ function Card({notice,close,expand,count=1,meter=false}:{notice:Notice;close:()=
    :<p className="covo-notice-main">{notice.text}</p>}
   <button type="button" className="covo-icon covo-notice-close" aria-label={expand?'この通知の束を閉じる':'通知を閉じる'} onClick={close}><X size={16}/></button>
   {meter&&notice.kind==='message'&&<span className="covo-notice-meter" aria-hidden="true"/>}
- </article>;
+ </Frame>;
 }
 
 export function AppNotifications({state,dispatch,account,systemMessages,clearSystemMessages}:{state?:CovoState;dispatch?:(action:CovoAction)=>void;account?:string;systemMessages?:string[];clearSystemMessages?:()=>void}){
@@ -127,6 +128,8 @@ function NoticeStack({kind,items,remove,reduceMotion}:{kind:Notice['kind'];items
  const [expanded,setExpanded]=useState(false);
  const [closing,setClosing]=useState<string[]>([]);
  const [fade,setFade]=useState(false);
+ const [folding,setFolding]=useState<Notice>();
+ const front=useRef<Notice|undefined>(undefined);
  const stack=useRef<HTMLElement>(null);
  const region=useRef<HTMLDivElement>(null);
  const returnFocus=useRef<HTMLElement|null>(null);
@@ -136,6 +139,17 @@ function NoticeStack({kind,items,remove,reduceMotion}:{kind:Notice['kind'];items
  const leaving=!latest&&closing.length>0;
  const visible=leaving?items.filter(item=>closing.includes(item.id)):rows;
  const first=visible[0];
+ useLayoutEffect(()=>{
+  const previous=front.current;
+  front.current=latest;
+  if(expanded||reduceMotion||!latest||!previous||previous.id===latest.id||!items.includes(previous))return;
+  if(!matchMedia('(prefers-reduced-motion: reduce)').matches)setFolding(previous);
+ },[expanded,latest,items,reduceMotion]);
+ useEffect(()=>{
+  if(!folding)return;
+  const timer=setTimeout(()=>setFolding(undefined),270);
+  return ()=>clearTimeout(timer);
+ },[folding]);
  const currentIds=useRef<string[]>([]);
  const beginClose=useCallback(()=>{
   setClosing(prior=>[...new Set([...prior,...currentIds.current])]);
@@ -204,6 +218,9 @@ function NoticeStack({kind,items,remove,reduceMotion}:{kind:Notice['kind'];items
    }}>
     {(bottom?[...visible].reverse():visible).map(item=><div key={item.id}><Card notice={item} close={()=>remove([item.id])}/></div>)}
    </div>:<div className="covo-notice-deck" data-multiple={visible.length>1||undefined} data-deep={visible.length>2||undefined}>
+    {!leaving&&folding&&<div key={folding.id} className="covo-notice-folding" aria-hidden="true" inert>
+      <Card notice={folding} close={()=>{}} ghost/>
+    </div>}
     <Card key={first.id} notice={first} close={beginClose} expand={visible.length>1?expand:undefined} count={visible.length} meter={!leaving}/>
    </div>}
  </aside>;

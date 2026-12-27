@@ -39,6 +39,13 @@ for(const engine of [chromium,webkit]){
    const systemAnimation=await system.locator('article').first().evaluate(el=>getComputedStyle(el).animationName);
    const messageAnimation=await message.locator('article').last().evaluate(el=>getComputedStyle(el).animationName);
    assert.equal(systemAnimation,'covo-notice-in');assert.equal(messageAnimation,'covo-message-notice-in');
+   await page.evaluate(()=>{window.system(['システム3']);window.news('会話3')});
+   const fold=side=>side.locator('.covo-notice-folding');
+   await fold(system).getByText('システム2').waitFor();
+   await fold(message).getByText('会話2').waitFor();
+   assert.equal(await fold(system).evaluate(el=>getComputedStyle(el).getPropertyValue('--covo-fold-y').trim()),'5px');
+   assert.equal(await fold(message).evaluate(el=>getComputedStyle(el).getPropertyValue('--covo-fold-y').trim()),'-5px');
+   await fold(message).waitFor({state:'detached'});
    await page.evaluate(()=>window.news(...Array.from({length:20},(_,i)=>'連続 '+(i+1))));
    await message.getByRole('button',{name:/20件の通知を表示/}).click();
    const scroll=message.locator('.covo-notice-scroll');
