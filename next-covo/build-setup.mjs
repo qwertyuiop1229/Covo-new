@@ -39,7 +39,8 @@ const revision=candidate?createHash('sha256').update(JSON.stringify(shell)).upda
  .update(candidate.operator.revision).update(version).update(page).update(await readFile('site/account.css'))
  .update(await readFile('site/login.css')).update(await readFile('site/welcome.css')).update(await readFile('full-app/pwa-worker.js')).digest('hex'):null;
 const suffix=revision?'?v='+revision:'';
-const html=complete?page.replace('<title>Covo</title>', '<title>Covo</title><meta name="covo-release" content="'+revision+'">')
+const html=complete?page.replace('<title>Covo</title>', '<title>Covo</title><meta name="covo-release" content="'+revision+'">'
+  +'<meta name="covo-workspace-release" content="'+candidate.workspace.revision+'"><meta name="covo-operator-release" content="'+candidate.operator.revision+'">')
  .replace('href="/welcome.css"','href="/welcome.css'+suffix+'"')
  .replace('src="/start.js"','src="/start.js'+suffix+'"').replace(/<a href="https:\/\/covo-talk\.pages\.dev[^]*?<\/a>/,''):page;
 if(complete)assert.ok(html.includes('name="covo-release" content="'+revision+'"')&&html.includes('src="/start.js'+suffix+'"'));
@@ -54,7 +55,8 @@ if(process.argv.includes('--check'))assert.deepEqual(await readFile('site/covo-s
 else await writeFile('site/covo-splash-mark.png',mark);
 
 if(complete){
- const files={'release.json':JSON.stringify({version,revision})};
+ const publicModules=Object.keys(shell).filter(name=>/^app-[A-Z0-9]{8}\.js$/.test(name)).sort();
+ const files={'release.json':JSON.stringify({version,revision,publicModules})};
  const icons=[];
  for(const size of ['192x192','512x512','maskable-512x512']){
   const file='pwa-'+size+'.png';

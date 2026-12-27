@@ -8,6 +8,26 @@ const url=new URL(location.href);
 export const consoleRequested=(route:URL)=>route.hash==='#manage'||route.searchParams.get('view')==='manage';
 export const personalConsole=url.pathname==='/admission.html'&&consoleRequested(url)&&url.searchParams.get('session')==='personal';
 export const personal=url.hash==='#chat'||personalConsole;
+export const activeAccountSlot=selectedAccount(url,personal);
+export function consoleUrl(){
+ const route=new URL('/admission.html?view=manage#manage',location.origin);
+ if(personal)route.searchParams.set('session','personal');
+ route.searchParams.set('accountSlot',String(activeAccountSlot));
+ return route;
+}
+export function chatReturnUrl(){
+ const chat=new URL('/',location.origin);
+ chat.searchParams.set('view','chat');
+ chat.searchParams.set('accountSlot',String(activeAccountSlot));
+ chat.hash=personal?'chat':'talk';
+ return chat;
+}
+export function otherChatUrl(){
+ const chat=chatReturnUrl();
+ chat.searchParams.set('accountSlot',activeAccountSlot===1?'0':'1');
+ chat.hash='chat';
+ return chat;
+}
 export const beginStartup=()=>document.documentElement.setAttribute('data-covo-starting','');
 export const finishStartup=()=>document.documentElement.removeAttribute('data-covo-starting');
 
@@ -35,7 +55,8 @@ function authForSlot(config:FirebaseOptions,slot:AccountSlot){
  return {auth,app};
 }
 export async function reuseAccount(auth:Auth){
- if(!url.searchParams.has('accountSlot'))return false;
+ // Preserve the dedicated personal tab, including when it uses the same Firebase account.
+ if(!url.searchParams.has('accountSlot')||personal&&url.searchParams.get('view')==='chat')return false;
  const user=auth.currentUser,slot=selectedAccount(url,personal);
  if(!user)return false;
  const other=accountSlots.find(candidate=>candidate!==slot&&savedAccount(candidate)?.uid===user.uid);
@@ -58,7 +79,7 @@ async function connect(){
    if(project.projectId!=='covo-talk'||project.authDomain!=='covo-talk.firebaseapp.com')throw Error('configuration');
    return project;
   })();
- const slot=selectedAccount(url,personal);
+ const slot=activeAccountSlot;
  if(url.searchParams.has('accountSlot'))rememberAccountSelection(slot);
  const {auth,app}=authForSlot(config,slot);
  bindAuth(auth);

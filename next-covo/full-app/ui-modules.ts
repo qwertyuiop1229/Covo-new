@@ -3,7 +3,13 @@ import {nameDiagnosticModule} from '../../src/security/diagnostics';
 export type UiPackage={entry:string;revision:string;modules:Record<string,{code:string;dependencies:string[]}>};
 const loaded=new Map<string,Promise<unknown>>();
 
-export function loadUi<T>(bundle:UiPackage):Promise<T>{
+export class UiReleaseMismatch extends Error {
+ constructor(){super('protected UI release mismatch');this.name='UiReleaseMismatch'}
+}
+
+export function loadUi<T>(bundle:UiPackage, role?:'workspace'|'operator'):Promise<T>{
+ const expected=role&&document.querySelector<HTMLMetaElement>('meta[name="covo-'+role+'-release"]')?.content;
+ if(expected&&bundle.revision!==expected)return Promise.reject(new UiReleaseMismatch());
  const id=bundle.entry+':'+bundle.revision;
  let result=loaded.get(id);
  if(!result){

@@ -54,7 +54,7 @@ for(const p of paths)files['/'+p]=[p.endsWith('.svg')?'image/svg+xml':p.endsWith
 const server=createServer((req,res)=>{
  if(direct&&/^\/\?accountSlot=[012](?:&notice=\d+)?$/.test(req.url))req.url='/';
  if(direct&&/^\/\?invite=[a-zA-Z0-9_-]{4,32}(?:&accountSlot=[012])?$/.test(req.url))req.url='/';
- if(direct&&/^\/(?:admission\.html)?\?view=(?:chat|manage)(?:&session=personal)?$/.test(req.url))req.url='/friends';
+ if(direct&&/^\/(?:admission\.html)?\?view=(?:chat|manage)(?:&session=personal)?(?:&accountSlot=[012])?$/.test(req.url))req.url='/friends';
  if(full&&req.url==='/shell.css')return res.writeHead(200,{'Content-Type':'text/css'}).end(css);
  if(req.url==='/direct'&&liveRoute)return res.writeHead(403).end();
  if(req.url==='/direct'&&friends)return void friends.handle(req,res);
@@ -669,8 +669,15 @@ walkthrough: try{
   await consoleLink.waitFor();
   await consoleLink.click();
   await mine.getByRole('heading',{name:'運営コンソール'}).waitFor();
+  const otherChat = mine.waitForEvent('popup');
+  await mine.getByRole('link',{name:'別アカウントのチャット'}).click();
+  const otherTab = await otherChat;
+  await otherTab.waitForURL(url=>url.searchParams.get('accountSlot')==='1'&&url.hash==='#chat');
+  await mine.bringToFront();
   await mine.getByRole('link',{name:'チャットに戻る'}).click();
   await mine.locator('.covo-app-shell').first().waitFor();
+  assert.equal(new URL(mine.url()).searchParams.get('accountSlot'),'0');
+  await otherTab.close();
   if(process.env.COVO_DEVICE_SYNC_CHECK==='1'){
    await api(admin+'update',{localId,password:'Only-for-local-test-352'});
    await mine.evaluate(()=>window.mockPassword('reviewer@example.com','Only-for-local-test-352'));

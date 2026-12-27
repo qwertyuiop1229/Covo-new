@@ -9,7 +9,7 @@ import {openRecoveryBackup} from '../../src/crypto/deviceLifecycle';
 import {unsubscribeFromWebPush,savedPush} from '../full-app/push';
 import {bindNext} from '../full-app/actions';
 import {lockGate} from './auth-bridge';
-import {authSession,beginStartup,consoleRequested,finishStartup,personal,personalConsole,reuseAccount} from './auth-session';
+import {authSession,beginStartup,chatReturnUrl,consoleRequested,consoleUrl,finishStartup,personal,personalConsole,reuseAccount} from './auth-session';
 import {showLogin,waitForLoginStyle} from './login-ui';
 import {reviewerPanel,clearUI,settings} from './auth-ui';
 import {prove} from './device-proof';
@@ -26,6 +26,7 @@ import {loadUi,type UiPackage} from '../full-app/ui-modules';
 import {clearDiagnostics,describeDiagnostic,nameDiagnosticModule,recordDiagnostic,recordFirestoreDiagnostic,startDiagnostics} from '../../src/security/diagnostics';
 import {watchReports} from '../../src/security/autoDiagnostics';
 import {withRequestDeadline} from '../../src/services/requestDeadline';
+import {finishUiRecovery,recoverUiAsset,retryUiAsset} from './release-recovery';
 import {startupLog} from './startup-log';
 
 declare const LOCAL:boolean, TRUSTED_PIN:string, PROTECTED_UI:boolean;
@@ -620,7 +621,7 @@ async function confirmReviewer(user:User){
  }
  if(auth.currentUser!==user)throw Error('changed');
 }
-const returnToChat=async()=>{location.assign(personal?'/#chat':'/?view=chat#talk')};
+const returnToChat=async()=>{location.assign(chatReturnUrl().href)};
 async function admin(user:User,explicitConsole:boolean){
  screen('登録申請');
  const reviewerDoc=await getDocFromServer(doc(db,'reviewers',user.uid)).catch((error:unknown)=>{
@@ -918,7 +919,7 @@ function maintenanceScreen(user:User,service: {serverNow:number; maintenanceUnti
  button('状態を再確認',refresh,true);
  const manage=document.createElement('a');
  manage.textContent='運営コンソールを開く';
- manage.href=personal?'/admission.html?view=manage&session=personal#manage':'/admission.html?view=manage#manage';
+ manage.href=consoleUrl().href;
  manage.className='admission-console-link';
  manage.hidden=true;
  box.append(manage);
@@ -1062,8 +1063,9 @@ async function chat(u:User,keys:Entry['keys'],key:CryptoKey,agreement:CryptoKey,
     stage='startup-modules';
     const [{enter},workspace]=await Promise.all([log.run('transport',()=>import(url)),
      log.run<Pick<typeof import('../full-app/bridge'),'directory'>>('interface',()=>typeof PROTECTED_UI!=='undefined'&&PROTECTED_UI
-      ?loadUi<typeof import('../full-app/bridge')>(payload!.workspace):import('./workspace'))]);
+      ?loadUi<typeof import('../full-app/bridge')>(payload!.workspace,'workspace'):import('./workspace'))]);
     if(live()){
+     finishUiRecovery();
      stage='startup-workspace';
      delete box.closest('main')!.dataset.admissionStep;
      const {directory}=workspace;
@@ -1076,12 +1078,14 @@ async function chat(u:User,keys:Entry['keys'],key:CryptoKey,agreement:CryptoKey,
   }catch(error){
    if(live()){
     recordDiagnostic('javascript',stage,Date.now(),describeDiagnostic(error,status));
+    if(stage==='startup-modules'&&await recoverUiAsset(error,live))return;
+    if(!live())return;
     screen('Covoを開けませんでした',
      stage==='startup-workspace'&&!navigator.locks?.request
       ?'この環境では端末内のデータを安全に開く機能を利用できません。iPadOS・Safariの更新状況を確認してください。'
       :'もう一度開いても進めない場合は、起動ログを開いて失敗した処理を確認できます。');
     box.closest('main')!.dataset.authView='connection';
-    button('もう一度開く',stage==='startup-modules'?async()=>{location.reload()}:refresh,true);
+    button('もう一度開く',stage==='startup-modules'?retryUiAsset:refresh,true);
     const connectionCheck=stage==='startup-request'&&error instanceof TypeError&&!status
       ?new URL(pagesStartup.replace(/\/startup$/,'/release')):undefined;
     box.append(log.panel(error,connectionCheck));

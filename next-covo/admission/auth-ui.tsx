@@ -1,3 +1,5 @@
+import {chatReturnUrl,consoleUrl,otherChatUrl} from './auth-session';
+import {finishUiRecovery,isUiAssetFailure,recoverUiAsset,retryUiAsset} from './release-recovery';
 import {releaseAsset} from '../../src/utils/appRelease';
 import {profileColors} from '../full-app/profile-colors';
 import {DisplaySettings,useDisplay,attributes} from "./display";
@@ -114,7 +116,7 @@ function Account({user,close,parent}:{user:User,close:()=>void,parent:HTMLElemen
         <div className="mx-auto max-w-3xl space-y-7">
  {tab==='account'?<>
   <h2 className="text-xl font-bold">マイアカウント</h2>
-  {parent.dataset.reviewer===user.uid&&<a className="covo-secondary" href="/admission.html?view=manage#manage">運営コンソールを開く</a>}
+  {parent.dataset.reviewer===user.uid&&<a className="covo-secondary" href={consoleUrl().href}>運営コンソールを開く</a>}
   <LoginMethods user={user}/>
   <slot/>
  </>:tab==='about'?<>
@@ -163,10 +165,17 @@ export async function reviewerPanel(box:HTMLElement,alert:Element,canSign=true){
    const response=await fetch(url,{method:'POST',headers:{Authorization:'Bearer '+token},
     body:JSON.stringify({op:'control',cmd:'console'}),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(12000)});
    if(!response.ok)throw Error('console');
-   Operator=(await loadUi<typeof import('../full-app/control')>(await response.json())).Management;
-  }catch{
-   if(auth.currentUser===user&&box.querySelector('h1')===heading){
+   Operator=(await loadUi<typeof import('../full-app/control')>(await response.json(),'operator')).Management;
+   finishUiRecovery();
+  }catch(error){
+   const current=()=>auth.currentUser===user&&box.querySelector('h1')===heading;
+   if(current()&&await recoverUiAsset(error,current))return;
+   if(current()){
     alert.textContent='運営コンソールを読み込めませんでした。権限と接続を確認し、ページを再読み込みしてください。';
+    if(isUiAssetFailure(error)){
+     const retry=document.createElement('button');retry.type='button';retry.className='covo-secondary';retry.textContent='もう一度開く';
+     retry.onclick=()=>void retryUiAsset();alert.append(' ',retry);
+    }
    }
    return;
   }
@@ -218,7 +227,7 @@ export async function reviewerPanel(box:HTMLElement,alert:Element,canSign=true){
   <div className="control-frame">
    <header className="control-header">
     <ShieldCheck size={24} aria-hidden="true"/><h1 className="text-xl font-bold">運営コンソール</h1>
-    <a className="covo-secondary ml-auto shrink-0 text-sm" href={new URL(location.href).searchParams.get('session')==='personal'?'/#chat':'/?view=chat#talk'} title="このアカウントでチャットを開きます">チャットに戻る</a>
+    <a className="covo-secondary ml-auto shrink-0 text-sm" href={chatReturnUrl().href} title="このアカウントでチャットを開きます">チャットに戻る</a>
    </header>
    <div className="control-content">
     <Console canSign={canSign}>
@@ -253,7 +262,7 @@ export async function reviewerPanel(box:HTMLElement,alert:Element,canSign=true){
        </div>
       </details>
       <div className="admission-footer" aria-label="アカウント操作">
-       <a className="covo-secondary" href={location.pathname+'#chat'} target="_blank" rel="noopener">別アカウントのチャット</a>
+       <a className="covo-secondary" href={otherChatUrl().href} target="_blank" rel="noopener">別アカウントのチャット</a>
        <slot name="review-logout"/>
       </div>
      </div>

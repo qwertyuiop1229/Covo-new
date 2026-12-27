@@ -14,7 +14,7 @@ try {
     }
     node build-setup.mjs --full
     if ($LASTEXITCODE -ne 0) { throw "Setup build failed" }
-    node full-app/hosting-check.mjs
+    node full-app/hosting-check.mjs --local
     if ($LASTEXITCODE) { throw 'Hosted login test failed' }
     Invoke-NextFirebase emulators:exec --config firebase.json --project demo-covo-40b --only "firestore,database" "node --import tsx check.mjs --full && cd chat-lab && node private-check.mjs"
     Push-Location admission
@@ -27,9 +27,15 @@ try {
     if ($LASTEXITCODE) { throw "Live route emulator test failed" }
     & ./publish-chat.ps1
     if ($Publish) {
-        & ./publish-chat.ps1 -Publish
+        $rolloutJson = node full-app/prepare-hosting-rollout.mjs
+        if ($LASTEXITCODE) { throw 'Could not prepare a compatible Hosting release' }
+        $rollout = $rolloutJson | ConvertFrom-Json
+        Invoke-NextFirebase deploy --config $rollout.prepare --project covo-talk --only hosting --non-interactive
         Invoke-NextFirebase deploy --config firebase.json --project covo-talk --only "firestore:rules,firestore:indexes" --non-interactive
-        Invoke-NextFirebase deploy --config firebase.json --project covo-talk --only hosting --non-interactive
+        & ./publish-chat.ps1 -Publish
+        Invoke-NextFirebase deploy --config $rollout.final --project covo-talk --only hosting --non-interactive
+        node full-app/hosting-check.mjs
+        if ($LASTEXITCODE) { throw 'Hosted release verification failed' }
         node --import tsx check.mjs --live --full
         if ($LASTEXITCODE -ne 0) { throw "Live verification failed" }
     }
