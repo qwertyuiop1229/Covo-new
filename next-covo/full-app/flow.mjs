@@ -1,6 +1,28 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
+async function measureChatOpen(page,kind,open,marker){
+ const calls=[];
+ const collect=request=>{
+  if(request.method()!=='POST'||!request.url().endsWith(':8795/direct'))return;
+  const data=request.postDataJSON();
+  const relevant=kind==='dm'?['list','pull'].includes(data.op):
+   data.op==='guild'&&data.cmd==='show'||data.op==='channel'&&data.cmd==='history';
+  if(relevant)calls.push({request,op:[data.op,data.cmd].filter(Boolean).join('/')});
+ };
+ page.on('request',collect);
+ const started=performance.now();
+ try{
+  await open();
+  await marker.waitFor();
+ }finally{page.off('request',collect)}
+ const visibleMs=Math.round(performance.now()-started);
+ const responses=await Promise.all(calls.map(async({request})=>(await (await request.response()).body()).length));
+ console.log('chat open',JSON.stringify({kind,calls:calls.map(x=>x.op),requestBytes:calls.reduce((n,x)=>n+x.request.postDataBuffer().length,0),
+  responseBytes:responses.reduce((n,bytes)=>n+bytes,0),visibleMs}));
+ assert.ok(calls.some(x=>x.op===(kind==='dm'?'pull':'channel/history')));
+}
+
 async function setting(page,tab,name,on){
  await page.locator('.covo-app-shell').getByLabel('ユーザー設定',{exact:true}).click();
  const dialog=page.getByRole('dialog',{name:'ユーザー設定'});
@@ -568,6 +590,12 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
  await mail.getByLabel('ピン留め済みのメッセージ').getByText(/返信です/).first().waitFor({timeout:5000});
  await click(mail,'ピン留め一覧');
  console.log('DM pin after reload passed');
+ if(process.env.COVO_CHAT_OPEN==='1'&&liveTest){
+  await mail.getByRole('button',{name:'ダイレクトメッセージ',exact:true}).first().click();
+  const marker=mail.getByRole('log').getByText('返信です',{exact:true});
+  await marker.waitFor({state:'hidden'});
+  await measureChatOpen(mail,'dm',()=>open(mail,'dev'),marker);
+ }
  await mail.locator('.covo-app-shell[data-theme=light][data-bubbles] .covo-send').waitFor();
  await g.setViewportSize({width:375,height:800});
  await g.reload();
@@ -1088,6 +1116,13 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await mail.getByRole('log').click({position:{x:3,y:3}});
  await pinned.waitFor({state:'hidden'});
  console.log('server pin popover empty, populated, unpin and outside close passed');
+ if(process.env.COVO_CHAT_OPEN==='1'){
+  const serverTitle=(await mail.locator('.covo-server-title').innerText()).trim();
+  await mail.getByRole('button',{name:'ダイレクトメッセージ',exact:true}).first().click();
+  const marker=mail.getByRole('log').getByText('サーバーテストB',{exact:true});
+  await marker.waitFor({state:'hidden'});
+  await measureChatOpen(mail,'server',()=>click(mail,serverTitle),marker);
+ }
  if(process.env.COVO_SETTINGS_TEST){
   await composerSettings(mail,g,'グループメッセージ','サーバー');
   const server=(await g.locator('.covo-server-title').innerText()).trim();

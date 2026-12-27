@@ -67,11 +67,18 @@ function waveQuery(single){
 }
 export class Store{
  constructor(db){this.db=db;this.reset()}
- reset(){this.reads=0;this.writes=0}
+ reset(){this.reads=0;this.writes=0;this.batchedReads=0}
  async run(q,...args){
   const r=await this.db.prepare(q).bind(...args).all();
   this.reads+=r.meta.rows_read;this.writes+=r.meta.rows_written;
   return r.results;
+ }
+ async readBatch(statements){
+  const result=await this.db.batch(statements);
+  for(const {meta} of result){
+   this.reads+=meta.rows_read;this.batchedReads+=meta.rows_read;
+  }
+  return result.map(item=>item.results);
  }
  async write(s,e,onNewPost){
   const peer=await verify(s,e),wire=storedWire(e);

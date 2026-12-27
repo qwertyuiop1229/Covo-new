@@ -132,11 +132,28 @@ export async function channel(store,notify,s,p){
  const reset=p.revision!==undefined&&(revision!==p.revision||p.epoch!==epoch);
  const after=cmd!=='pins'&&!reset&&p.since===since&&Number.isSafeInteger(p.after)&&p.after>0?p.after:0;
  const before=!reset&&!after&&p.since===since&&Number.isSafeInteger(p.before)&&p.before>0?p.before:0;
- const rows=await run(`SELECT (SELECT json_group_array(json_array(lh.name,l.mask)) FROM channel_likes l JOIN handles lh ON lh.uid=l.uid WHERE l.room=t.room AND l.seq=t.seq) likes,t.posted,t.likes_version,t.seq,t.reply,t.pinned,t.id,t.device,t.body,t.epoch,t.sig,k.pub,k.uid,h.name,json_extract(t.boxes,?) box
+ const historySql=`SELECT (SELECT json_group_array(json_array(lh.name,l.mask)) FROM channel_likes l JOIN handles lh ON lh.uid=l.uid WHERE l.room=t.room AND l.seq=t.seq) likes,t.posted,t.likes_version,t.seq,t.reply,t.pinned,t.id,t.device,t.body,t.epoch,t.sig,k.pub,k.uid,h.name,json_extract(t.boxes,?) box
   FROM channel_posts t JOIN channel_keys k ON k.device=t.device JOIN handles h ON h.uid=k.uid
   WHERE t.room=? ${cmd==='pins'?"AND t.pinned=1 AND json_extract(t.boxes,?1) IS NOT NULL":''} AND t.body<>'' AND t.epoch>=? AND t.seq${after?'>':'<'}? AND EXISTS(${access} AND epoch=? AND since=?)
-  ORDER BY t.seq ${after?'ASC':'DESC'} LIMIT ${after?81:31}`,
-  '$."'+device+'"',room,since,after||before||Number.MAX_SAFE_INTEGER,...self,epoch,since);
+  ORDER BY t.seq ${after?'ASC':'DESC'} LIMIT ${after?81:31}`;
+ const historyArgs=['$."'+device+'"',room,since,after||before||Number.MAX_SAFE_INTEGER,...self,epoch,since];
+ const cursorSql=`SELECT uid,name,seq,observed epoch FROM channel_seen s
+   WHERE s.room=? AND observed>=? AND (observed=? OR EXISTS(SELECT 1 FROM channel_posts t WHERE t.room=s.room AND t.seq=s.seq AND t.body<>'' AND json_extract(t.boxes,?) IS NOT NULL))
+   AND EXISTS(${access} AND epoch=?)`;
+ const cursorArgs=[room,since,epoch,'$."'+device+'"',...self,epoch];
+ let rows,positions,rights;
+ if(cmd==='history'){
+  const q=(sql,...args)=>store.db.prepare(sql).bind(...args);
+  const [history,receipts,permissions]=await store.readBatch([
+   q(historySql,...historyArgs),
+   q(cursorSql,...cursorArgs),
+   q('SELECT rights FROM art_rights WHERE uid=? AND room=coalesce((SELECT server FROM team_channels WHERE id=?),?)',uid,room,room)
+  ]);
+  rows=history;positions=receipts;rights=permissions[0]?.rights??0;
+ }else{
+  rows=await run(historySql,...historyArgs);
+  if(cmd==='publish'&&p.cursors)positions=await run(cursorSql,...cursorArgs);
+ }
  const limit=after?80:30;
  const page=rows.slice(0,limit);
  if(!after)page.reverse();
@@ -147,9 +164,6 @@ export async function channel(store,notify,s,p){
   const [empty]=await run("SELECT coalesce(max(seq),0) AS cursor FROM channel_posts WHERE room=? HAVING NOT EXISTS(SELECT 1 FROM channel_posts WHERE room=? AND body<>'' AND epoch>=?)",room,room,since);
   last=empty?.cursor;
  }
- const positions=cmd==='history'||(cmd==='publish'&&p.cursors)?await run(`SELECT uid,name,seq,observed epoch FROM channel_seen s
-   WHERE s.room=? AND observed>=? AND (observed=? OR EXISTS(SELECT 1 FROM channel_posts t WHERE t.room=s.room AND t.seq=s.seq AND t.body<>'' AND json_extract(t.boxes,?) IS NOT NULL))
-   AND EXISTS(${access} AND epoch=?)`,room,since,epoch,'$."'+device+'"',...self,epoch):undefined;
  // At most 30 x 6 rows. Preserve separate permission epochs without a D1 temp sort.
  const latest=new Map();
  for(const row of positions??[]){
@@ -157,6 +171,5 @@ export async function channel(store,notify,s,p){
   if((latest.get(k)?.seq??-1)<row.seq)latest.set(k,row);
  }
  const cursors=positions?[...latest.values()]:undefined;
- const rights=cmd==='history'?(await run('SELECT rights FROM art_rights WHERE uid=? AND room=coalesce((SELECT server FROM team_channels WHERE id=?),?)',uid,room,room))[0]?.rights??0:undefined;
  return {rights,cursors,epoch,since,role,remaining:me.remaining,revision,reset,roster:epoch===p.epoch?undefined:roster,page:page.filter(x=>x.box),first:page[0]?.seq,last,more:rows.length>limit};
 }

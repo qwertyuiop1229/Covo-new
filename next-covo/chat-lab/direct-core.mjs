@@ -295,9 +295,11 @@ export async function dispatch(store,notify,s,p){
     requireOk(Number.isSafeInteger(p.epoch)&&p.epoch>=1&&p.epoch<=access.epoch);
     if(child)requireOk(p.epoch>=link.joined&&p.after>=(await one('SELECT cut FROM changes WHERE room=? AND epoch=?',room,link.joined)).cut);
     const events=await store.pull(s,room,p.after);
-    const updates=await store.run('SELECT payload FROM changes WHERE room=? AND epoch>? AND epoch<=? ORDER BY epoch LIMIT 20',room,p.epoch,access.epoch);
-    const reactions=await store.run("SELECT h.post,h.uid,h.mask FROM dm_hearts h CROSS JOIN events e INDEXED BY by_event ON e.room=h.room AND e.id=h.post AND e.grouped=0 WHERE h.room=? AND e.kind='post' AND e.wire<>'' AND e.seq>=coalesce((SELECT seq FROM events WHERE room=? AND kind='post' AND wire<>'' ORDER BY seq DESC LIMIT 1 OFFSET 99),0)",room,room);
-    const receipts=await store.run("SELECT uid,seq,NULL post FROM dm_seen WHERE room=?1 UNION ALL SELECT NULL,seq,post FROM next_dm_pins WHERE room=?1 ORDER BY seq DESC",room);
+    const [updates,reactions,receipts]=await store.readBatch([
+     sql('SELECT payload FROM changes WHERE room=? AND epoch>? AND epoch<=? ORDER BY epoch LIMIT 20',room,p.epoch,access.epoch),
+     sql("SELECT h.post,h.uid,h.mask FROM dm_hearts h CROSS JOIN events e INDEXED BY by_event ON e.room=h.room AND e.id=h.post AND e.grouped=0 WHERE h.room=? AND e.kind='post' AND e.wire<>'' AND e.seq>=coalesce((SELECT seq FROM events WHERE room=? AND kind='post' AND wire<>'' ORDER BY seq DESC LIMIT 1 OFFSET 99),0)",room,room),
+     sql("SELECT uid,seq,NULL post FROM dm_seen WHERE room=?1 UNION ALL SELECT NULL,seq,post FROM next_dm_pins WHERE room=?1 ORDER BY seq DESC",room),
+    ]);
     const pins=receipts.filter(r=>r.post).map(r=>r.post),reads=receipts.filter(r=>r.uid).map(({uid,seq})=>({uid,seq}));
     return {pins,reads,reactions,events:events.filter(e=>e.epoch<=access.epoch),epoch:access.epoch,updates:updates.map(r=>JSON.parse(r.payload)),frozen:access.frozen,
      // The two-device renderer implicitly evicts an existing sibling. Let a

@@ -23,7 +23,7 @@ export default {
    if(admin==='audit')out=await store.run('SELECT kind,seq,wire FROM events WHERE room=? ORDER BY seq',p.room);
    else if(admin==='block')out=await store.run('INSERT OR IGNORE INTO blocks SELECT recipient,sender FROM friends WHERE room=?',p.room);
    else out=await dispatch(store,(...args)=>notifications.push(args),s,p);
-   return Response.json({out,notifications,reads:store.reads+(p?.op==="pull"?0:reads),writes:store.writes+writes},{headers:{'Cache-Control':'no-store'}});
+   return Response.json({out,notifications,reads:store.reads+(p?.op==="pull"?0:reads-store.batchedReads),writes:store.writes+writes},{headers:{'Cache-Control':'no-store'}});
   }catch{return deny()}
  }
 };
