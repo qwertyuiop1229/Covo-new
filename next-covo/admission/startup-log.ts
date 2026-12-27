@@ -33,7 +33,7 @@ export function startupLog(){
       throw error;
     }
   }
-  function panel(error:unknown){
+  function panel(error:unknown,connectionCheck?:URL){
     const report=createDiagnosticReport();
     const environment=report.environment;
     const safariVersion=navigator.userAgent.match(/Version\/([0-9]{1,3}(?:\.[0-9]{1,3}){0,2})\b/)?.[1];
@@ -61,7 +61,7 @@ export function startupLog(){
     feedback.setAttribute('role','status');
     copy.onclick=async()=>{
       try{
-        await navigator.clipboard.writeText(text);
+        await navigator.clipboard.writeText(output.value);
         feedback.textContent='起動ログをコピーしました。';
       }catch{
         output.focus();
@@ -69,7 +69,29 @@ export function startupLog(){
         feedback.textContent='選択したログを長押ししてコピーしてください。';
       }
     };
-    details.append(summary,output,copy,feedback);
+    details.append(summary,output);
+    if(connectionCheck){
+      const check=document.createElement('button');
+      check.type='button';
+      check.textContent='接続先を確認';
+      check.onclick=async()=>{
+        check.disabled=true;
+        feedback.textContent='接続状況を確認しています…';
+        let result:string;
+        try{
+          const response=await fetch(connectionCheck,{credentials:'omit',redirect:'error',
+            signal:AbortSignal.timeout(4000)});
+          result='HTTP '+response.status;
+        }catch(error){
+          result=error instanceof DOMException&&error.name==='TimeoutError'?'時間切れ':'応答なし';
+        }
+        output.value=text+'\n接続先の確認 · '+result;
+        feedback.textContent='確認結果を起動ログに追加しました。';
+        check.disabled=false;
+      };
+      details.append(check);
+    }
+    details.append(copy,feedback);
     return details;
   }
   return {note,run,panel};

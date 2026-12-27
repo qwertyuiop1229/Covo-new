@@ -966,7 +966,9 @@ async function chat(u:User,keys:Entry['keys'],key:CryptoKey,agreement:CryptoKey,
       :'もう一度開いても進めない場合は、起動ログを開いて失敗した処理を確認できます。');
     box.closest('main')!.dataset.authView='connection';
     button('もう一度開く',stage==='startup-modules'?async()=>{location.reload()}:refresh,true);
-    box.append(log.panel(error));
+    const connectionCheck=stage==='startup-request'&&error instanceof TypeError&&!status
+      ?new URL('/release',chatEndpoint):undefined;
+    box.append(log.panel(error,connectionCheck));
     leave();
    }
   }
