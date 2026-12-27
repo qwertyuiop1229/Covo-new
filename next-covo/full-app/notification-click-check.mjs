@@ -1,6 +1,7 @@
 import {runInNewContext} from 'node:vm';
 import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
+import {MessageChannel} from 'node:worker_threads';
 const source=readFileSync(new URL('../site/next-push.js',import.meta.url),'utf8');
 const origin='https://covo-talk.web.app';
 for(const scenario of ['active','hidden','closed','empty']){
@@ -44,3 +45,21 @@ for(const open of [false,true]){
  assert.deepEqual(seen,[open?ticket:'/?notice='+data.received+'#talk&ticket='+ticket]);
 }
 console.log('encrypted notice ticket to focused or closed tab passed');
+
+for(const acknowledge of [false,true]){
+ const handlers={},visited=[];
+ const tab={url:origin+'/admission.html?accountSlot=2#talk',visibilityState:'visible',
+  focus:async()=>{},postMessage(_,ports){
+   if(acknowledge)ports[0].postMessage(true);
+   ports[0].close();
+  },navigate:async url=>{visited.push(url);return tab}};
+ const self={location:{origin},addEventListener:(name,fn)=>handlers[name]=fn,
+  clients:{matchAll:async()=>[tab],openWindow:path=>visited.push(path)}};
+ runInNewContext(source,{URL,self,MessageChannel,setTimeout,clearTimeout});
+ let task;
+ const ticket=crypto.randomUUID();
+ handlers.notificationclick({notification:{close(){},data:{received:123,ticket}},waitUntil:p=>task=p});
+ await task;
+ assert.deepEqual(visited,acknowledge?[]:[origin+'/admission.html?accountSlot=2&notice=123#talk&ticket='+ticket]);
+}
+console.log('An open tab receives the route, or navigates to it when its listener is unavailable');

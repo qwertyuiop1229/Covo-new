@@ -20,19 +20,19 @@ const appAvailable = `NOT EXISTS(SELECT 1 FROM next_ops WHERE id=1 AND json_extr
     WHEN 'except' THEN a.uid NOT IN (SELECT value FROM json_each(config,'$.testers'))
     ELSE 1 END)`;
 
-export async function unread(db:any,room:string,seq:number,targets:string[]){
+export async function unread(db:any,room:string,seq:number,targets:string[],allowRead=false){
  const dm=room.startsWith('dm/');
  const sql=dm?`SELECT a.uid,a.device,a.room server FROM access a
  JOIN events e ON e.room=a.room AND e.seq=? AND e.kind='post' AND e.wire<>'' AND e.actor<>a.uid
  WHERE NOT EXISTS(SELECT 1 FROM next_profiles p WHERE p.uid=a.uid AND json_extract(p.profile,'$.status')='dnd') AND a.room=? AND a.frozen=0 AND a.uid IN (SELECT value FROM json_each(?))
  AND NOT EXISTS(SELECT 1 FROM next_mutes m WHERE m.uid=a.uid AND m.room=a.room)
- AND NOT EXISTS(SELECT 1 FROM dm_seen d WHERE d.room=a.room AND d.uid=a.uid AND d.seq>=e.seq)`:
+ ${allowRead?'':'AND NOT EXISTS(SELECT 1 FROM dm_seen d WHERE d.room=a.room AND d.uid=a.uid AND d.seq>=e.seq)'}`:
  `SELECT a.uid,a.device,coalesce(c.server,a.room) server FROM channel_roster a
  JOIN channel_posts e ON e.room=a.room AND e.seq=? AND e.body<>'' AND e.epoch>=a.since
  LEFT JOIN team_channels c ON c.id=a.room
  WHERE NOT EXISTS(SELECT 1 FROM next_profiles p WHERE p.uid=a.uid AND json_extract(p.profile,'$.status')='dnd') AND NOT EXISTS(SELECT 1 FROM next_mutes m WHERE m.uid=a.uid AND m.room IN (a.room,'server:'||coalesce(c.server,a.room))) AND a.room=? AND a.uid IN (SELECT value FROM json_each(?))
  AND json_extract(e.boxes,'$."'||a.device||'"') IS NOT NULL
- AND NOT EXISTS(SELECT 1 FROM channel_seen d WHERE d.room=a.room AND d.uid=a.uid AND d.seq>=e.seq AND d.since<=e.epoch)`;
+ ${allowRead?'':'AND NOT EXISTS(SELECT 1 FROM channel_seen d WHERE d.room=a.room AND d.uid=a.uid AND d.seq>=e.seq AND d.since<=e.epoch)'}`;
  return (await db.prepare(sql+' AND '+appAvailable).bind(seq,room,JSON.stringify(targets)).all()).results;
 }
 export class NextPush {
@@ -112,7 +112,7 @@ export class NextPush {
    }
    const pos=row.event.lastIndexOf('/'),room=row.event.slice(0,pos),seq=Number(row.event.slice(pos+1));
    if(pos<1||!Number.isSafeInteger(seq)||seq<1)return {};
-   const match=(await unread(this.db,room,seq,[uid])).find((x:any)=>x.device===device&&x.uid===uid);
+   const match=(await unread(this.db,room,seq,[uid],true)).find((x:any)=>x.device===device&&x.uid===uid);
    if(!match)return {};
    const prefs=JSON.parse(row.prefs),dm=room.startsWith('dm/');
    if(prefs.quiet||!(dm?prefs.dm:prefs.group&&!prefs.muted.includes(room)&&!prefs.muted.includes(match.server)))return {};

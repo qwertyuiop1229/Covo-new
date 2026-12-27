@@ -80,7 +80,7 @@ await dm();await dm();assert.equal(sent.length,3);assert.ok(sent.at(-1).endsWith
 focused.clear();
 assert.deepEqual(await route(),{kind:'dm',thread:'dm/1'});
 db.exec("INSERT INTO dm_seen VALUES('dm/1','u',1)");
-assert.deepEqual(await route(),{});
+assert.deepEqual(await route(),{kind:'dm',thread:'dm/1'});
 db.exec("DELETE FROM dm_seen");
 console.log('DM and channel destinations, stale, mute, other device and read suppression passed');
 {

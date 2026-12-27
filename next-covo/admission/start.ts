@@ -49,7 +49,10 @@ if(entryURL.searchParams.has('notice')){
  entryURL.searchParams.delete('notice');history.replaceState(history.state,'',entryURL);
 }
 navigator.serviceWorker?.addEventListener('message',e=>{
- if(e.source===navigator.serviceWorker.controller&&e.data?.type==='covo-notice')queueNotice(e.data.received,e.data.ticket);
+ if(e.source===navigator.serviceWorker.controller&&e.data?.type==='covo-notice'){
+  queueNotice(e.data.received,e.data.ticket);
+  e.ports[0]?.postMessage(true);
+ }
 });
 const db=getFirestore(app);
 const readDb=getReadDatabase(app);
