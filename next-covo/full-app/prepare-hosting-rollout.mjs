@@ -29,10 +29,11 @@ for(const html of ['index.html','admission.html']){
 }
 assert.equal((await publicFile('release.json')).toString(),previous.get('release.json').toString(),'Another Hosting release is in progress');
 
-// The first staged release can use the live Hosting version's file inventory.
-const retained=release.publicModules??(process.argv[2]?JSON.parse(await readFile(process.argv[2],'utf8')):null);
-assert.ok(Array.isArray(retained)&&retained.length>0&&retained.length<=40&&
- retained.every(name=>typeof name==='string'&&/^app-[A-Z0-9]{8}\.js$/.test(name)),
+// Rapid follow-up releases can retain the preceding inventory during the same rollout.
+const inventory=process.argv[2]?JSON.parse(await readFile(process.argv[2],'utf8')):[];
+assert.ok(Array.isArray(inventory)&&Array.isArray(release.publicModules??[]),'Invalid public module inventory');
+const retained=[...new Set([...(release.publicModules??[]),...inventory])];
+assert.ok(retained.length>0&&retained.length<=40&&retained.every(name=>typeof name==='string'&&/^app-[A-Z0-9]{8}\.js$/.test(name)),
  'The preceding Hosting version must list its public modules');
 await Promise.all(retained.map(async name=>previous.set(name,await publicFile(name))));
 assert.equal((await publicFile('release.json')).toString(),previous.get('release.json').toString(),'Another Hosting release is in progress');

@@ -55,8 +55,8 @@ function authForSlot(config:FirebaseOptions,slot:AccountSlot){
  return {auth,app};
 }
 export async function reuseAccount(auth:Auth){
- // Preserve the dedicated personal tab, including when it uses the same Firebase account.
- if(!url.searchParams.has('accountSlot')||personal&&url.searchParams.get('view')==='chat')return false;
+ // Console links and chat returns carry a slot to preserve the session already in use.
+ if(!url.searchParams.has('accountSlot')||url.searchParams.has('view')||consoleRequested(url))return false;
  const user=auth.currentUser,slot=selectedAccount(url,personal);
  if(!user)return false;
  const other=accountSlots.find(candidate=>candidate!==slot&&savedAccount(candidate)?.uid===user.uid);
