@@ -87,17 +87,20 @@ export async function guild(store,notify,s,p){
    return {room};
   }
   if(cmd==='show'){
-   const people=await run(`SELECT h.name,n.nickname,m.uid,m.role,EXISTS(SELECT 1 FROM team_grants z WHERE z.server=m.room AND z.uid=m.uid) protected,t.until*1000 timeout FROM members m JOIN handles h ON h.uid=m.uid
+   const peopleQuery=q(`SELECT h.name,n.nickname,m.uid,m.role,EXISTS(SELECT 1 FROM team_grants z WHERE z.server=m.room AND z.uid=m.uid) protected,t.until*1000 timeout FROM members m JOIN handles h ON h.uid=m.uid
     LEFT JOIN next_alias n ON n.room=m.room AND n.uid=m.uid
     LEFT JOIN team_timeout t ON t.server=m.room AND t.uid=m.uid AND t.until>unixepoch()
     WHERE m.room=? AND m.role<>'out' AND (m.role<>'ban' OR ?=1)
     AND EXISTS(SELECT 1 FROM guild_active WHERE room=? AND uid=? AND rev=?)
     ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'mod' THEN 1 WHEN 'ban' THEN 3 ELSE 2 END,h.name`,room,+owner,room,uid,actor.rev);
-   if(!people.length)return changed;
-   const pending=actor.role==='reader'?[]:await run(`SELECT recipient,ticket FROM guild_pending i WHERE room=? AND sender=? AND ${canInvite}`,room,uid);
-   const channels=await run(`SELECT c.id,c.gate,(SELECT parent FROM next_threads WHERE id=c.id) parentId,g.title,g.description AS topic,m.role,l.category,coalesce(k.kind,l.kind) kind FROM team_channels c LEFT JOIN next_channel_layout l ON l.id=c.id LEFT JOIN guild_channel_types k ON k.id=c.id
+   const pendingQuery=()=>q(`SELECT recipient,ticket FROM guild_pending i WHERE room=? AND sender=? AND ${canInvite}`,room,uid);
+   const channelsQuery=q(`SELECT c.id,c.gate,(SELECT parent FROM next_threads WHERE id=c.id) parentId,g.title,g.description AS topic,m.role,l.category,coalesce(k.kind,l.kind) kind FROM team_channels c LEFT JOIN next_channel_layout l ON l.id=c.id LEFT JOIN guild_channel_types k ON k.id=c.id
     JOIN guilds g ON g.id=c.id JOIN members m ON m.room=c.id AND m.uid=? AND m.role NOT IN ('out','ban')
     WHERE c.server=? ORDER BY c.rowid`,uid,room);
+   const [people,channels,pending=[]]=await store.readBatch([
+    peopleQuery,channelsQuery,...(actor.role==='reader'?[]:[pendingQuery()])
+   ]);
+   if(!people.length)return changed;
    const power=owner?{events:1,kick:1,manageServer:1}:actor.role==='reader'||people.some(x=>x.uid===uid&&x.timeout>Date.now())?{events:0,kick:0,invites:0}:await one(powers,room,uid);
    const roles=owner||power.manageRoles?await run('SELECT id,name,color,writable,position,hoist,moderate,createArt,manageArt,events,kick,manageServer,NOT EXISTS(SELECT 1 FROM next_invite_flags f WHERE f.server=team_roles.server AND f.id=team_roles.id) createInvites,EXISTS(SELECT 1 FROM guild_delegation d WHERE d.server=team_roles.server AND d.id=team_roles.id) manageRoles FROM team_roles LEFT JOIN guild_overview USING(server,id) LEFT JOIN team_detail USING(server,id) LEFT JOIN team_art USING(server,id) LEFT JOIN guild_power USING(server,id) WHERE server=?',room):[];
    const grants=roles.length?await run('SELECT uid,role FROM team_grants WHERE server=?',room):[];

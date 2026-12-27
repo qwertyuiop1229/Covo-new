@@ -1206,10 +1206,20 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  console.log('server pin popover empty, populated, unpin and outside close passed');
  if(process.env.COVO_CHAT_OPEN==='1'){
   const serverTitle=(await mail.locator('.covo-server-title').innerText()).trim();
-  await mail.getByRole('button',{name:'ダイレクトメッセージ',exact:true}).first().click();
   const marker=mail.getByRole('log').getByText('サーバーテストB',{exact:true});
-  await marker.waitFor({state:'hidden'});
-  await measureChatOpen(mail,'server',()=>click(mail,serverTitle),marker);
+  const samples=[];
+  for(let i=0;i<7;i++){
+   const response=mail.waitForResponse(r=>r.url().endsWith(':8795/direct')&&r.request().method()==='POST'&&r.request().postDataJSON()?.op==='list');
+   await mail.getByRole('button',{name:'ダイレクトメッセージ',exact:true}).first().click();
+   assert.ok((await response).ok());
+   await marker.waitFor({state:'hidden'});
+   const result=await measureChatOpen(mail,'server',()=>click(mail,serverTitle),marker);
+   assert.deepEqual(result.calls,['guild/show','channel/history']);
+   samples.push(result);
+  }
+  const median=field=>samples.map(sample=>sample[field]).sort((a,b)=>a-b)[3];
+  console.log('server open median',JSON.stringify({samples:samples.length,requestBytes:median('requestBytes'),
+   responseBytes:median('responseBytes'),visibleMs:median('visibleMs')}));
  }
  if(process.env.COVO_SETTINGS_TEST){
   await composerSettings(mail,g,'グループメッセージ','サーバー');
