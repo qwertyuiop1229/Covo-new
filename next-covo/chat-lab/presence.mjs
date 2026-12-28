@@ -6,6 +6,11 @@ export const presenceDeliveryLimit=256;
 export const awayAfter=15*60000;
 export const offlineAfter=30*60000;
 
+export function dmPresenceAge(now,lastActivity,sentStatus,sentAt){
+ if(sentStatus==='online'&&now-sentAt>=presencePulse/2&&localStatus(lastActivity,now,false)==='online')
+  return Math.max(0,Math.floor((now-lastActivity)/1000));
+}
+
 export async function presenceAudience(store,uid){
  const peers=await store.run(`WITH related AS (
    SELECT recipient uid FROM friends WHERE sender=?1 AND welcome IS NOT NULL

@@ -13,7 +13,7 @@ import {encode,decode} from '../../src/crypto/deviceKeys.ts';
 import {newMlsPackage,newMlsGroup,readMlsPackage,commitMlsChange,nextMlsRoster,acceptMlsWelcome,encryptMlsMessage,receiveMlsEvent} from '../../src/crypto/mlsGroup.ts';
 import {prove} from '../admission/device-proof.ts';
 import {signedBytes} from './store.mjs';
-import {localStatus,presenceMaxAge,presencePulse,awayAfter,offlineAfter} from './presence.mjs';
+import {dmPresenceAge,localStatus,presenceMaxAge,presencePulse,awayAfter,offlineAfter} from './presence.mjs';
 import {queueWatchRefresh} from './watch-refresh.mjs';
 const text=new TextEncoder(),alg={name:'ECDSA',hash:'SHA-256'};
 const bytes=x=>text.encode(JSON.stringify(x));
@@ -1200,7 +1200,14 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
         const title=me?.rows.find(row=>row.room===event.room)?.name;
         window.dispatchEvent(new CustomEvent('covo-foreground-message',{detail:{account:uid,arrivals:[{room:event.room,title}]}}));
        }
-       if(socket?.readyState===WebSocket.OPEN)socket.send('dm-shown:'+JSON.stringify([event.room,event.dmArrival]));
+       if(socket?.readyState===WebSocket.OPEN){
+        const ack=[event.room,event.dmArrival];
+        const now=Date.now();
+        const age=c.renewViaDm?dmPresenceAge(now,lastActivity,sentStatus,sentAt):undefined;
+        if(age!==undefined)ack.push(age);
+        socket.send('dm-shown:'+JSON.stringify(ack));
+        if(age!==undefined){sentAt=now;updatePresence()}
+       }
       }
       continue;
      }
@@ -1211,6 +1218,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
        }else if(event.uid&&Number.isSafeInteger(event.lastSeen))lastSeen.set(event.uid,Math.max(event.lastSeen,lastSeen.get(event.uid)??0));
        const now=Date.now(),until=ttl=>now+(Number.isSafeInteger(ttl)?Math.max(0,Math.min(presenceMaxAge,ttl*1000)):presenceMaxAge);
        if(!event.uid){
+        if(event.renewViaDm===true)c.renewViaDm=true;
         presence=new Map(event.presence.map(id=>[id,event.away?.includes(id)?'idle':'online']));
         freshPresence.clear();event.presence.forEach((friend,index)=>freshPresence.set(friend,until(event.ttl?.[index])));
        }else if(event.connected){presence.set(event.uid,event.status==='idle'?'idle':'online');freshPresence.set(event.uid,until(event.ttl))}

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {localStatus,socketStatus,awayAfter,offlineAfter,presenceLease,presenceMaxAge,presenceSnapshotInterval} from './presence.mjs';
+import {dmPresenceAge,localStatus,socketStatus,awayAfter,offlineAfter,presenceLease,presenceMaxAge,presencePulse,presenceSnapshotInterval} from './presence.mjs';
 const now=1e9;
 assert.equal(localStatus(now,now,false),'online');
 assert.equal(localStatus(now,now+awayAfter-1,false),'online');
@@ -255,7 +255,7 @@ console.log('Silent disconnect, 1-hour cap, multiple devices, and a snapshot onl
  assert.deepEqual(observer.messages,[]);
  const resumed=new DirectSignals(state,{});
  await update(resumed,[]);
- assert.deepEqual(observer.messages,[{presence:[],away:[],ttl:[],lastSeen:[]}]);
+ assert.deepEqual(observer.messages,[{presence:[],away:[],ttl:[],lastSeen:[],renewViaDm:true}]);
  await update(resumed,['gone']);
  assert.deepEqual(observer.messages.at(-1).lastSeen,[['gone',Math.floor(clock/1000)-900]]);
  await update(resumed,[]);
@@ -418,4 +418,109 @@ console.log('Silent disconnect, 1-hour cap, multiple devices, and a snapshot onl
   assert.equal(new DirectSignals(state,{}).saveLastOnline('short-session',first),second);
  }finally{Date.now=now}
  console.log('Rapid offline-online-offline, restart, and an older event retain the newest stored timestamp');
+}
+
+{
+ const now=Date.now;
+ let time=clock;
+ Date.now=()=>time;
+ try{
+  let scans=0,reads=0;
+  const devices=Array.from({length:60},(_,i)=>{
+   const device=socket({uid:'lease-measure-'+i,friends:[],presenceLease:true,presenceStatus:'online',
+    presenceAt:time,presenceUntil:time+presenceLease+i*1000});
+   device.deserializeAttachment=function(){reads++;return this.session};
+   return device;
+  });
+  const group=new DirectSignals({...signals.state,getWebSockets:()=>{scans++;return devices}}, {});
+  let next;
+  group._inbox={remind:async()=>{next=group.nextPresenceAlarm()}};
+  assert.equal(group.nextPresenceAlarm(),time+presenceLease);
+  void group.presenceSockets;
+  scans=reads=0;
+  time+=presenceLease;
+  await group.alarm();
+  assert.equal(next,time+1000);
+  assert.equal(devices[0].readyState,3);
+  assert.ok(devices.slice(1).every(device=>device.readyState===1));
+  assert.deepEqual({scans,reads},{scans:0,reads:2});
+  const cold=new DirectSignals(group.state,{});
+  assert.equal(cold.nextPresenceAlarm(),next);
+  assert.equal(scans,1);
+  assert.equal(reads,62);
+  console.log('warm expiry across 60 sockets',JSON.stringify({scans:0,reads:2}));
+ }finally{Date.now=now}
+}
+
+{
+ const now=Date.now;
+ let time=clock;
+ Date.now=()=>time;
+ try{
+  const viewer=socket({uid:'renew-viewer',friends:['renew-source'],presenceHistory:true});
+  const source=socket({uid:'renew-source',device:'tablet',friends:['renew-viewer'],presenceLease:true});
+  const sibling=socket({uid:'renew-source',device:'phone',friends:['renew-viewer'],presenceLease:true});
+  const state={...signals.state,getWebSockets:()=>[viewer,source,sibling]};
+  let group=new DirectSignals(state,{});
+  const room='dm/renew-test';
+  const ack=age=>'dm-shown:'+JSON.stringify(age===undefined?[room,1]:[room,1,age]);
+  await group.webSocketMessage(source,'presence:online');
+  const original=source.session.presenceUntil;
+  time+=60000;
+  await group.webSocketMessage(source,ack());
+  await group.webSocketMessage(source,ack(-1));
+  assert.equal(source.session.presenceUntil,original);
+  const age=dmPresenceAge(time,time-5000,'online',clock);
+  assert.equal(age,5);
+  await group.webSocketMessage(source,ack(age));
+  assert.equal(source.session.presenceUntil,time+presenceLease);
+  assert.equal(source.session.presenceAt,time-5000);
+  assert.equal(group.dmForeground.get(JSON.stringify(['renew-source','tablet',room,1])),time+5000);
+  await group.webSocketMessage(sibling,'presence:online');
+  assert.equal(group.nextPresenceAlarm(),time+presenceLease);
+  time+=1000;
+  await group.webSocketMessage(sibling,'presence:online');
+  await group.webSocketMessage(sibling,ack(0));
+  time=original;
+  group=new DirectSignals(state,{});
+  group._inbox={remind:async()=>{}};
+  await group.alarm();
+  assert.equal(source.readyState,1,'the old alarm cannot prematurely expire a renewed socket');
+  time=source.session.presenceUntil;
+  await group.alarm();
+  assert.equal(source.readyState,3);
+  assert.equal(viewer.messages.at(-1).status,'online');
+  time=sibling.session.presenceUntil;
+  await group.alarm();
+  assert.equal(sibling.readyState,3);
+  assert.equal(viewer.messages.at(-1).status,'offline');
+  assert.equal(viewer.messages.at(-1).lastSeen,Math.floor(time/1000));
+  assert.equal(group.nextPresenceAlarm(),Infinity);
+  await group.webSocketMessage(viewer,'presence:online');
+  assert.equal(group.nextPresenceAlarm(),Infinity,'a legacy client has no lease');
+ }finally{Date.now=now}
+ assert.equal(dmPresenceAge(40_000,39_000,'online',0),undefined);
+ assert.equal(dmPresenceAge(60_000,59_000,'idle',0),undefined);
+ assert.equal(dmPresenceAge(awayAfter,0,'online',0),undefined);
+ const run=renewViaDm=>{
+  let sentAt=0,standalone=0,acks=0,bytes=0;
+  for(let time=1000;time<=600000;time+=1000){
+   if(time%60000===0){
+    const ack=['dm/renew-test',time/60000];
+    const age=renewViaDm?dmPresenceAge(time,time-5000,'online',sentAt):undefined;
+    if(age!==undefined){ack.push(age);sentAt=time}
+    acks++;
+    bytes+=Buffer.byteLength('dm-shown:'+JSON.stringify(ack));
+   }
+   if(time-sentAt>=presencePulse){
+    standalone++;
+    sentAt=time;
+    bytes+=Buffer.byteLength('presence:online:5');
+   }
+  }
+  return {standalone:standalone*60,acks:acks*60,bytes:bytes*60};
+ };
+ assert.equal(run(false).standalone,360);
+ assert.equal(run(true).standalone,0);
+ console.log('60 foreground sockets for 10 minutes',JSON.stringify({before:run(false),after:run(true)}));
 }

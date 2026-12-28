@@ -29,25 +29,43 @@ export class DirectSignals{
  async alarm(){
   const now=Date.now();
   const due=[],latest=new Map();
-  for(const ws of this.state.getWebSockets()){
+  for(const [ws,deadline] of this.presenceDeadlines){
+   if(deadline>now)continue;
+   this.presenceDeadlines.delete(ws);
    const s=ws.deserializeAttachment();
-   if(!s?.presenceUntil||s.presenceUntil>now)continue;
-   due.push(ws);
+   if(!s?.presenceUntil)continue;
+   if(s.presenceUntil>now){
+    this.presenceDeadlines.set(ws,s.presenceUntil);
+    continue;
+   }
+   due.push([ws,s]);
    const ended=this.lastOnlineAt(s,s.presenceUntil);
    if(Number.isFinite(ended))latest.set(s.uid,Math.max(latest.get(s.uid)??0,ended));
   }
   // Every already-expired device for this account uses the same last activity.
   // Publish immediately even if several close callbacks have yet to run.
-  for(const ws of due){
-   const s=ws.deserializeAttachment();
+  for(const [ws,s] of due){
    ws.serializeAttachment({...s,presenceStatus:'offline',presenceUntil:0,foreground:false});
    this.presence(ws,{closing:true,lastOnline:latest.get(s.uid)});
    ws.close(1000,'presence expired');
   }
   await this.inbox.remind();
  }
+ get presenceDeadlines(){
+  // Socket attachments survive hibernation. Only rebuild this index once on wake.
+  if(!this._presenceDeadlines){
+   const deadlines=this._presenceDeadlines=new Map();
+   for(const ws of this.state.getWebSockets()){
+    const deadline=ws.deserializeAttachment()?.presenceUntil;
+    if(deadline)deadlines.set(ws,deadline);
+   }
+  }
+  return this._presenceDeadlines;
+ }
  nextPresenceAlarm(){
-  return Math.min(...this.state.getWebSockets().map(ws=>ws.deserializeAttachment()?.presenceUntil||Infinity));
+  let next=Infinity;
+  for(const deadline of this.presenceDeadlines.values())next=Math.min(next,deadline);
+  return next;
  }
  async armPresence(deadline){
   const next=await this.state.storage.getAlarm();
@@ -178,7 +196,8 @@ export class DirectSignals{
     lastSeen=this.lastOnlineFor(a.friends.filter(uid=>!presence.has(uid)));
    }catch{}
    ws.send(JSON.stringify({presence:seen,away:seen.filter(uid=>presence.get(uid).status==='idle'),
-    ttl:seen.map(uid=>Math.ceil(presence.get(uid).remaining/1000)),lastSeen}));
+    ttl:seen.map(uid=>Math.ceil(presence.get(uid).remaining/1000)),lastSeen,
+    renewViaDm:a.presenceLease&&!a.presenceSnapshotAt?true:undefined}));
    this.sentPresence.set(ws,new Map(seen.slice(0,presenceDeliveryLimit).map(uid=>{
     const {status,remaining}=presence.get(uid);
     return [uid,{status,until:now+remaining}];
@@ -286,6 +305,7 @@ export class DirectSignals{
      if((a?.uid===data.disconnect||a?.pending===data.disconnect)&&(!data.cutoff||!(a.at>data.cutoff))){
       this.presence(ws,{closing:true});
       this.removePresenceSocket(a.uid,ws);
+      this._presenceDeadlines?.delete(ws);
       ws.serializeAttachment({ended:true});
       ws.close(data.cutoff?4004:4003,'access');
      }
@@ -352,29 +372,36 @@ export class DirectSignals{
   server.serializeAttachment({started:Date.now()});
   return new Response(null,{status:101,webSocket:client});
  }
+ async pulsePresence(ws,a,presenceStatus,activityAge){
+  const now=Date.now(),presenceAt=now-Math.min(3600,activityAge)*1000;
+  const presenceUntil=presenceStatus==='offline'?0:now+presenceLease;
+  ws.serializeAttachment({...a,presenceStatus,presenceUntil,presenceAt,...(presenceStatus==='offline'?{foreground:false}:{})});
+  if(presenceUntil)this.presenceDeadlines.set(ws,presenceUntil);
+  else this._presenceDeadlines?.delete(ws);
+  const snapshotDue=now-(a.presenceSnapshotAt??0)>=presenceSnapshotInterval;
+  // Peers need the status transition immediately. The sending device
+  // receives its own list on roster changes or the usual catch-up pulse.
+  if(a.presenceStatus!==presenceStatus)this.presence(ws,{snapshot:snapshotDue,lastOnline:presenceStatus==='offline'?this.lastOnlineAt(a,now):undefined});
+  else if(presenceUntil&&snapshotDue)this.presence(ws,{snapshotOnly:true});
+  if(presenceUntil&&!a.presenceUntil)await this.armPresence(presenceUntil);
+ }
  async webSocketMessage(ws,data){
   try{
    const a=ws.deserializeAttachment();
    const pulse=a.uid&&a.presenceLease&&typeof data==='string'&&/^presence:(online|idle|offline)(?::(\d{1,4}))?$/.exec(data);
    if(pulse){
-    const now=Date.now(),presenceStatus=pulse[1],presenceAt=now-Math.min(3600,Number(pulse[2]??0))*1000;
-    const presenceUntil=presenceStatus==='offline'?0:now+presenceLease;
-    ws.serializeAttachment({...a,presenceStatus,presenceUntil,presenceAt,...(presenceStatus==='offline'?{foreground:false}:{})});
-    const snapshotDue=now-(a.presenceSnapshotAt??0)>=presenceSnapshotInterval;
-    // Peers need the status transition immediately. The sending device
-    // receives its own list on roster changes or the usual catch-up pulse.
-    if(a.presenceStatus!==presenceStatus)this.presence(ws,{snapshot:snapshotDue,lastOnline:presenceStatus==='offline'?this.lastOnlineAt(a,now):undefined});
-    else if(presenceUntil&&snapshotDue)this.presence(ws,{snapshotOnly:true});
-    if(presenceUntil&&!a.presenceUntil)await this.armPresence(presenceUntil);
+    await this.pulsePresence(ws,a,pulse[1],Number(pulse[2]??0));
     return;
    }
    if(a.uid&&typeof data==='string'&&data.startsWith('dm-shown:')&&data.length<280){
-    let room,seq;
-    try{[room,seq]=JSON.parse(data.slice(9))}catch{return}
+    let room,seq,activityAge;
+    try{[room,seq,activityAge]=JSON.parse(data.slice(9))}catch{return}
     if(typeof room!=='string'||!room.startsWith('dm/')||!Number.isSafeInteger(seq)||seq<1)return;
     const key=JSON.stringify([a.uid,a.device,room,seq]);
     if(this.dmForeground.size>=2048)this.dmForeground.delete(this.dmForeground.keys().next().value);
     this.dmForeground.set(key,Date.now()+5000);
+    if(a.presenceLease&&a.presenceStatus==='online'&&Number.isSafeInteger(activityAge)&&activityAge>=0&&activityAge<=3600)
+     await this.pulsePresence(ws,a,'online',activityAge);
     return;
    }
    if(a.uid&&(data==='foreground'||data==='background')){
@@ -399,6 +426,7 @@ export class DirectSignals{
  }
  webSocketClose(ws){
   const a=ws.deserializeAttachment();
+  this._presenceDeadlines?.delete(ws);
   this.removePresenceSocket(a?.uid,ws);
   this.presence(ws,{closing:true,lastOnline:this.lastOnlineAt(a,Math.min(Date.now(),a?.presenceUntil||Infinity))});
   ws.close(1000);

@@ -4,7 +4,21 @@ import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 const {Miniflare,convertV4MiniflareOptions}=createRequire(new URL('../../cloudflare-worker/package.json',import.meta.url))('miniflare');
 const cls=readFileSync('live-worker.mjs','utf8').split('export class DirectSignals')[1].split('export default')[0].replace(/this.env.DIRECT.prepare.*?\.first\(\)/,'Promise.resolve({epoch:4,revision:1})');
-const script=readFileSync('channel-push.mjs','utf8')+'\n'+readFileSync('presence.mjs','utf8').replace(/^export /gm,'')+'\nconst permitted=()=>true,generation=async token=>{if(!token)throw Error();return token},session=JSON.parse,blocked=async()=>false,NextPush=class{purge(){}},policy=()=>({});export class DirectSignals'+cls+
+const testLease=4000;
+const presence=readFileSync('presence.mjs','utf8').replace(/^export /gm,'').replace(/presenceLease=\d+/,'presenceLease='+testLease);
+const script=readFileSync('channel-push.mjs','utf8')+'\n'+presence+`
+const permitted=()=>true,generation=async token=>{if(!token)throw Error();return token},
+ session=JSON.parse,blocked=async()=>false,policy=()=>({});
+class NextPush{
+ constructor(state,_db,_foreground,deadline){this.state=state;this.deadline=deadline}
+ purge(){}
+ async remind(){
+  const next=this.deadline();
+  if(Number.isFinite(next))await this.state.storage.setAlarm(next);
+  else await this.state.storage.deleteAlarm();
+ }
+}
+export class DirectSignals`+cls+
  'export default {fetch(req,env){return env.SIGNALS.get(env.SIGNALS.idFromName("lab")).fetch(req)}}';
 const mf=new Miniflare(convertV4MiniflareOptions({cf:false,host:'127.0.0.1',modules:true,script,compatibilityDate:'2026-01-01',
  bindings:{CHANNEL_STREAM:'test'},durableObjects:{SIGNALS:{className:'DirectSignals',useSQLite:true}},durableObjectsPersist:false}));
@@ -78,6 +92,7 @@ try{
   const initial=await snapshot;
   assert.ok(Array.isArray(initial.presence));
   assert.ok(Array.isArray(initial.lastSeen));
+  assert.equal(initial.renewViaDm,true);
   return ws;
  }
  const desktop=await presenceSocket('multi','desktop',['observer']);
@@ -105,6 +120,34 @@ try{
  assert.ok(Number.isSafeInteger(last.lastSeen));
  assert.deepEqual(observerStates,['online','idle','offline']);
  console.log('Real DO sockets keep shared presence when one device closes and update immediately on idle and final close');
+
+ const expiryViewer=await presenceSocket('expiry-viewer','browser',['expiry-target']);
+ const earlier=await presenceSocket('expiry-target','earlier',['expiry-viewer'],true);
+ const renewed=await presenceSocket('expiry-target','renewed',['expiry-viewer'],true);
+ const earlierClosed=new Promise(resolve=>earlier.addEventListener('close',resolve,{once:true}));
+ const renewedClosed=new Promise(resolve=>renewed.addEventListener('close',resolve,{once:true}));
+ await new Promise(resolve=>setTimeout(resolve,1250));
+ const renewedAt=Date.now();
+ renewed.send('dm-shown:'+JSON.stringify(['dm/test',1,0]));
+ const offlineEvents=[];
+ expiryViewer.addEventListener('message',event=>{
+  const frame=JSON.parse(event.data);
+  if(frame.uid==='expiry-target'&&frame.status==='offline')offlineEvents.push(frame);
+ });
+ const firstChecked=earlierClosed.then(event=>{
+  assert.equal(event.reason,'presence expired');
+  assert.equal(renewed.readyState,1);
+  assert.equal(offlineEvents.length,0);
+ });
+ let timer;
+ try{
+  const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('lease expiration timeout')),testLease+2500)});
+  const [,last]=await Promise.race([Promise.all([firstChecked,renewedClosed]),timeout]);
+  assert.equal(last.reason,'presence expired');
+ }finally{clearTimeout(timer)}
+ assert.equal(offlineEvents.length,1);
+ assert.ok(Math.abs(offlineEvents[0].lastSeen-Math.floor((renewedAt+testLease)/1000))<=1);
+ console.log('Real DO alarms retain a renewed sibling and publish one offline update at final lease expiry');
 }finally{
  for(const ws of sockets)if(ws.readyState<2)ws.close();
  await mf.dispose();
