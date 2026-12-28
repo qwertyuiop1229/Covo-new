@@ -92,3 +92,108 @@ assert.deepEqual(recipient.messages.at(-1).presence,[]);
 assert.deepEqual(recipient.messages.at(-1).lastSeen,[]);
 assert.deepEqual(phone.messages.at(-1).presence,[]);
 console.log('Silent disconnect, 1-hour cap, multiple devices, and a snapshot only on the existing heartbeat after 45 minutes verified');
+
+{
+ // Five recipients with six connected devices each. A separate account opens
+ // three devices, closes two, changes activity twice and closes the final one.
+ const now=Date.now;
+ Date.now=()=>clock;
+ try{
+  const viewers=Array.from({length:30},(_,i)=>socket({
+   uid:'viewer'+Math.floor(i/6),device:'v'+i,friends:['member'],presenceHistory:true
+  }));
+  const audience=[...new Set(viewers.map(w=>w.session.uid))];
+  const devices=['desktop','phone','tablet'].map(device=>socket({
+   uid:'member',device,friends:audience,presenceLease:true,presenceStatus:'offline'
+  }));
+  const [desktop,phone,tablet]=devices;
+  const group=new DirectSignals({...signals.state,getWebSockets:()=>[...viewers,...devices]},{});
+  const close=w=>{w.readyState=3;group.webSocketClose(w)};
+  const started=performance.now();
+  for(const w of devices)await group.webSocketMessage(w,'presence:online');
+  close(phone);
+  close(tablet);
+  assert.equal(viewers[0].messages.at(-1)?.status,'online');
+  await group.webSocketMessage(desktop,'presence:idle:0');
+  assert.equal(viewers[0].messages.at(-1)?.status,'idle');
+  await group.webSocketMessage(desktop,'presence:online');
+  assert.equal(viewers[0].messages.at(-1)?.status,'online');
+  close(desktop);
+  assert.equal(viewers[0].messages.at(-1)?.status,'offline');
+  assert.equal(viewers[0].messages.at(-1)?.lastSeen,Math.floor(clock/1000));
+  for(const viewer of viewers)assert.deepEqual(viewer.messages.map(x=>x.status),['online','idle','online','offline']);
+  const frames=viewers.flatMap(w=>w.messages);
+  assert.equal(frames.length,120);
+  console.log('three source and thirty observer sockets',JSON.stringify({
+   frames:frames.length,bytes:frames.reduce((sum,frame)=>sum+Buffer.byteLength(JSON.stringify(frame)),0),
+   firstViewer:viewers[0].messages.map(x=>x.status),ms:Math.round(performance.now()-started)
+  }));
+ }finally{Date.now=now}
+}
+
+{
+ const now=Date.now;
+ let time=clock;
+ Date.now=()=>time;
+ try{
+  const first=socket({uid:'first',friends:['member'],presenceHistory:true});
+  const second=socket({uid:'second',friends:['member'],presenceHistory:true});
+  const desktop=socket({uid:'member',friends:['first','second'],presenceLease:true});
+  const phone=socket({uid:'member',friends:['first'],presenceLease:true});
+  const group=new DirectSignals({...signals.state,getWebSockets:()=>[first,second,desktop,phone]},{});
+  await group.webSocketMessage(desktop,'presence:online');
+  time+=2500;
+  await group.webSocketMessage(phone,'presence:online');
+  assert.equal(first.messages.length,2,'the later expiry must be delivered');
+  assert.equal(second.messages.length,1,'an older audience on another device cannot grant presence');
+  desktop.readyState=3;
+  group.webSocketClose(desktop);
+  assert.equal(first.messages.length,2,'the surviving visible device is still online');
+  assert.deepEqual(second.messages.map(x=>[x.status,x.lastSeen]),[['online',undefined],['offline',undefined]]);
+  phone.readyState=3;
+  group.webSocketClose(phone);
+  assert.equal(first.messages.at(-1).status,'offline');
+  assert.equal(first.messages.at(-1).lastSeen,Math.floor(time/1000));
+ }finally{Date.now=now}
+ console.log('Longer deadlines are sent, sibling permissions are evaluated per recipient, and only final close records last online');
+}
+
+{
+ const recipient=socket({uid:'viewer',friends:['member']});
+ const group=new DirectSignals(signals.state,{});
+ const send=(ttl,now=clock)=>group.sendPresenceDelta(recipient,'member','online',clock+ttl,undefined,now);
+ send(60000);
+ send(60500);
+ assert.equal(recipient.messages.length,1);
+ send(60999);
+ assert.equal(recipient.messages.length,1);
+ send(61001);
+ assert.equal(recipient.messages.at(-1).ttl,62,'sub-second suppression does not accumulate');
+ send(61600,clock+60900);
+ assert.equal(recipient.messages.at(-1).ttl,1,'a deadline change near expiry is sent');
+
+ const startsFresh=socket({uid:'viewer',friends:['member']});
+ const deliver=startsFresh.send;
+ startsFresh.send=()=>{throw Error('socket interrupted')};
+ group.sendPresenceDelta(startsFresh,'member','online',clock+60000,undefined,clock);
+ startsFresh.send=deliver;
+ group.sendPresenceDelta(startsFresh,'member','online',clock+60000,undefined,clock);
+ assert.equal(startsFresh.messages.length,1,'a failed send never updates the deduplication state');
+ console.log('TTL rounding, imminent expiry, new sockets and failed sends verified');
+}
+
+{
+ const now=Date.now;
+ Date.now=()=>clock;
+ try{
+  const viewer=socket({uid:'viewer',friends:['member'],presenceHistory:true});
+  const devices=['one','two'].map(device=>socket({uid:'member',device,friends:['viewer'],presenceLease:true}));
+  const group=new DirectSignals({...signals.state,getWebSockets:()=>[viewer,...devices]},{});
+  for(const device of devices)await group.webSocketMessage(device,'presence:online');
+  for(const device of devices)device.readyState=3;
+  for(const device of devices)group.webSocketClose(device);
+  assert.deepEqual(viewer.messages.map(frame=>frame.status),['online','offline']);
+  assert.equal(viewer.messages[1].lastSeen,Math.floor(clock/1000));
+ }finally{Date.now=now}
+ console.log('Simultaneous close events publish one offline update');
+}

@@ -8,7 +8,7 @@ import {settleSession} from './session-finish.mjs';
 import {moderate,submitCase,config,permitted,statusFor} from './moderator.mjs';
 import {authorize,authority} from './authority.mjs';
 import {erase} from './erase.mjs';
-import {presenceAudience,presenceLease,presenceRemaining,presenceSnapshotInterval,socketStatus} from './presence.mjs';
+import {presenceAudience,presenceDeliveryLimit,presenceLease,presenceRemaining,presenceSnapshotInterval,socketStatus} from './presence.mjs';
 import {NextPush} from './next-push.ts';
 import {control,report,pruneDiagnostics,blocked,revoke} from './control.mjs';
 import {channelFiles} from './channel-files.mjs';
@@ -67,19 +67,40 @@ export class DirectSignals{
   if(s.presenceStatus==='idle')return Math.min(now,s.presenceAt);
   if(s.presenceStatus==='online'||!s.presenceLease)return now;
  }
+ sentPresence=new WeakMap();
+ sendPresenceDelta(ws,uid,status,until,lastSeen,now){
+  const delivered=this.sentPresence.get(ws)??new Map();
+  const previous=delivered.get(uid);
+  // TTL travels in seconds. Compare against the last sent deadline so that
+  // sub-second changes cannot accumulate, and never hide an imminent expiry.
+  if(previous?.status===status&&(status==='offline'?
+   (lastSeen??-1)<=(previous.lastSeen??-1):previous.until>now+1000&&Math.abs(previous.until-until)<1000))return;
+  try{
+   ws.send(JSON.stringify({presence:[],uid,status,connected:status!=='offline',
+    ttl:Math.ceil(Math.max(0,until-now)/1000),lastSeen}));
+  }catch{return}
+  // Keep the last delivered state on this socket. A new or hibernated
+  // connection can safely receive an extra event.
+  delivered.delete(uid);
+  delivered.set(uid,{status,until,lastSeen});
+  if(delivered.size>presenceDeliveryLimit)delivered.delete(delivered.keys().next().value);
+  this.sentPresence.set(ws,delivered);
+ }
  presence(ws,closing=false,snapshotOnly=false,lastOnline){
   const a=ws.deserializeAttachment();
   if(!a?.friends)return;
   const now=Date.now();
   const peers=this.state.getWebSockets().filter(w=>w!==ws&&w.readyState===1);
-  const presence=new Map();
+  const presence=new Map(),devices=[];
   for(const w of peers){
    const b=w.deserializeAttachment(),status=socketStatus(b,now);
    if(b?.uid!==a.uid&&!b?.friends?.includes(a.uid))continue;
    if(status==='offline')continue;
+   const remaining=presenceRemaining(b,now);
    const previous=presence.get(b.uid);
    presence.set(b.uid,{status:status==='online'||previous?.status==='online'?'online':'idle',
-    remaining:Math.max(previous?.remaining??0,presenceRemaining(b,now))});
+    remaining:Math.max(previous?.remaining??0,remaining)});
+   if(!snapshotOnly&&b.uid===a.uid)devices.push({audience:new Set(b.friends),status,remaining});
   }
   if(!closing)try{
    const seen=a.friends.filter(uid=>presence.has(uid));
@@ -90,21 +111,37 @@ export class DirectSignals{
    }catch{}
    ws.send(JSON.stringify({presence:seen,away:seen.filter(uid=>presence.get(uid).status==='idle'),
     ttl:seen.map(uid=>Math.ceil(presence.get(uid).remaining/1000)),lastSeen}));
+   this.sentPresence.set(ws,new Map(seen.slice(0,presenceDeliveryLimit).map(uid=>{
+    const {status,remaining}=presence.get(uid);
+    return [uid,{status,until:now+remaining}];
+   })));
    ws.serializeAttachment({...a,presenceSnapshotAt:now});
   }catch{}
   if(snapshotOnly)return;
   const own=closing?'offline':socketStatus(a,now);
-  const other=presence.get(a.uid);
-  const others=other?.status??'offline';
-  const status=own==='online'||others==='online'?'online':own==='idle'||others==='idle'?'idle':'offline';
-  const ttl=Math.ceil(Math.max(own==='offline'?0:presenceRemaining(a,now),other?.remaining??0)/1000);
-  const seen=status==='offline'&&Number.isFinite(lastOnline)?Math.floor(lastOnline/1000):undefined;
+  const audience=new Set(a.friends);
+  if(own!=='offline')devices.push({audience,status:own,remaining:presenceRemaining(a,now)});
+  const seen=!devices.length&&Number.isFinite(lastOnline)?Math.floor(lastOnline/1000):undefined;
   if(seen!==undefined)try{
    this.presenceHistory.exec('INSERT INTO last_online(uid,seen) VALUES (?,?) ON CONFLICT(uid) DO UPDATE SET seen=excluded.seen WHERE excluded.seen>=last_online.seen+60',a.uid,seen);
   }catch{}
+  const states=new Map();
   for(const w of peers){
    const b=w.deserializeAttachment();
-   if(a.friends.includes(b?.uid)&&b?.friends?.includes(a.uid))try{w.send(JSON.stringify({presence:[],uid:a.uid,status,connected:status!=='offline',ttl,lastSeen:b.presenceHistory?seen:undefined}))}catch{}
+   if(!audience.has(b?.uid)||!b?.friends?.includes(a.uid))continue;
+   let visible=states.get(b.uid);
+   if(!visible){
+    // Each contributing device must be visible to this recipient, as in the snapshot.
+    let status='offline',remaining=0;
+    for(const device of devices){
+     if(!device.audience.has(b.uid))continue;
+     status=status==='online'||device.status==='online'?'online':'idle';
+     remaining=Math.max(remaining,device.remaining);
+    }
+    visible={status,until:remaining?now+remaining:0};
+    states.set(b.uid,visible);
+   }
+   this.sendPresenceDelta(w,a.uid,visible.status,visible.until,b.presenceHistory?seen:undefined,now);
   }
  }
  async fetch(req){

@@ -2,6 +2,7 @@ export const presenceLease=210000;
 export const presencePulse=90000;
 export const presenceMaxAge=60*60000;
 export const presenceSnapshotInterval=45*60000;
+export const presenceDeliveryLimit=256;
 export const awayAfter=15*60000;
 export const offlineAfter=30*60000;
 

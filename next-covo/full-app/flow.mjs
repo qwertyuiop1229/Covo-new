@@ -310,6 +310,40 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
    await visibility(false);
    await mail.locator('body[data-friend-status=online]').waitFor({timeout:5000});
    console.log('hidden tab immediately disappeared from friend presence and resumed on return');
+   const foreground=()=>{
+    Object.defineProperty(document,'hasFocus',{configurable:true,value:()=>true});
+    Object.defineProperty(document,'hidden',{configurable:true,value:false});
+   };
+   await g.evaluate(foreground);
+   await g.evaluate(()=>window.dispatchEvent(new Event('focus')));
+   const sibling=await g.context().newPage();
+   try{
+    await sibling.addInitScript(foreground);
+    const activeSocket=sibling.waitForEvent('websocket',{predicate:ws=>ws.url().endsWith('/watch')});
+    const activePresence=activeSocket.then(ws=>ws.waitForEvent('framesent',{predicate:frame=>frame.payload.startsWith('presence:online')}));
+    await sibling.goto(g.url());
+    await activePresence;
+    await sibling.locator('.covo-app-shell').first().waitFor();
+    await mail.evaluate(()=>{
+     document.body.dataset.offlineEvents='0';
+     window.addEventListener('next-signal',event=>{
+      if(event.detail.name==='dev'&&event.detail.status==='offline')
+       document.body.dataset.offlineEvents=String(Number(document.body.dataset.offlineEvents)+1);
+     });
+    });
+    await sibling.close();
+    await mail.locator('body[data-friend-status=online][data-offline-events="0"]').waitFor();
+    await visibility(true);
+    await mail.locator('body[data-friend-status=offline][data-offline-events="1"]').waitFor();
+    await g.bringToFront();
+    await g.evaluate(()=>{delete document.hasFocus;delete document.hidden;window.dispatchEvent(new Event('focus'))});
+    await visibility(false);
+    await mail.locator('body[data-friend-status=online]').waitFor();
+    console.log('Closing a second live browser tab preserved presence; the last active tab produced one offline update');
+   }finally{
+    if(!sibling.isClosed())await sibling.close();
+    await g.evaluate(()=>{delete document.hasFocus;delete document.hidden});
+   }
   }
  }
  const open=async(p,name)=>p.locator('.covo-dm-item .covo-directory-row').filter({hasText:name}).first().click();

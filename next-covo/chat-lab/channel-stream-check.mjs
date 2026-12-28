@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 const {Miniflare,convertV4MiniflareOptions}=createRequire(new URL('../../cloudflare-worker/package.json',import.meta.url))('miniflare');
 const cls=readFileSync('live-worker.mjs','utf8').split('export class DirectSignals')[1].split('export default')[0].replace(/this.env.DIRECT.prepare.*?\.first\(\)/,'Promise.resolve({epoch:4,revision:1})');
-const script=readFileSync('channel-push.mjs','utf8')+'\nconst permitted=()=>true,generation=async token=>{if(!token)throw Error();return token},session=JSON.parse,blocked=async()=>false,NextPush=class{purge(){}},policy=()=>({});export class DirectSignals'+cls+
+const script=readFileSync('channel-push.mjs','utf8')+'\n'+readFileSync('presence.mjs','utf8').replace(/^export /gm,'')+'\nconst permitted=()=>true,generation=async token=>{if(!token)throw Error();return token},session=JSON.parse,blocked=async()=>false,NextPush=class{purge(){}},policy=()=>({});export class DirectSignals'+cls+
  'export default {fetch(req,env){return env.SIGNALS.get(env.SIGNALS.idFromName("lab")).fetch(req)}}';
 const mf=new Miniflare(convertV4MiniflareOptions({cf:false,host:'127.0.0.1',modules:true,script,compatibilityDate:'2026-01-01',
  bindings:{CHANNEL_STREAM:'test'},durableObjects:{SIGNALS:{className:'DirectSignals',useSQLite:true}},durableObjectsPersist:false}));
@@ -63,4 +63,49 @@ try{
  console.log('older socket closed and newer session retained');
  times.sort((a,b)=>a-b);
  console.log('local DO 60 sockets deliveries',times.length,'p95 ms',times[Math.floor(times.length*.95)],'max',times.at(-1));
-}finally{for(const ws of sockets)ws.close();await mf.dispose()}
+
+ async function presenceSocket(uid,device,friends){
+  const client=crypto.randomUUID();
+  const {webSocket:ws}=await mf.dispatchFetch(url,{headers:{Upgrade:'websocket'}});
+  ws.accept();sockets.push(ws);
+  const ready=next(ws);
+  ws.send(JSON.stringify({token:JSON.stringify({uid,device,parent:device,at:100}),
+   body:JSON.stringify({op:'watch',client,social:true,presenceLease:true,presenceHistory:true})}));
+  assert.equal(await ready,null);
+  const snapshot=next(ws);
+  await post({roster:{uid,client,friends,hidden:false}});
+  assert.ok(Array.isArray((await snapshot).presence));
+  return ws;
+ }
+ const desktop=await presenceSocket('multi','desktop',['observer']);
+ const phone=await presenceSocket('multi','phone',['observer']);
+ const observer=await presenceSocket('observer','browser',['multi']);
+ const observerStates=[];
+ observer.addEventListener('message',event=>{
+  const frame=JSON.parse(event.data);
+  if(frame.uid==='multi')observerStates.push(frame.status);
+ });
+ const edge=next(observer);
+ desktop.send('presence:online');
+ assert.equal((await edge).status,'online');
+ const phoneSnapshot=next(phone);
+ phone.send('presence:online');
+ await phoneSnapshot;
+ const phoneClosed=new Promise(resolve=>phone.addEventListener('close',resolve,{once:true}));
+ phone.close(1000);
+ await phoneClosed;
+ const idle=next(observer);
+ desktop.send('presence:idle');
+ assert.equal((await idle).status,'idle');
+ const offline=next(observer);
+ desktop.close(1000);
+ const last=await offline;
+ assert.equal(last.status,'offline');
+ assert.equal(last.connected,false);
+ assert.ok(Number.isSafeInteger(last.lastSeen));
+ assert.deepEqual(observerStates,['online','idle','offline']);
+ console.log('Real DO sockets keep shared presence when one device closes and update immediately on idle and final close');
+}finally{
+ for(const ws of sockets)if(ws.readyState<2)ws.close();
+ await mf.dispose();
+}
