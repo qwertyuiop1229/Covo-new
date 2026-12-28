@@ -1,6 +1,7 @@
 import {isolated} from './fixture.mjs';
 import {presenceAudience} from './presence.mjs';
 import {dispatch} from './direct-core.mjs';
+import {guildIconTag} from './guild-icons.mjs';
 import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 const sql=file=>readFileSync(file,'utf8');
@@ -32,6 +33,45 @@ await isolated(async(store,mf,restart)=>{
  assert.equal((await api('u0','create',{title:'room',icon:'data:image/webp;base64,AAAA'})).error,'image');
  assert.deepEqual(await run('SELECT id FROM guilds WHERE id=?',room),[]);
  assert.equal((await api('u0','create',{title:'room'})).room,room);
+ {
+  const icon='data:image/webp;base64,'+'ABCD'.repeat(1940);
+  await run('UPDATE guilds SET icon=? WHERE id=?',icon,room);
+  const tag=await guildIconTag(icon);
+  const metrics=[],snapshots=[];
+  for(const known of [false,true]){
+   const commands=[
+    {op:'list',social:true,directory:true,prepareDevices:true,...(known?{iconTags:{[room]:tag}}:{})},
+    {op:'guild',cmd:'show',room,...(known?{iconTag:tag}:{})}
+   ];
+   store.reset();
+   const start=performance.now();
+   const list=await dispatch(store,()=>{},session('u0'),commands[0]);
+   const overview=await dispatch(store,()=>{},session('u0'),commands[1]);
+   const bytes=rows=>rows.reduce((total,row)=>total+Buffer.byteLength(JSON.stringify(row)),0);
+   metrics.push({requests:commands.length,requestBytes:bytes(commands),responseBytes:bytes([list,overview]),
+    reads:store.reads,writes:store.writes,ms:Math.round(performance.now()-start)});
+   const item=list.guilds.find(row=>row.room===room);
+   assert.equal(item.icon,known?null:icon);
+   assert.equal(overview.icon,known?null:icon);
+   item.icon??=icon;
+   overview.icon??=icon;
+   snapshots.push([list,overview]);
+  }
+  assert.deepEqual(snapshots[0],snapshots[1]);
+  assert.equal(metrics[0].reads,metrics[1].reads);
+  assert.equal(metrics[0].writes,metrics[1].writes);
+  assert.ok(metrics[1].responseBytes+metrics[1].requestBytes<metrics[0].responseBytes+metrics[0].requestBytes);
+  console.log('Reconnecting directory plus overview, full vs cached server icons',JSON.stringify(metrics));
+  assert.equal((await api('u1','index',{iconTags:{[room]:tag}})).rows.some(row=>row.room===room),false);
+  await deny(api('u1','show',{iconTag:tag}));
+  // The content is checked even when the identifier and revision match.
+  await run('UPDATE guilds SET icon=? WHERE id=?',icon+'ABCD',room);
+  assert.equal((await api('u0','show',{iconTag:tag})).icon,icon+'ABCD');
+  assert.equal((await api('u0','index',{iconTags:{[room]:tag}})).rows[0].icon,icon+'ABCD');
+  await run("UPDATE guilds SET icon='' WHERE id=?",room);
+  assert.equal((await api('u0','show',{iconTag:tag})).icon,'');
+  assert.equal((await api('u0','index',{iconTags:{[room]:tag}})).rows[0].icon,'');
+ }
  const overview={title:'room',description:'設定',accent:'#123456',rev:await rev()};
  await deny(api('u1','overview',overview));
  await deny(api('u0','overview',{...overview,description:'x'.repeat(241)}));

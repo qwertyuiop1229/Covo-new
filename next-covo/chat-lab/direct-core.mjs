@@ -82,7 +82,7 @@ export async function dispatch(store,notify,s,p){
      JOIN devices d ON d.id=l.device AND d.revoked=0
      WHERE l.device<>?`,rooms,uid,device)).map(r=>r.room);
    }
-   const guilds=p.directory===true?(await guild(store,notify,s,{cmd:'index'})).rows:undefined;
+   const guilds=p.directory===true?(await guild(store,notify,s,{cmd:'index',iconTags:p.iconTags})).rows:undefined;
    if(p.social&&p.directory&&Array.isArray(p.cached)&&p.cached.length&&p.cached.length<=256){
     // Report only the caller's absent memberships. Never disclose whether the channel exists.
     me.absent=(await store.run(`SELECT value room FROM json_each(?) c

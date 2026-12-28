@@ -1,4 +1,5 @@
 import {profileImage} from './profile-image.mjs';
+import {guildIconTag} from './guild-icons.mjs';
 import {community,scheduled,powers} from './community.mjs';
 import {redeemShare,manageShare} from './guild-sharing.mjs';
 import {auditEntry} from './guild-audit.mjs';
@@ -10,6 +11,9 @@ const canInvite=`(EXISTS(SELECT 1 FROM guild_active ga WHERE ga.room=i.room AND 
  AND coalesce((SELECT max(f.id IS NULL) FROM team_grants a LEFT JOIN next_invite_flags f ON f.server=a.server AND f.id=a.role WHERE a.server=i.room AND a.uid=i.sender),1)))`;
 const changed={error:'membership'};
 const valid=x=>typeof x==='string'&&x.length>0&&x.length<=128;
+async function omitKnownIcon(row,tag){
+ if(row.icon&&typeof tag==='string'&&tag.length===43&&await guildIconTag(row.icon)===tag)row.icon=null;
+}
 export async function guild(store,notify,s,p){
  const {uid}=s,{cmd,room,target}=p;
  const q=(sql,...args)=>store.db.prepare(sql).bind(...args);
@@ -30,6 +34,9 @@ export async function guild(store,notify,s,p){
     WHERE t.server=a.room AND t.uid=a.uid
    ) ELSE 0 END manageRoles FROM guild_active a WHERE uid=? AND room LIKE 'srv/%'
    UNION ALL SELECT room,title,NULL,NULL,ticket,name,NULL accent,NULL icon,NULL ownerId,0 manageRoles FROM guild_pending i WHERE recipient=? AND ${canInvite}`,uid,uid);
+  const tags=p.iconTags;
+  if(tags&&typeof tags==='object'&&!Array.isArray(tags)&&Object.keys(tags).length<=64)
+   await Promise.all(rows.map(row=>omitKnownIcon(row,tags[row.room])));
   return {rows};
  }
  if(cmd==='create'){
@@ -122,6 +129,7 @@ export async function guild(store,notify,s,p){
     WHERE m.room=?2 AND EXISTS(SELECT 1 FROM guild_active WHERE room=?2 AND uid=?3)
      AND NOT EXISTS(SELECT 1 FROM blocks WHERE uid=?3 AND peer=n.uid)
      AND NOT EXISTS(SELECT 1 FROM blocks WHERE uid=n.uid AND peer=?3)`,JSON.stringify(versions),room,uid):undefined;
+   await omitKnownIcon(actor,p.iconTag);
    return {...actor,events,power,people,pending,channels,roles,grants,roleOrder,...(profiles?{profiles}:{})};
   }
   if(!valid(target)||actor.rev!==p.rev)return changed;

@@ -200,6 +200,12 @@ console.log('push settings, replacement and status are isolated by account and d
   assert.ok(await NextPush.prototype.send.call(push,endpoint,keys,first));
   assert.ok(size>0);
   assert.equal(attempts,2);
+  assert.ok((await push.settings('u','pc',{op:'status',endpoint})).enabled);
+  push.send=NextPush.prototype.send.bind(push);
+  db.exec('UPDATE subscribers SET last=0');
+  globalThis.fetch=async()=>new Response(null,{status:410});
+  await assert.rejects(push.settings('u','pc',{op:'test',endpoint}),/delivery/);
+  assert.deepEqual(await push.settings('u','pc',{op:'status',endpoint}),{enabled:false,routing:false});
  }finally{globalThis.fetch=real}
- console.log('delayed push and reverse order, wrong token, empty, deletion, encrypted bytes',size);
+ console.log('delayed push, notification routing, temporary failure retry and expired endpoint removal passed',size);
 }

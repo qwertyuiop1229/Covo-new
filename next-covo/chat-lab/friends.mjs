@@ -1,3 +1,4 @@
+import {guildIconTag} from './guild-icons.mjs';
 import {retryFinish} from '../admission/retry-finish.ts';
 import {decodeSecureMessageAction} from '../../src/utils/secureMessageActions.ts';
 import {roomCode} from '../full-app/history-key.ts';
@@ -116,10 +117,28 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   }
  };
  const guildProfiles=new Map();
+ const iconTags=new WeakMap();
  async function call(op,fields={},signal,binary){
   const withProfiles=op==='guild'&&(fields.cmd==='show'||fields.view);
   const cachedProfiles=withProfiles?{...me?.profiles,...guildProfiles.get(fields.room)}:undefined;
   if(cachedProfiles)fields={...fields,profileVersions:Object.fromEntries(Object.entries(cachedProfiles).slice(-300).map(([id,p])=>[id,p.version]))};
+  const index=op==='list'&&fields.directory||op==='guild'&&fields.cmd==='index';
+  const show=op==='guild'&&fields.cmd==='show';
+  const icons=new Map();
+  if(index||show){
+   const known=(guilds??[]).filter(item=>!item.ticket&&item.icon&&(!show||item.room===fields.room)).slice(0,64);
+   const tags=await Promise.all(known.map(item=>{
+    const icon=item.icon;
+    let cached=iconTags.get(item);
+    if(cached?.icon!==icon){
+     cached={icon,tag:guildIconTag(icon)};
+     iconTags.set(item,cached);
+    }
+    icons.set(item.room,icon);
+    return cached.tag;
+   }));
+   if(tags.length)fields=show?{...fields,iconTag:tags[0]}:{...fields,iconTags:Object.fromEntries(known.map((item,i)=>[item.room,tags[i]]))};
+  }
   const token=await user.getIdToken(),body=JSON.stringify({op,...fields,...(['channel','watch','list','pull','dmAction','send','guild','typing'].includes(op)&&parent?{certificate:{keys:parent.keys,status:parent.status,email:parent.email,provider:parent.provider,signature:parent.signature,created:{seconds:parent.created.seconds,nanoseconds:parent.created.nanoseconds}}}:{})});
   const proof=await prove(key,JSON.stringify(['friends-v1',token,body]));
   const production=location.origin==='https://covo-talk.web.app';
@@ -153,6 +172,14 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   if(op==='file'&&fields.cmd==='get')return r.arrayBuffer();
   const result=await r.json();
   const view=result.view??result;
+  if(icons.size){
+   // Only decorate authorized rows sent by the server. A removed icon is an empty string.
+   const rows=show?[view]:op==='list'?view.guilds:view.rows;
+   for(const row of rows??[]){
+    const icon=icons.get(show?fields.room:row.room);
+    if(!row.ticket&&row.icon===null&&icon)row.icon=icon;
+   }
+  }
   if(withProfiles&&Array.isArray(view.profiles)){
    const profiles=Object.fromEntries(view.profiles.flatMap(row=>{
     const cached=cachedProfiles[row.uid];

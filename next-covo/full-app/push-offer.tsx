@@ -22,15 +22,21 @@ export function PushOffer({uid}:{uid:string}){
     return;
    }
    if(sub&&(savedPush(user)||await registeredPush(user)))return;
-   if(alive&&auth.currentUser===user)setOpen(true);
+   if(alive&&auth.currentUser===user&&!sessionStorage.getItem(key))setOpen(true);
   }
   function whenVisible(){
    if(document.hidden)return;
    document.removeEventListener('visibilitychange',whenVisible);
    void offer().catch(()=>{});
   }
+  const enabled=()=>{if(auth.currentUser===user&&savedPush(user))close()};
+  window.addEventListener('next-push-enabled',enabled);
   void offer().catch(()=>{});
-  return ()=>{alive=false;document.removeEventListener('visibilitychange',whenVisible)};
+  return ()=>{
+   alive=false;
+   window.removeEventListener('next-push-enabled',enabled);
+   document.removeEventListener('visibilitychange',whenVisible);
+  };
  },[uid,key]);
 
  function close(){

@@ -15,6 +15,15 @@ async function measureChatOpen(page,kind,open,marker){
  try{
   await open();
   await marker.waitFor();
+ }catch(error){
+  console.log('chat open failed',kind,await Promise.all(calls.map(async ({request,op})=>{
+   const response=await request.response();
+   const data=await response?.json().catch(()=>null);
+   const history=data?.history??data;
+   return {op,status:response?.status(),after:request.postDataJSON().history?.after,
+    page:history?.page?.length,last:history?.last,reset:history?.reset};
+  })),await page.evaluate(()=>({online:navigator.onLine,hidden:document.hidden})));
+  throw error;
  }finally{page.off('request',collect)}
  const visibleMs=Math.round(performance.now()-started);
  const responses=await Promise.all(calls.map(async({request})=>(await (await request.response()).body()).length));
@@ -1533,6 +1542,19 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
   const original=mail.getByRole('log').getByText('サーバーテストB',{exact:true});
   const baseline=process.env.COVO_GUILD_HISTORY_BASELINE==='1';
   const opened=[],resumed=[];
+  const target=(await liveTest.db.prepare('SELECT id FROM guilds WHERE title=?').bind(serverTitle).first()).id;
+  await liveTest.db.prepare('UPDATE guilds SET icon=? WHERE id=?').bind(savedIcon,target).run();
+  const matchingIcon=mail.locator('.dc-server-icon').and(mail.getByRole('button',{name:serverTitle,exact:true})).locator('img');
+  const iconResponses=[];
+  const collectIcon=response=>{
+   const request=response.request();
+   if(request.method()!=='POST'||!request.url().endsWith(':8795/direct'))return;
+   const body=request.postDataJSON();
+   if(body.op==='list'&&body.iconTags?.[target])iconResponses.push(response.json().then(result=>
+    result.guilds.find(row=>row.room===target)?.icon));
+   if(body.op==='guild'&&body.cmd==='show'&&body.room===target&&body.iconTag)iconResponses.push(response.json().then(result=>result.icon));
+  };
+  mail.on('response',collectIcon);
   for(let i=0;i<5;i++){
    await mail.getByRole('button',{name:'ダイレクトメッセージ',exact:true}).first().click();
    await original.waitFor({state:'hidden'});
@@ -1542,15 +1564,34 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
    await mail.context().setOffline(true);
    await mail.evaluate(()=>window.dispatchEvent(new Event('offline')));
    const body='回線復帰の計測 '+i;
+   if(!baseline&&i===2){
+    await liveTest.db.prepare('UPDATE guilds SET rev=rev+1 WHERE id=?').bind(target).run();
+    // The revision trigger rotates the channel epoch. Let the sending tab reload it
+    // while the receiving tab remains offline.
+    await g.reload();
+    await g.getByRole('log').getByText('サーバーテストB',{exact:true}).waitFor();
+   }
+   const committed=g.waitForResponse(response=>{
+    const request=response.request();
+    if(request.method()!=='POST'||!request.url().endsWith(':8795/direct'))return false;
+    const data=request.postDataJSON();
+    return data.op==='channel'&&data.cmd==='publish'&&data.room===target;
+   });
    await post(g,body);
+   const published=await (await committed).json();
+   assert.ok(!published.error&&published.page.length,'The sender must commit before the offline reader reconnects');
    await g.getByRole('log').getByText(body,{exact:true}).waitFor();
    const latest=mail.getByRole('log').getByText(body,{exact:true});
    const result=await measureChatOpen(mail,'server-resume',()=>mail.context().setOffline(false),latest);
    const expected=baseline?['list','guild/show','channel/history']:['list','guild/show+history'];
    assert.deepEqual(result.calls.slice(0,expected.length),expected);
    if(!baseline)assert.deepEqual(result.calls,expected);
+   if(!baseline)assert.equal(await matchingIcon.getAttribute('src'),savedIcon);
    resumed.push(result);
   }
+  mail.off('response',collectIcon);
+  const reused=await Promise.all(iconResponses);
+  if(!baseline)assert.ok(reused.length>=10&&reused.every(icon=>icon===null));
   for(const [kind,samples] of [['open',opened],['resume',resumed]]){
    const median=field=>samples.map(sample=>sample[field]).sort((a,b)=>a-b)[2];
    console.log('guild history '+kind+' median',JSON.stringify({samples:samples.length,calls:samples.map(sample=>sample.calls.length),
@@ -2104,11 +2145,51 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await mail.getByRole('button',{name:'アプリ情報',exact:true}).click();
  await mail.getByRole('button',{name:'通知',exact:true}).last().click();
  await mail.waitForFunction(()=>JSON.parse(localStorage.getItem('next-push-v1')||'null')?.endpoint);
+ const pushRoute='http://127.0.0.1:8795/direct';
+ let expiredStatus=0;
+ const expirePush=async route=>{
+  const request=route.request();
+  const body=request.method()==='POST'?request.postDataJSON():null;
+  const headers={'Access-Control-Allow-Origin':new URL(mail.url()).origin};
+  if(body?.op==='push'&&body.data.op==='test')return route.fulfill({status:403,headers});
+  if(body?.op==='push'&&body.data.op==='status'&&expiredStatus++<2)
+   return route.fulfill({json:{enabled:false,routing:false},headers});
+  return route.fallback();
+ };
+ const oldEndpoint=await mail.evaluate(()=>JSON.parse(localStorage.getItem('next-push-v1')).endpoint);
+ await mail.route(pushRoute,expirePush);
+ await mail.getByRole('button',{name:'テスト通知を送る',exact:true}).click();
+ await mail.getByText('この端末の通知登録が無効になりました。もう一度有効にしてください。').waitFor();
+ const enableAgain=mail.getByRole('button',{name:'通知を有効にする',exact:true});
+ await enableAgain.click();
+ await removePush.waitFor();
+ await mail.unroute(pushRoute,expirePush);
+ assert.notEqual(await mail.evaluate(()=>JSON.parse(localStorage.getItem('next-push-v1')).endpoint),oldEndpoint);
+ const pushPermission=permission=>mail.evaluate(value=>{
+  sessionStorage.setItem('mock-push-permission',value);
+  window.dispatchEvent(new FocusEvent('focus'));
+ },permission);
+ await pushPermission('denied');
+ await enableAgain.waitFor();
+ await pushPermission('granted');
+ await removePush.waitFor();
  await removePush.click();
  await mail.getByRole('button',{name:'通知を有効にする',exact:true}).waitFor();
- assert.deepEqual(pushCalls,['key','save','status','status','remove']);
+ assert.deepEqual(pushCalls,['key','save','status','status','test','status','key','status','save','status','remove']);
  mail.off('request',collectPush);
- console.log('push offer, permission before remote save, persistence after reload, and removal passed');
+ await mail.evaluate(()=>{
+  for(const key of Object.keys(sessionStorage))if(key.startsWith('next-push-offer/'))sessionStorage.removeItem(key);
+ });
+ await mail.reload();
+ await pushOffer.waitFor();
+ await mail.locator('.covo-app-shell').getByLabel('ユーザー設定',{exact:true}).click();
+ await mail.getByRole('button',{name:'通知',exact:true}).last().click();
+ await enableAgain.click();
+ await removePush.waitFor();
+ await mail.locator('.covo-push-offer').waitFor({state:'detached'});
+ await removePush.click();
+ await enableAgain.waitFor();
+ console.log('push offer, permission changes, expiry, recovery, settings enrollment and removal passed');
  await mail.getByRole('button',{name:'アプリ情報',exact:true}).click();
  const releaseRoute='**/release.json';
  const {version}=JSON.parse(readFileSync(new URL('../../package.json',import.meta.url),'utf8'));

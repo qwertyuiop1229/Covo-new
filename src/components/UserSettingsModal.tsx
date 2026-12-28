@@ -396,6 +396,11 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
     if (tab !== 'notifications' || !firebaseUser || !isPushSupported()) return;
     if(pushBusy)return;
     const version=++pushVersion.current;
+    const permission=Notification.permission;
+    const checkPermission=()=>{
+      if(Notification.permission!==permission)setPushChanged(n=>n+1);
+    };
+    window.addEventListener('focus',checkPermission);
     const saved = savedPush(firebaseUser);
     setPushStatusNote(null);
     setCheckingPush(true);
@@ -409,7 +414,10 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
     }).catch(()=>{
       if(version===pushVersion.current) setPushStatusNote('通知の登録状態を確認できません。接続を確認して設定を開き直してください。');
     }).finally(()=>{if(version===pushVersion.current)setCheckingPush(false);});
-    return ()=>{++pushVersion.current;};
+    return ()=>{
+      ++pushVersion.current;
+      window.removeEventListener('focus',checkPermission);
+    };
   }, [tab, firebaseUser, pushChanged]);
 
   async function changePush(action:'enable'|'disable'|'test'|'update', next=choices) {
@@ -419,7 +427,10 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
     setPushStatusNote(null);
     try {
       const prefs={...next,quiet:me?.status==='dnd',muted:[...state.mutedServerIds,...state.mutedChannelIds].sort()};
-      if(action==='enable') await enablePush(firebaseUser,prefs);
+      if(action==='enable'){
+        await enablePush(firebaseUser,prefs);
+        window.dispatchEvent(new Event('next-push-enabled'));
+      }
       if(action==='disable') await unsubscribeFromWebPush(firebaseUser);
       if(action==='test') await testPush(firebaseUser);
       if(action==='update') await updatePush(firebaseUser,prefs);
@@ -430,7 +441,20 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
       if(error instanceof Error&&error.message==='push-owned-by-other-account'){
         setPushStatusNote('このブラウザーでは別のアカウントの通知が有効です。そのアカウントの通知設定から解除できます。');return;
       }
-      setPushStatusNote(typeof Notification!=='undefined'&&Notification.permission==='denied'?'ブラウザーのサイト設定から通知を許可してください。':'通知の設定や送信ができませんでした。接続を確認し、少し待ってから再試行してください。');
+      if(typeof Notification!=='undefined'&&Notification.permission==='denied'){
+        setPushSubscribed(false);
+        setPushStatusNote('ブラウザーのサイト設定から通知を許可してください。');
+        return;
+      }
+      if(action==='test'||action==='update'){
+        const enabled=await registeredPush(firebaseUser).catch(()=>null);
+        if(enabled===false){
+          setPushSubscribed(false);
+          setPushStatusNote('この端末の通知登録が無効になりました。もう一度有効にしてください。');
+          return;
+        }
+      }
+      setPushStatusNote('通知の設定や送信ができませんでした。接続を確認し、少し待ってから再試行してください。');
     } finally { setPushBusy(false); }
   }
 
