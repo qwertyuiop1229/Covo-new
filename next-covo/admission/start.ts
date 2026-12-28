@@ -1,3 +1,4 @@
+import {advanceSplash} from './splash';
 import {notificationAccount,selectedAccount,switchAccount} from './account-slots';
 import {openDeviceDialog} from './device-dialog';
 import {retryFinish} from './retry-finish';
@@ -757,6 +758,7 @@ async function refresh(){
   return admin(u,wantsConsole);
  }
  if(reviewer&&!personal)box.dataset.reviewer=u.uid;else delete box.dataset.reviewer;
+ advanceSplash(25);
  const ref=doc(db,'applications',u.uid);
  // A one-shot server read after waking the tab must not wait for the old
  // Firestore watch stream to recover.
@@ -832,6 +834,7 @@ async function refresh(){
   const nameFor=deviceNameField();
   button('管理者に申請する',()=>apply(nameFor),true);leave();return;
  }
+ advanceSplash(39);
  const entry=snapshot.data() as Entry;
  if(manual&&entry.provider!=='password-manual')return verification(u);
  if(entry.email!==u.email){screen('登録情報が変わっています','以前の申請内容を確認してください。');leave();return}
@@ -840,6 +843,7 @@ async function refresh(){
   screen('承認を確認できません','管理者に確認してください。この端末ではまだチャットを開けません。');
   button('もう一度確認',refresh);leave();return;
  }
+ advanceSplash(44);
  const vault=await store.read(u.uid);
  if(vault&&(entry as Entry&{retired?:string[]}).retired?.includes(vault.publicKeys.deviceId)){
   screen('この端末の利用は終了しました','最初の端末を交換したため、この登録ではチャットを開けません。新しい端末から利用してください。');leave();return;
@@ -1031,6 +1035,7 @@ async function chat(u:User,keys:Entry['keys'],key:CryptoKey,agreement:CryptoKey,
      document.head.append(link);
     }
    }
+   advanceSplash(50);
    const body=JSON.stringify({op:'app',...(bundled?{ui:true}:{})});
    let alternate=false;
    const request=async(forceRefresh=false)=>withRequestDeadline(listener.signal,async signal=>{
@@ -1067,6 +1072,7 @@ async function chat(u:User,keys:Entry['keys'],key:CryptoKey,agreement:CryptoKey,
     if(live()&&value?.error==='maintenance'&&value.service?.maintenance?.all){listener.abort();maintenanceScreen(u,value.service);return}
    }
    if(!response.ok)throw Error('access');
+   advanceSplash(63);
    const transportEndpoint=alternate?pagesStartup.replace(/\/startup$/,'/direct'):chatEndpoint;
    if(live())reportsEndpoint=transportEndpoint;
    const payload=bundled?await log.run('response',async()=>{
@@ -1078,11 +1084,13 @@ async function chat(u:User,keys:Entry['keys'],key:CryptoKey,agreement:CryptoKey,
    nameDiagnosticModule(url,'transport.js');
    try{
     if(!live())return;
+    advanceSplash(72);
     stage='startup-modules';
     const [{enter},workspace]=await Promise.all([log.run('transport',()=>import(url)),
      log.run<Pick<typeof import('../full-app/bridge'),'directory'>>('interface',()=>typeof PROTECTED_UI!=='undefined'&&PROTECTED_UI
       ?loadUi<typeof import('../full-app/bridge')>(payload!.workspace,'workspace'):import('./workspace'))]);
     if(live()){
+     advanceSplash(79);
      finishUiRecovery();
      stage='startup-workspace';
      delete box.closest('main')!.dataset.admissionStep;

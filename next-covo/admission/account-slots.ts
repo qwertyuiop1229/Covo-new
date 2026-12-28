@@ -1,3 +1,4 @@
+import {resetSplash} from './splash';
 import type {User} from 'firebase/auth';
 
 export const accountSlots = [0, 1, 2] as const;
@@ -47,6 +48,7 @@ export function switchAccount(slot: AccountSlot, notice?: {received:number;ticke
     sessionStorage.removeItem('next-notice');
     sessionStorage.removeItem('next-ticket');
   } catch { /* The URL also carries the selection. */ }
+  resetSplash();
   document.documentElement.setAttribute('data-covo-starting', '');
   // Revalidate the previous account if Back restores its old document from memory.
   window.addEventListener('pageshow', event => {

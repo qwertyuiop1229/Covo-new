@@ -1,3 +1,4 @@
+import {advanceSplash,releaseSplash} from './splash';
 import {releaseAsset} from '../../src/utils/appRelease';
 import {profileColors} from '../full-app/profile-colors';
 import {renderThread} from './thread';
@@ -101,19 +102,20 @@ export function mountDirectory(box:HTMLElement,uid:string,perform:WorkspaceProps
  mark.src="/covo-splash-mark.png";mark.alt="";mark.style.cssText="display:block;width:clamp(90px,14vw,124px);height:auto";startup.append(mark);
  const documentRoot=document.documentElement;
  let startupOwner:string|undefined;
- const finishStartup=()=>{
+ const finishStartup=(ready=false)=>{
   startupObserver.disconnect();
   if(startupOwner&&documentRoot.getAttribute('data-covo-workspace-starting')===startupOwner)
-   documentRoot.removeAttribute('data-covo-workspace-starting');
+   releaseSplash('data-covo-workspace-starting',ready);
  };
  let styled=false,committed=false,needsThread=false;
  const reveal=()=>{
   if(!styled||!committed||!startup.isConnected)return;
+  if(startupOwner)advanceSplash(92);
   // The full shell replaces the slot with its placeholder until the thread
   // stylesheet and first render are ready. Wait for the slot to return.
   if(needsThread&&(wrap.querySelector('[data-next-loading],[data-timeline-pending]')||
    !view.querySelector('slot[name="thread"]')||!wrap.querySelector('[data-timeline]')&&!hint.textContent?.trim()))return;
-  view.style.visibility="";startup.remove();finishStartup();
+  view.style.visibility="";startup.remove();finishStartup(true);
  };
  const startupObserver=new MutationObserver(reveal);
  css.onload=()=>{styled=true;reveal()};
@@ -165,6 +167,7 @@ export function mountDirectory(box:HTMLElement,uid:string,perform:WorkspaceProps
   supportsServerDirectory:true,
   holdStartup(){
    if(!startup.isConnected&&host.isConnected||startupOwner||!documentRoot.hasAttribute('data-covo-starting'))return;
+   advanceSplash(86);
    startupOwner=crypto.randomUUID();
    documentRoot.setAttribute('data-covo-workspace-starting',startupOwner);
   },

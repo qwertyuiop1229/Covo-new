@@ -12,10 +12,24 @@ html:is([data-covo-starting],[data-covo-workspace-starting]) [data-covo-splash]{
  background:var(--bg); isolation:isolate;overflow:hidden;pointer-events:auto;
 }
 [data-covo-splash]::before{content:"";position:absolute;inset:-22%;z-index:-1;background:radial-gradient(ellipse at 25% 20%,var(--glow),transparent 58%),radial-gradient(ellipse at 85% 85%,color-mix(in srgb,var(--glow) 72%,transparent),transparent 55%),var(--bg)}
-[data-covo-splash] img{display:block;width:clamp(90px,14vw,124px);height:auto}
+[data-covo-splash] span{display:grid;width:clamp(90px,14vw,124px)}
+[data-covo-splash] img{display:block;grid-area:1/1;width:100%;height:auto}
+[data-covo-splash] img:first-child{opacity:.24}
+[data-covo-splash] img+img{clip-path:inset(var(--remaining,100%) 0 0)}
+@media(prefers-color-scheme:light){
+ [data-covo-splash] span{filter:drop-shadow(0 2px 9px #25486f45) drop-shadow(0 0 1px #35567980)}
+ [data-covo-splash] img:first-child{filter:brightness(.42);opacity:.38}
+}
 @media(prefers-reduced-motion:no-preference){
- [data-covo-splash]::before{animation:covo-gradient-drift 26s ease-in-out infinite alternate}
- [data-covo-splash] img{animation:covo-start 220ms ease-out both}
+ [data-covo-splash]:not([data-complete])::before{animation:covo-gradient-drift 26s ease-in-out infinite alternate}
+ [data-covo-splash] span{animation:covo-start 220ms ease-out both}
+ [data-covo-splash] img+img{transition:clip-path 360ms cubic-bezier(.22,.68,.28,1)}
+ html:not([data-covo-starting],[data-covo-workspace-starting]) [data-covo-splash][data-complete]{
+  display:grid;place-items:center;position:fixed;inset:0;z-index:9999;isolation:isolate;overflow:hidden;
+  pointer-events:none;animation:covo-reveal 240ms ease-out forwards;
+ }
+ [data-covo-splash][data-complete] img+img{transition-duration:135ms}
+ @keyframes covo-reveal{0%,32%{opacity:1}100%{opacity:0;visibility:hidden}}
  @keyframes covo-gradient-drift{from{transform:translate3d(-3%,-2%,0)}to{transform:translate3d(5%,4%,0)}}
  @keyframes covo-start{from{opacity:.65}}
 }
@@ -219,7 +233,7 @@ main[data-auth-view="profile-setup"] form input { background:#191c22; color:var(
 main[data-auth-view="profile-setup"] details[data-devices] { border-top:1px solid #ffffff22; padding-top:12px; }
 main[data-auth-view="profile-setup"] article > p:empty { display:none; }
 </style>
-<div data-covo-splash role="status" aria-label="Covoを開いています"><img src="/covo-splash-mark.png" width="124" height="124" alt=""></div>
+<div data-covo-splash role="status" aria-label="Covoを開いています"><span><img src="/covo-splash-mark.png" width="124" height="124" alt=""><img src="/covo-splash-mark.png" width="124" height="124" alt=""></span></div>
 <main><header class="covo-admission-brand">Covo</header>
 <nav hidden aria-label="登録の進み具合"></nav>
 <section aria-live="polite">読み込んでいます…</section><p role="alert"></p>

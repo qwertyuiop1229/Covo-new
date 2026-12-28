@@ -721,7 +721,11 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   try{
    await mail.reload({waitUntil:'domcontentloaded'});
    await mail.locator('[data-timeline-pending]').waitFor({state:'attached',timeout:20000});
-   await mail.locator('[data-covo-splash]').waitFor({state:'visible'});
+   const splash=mail.locator('[data-covo-splash]');
+   await splash.waitFor({state:'visible'});
+   const progress=Number(await splash.getAttribute('data-progress'));
+   assert.ok(progress>=79&&progress<100,'progress waits for thread styles '+progress);
+   assert.equal(await mail.locator('main').isVisible(),false);
   }finally{
    releaseStyle();
    await Promise.all(routedStyles);
@@ -730,6 +734,7 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
  }else await mail.reload();
  await mail.getByRole('log').getByText('返信です',{exact:true}).waitFor();
  await mail.locator('[data-covo-splash]').waitFor({state:'hidden'});
+ if(process.env.COVO_PROTECTED_TEST==='1')assert.equal(await mail.locator('[data-covo-splash]').getAttribute('data-progress'),'100');
  console.log('Reload keeps splash visible until the restored DM is rendered');
  await click(mail,'ピン留め一覧');
  await mail.getByLabel('ピン留め済みのメッセージ').getByText(/返信です/).first().waitFor({timeout:5000});

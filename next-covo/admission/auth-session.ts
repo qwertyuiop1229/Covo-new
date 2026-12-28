@@ -1,3 +1,4 @@
+import {resetSplash,releaseSplash} from './splash';
 import {accountSlots,rememberAccount,rememberAccountSelection,savedAccount,selectedAccount,switchAccount,type AccountSlot} from './account-slots';
 import {getApps,initializeApp,type FirebaseOptions} from 'firebase/app';
 import {connectAuthEmulator,getAuth,signOut,type Auth} from 'firebase/auth';
@@ -28,8 +29,11 @@ export function otherChatUrl(){
  chat.hash='chat';
  return chat;
 }
-export const beginStartup=()=>document.documentElement.setAttribute('data-covo-starting','');
-export const finishStartup=()=>document.documentElement.removeAttribute('data-covo-starting');
+export const beginStartup=()=>{
+ if(!document.documentElement.hasAttribute('data-covo-starting'))resetSplash();
+ document.documentElement.setAttribute('data-covo-starting','');
+};
+export const finishStartup=()=>releaseSplash('data-covo-starting');
 
 export function startupError(){
  const main=document.querySelector('main')!;
