@@ -137,11 +137,18 @@ export async function channel(store,notify,s,p){
  const reset=p.revision!==undefined&&(revision!==p.revision||p.epoch!==epoch);
  const after=cmd!=='pins'&&!reset&&p.since===since&&Number.isSafeInteger(p.after)&&p.after>0?p.after:0;
  const before=!reset&&!after&&p.since===since&&Number.isSafeInteger(p.before)&&p.before>0?p.before:0;
+ // Seek through the unique (room,id) index. Keep the access check in the
+ // history statement and return no context for an invisible target.
+ const seek=cmd==='history'&&before&&typeof p.around==='string'&&p.around.length<=64;
+ const floor=cmd==='history'&&before&&!seek&&Number.isSafeInteger(p.floor)&&p.floor>0?p.floor:0;
+ const ascending=!!after||!!floor&&p.forward===true;
+ const limit=after||cmd==='history'&&before&&!seek&&p.scan===true?80:30;
+ const bound=seek?"min(?,(SELECT seq+16 FROM channel_posts WHERE room=? AND id=? AND body<>'' AND epoch>=? AND json_extract(boxes,?1) IS NOT NULL))":"?";
  const historySql=`SELECT (SELECT json_group_array(json_array(lh.name,l.mask)) FROM channel_likes l JOIN handles lh ON lh.uid=l.uid WHERE l.room=t.room AND l.seq=t.seq) likes,t.posted,t.likes_version,t.seq,t.reply,t.pinned,t.id,t.device,t.body,t.epoch,t.sig,k.pub,k.uid,h.name,json_extract(t.boxes,?) box${cmd==='pins'?'':",CASE WHEN k.uid=? THEN t.boxes END receiptBoxes"}
   FROM channel_posts t JOIN channel_keys k ON k.device=t.device JOIN handles h ON h.uid=k.uid
-  WHERE t.room=? ${cmd==='pins'?"AND t.pinned=1 AND json_extract(t.boxes,?1) IS NOT NULL":''} AND t.body<>'' AND t.epoch>=? AND t.seq${after?'>':'<'}? AND EXISTS(${access} AND epoch=? AND since=?)
-  ORDER BY t.seq ${after?'ASC':'DESC'} LIMIT ${after?81:31}`;
- const historyArgs=['$."'+device+'"',...(cmd==='pins'?[]:[uid]),room,since,after||before||Number.MAX_SAFE_INTEGER,...self,epoch,since];
+  WHERE t.room=? ${cmd==='pins'?"AND t.pinned=1 AND json_extract(t.boxes,?1) IS NOT NULL":''} AND t.body<>'' AND t.epoch>=? AND t.seq${after?'>':'<'}${bound}${floor?' AND t.seq>=?':''} AND EXISTS(${access} AND epoch=? AND since=?)
+  ORDER BY t.seq ${ascending?'ASC':'DESC'} LIMIT ${limit+1}`;
+ const historyArgs=['$."'+device+'"',...(cmd==='pins'?[]:[uid]),room,since,after||before||Number.MAX_SAFE_INTEGER,...(seek?[room,p.around,since]:floor?[floor]:[]),...self,epoch,since];
  const cursorSql=`SELECT s.uid,h.name,s.seq,s.observed epoch,s.device,s.since,
    (s.observed=? OR EXISTS(SELECT 1 FROM channel_posts t WHERE t.room=s.room AND t.seq=s.seq AND t.body<>'' AND json_extract(t.boxes,?) IS NOT NULL)) visible
    FROM channel_seen s JOIN members m ON m.room=s.room AND m.uid=s.uid AND m.since=s.since AND m.role NOT IN ('out','ban')
@@ -163,9 +170,8 @@ export async function channel(store,notify,s,p){
   rows=await run(historySql,...historyArgs);
   if(cmd==='publish'&&p.cursors)positions=await run(cursorSql,...cursorArgs);
  }
- const limit=after?80:30;
  const page=rows.slice(0,limit);
- if(!after)page.reverse();
+ if(!ascending)page.reverse();
  // An empty join may follow thousands of invisible or withdrawn rows.
  // Only take a cursor when no rows are eligible in the SAME statement.
  let last=page.at(-1)?.seq;
@@ -193,5 +199,7 @@ export async function channel(store,notify,s,p){
   return {...row,readers:[...readers]};
  });
  const cursors=positions?[...latest.values()]:undefined;
- return {rights,guildRevision,cursors,epoch,since,role,remaining:me.remaining,revision,reset,roster:epoch===p.epoch?undefined:roster,poolJoin:cmd==='history'&&epoch!==p.epoch?true:undefined,page:readable,first:page[0]?.seq,last,more:rows.length>limit};
+ const target=seek&&readable.find(row=>row.id===p.around);
+ const contextEnd=target?Math.min(before,target.seq+16):undefined;
+ return {contextEnd,rights,guildRevision,cursors,epoch,since,role,remaining:me.remaining,revision,reset,roster:epoch===p.epoch?undefined:roster,poolJoin:cmd==='history'&&epoch!==p.epoch?true:undefined,page:readable,first:page[0]?.seq,last,more:rows.length>limit};
 }

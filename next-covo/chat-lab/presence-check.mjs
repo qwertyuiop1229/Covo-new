@@ -230,6 +230,8 @@ console.log('Silent disconnect, 1-hour cap, multiple devices, and a snapshot onl
    const final=observer.messages.filter(frame=>!frame.uid).at(-1);
    assert.deepEqual(final.presence,['awake']);
    assert.deepEqual(final.lastSeen,[['gone',earlier]]);
+   await roster();await roster();
+   assert.equal(observer.messages.length,1);
   }
   const groups=restored.map(ws=>ws.messages.filter(frame=>!frame.uid));
   const frames=groups.flat();
@@ -239,6 +241,27 @@ console.log('Silent disconnect, 1-hour cap, multiple devices, and a snapshot onl
    counts:groups.map(group=>group.length),frames:frames.length,historyReads:reads,
    bytes:frames.reduce((sum,frame)=>sum+Buffer.byteLength(JSON.stringify(frame)),0)
   }));
+  const viewer=restored[0];
+  const refresh=()=>group.fetch(new Request('https://signals.internal/',{method:'POST',
+   body:JSON.stringify({roster:{uid:'returning',client:viewer.session.client,friends:['awake','gone'],hidden:false}})}));
+  live.session.friends=[];
+  await refresh();
+  assert.deepEqual(viewer.messages.at(-1).presence,[],'reciprocal access was revoked');
+  live.session.friends=['returning'];
+  const send=viewer.send;
+  viewer.send=()=>{throw Error('temporary failure')};
+  await refresh();
+  viewer.send=send;
+  await refresh();
+  assert.deepEqual(viewer.messages.at(-1).presence,['awake']);
+  assert.deepEqual(viewer.messages.at(-1).lastSeen,[['gone',earlier]]);
+  live.session.presenceStatus='idle';
+  await refresh();
+  assert.deepEqual(viewer.messages.at(-1).away,['awake']);
+  const deadline=viewer.messages.at(-1).ttl[0];
+  live.session.presenceAt-=5000;
+  await refresh();
+  assert.equal(viewer.messages.at(-1).ttl[0],deadline-5);
  }finally{Date.now=now}
 }
 

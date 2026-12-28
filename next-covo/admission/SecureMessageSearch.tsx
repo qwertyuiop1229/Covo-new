@@ -8,24 +8,56 @@ interface Message {
   text: string;
 }
 
+export type HistorySource = {
+  cursor: string;
+  seek(id:string): Promise<boolean>;
+  scan(): Promise<boolean>;
+  searching(active:boolean):void;
+};
+
 interface Props<T extends Message> {
+  history?: HistorySource;
   messages: readonly T[];
   author: (message: T) => string;
   jump: (id: string) => void;
 }
 
-export function SecureMessageSearch<T extends Message>({ messages, author, jump }: Props<T>) {
+export function SecureMessageSearch<T extends Message>({ messages, author, jump, history }: Props<T>) {
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [limit, setLimit] = useState(20);
+  const [failed, setFailed] = useState(false);
+  const [settled, setSettled] = useState('');
+  const [composing,setComposing] = useState(false);
   const hasQuery = Boolean(query.normalize('NFKC').trim());
   const matches = hasQuery ? searchDecryptedMessages(messages.map((message) => {
     const emoji = stickerEmoji(message.text);
     return emoji ? { ...message, text: emoji } : message;
   }), query) : [];
+
+  useEffect(() => {
+    setFailed(false);
+    if (!open || !hasQuery || composing) { setSettled(''); return; }
+    const timer = setTimeout(() => setSettled(query), 320);
+    return () => clearTimeout(timer);
+  }, [open,query,composing,hasQuery]);
+  // Look only as far as needed for the visible result page. The room queue
+  // rechecks the cursor if scrolling or another lookup already filled it.
+  const more = !!history && hasQuery && matches.length < limit;
+  useEffect(() => {
+    if (!open || !hasQuery || !history) return;
+    history.searching(true);
+    return () => history.searching(false);
+  }, [open,hasQuery,!!history]);
+  useEffect(() => {
+    if (!open || !history || !more || failed || settled!==query || composing) return;
+    let active=true;
+    history.scan().catch(()=>false).then(ok=>{if(active&&!ok)setFailed(true)});
+    return ()=>{active=false};
+  },[open,history?.cursor,more,failed,settled,query,composing]);
 
   useEffect(() => {
     if (!open) return;
@@ -62,16 +94,17 @@ export function SecureMessageSearch<T extends Message>({ messages, author, jump 
           <div className="flex shrink-0 items-center gap-2">
             <input autoFocus autoComplete="off" spellCheck={false} aria-label="メッセージ本文を検索"
               className="covo-field min-w-0 flex-1" placeholder="この会話のメッセージを検索"
-              maxLength={160} value={query} onChange={(event) => { setQuery(event.target.value); setLimit(20); }} />
+              onCompositionStart={()=>setComposing(true)} onCompositionEnd={()=>setComposing(false)} maxLength={160} value={query} onChange={(event) => { setQuery(event.target.value); setLimit(20); }} />
             <button type="button" className="covo-icon shrink-0" aria-label="検索を閉じる" onClick={close}><X size={17} /></button>
           </div>
-          <p className="text-xs text-[var(--dc-text-muted)]">この端末で復号済みの履歴を検索</p>
+          <p className="text-xs text-[var(--dc-text-muted)]">検索語は送信せず、この端末で検索</p>
           {hasQuery && (
             <>
-              <p role="status" className="text-xs text-[var(--dc-text-secondary)]">{matches.length}件</p>
+              <p role="status" className="text-xs text-[var(--dc-text-secondary)]">{matches.length}件{more&&!failed?' · 過去の履歴を検索中…':''}</p>
+              {failed&&more&&<button type="button" className="covo-secondary" onClick={()=>setFailed(false)}>検索を再試行</button>}
               <ul key={query} className="min-h-0 max-h-[min(42dvh,24rem)] space-y-1 overflow-y-auto overscroll-contain" onScroll={(event) => {
                 const el = event.currentTarget;
-                if (limit < matches.length && el.scrollHeight - el.scrollTop - el.clientHeight < 160) setLimit(limit + 20);
+                if ((limit < matches.length || history && !more) && el.scrollHeight - el.scrollTop - el.clientHeight < 160) setLimit(limit + 20);
               }}>
                 {matches.slice(0, limit).map((message) => (
                   <li key={message.id}>
@@ -82,7 +115,7 @@ export function SecureMessageSearch<T extends Message>({ messages, author, jump 
                     </button>
                   </li>
                 ))}
-                {limit < matches.length && <li><button type="button" className="covo-secondary min-h-11 w-full"
+                {(limit < matches.length || history && !more) && <li><button type="button" className="covo-secondary min-h-11 w-full"
                   onClick={() => setLimit(limit + 20)}>さらに表示</button></li>}
               </ul>
             </>

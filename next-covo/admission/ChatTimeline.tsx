@@ -60,7 +60,7 @@ class ViewportAnchor extends Component<ViewportAnchorProps> {
   render() { return this.props.children; }
 }
 export type PreviousPage = { cursor: number; load(): Promise<boolean> };
-export type TimelineHandle = { jump(id: string): void; latest(): void };
+export type TimelineHandle = { jump(id: string, remote?: boolean): void; latest(): void };
 
 function lastRead(key: string, lines: readonly Line[]) {
   try {
@@ -103,7 +103,7 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
   const follow = useRef(initial.first < 0);
   const previous = useRef(lines);
   const anchor = useRef<Position | undefined>(undefined);
-  const target = useRef<{ id?: string; focus?: boolean; measured?: boolean } | null>({ id: lines[initial.first]?.id });
+  const target = useRef<{ id?: string; focus?: boolean; measured?: boolean; direction?: number; motion?: { start:number; from:number; duration:number } } | null>({ id: lines[initial.first]?.id });
   const paging = useRef<{ movingUp: boolean; top: number; edge?: PreviousPage['cursor']; attempted: boolean; pending: boolean }>({ movingUp: false, top: 0, attempted: false, pending: false });
   const [failed, setFailed] = useState<PreviousPage['cursor']>();
   const [windowRange, setRange] = useState<WindowState>(() => {
@@ -113,8 +113,17 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
     return { start, end, before: start * estimate, after: (lines.length - end) * estimate, head: lines[0]?.id, first: lines[start]?.id };
   });
   // Keep the existing visible rows mounted on the commit that prepends a page.
-  const rebased = windowRange.head !== lines[0]?.id && windowRange.first
+  // A search can also fill a gap in the middle of the virtual window.
+  // Keep the visible anchor mounted even when the head did not change.
+  let rebased = windowRange.head !== lines[0]?.id && windowRange.first
     ? lines.findIndex(line => line.id === windowRange.first) : -1;
+  if(!target.current && lines.length>previous.current.length && anchor.current){
+    const id=anchor.current.id;
+    const from=previous.current.findIndex(line=>line.id===id);
+    const to=lines.findIndex(line=>line.id===id);
+    if(from>=windowRange.start && from<windowRange.end && to>from)
+      rebased=windowRange.start+to-from;
+  }
   const shift = rebased < 0 ? 0 : rebased - windowRange.start;
   const start = shift ? rebased : windowRange.start;
   const end = shift ? Math.min(lines.length, windowRange.end + shift) : windowRange.end;
@@ -290,11 +299,18 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
     measure();
     if (!target.current && range.start >= lines.length) target.current = {};
     const destination = target.current;
-    const go = (id?: string) => {
+    let animationFrame=0;
+    const go = (id?: string, remote=false) => {
       const index = id ? lines.findIndex((line) => line.id === id) : lines.length;
       if (index < 0) return;
-      target.current = { id, focus: true };
-      center(index, true);
+      cancelAnimationFrame(animationFrame);
+      const mounted=rows.find(item=>item.dataset.chatRow===id);
+      const direction=index<range.start?-1:index>=range.end?1:0;
+      paging.current.movingUp=false;
+      follow.current=false;
+      target.current = { id, focus: true, direction:remote?-1:direction };
+      if(mounted)move(range.start,range.end,true);
+      else center(index, true);
     };
     handle.current = { jump: go, latest: () => go() };
     if (destination) {
@@ -309,10 +325,55 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
         center(index, true);
         return;
       }
+      if(destination.id&&index<0){
+        target.current=null;
+        keepAnchor();
+      }else if(row&&destination.focus){
+        const rect=row.getBoundingClientRect();
+        const height=viewport.clientHeight;
+        const max=Math.max(0,viewport.scrollHeight-height);
+        const clamp=(y:number)=>Math.max(0,Math.min(max,y));
+        const end=clamp(viewport.scrollTop+(rect.top-top())/scale() - Math.max(0,(height-rect.height/scale())/2));
+        const reduced=list.closest('[data-reduce-motion="true"]')||matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if(!destination.motion&&!reduced){
+          const offset=destination.direction?destination.direction*Math.min(190,height*.32):0;
+          const from=offset?clamp(end-offset):viewport.scrollTop;
+          if(Math.abs(from-end)>2){
+            viewport.scrollTop=from;
+            destination.motion={from,start:performance.now(),duration:Math.min(360,175+Math.abs(end-from)*.22)};
+          }
+        }
+        const motion=destination.motion;
+        if(motion&&!reduced&&performance.now()-motion.start<motion.duration){
+          const cancel=()=>{
+            cancelAnimationFrame(animationFrame);
+            target.current=null;
+            anchor.current=undefined;
+            paging.current.top=viewport.scrollTop;
+            move(range.start,range.end,true);
+          };
+          const step=(now:number)=>{
+            if(target.current!==destination)return;
+            const t=Math.max(0,Math.min(1,(now-motion.start)/motion.duration));
+            viewport.scrollTop=end+(motion.from-end)*(1-t)**3;
+            if(t<1)animationFrame=requestAnimationFrame(step);
+            else move(range.start,range.end,true);
+          };
+          animationFrame=requestAnimationFrame(step);
+          viewport.addEventListener('wheel',cancel,{passive:true});
+          viewport.addEventListener('pointerdown',cancel);
+          return ()=>{
+            cancelAnimationFrame(animationFrame);
+            viewport.removeEventListener('wheel',cancel);
+            viewport.removeEventListener('pointerdown',cancel);
+          };
+        }
+        viewport.scrollTop=end;
+      }
       target.current = null;
-      follow.current = !row;
+      follow.current = !row||!!destination.focus&&viewport.scrollHeight-viewport.clientHeight-viewport.scrollTop<4;
       if (row) {
-        viewport.scrollTop += (row.getBoundingClientRect().top - top()) / scale() - (destination.focus ? viewport.clientHeight * .28 : 10);
+        if(!destination.focus)viewport.scrollTop += (row.getBoundingClientRect().top - top()) / scale() - 10;
         if (destination.focus) {
           row.querySelector<HTMLElement>('article.covo-message, [data-chat-message], [tabindex="-1"]')?.focus({ preventScroll: true });
           const reduced = !!list.closest('[data-reduce-motion="true"]') || matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -333,7 +394,7 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
           } else if (!reduced)
             row.animate([{ backgroundColor: 'rgba(120,151,235,.28)' }, { backgroundColor: 'transparent' }], { duration: 1150 });
         }
-      } else {
+      } else if(!destination.id) {
         viewport.scrollTop = viewport.scrollHeight;
         if (destination.focus && !list.closest('[data-reduce-motion="true"]') && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
           list.animate([{ opacity: .72 }, { opacity: 1 }],
@@ -347,7 +408,7 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
     function schedule() {
       if (!frame) frame = requestAnimationFrame(() => { frame = 0; update(); });
     }
-    if (shift > 0) schedule();
+    if (shift > 0) { move(range.start,range.end,true); schedule(); }
     else update();
     function scrolled() {
       if (viewport!.scrollTop !== paging.current.top) {

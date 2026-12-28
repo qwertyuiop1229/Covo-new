@@ -674,6 +674,62 @@ for(const engine of [chromium,webkit]){
       effect.getTiming().duration,effect.getKeyframes().map(frame=>frame.transform)])),
      [[1000,['translateX(0px)','translateX(-7px)','translateX(6px)','translateX(-4px)','translateX(3px)','translateX(0px)']]]);
    }
+   await page.evaluate(()=>{
+    const host=document.querySelector('#log');
+    const batch=(from,n)=>Array.from({length:n},(_,i)=>({id:'jump-'+(from+i),actor:'peer',name:'相手',mine:false,body:'投稿 '+(from+i),seq:from+i,read:[],likes:[]}));
+    const latest=batch(71,30);
+    latest.at(-1).reply='jump-20';
+    window.lookups=[];
+    const model={direct:false,title:'一般',uid:'qa',me:'qa',room:'navigation',readThrough:100,waiting:false,locked:false,observer:new IntersectionObserver(()=>{}),
+     loadPins:async()=>({entries:[{id:'jump-20',label:'固定された投稿'}]})};
+    const render=(rows,history)=>host.renderThread({...model,rows,history});
+    const history={cursor:'71',searching(){},async seek(id){
+     window.lookups.push(id);
+     render([...batch(6,30),...latest],{...history,cursor:'36'});
+     return true;
+    },async scan(){
+     window.lookups.push('scan');
+     render([...batch(1,70),...latest]);return true;
+    }};
+    render(latest,history);
+   });
+   const atMessage=async id=>page.waitForFunction(id=>{
+    const root=document.querySelector('[data-timeline]').shadowRoot,view=root.querySelector('[role=log]');
+    const target=root.activeElement;
+    if(target?.id!=='next-jump-'+id)return false;
+    const a=view.getBoundingClientRect(),b=target.closest('[data-chat-row]').getBoundingClientRect();
+    return Math.abs(a.top+a.bottom-b.top-b.bottom)<5;
+   },id,{timeout:4000});
+   await log.locator('#next-jump-100 .covo-reply-reference').click();
+   await atMessage(20);
+   await page.getByRole('button',{name:'ピン留め一覧',exact:true}).click();
+   await page.getByRole('button',{name:'固定された投稿'}).click();
+   await atMessage(20);
+   await page.getByRole('button',{name:'復号済みメッセージを検索'}).click();
+   const search=page.getByLabel('メッセージ本文を検索');
+   await search.fill('投稿 45');
+   await page.getByRole('button',{name:/相手.*投稿 45/}).click({timeout:4000});
+   await atMessage(45);
+   assert.deepEqual(await page.evaluate(()=>window.lookups),['jump-20','scan']);
+   const goTo=async n=>{
+    await page.getByRole('button',{name:'復号済みメッセージを検索'}).click();
+    await search.fill('投稿 '+n);
+    await page.getByRole('button',{name:new RegExp('相手.*投稿 '+n+'$')}).click({timeout:4000});
+   };
+   const beforeJump=await log.evaluate(el=>el.scrollTop);
+   await goTo(51);
+   await atMessage(51);
+   assert.ok(await log.evaluate(el=>el.scrollTop)>beforeJump);
+   await goTo(100);
+   await page.waitForFunction(()=>{
+    const root=document.querySelector('[data-timeline]').shadowRoot,view=root.querySelector('[role=log]');
+    return root.activeElement?.id==='next-jump-100'&&view.scrollHeight-view.scrollTop-view.clientHeight<4;
+   },null,{timeout:4000});
+   await goTo(1);
+   await page.waitForFunction(()=>{
+    const root=document.querySelector('[data-timeline]').shadowRoot;
+    return root.activeElement?.id==='next-jump-1'&&root.querySelector('[role=log]').scrollTop<4;
+   },null,{timeout:4000});
    await page.close();console.log(engine.name(),width,"safe area, timestamps, date overlay, swipe, composer and attachments");
 
   }

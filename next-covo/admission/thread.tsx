@@ -11,7 +11,7 @@ import {Fragment,useCallback,useMemo} from 'react';
 import {Archive,ArrowLeft,AtSign,Hash,TriangleAlert,Users} from 'lucide-react';
 import {createDiagnosticReport} from '../../src/security/diagnostics';
 import {submitNextReport} from '../full-app/actions';
-import {SecureMessageSearch} from './SecureMessageSearch';
+import {SecureMessageSearch,type HistorySource} from './SecureMessageSearch';
 import {attachTouchMenus} from './touchMenus';
 import {attachQuietScrollbars} from '../../src/utils/quietScrollbars';
 import {useLayoutEffect,useRef,useState,useEffect} from 'react';
@@ -33,9 +33,10 @@ import {profileColors} from '../full-app/profile-colors';
 import type {User} from '../../src/types/covo';
 import {attributes,load,useDisplay} from './display';
 
-type Row={actor?:string,id:string,seq:number,readSeq?:number,mine:boolean,name:string,body:string,reply?:string,read:string[],likes:string[],pinned?:boolean,
+type Gap={cursor:string;load():Promise<boolean>;forward():Promise<boolean>};
+type Row={gap?:Gap,actor?:string,id:string,seq:number,readSeq?:number,mine:boolean,name:string,body:string,reply?:string,read:string[],likes:string[],pinned?:boolean,
  posted?:number,pending?:boolean,open?:(signal?:AbortSignal)=>Promise<Blob>,thumbnail?:(signal?:AbortSignal)=>Promise<Blob>,remove?:()=>Promise<boolean>,pin?:()=>void,batch?:string,album?:Row[],masks?:[string,number][],react?:(bit:number,on:boolean)=>Promise<boolean>};
-type Model={older?:PreviousPage,nameColors?:Record<string,string|undefined>,profiles?:Record<string,Partial<User>|undefined>,loadPins?:PinPageSource,archive?:LegacyHistorySource,backup?:()=>void,retry?:()=>void,decryptFailed?:boolean,recoveryNote?:string,rights?:number,manage?:boolean,epoch?:number,art?:ExpressionScope["call"],title?:string,nav?:(name:string)=>void,uid:string,room:string,direct:boolean,me:string,selfName?:string,peer?:{uid:string;name:string;profile?:Partial<User>},readThrough?:number,rows:Row[],locked:boolean,observer:IntersectionObserver,
+type Model={history?:HistorySource,older?:PreviousPage,nameColors?:Record<string,string|undefined>,profiles?:Record<string,Partial<User>|undefined>,loadPins?:PinPageSource,archive?:LegacyHistorySource,backup?:()=>void,retry?:()=>void,decryptFailed?:boolean,recoveryNote?:string,rights?:number,manage?:boolean,epoch?:number,art?:ExpressionScope["call"],title?:string,nav?:(name:string)=>void,uid:string,room:string,direct:boolean,me:string,selfName?:string,peer?:{uid:string;name:string;profile?:Partial<User>},readThrough?:number,rows:Row[],locked:boolean,observer:IntersectionObserver,
  send?:(body:string,files:File[],reply?:string,id?:string,attachmentStatus?:true | ((position:number,total:number)=>void))=>Promise<boolean|'pending'|'attachments-sent'>,waiting:boolean};
 function createAutomaticPreviews(){
  const pending=new Set<()=>Promise<void>>();
@@ -297,6 +298,26 @@ function DecryptionNotice({direct}:{direct:boolean}){
   </dialog>
  </>;
 }
+function HistoryGap({page}:{page:Gap}){
+ const ref=useRef<HTMLDivElement>(null);
+ const [failed,setFailed]=useState(false);
+ useEffect(()=>{
+  const el=ref.current;
+  if(!el||failed)return;
+  const root=el.closest('[role=log]');
+  const observer=new IntersectionObserver(entries=>{
+   const entry=entries.find(item=>item.isIntersecting);
+   if(!entry||!root||!el.isConnected)return;
+   observer.disconnect();
+   const rect=root.getBoundingClientRect();
+   const load=entry.boundingClientRect.top>=(rect.top+rect.bottom)/2?page.forward:page.load;
+   void load().catch(()=>false).then(ok=>{if(!ok)setFailed(true)});
+  },{root,rootMargin:'100px 0px'});
+  observer.observe(el);
+  return ()=>observer.disconnect();
+ },[page.cursor,failed]);
+ return <div ref={ref} className="covo-history-start">{failed?<button type="button" onClick={()=>setFailed(false)}>履歴を再試行</button>:'前後のメッセージを取得中…'}</div>;
+}
 function Thread({m,painted}:{m:Model,painted:()=>void}){
  const [queuePreview]=useState(createAutomaticPreviews);
  const [imageCache]=useState(createImagePreviewCache);
@@ -369,11 +390,33 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
  for(const row of rows){
   const prev=display.at(-1);
   const image=(x:Row)=>x.open&&attachmentPreviewType(x.body)?.kind==='image';
-  if(prev&&typeof row.batch==='string'&&row.batch.length===36&&prev.batch===row.batch&&prev.name===row.name&&prev.mine===row.mine&&(openingRead.current===undefined||(prev.seq<=openingRead.current)===(row.seq<=openingRead.current))&&image(row)&&image(prev)&&(prev.album?.length??1)<5){
+  if(prev&&!row.gap&&typeof row.batch==='string'&&row.batch.length===36&&prev.batch===row.batch&&prev.name===row.name&&prev.mine===row.mine&&(openingRead.current===undefined||(prev.seq<=openingRead.current)===(row.seq<=openingRead.current))&&image(row)&&image(prev)&&(prev.album?.length??1)<5){
    (prev.album??=[{...prev}]).push(row);prev.readSeq=Math.max(prev.readSeq??prev.seq,row.seq);albumIds.set(row.id,prev.id);
   }else display.push({...row});
  }
- const jump=(id:string)=>timeline.current?.jump(albumIds.get(id)??id);
+ const [arrival,setArrival]=useState<string>();
+ const request=useRef(0);
+ const jump=async(id:string)=>{
+  const ticket=++request.current;
+  setArrival(undefined);
+  if(byId.has(id)){timeline.current?.jump(albumIds.get(id)??id);return}
+  if(!m.history)return;
+  const viewport=scroll.current;
+  const reduced=viewport?.closest('[data-reduce-motion="true"]')||matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const list=viewport?.querySelector('.covo-timeline');
+  const travel=!reduced&&list?list.animate([{transform:'translateY(0)'},{transform:'translateY(42px)',opacity:.65}],{duration:140,easing:'ease-out',fill:'forwards'}):undefined;
+  const [ok]=await Promise.all([m.history.seek(id).catch(()=>false),travel?.finished.catch(()=>{})]);
+  travel?.cancel();
+  if(ticket!==request.current||abort.current.signal.aborted)return;
+  if(ok)setArrival(id);
+  else warn('投稿が削除されたか、取得できませんでした。');
+ };
+ useLayoutEffect(()=>{
+  if(!arrival)return;
+  if(byId.has(arrival))timeline.current?.jump(albumIds.get(arrival)??arrival,true);
+  else warn('この端末では投稿を表示できません。');
+  setArrival(undefined);
+ },[arrival]);
  const byId=new Map(rows.map(r=>[r.id,r]));
  const target=reply?byId.get(reply):undefined;
  const batch={...attachmentDraft,qualityLocked:m.waiting,processing:attachmentStatus,notice:attachmentNotice};
@@ -509,7 +552,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
      preview={parent?.open?'添付ファイル':stamp?'スタンプ':parent?.body.replace(/\s+/g,' ').slice(0,180)}
      icon={stamp?<Sticker size={13} aria-hidden="true"/>:undefined}
      avatar={parentAuthor&&<AvatarWithStatus user={parentAuthor} size={16} showStatus={false}/>}
-     jump={parent?()=>jump(parent.id):undefined}/>;
+     label="返信元を表示" jump={parent||m.history&&!retracted.has(r.reply)?()=>jump(r.reply!):undefined}/>;
     const author=authorFor(r);
     const authorId=r.mine?m.uid:r.actor??(m.direct?m.peer?.uid:undefined);
     const roleColor=authorId&&!m.direct?m.nameColors?.[authorId]:undefined;
@@ -578,9 +621,9 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
    {!m.direct&&<button type="button" aria-label="メンバーリストを表示または非表示" className="covo-icon" onClick={e=>e.currentTarget.dispatchEvent(new CustomEvent('covo-members',{bubbles:true,composed:true}))}><Users size={20}/></button>}
    {!m.direct&&<button className="covo-icon" aria-label="メンバー管理" onClick={()=>m.nav?.('メンバー管理')}><Settings2 size={18}/></button>}
    {m.manage&&<button className="covo-icon" aria-label="サーバーの絵文字とスタンプ" onClick={()=>edit("emoji")}><SmilePlus size={18}/></button>}
-   <SecureMessageSearch messages={rows.map(r=>({...r,text:r.body}))} author={r=>r.name} jump={jump}/>
+   <SecureMessageSearch history={m.history} messages={rows.map(r=>({...r,text:r.body}))} author={r=>r.name} jump={jump}/>
    {(m.direct||m.loadPins)&&<SecurePins pins={rows.filter(r=>r.pinned).reverse().map(r=>({id:r.id,label:r.name+' · '+r.body}))}
-    load={m.loadPins} canJump={id=>byId.has(id)} jump={jump}/>}
+    load={m.loadPins} canJump={id=>byId.has(id)||!!m.history} jump={jump}/>}
   </header>
   <div className="relative min-h-0 flex-1"><div ref={scroll} {...swipe} tabIndex={-1} role="log" className={m.direct?"covo-history covo-message-list flex h-full w-full flex-col overflow-y-auto p-4":"covo-history h-full overflow-y-auto px-4 py-5 sm:px-7"}>
    <List {...(m.direct?{}:{className:"covo-message-list flex flex-col"})}>
@@ -589,6 +632,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
     const day=messageDay(r.posted);
     const same=(other:Row|undefined)=>!!other&&!!r.posted&&messageDay(other.posted)===day&&other.mine===r.mine&&(m.direct||(other.actor??other.name)===(r.actor??r.name))&&!other.album&&!r.album&&messageTime(other.posted)===messageTime(r.posted);
     return <div className="covo-thread-entry" data-own-continuation={r.mine&&!!after&&after.mine&&!!day&&messageDay(after.posted)===day&&Math.abs((after.posted??0)-(r.posted??0))<=300&&!after.reply||undefined} data-message-day={day||undefined}>
+     {r.gap&&<HistoryGap key={r.gap.cursor} page={r.gap}/>}
      {day&&day!==messageDay(before?.posted)&&<div className="covo-day-divider"><span>{dayLabel(day)}</span></div>}
      {renderRow(r,false,same(before)&&!r.reply)}
     </div>;

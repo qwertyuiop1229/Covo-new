@@ -668,6 +668,66 @@ await isolated(async(store,mf,restart)=>{
  const next=await api(b,'history',{since:tail.since,after:behind.last,epoch:tail.epoch});
  assert.equal(new Set([...behind.page,...next.page].map(e=>e.id)).size,31);
  assert.equal(await b.open(behind.page.at(-1)),'page 31');
+ const history={since:tail.since,epoch:tail.epoch,before:tail.last+1};
+ for(const mode of ['normal','scan','around']){
+  const reads=store.reads,started=performance.now();
+  const pages=[];
+  let cursor=history.before;
+  do{
+   const page=await api(b,'history',{...history,before:cursor,scan:mode==='scan',around:mode==='around'?older.page[0].id:undefined});
+   pages.push(page);
+   cursor=page.first;
+   if(!page.more)break;
+  }while(pages.length<3);
+  console.log('history',mode,pages.length,store.reads-reads,Buffer.byteLength(JSON.stringify(pages)),Math.round(performance.now()-started));
+  assert.equal(await b.open(pages.at(-1).page[0]),'page 0');
+  if(mode==='around')assert.equal(pages[0].contextEnd,older.first+16);
+  else assert.equal(pages.length,mode==='scan'?1:2);
+ }
+ assert.deepEqual((await api(b,'history',{...history,around:crypto.randomUUID()})).page,[]);
+ assert.equal((await api(b,'history',{...history,floor:tail.last-3,scan:true})).page.length,4);
+ const forward=await api(b,'history',{...history,forward:true,floor:older.first});
+ assert.equal(forward.more,true);
+ assert.equal(await b.open(forward.page[0]),'page 0');
+ assert.equal(await b.open(forward.page.at(-1)),'page 29');
+ const {coverHistory}=await import('./channel-ui.mjs');
+ const gaps=coverHistory([[0,900]],120,150);
+ assert.deepEqual(gaps,[[150,900],[0,120]]);
+ assert.deepEqual(coverHistory(gaps,150,180),[[180,900],[0,120]]);
+ assert.deepEqual(coverHistory(gaps,110,160),[[160,900],[0,110]]);
+ assert.deepEqual(coverHistory(gaps,0,900),[]);
+ // Exercise the actual room queue and decryption against SQLite with a
+ // deliberately short initial window, then reuse the missing range for search.
+ {
+  const {channelUI}=await import('./channel-ui.mjs');
+  const node=()=>({style:{},dataset:{},isConnected:true,setAttribute(){},replaceChildren(){},append(){}});
+  const chat=node(),requests=[];
+  let model;
+  chat.parentElement={closest(){},renderThread(_,view){model=view}};
+  const previous=[globalThis.document,globalThis.IntersectionObserver];
+  globalThis.document={hidden:true,createElement:node};
+  globalThis.IntersectionObserver=class{disconnect(){}};
+  try{
+   const ui=channelUI({chat,keys:b.keys,agreement:b.agreement,leave(){},live:()=>true,run:fn=>fn(),
+    call:async(_,p)=>{requests.push(p);return {...await api(b,'history',p),role:'reader'}}});
+   const page=tail.page.slice(-2);
+   await ui.load(room,{initialHistory:{...tail,page,first:page[0].seq,role:'reader'}});
+   assert.equal(model.rows.length,2);
+   const id=older.page[0].id;
+   assert.equal(await model.history.seek(id),true);
+   assert.equal(model.rows[0].body,'page 0');
+   assert.equal(await model.history.seek(id),true);
+   assert.equal(requests.length,1);
+   assert.equal(ui.historyRequest(room).after,tail.last);
+   const {scan}=model.history;
+   assert.equal(await scan(),true);
+   assert.equal(await scan(),true);
+   assert.equal(requests.length,2);
+   assert.equal(model.history,undefined);
+   assert.deepEqual(model.rows.map(r=>r.body),Array.from({length:32},(_,i)=>'page '+i));
+   ui.close();
+  }finally{[globalThis.document,globalThis.IntersectionObserver]=previous}
+ }
  console.log('channel paging passed');
  const before=await api(a,'history');
  const replacement=await make('user0',a);
@@ -688,6 +748,15 @@ await isolated(async(store,mf,restart)=>{
  const oldRow=oldPage.page.find(row=>row.id===oldPost.id);
  assert.deepEqual(oldRow.readers,[before.roster.find(item=>item.uid===b.s.uid)?.name??'user1']);
  assert.ok(!Object.hasOwn(oldRow,'receiptBoxes'));
+ for(const mode of [{around:oldPost.id},{scan:true}]){
+  const query={epoch:newView.epoch,since:newView.since,before:readThrough,...mode};
+  const found=await api(a,'history',query);
+  assert.deepEqual(found.page.find(row=>row.id===oldPost.id)?.readers,oldRow.readers);
+  assert.ok(found.page.every(row=>!Object.hasOwn(row,'receiptBoxes')));
+  const hidden=await api(replacement,'history',query);
+  assert.deepEqual(hidden.page,[]);
+  assert.equal(hidden.contextEnd,undefined);
+ }
  assert.deepEqual((await api(a,'activity',{epoch:newView.epoch,seq:oldPost.seq})).seen,oldRow.readers);
  console.log('Older history keeps confirmed reads after a device change across posting epochs');
  await send(b,await b.seal(newView,'new phone'));

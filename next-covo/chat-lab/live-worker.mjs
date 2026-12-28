@@ -193,6 +193,7 @@ export class DirectSignals{
   return seen;
  }
  sentPresence=new WeakMap();
+ completePresence=new WeakSet();
  sendPresenceDelta(ws,uid,status,until,lastSeen,now,payloads){
   const delivered=this.sentPresence.get(ws)??new Map();
   const previous=delivered.get(uid);
@@ -209,15 +210,15 @@ export class DirectSignals{
     payloads?.set(key,payload);
    }
    ws.send(payload);
-  }catch{return}
+  }catch{this.completePresence.delete(ws);return}
   // Keep the last delivered state on this socket. A new or hibernated
   // connection can safely receive an extra event.
   delivered.delete(uid);
   delivered.set(uid,{status,until,lastSeen});
-  if(delivered.size>presenceDeliveryLimit)delivered.delete(delivered.keys().next().value);
+  if(delivered.size>presenceDeliveryLimit){this.completePresence.delete(ws);delivered.delete(delivered.keys().next().value)}
   this.sentPresence.set(ws,delivered);
  }
- presence(ws,{closing=false,snapshotOnly=false,lastOnline,snapshot=!closing}={},sessions=this._presenceIndexes?undefined:new Map()){
+ presence(ws,{closing=false,snapshotOnly=false,repeatRoster=false,lastOnline,snapshot=!closing}={},sessions=this._presenceIndexes?undefined:new Map()){
   const a=readPresenceSession(ws,sessions);
   if(!a?.friends||snapshotOnly&&a.waitingForPresenceRoster)return;
   const now=Date.now();
@@ -241,8 +242,19 @@ export class DirectSignals{
   }
   if(snapshot&&!a.waitingForPresenceRoster)try{
    const seen=a.friends.filter(uid=>presence.has(uid));
+   // Only identical roster retries on an already primed socket qualify.
+   // Recompute reciprocal access and exact expiry before comparing. Never
+   // move the periodic repair deadline forward when no frame was sent.
+   const previous=this.sentPresence.get(ws);
+   if(repeatRoster&&snapshotOnly&&previous&&this.completePresence.has(ws)
+     &&now-a.presenceSnapshotAt<presenceSnapshotInterval
+     &&seen.length===[...previous.values()].filter(item=>item.status!=='offline').length
+     &&seen.every(uid=>{
+      const item=previous.get(uid),current=presence.get(uid);
+      return item?.status===current.status&&item.until===now+current.remaining&&item.until>now+1000;
+     }))return;
    let lastSeen;
-   if(a.presenceHistory&&!snapshotOnly)try{
+   if(a.presenceHistory&&(!snapshotOnly||repeatRoster&&!this.completePresence.has(ws)))try{
     lastSeen=this.lastOnlineFor(a.friends.filter(uid=>!presence.has(uid)));
    }catch{}
    ws.send(JSON.stringify({presence:seen,away:seen.filter(uid=>presence.get(uid).status==='idle'),
@@ -252,8 +264,10 @@ export class DirectSignals{
     const {status,remaining}=presence.get(uid);
     return [uid,{status,until:now+remaining}];
    })));
+   if(seen.length<=presenceDeliveryLimit&&(!a.presenceHistory||lastSeen!==undefined||snapshotOnly&&this.completePresence.has(ws)))this.completePresence.add(ws);
+   else this.completePresence.delete(ws);
    writePresenceSession(ws,{...a,presenceSnapshotAt:now},sessions);
-  }catch{}
+  }catch{this.completePresence.delete(ws)}
   if(snapshotOnly)return;
   const own=closing?'offline':socketStatus(a,now);
   if(own!=='offline')devices.push({audience,status:own,remaining:presenceRemaining(a,now)});
@@ -337,7 +351,7 @@ export class DirectSignals{
       const first=a.waitingForPresenceRoster||!a.presenceSnapshotAt;
       const changed=first||removed.size>0||a.friends.length!==members.size||a.hidden!==data.roster.hidden;
       writePresenceSession(w,{...a,friends,hidden:data.roster.hidden,waitingForPresenceRoster:false},sessions);
-      this.presence(w,{snapshotOnly:!changed},sessions);
+      this.presence(w,{snapshotOnly:!changed,repeatRoster:!changed},sessions);
       if(removed.size){
        for(const id of removed)for(const peer of byUid.get(id)??[]){
         if(peer.readyState===1)this.presence(peer,{snapshotOnly:true},sessions);

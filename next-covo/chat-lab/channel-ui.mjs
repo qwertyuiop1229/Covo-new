@@ -9,6 +9,13 @@ export function applyReceipt(lines,c,epoch){
   if((!c.snapshot||!line.receiptsConfirmed)&&line.seq<=c.seen&&line.epoch===epoch&&(c.actorUid?line.actor!==c.actorUid:line.name!==c.actor))line.read.add(c.actor);
  }
 }
+// Missing half-open sequence ranges, newest first. A targeted window can
+// split a range without moving the live tail or hiding intervening posts.
+export function coverHistory(gaps,start,end){
+ return gaps.flatMap(([lo,hi])=>end<=lo||start>=hi?[[lo,hi]]:[
+  ...(hi>end?[[end,hi]]:[]),...(start>lo?[[lo,start]]:[])
+ ]);
+}
 export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=()=>({}),local,leave,call:request,client,keys,agreement,sign,live,run,chat,hint,form,action}){
  let state;
  const call=(op,p,...args)=>request(op,op==="channel"?carry(state,p,Date.now()):p,...args);
@@ -179,11 +186,11 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
   return {room,push:true,epoch:s?.epoch,since:s?.since,revision:s?.revision,after:s?.after??0,
    seen:s?pending(s):undefined,cursors:Date.now()>=(s?.nextCursors??0)};
  }
- async function loadThread(room,{post,before,edit,delta,initialHistory,initialSeen}={}){
+ async function loadThread(room,{post,before,around,floor,scan,forward,edit,delta,initialHistory,initialSeen}={}){
   if(state?.room!==room){close();state={room,local,lines:[],readCursors:new Map(),after:0,seen:0,sent:0}}
   const s=state;
   const seen=initialHistory?initialSeen:(!edit&&!before&&!delta)?pending(s):undefined;
-  let result=initialHistory??(delta?{revision:s.revision,epoch:s.epoch,since:s.since,role:s.role,page:[delta.row],last:delta.row.seq}:await call('channel',{room,push:true,seen,cursors:Date.now()>=(s.nextCursors??0),cmd:post?'publish':'history',client,post,...edit,revision:s.revision,epoch:s.epoch,since:s.since,after:before?0:s.after,before}));
+  let result=initialHistory??(delta?{revision:s.revision,epoch:s.epoch,since:s.since,role:s.role,page:[delta.row],last:delta.row.seq}:await call('channel',{room,push:true,seen,cursors:Date.now()>=(s.nextCursors??0),cmd:post?'publish':'history',client,post,...edit,revision:s.revision,epoch:s.epoch,since:s.since,after:before?0:s.after,before,around,floor,scan,forward}));
   if(!live()||state!==s)return;
   if(!delta){
    clearTimeout(s.timeoutEnd);
@@ -215,6 +222,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
    }
   }
   if(seen)s.sent=Math.max(s.sent,seen);
+  if(around&&!result.reset&&!result.contextEnd)return false;
   if(s.since!==result.since||s.epoch!==result.epoch){clearTimeout(s.flush);s.flush=null;clearTimeout(s.tail);s.sent=s.seen=s.nextAck=s.burst=s.typingUntil=0;s.hasOwnCursor=false;s.lastAckDevice=null;s.typists?.clear()}
   if(result.reset||s.epoch!==result.epoch){
    if(s.epoch!==result.epoch&&s.files?.length){s.files=[];s.draw();hint.textContent="参加状況が変わったため添付を選び直してください。";s.log=null;chat.replaceChildren()}
@@ -237,7 +245,8 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
    if(post||s.after>0)queue.marked(s.roster.length);
    else queue.reset();
   }
-  const lines=await Promise.all(result.page.map(async row=>{
+  const known=before?new Set(s.lines.map(line=>line.id)):null;
+  const lines=await Promise.all(result.page.filter(row=>!known?.has(row.id)).map(async row=>{
    let body,valid=true;
    try{body=await openPost(room,row,keys,agreement)}
    catch{valid=false;body='この投稿を確認できませんでした。'}
@@ -246,15 +255,24 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
   if(!live()||state!==s)return;
   const append=!before&&s.after>0;
   if(!append){
-   s.first=result.first;s.older=result.more;
+   if(before){
+    const start=result.more&&!forward?result.first:floor||0;
+    const end=result.more&&forward?result.last+1:result.contextEnd||before;
+    s.gaps=coverHistory(s.gaps,start,end);
+   }else s.gaps=result.more&&result.first?[[0,result.first]]:[];
+   const oldest=s.gaps.at(-1);
+   s.first=oldest?.[0]===0?oldest[1]:undefined;s.older=!!s.first;
   }
   s.after=Math.max(s.after,result.last||0);
   for(const [epoch,readers] of s.readCursors)for(const cursor of readers.values())applyReceipt(lines,cursor,epoch);
-  s.lines=before?[...lines,...s.lines]:[...s.lines,...lines];
+  s.lines=before?[...lines,...s.lines].sort((a,b)=>a.seq-b.seq):[...s.lines,...lines];
   if(result.cursors){s.nextCursors=Date.now()+120000;for(const c of result.cursors)notice(s,{seen:c.seq,actor:c.name,actorUid:c.uid,snapshot:true,epoch:c.epoch})}
   const viewport=s.log?.viewport?s.log.viewport():s.log;
-  if(append&&s.lines.length>150&&(!s.log||viewport&&viewport.scrollHeight-viewport.clientHeight-viewport.scrollTop<36)){
-   s.lines=s.lines.slice(-120);s.first=s.lines[0].seq;s.older=true;
+  if(append&&lines.length&&!s.scanning&&s.lines.length>150&&(!s.log||viewport&&viewport.scrollHeight-viewport.clientHeight-viewport.scrollTop<36)){
+   s.lines=s.lines.slice(-120);
+   const cut=s.lines[0].seq;
+   s.gaps=[...s.gaps.filter(([lo])=>lo>=cut),[0,cut]];
+   s.first=cut;s.older=true;
   }
   if(append&&result.more)return load(room);
   if(!s.log?.isConnected||s.role!==result.role){
@@ -335,7 +353,28 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
     if(!valid())return;
     const me=panel.closest('[data-handle]')?.dataset.handle;
     const edge=s.first;
-    panel.renderThread(s.log,{uid:keys.uid,me,selfName:me,profiles:profiles?.(),nameColors:nameColors(),room,title:chat.dataset.channelName,direct:false,readThrough:s.hasOwnCursor?s.sent:undefined,older:s.older&&edge?{cursor:edge,load:act(()=>s.first===edge?load(room,{before:edge}):true)}:undefined,manage:!!s.rights,rights:s.rights,epoch,art:async data=>{if(!valid()||epoch!==s.epoch)throw Error("changed");const r=await call("channel",{...data,room,epoch,cmd:"art",client});if(!valid()||epoch!==s.epoch||r.error)throw Error("changed");return r},observer:s.observer,locked:false,
+    const revision=s.revision;
+    const page=([floor,before],scan=false,forward=false)=>act(()=>{
+     if(s.revision!==revision||s.epoch!==epoch)return false;
+     if(!s.gaps.some(([lo,hi])=>lo===floor&&hi===before))return true;
+     return load(room,{before,floor,scan,forward});
+    });
+    const gaps=new Map();
+    for(const gap of s.gaps)if(gap[0]){
+     const next=s.lines.find(line=>line.seq>=gap[1]);
+     if(next)gaps.set(next.id,{cursor:gap.join("/"),load:page(gap),forward:page(gap,false,true)});
+    }
+    const history=s.gaps.length?{
+     cursor:s.gaps[0].join('/'),scan:page(s.gaps[0],true),
+     seek:id=>act(async()=>{
+      if(s.revision!==revision||s.epoch!==epoch)return false;
+      if(!s.lines.some(line=>line.id===id)&&s.gaps.length)
+       await load(room,{before:s.gaps[0][1],around:id});
+      return valid()&&s.lines.some(line=>line.id===id&&line.valid);
+     })(),
+     searching:on=>{if(valid())s.scanning=on}
+    }:undefined;
+    panel.renderThread(s.log,{uid:keys.uid,me,selfName:me,profiles:profiles?.(),nameColors:nameColors(),room,title:chat.dataset.channelName,direct:false,readThrough:s.hasOwnCursor?s.sent:undefined,history,older:s.older&&edge?{cursor:edge,load:page([0,edge])}:undefined,manage:!!s.rights,rights:s.rights,epoch,art:async data=>{if(!valid()||epoch!==s.epoch)throw Error("changed");const r=await call("channel",{...data,room,epoch,cmd:"art",client});if(!valid()||epoch!==s.epoch||r.error)throw Error("changed");return r},observer:s.observer,locked:false,
      loadPins:async before=>{
       let result;
       // Share the operation queue with pin/unpin so the list never reads ahead of a local edit.
@@ -352,7 +391,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
       return {entries,next:result.more?result.first:undefined};
      },
      decryptFailed:s.lines.some(l=>!l.valid),waiting:!!s.files?.length,send:canSend?sender(s,valid,run,()=>s.repaint()):undefined,
-     rows:s.lines.map(l=>({...l,name:nickname(l.actor)||l.name,read:[...l.read],likes:[...l.likes],seq:l.valid?l.seq:0,
+     rows:s.lines.map(l=>({...l,gap:gaps.get(l.id),name:nickname(l.actor)||l.name,read:[...l.read],likes:[...l.likes],seq:l.valid?l.seq:0,
       open:l.payload?downloadFor(s,l,call,valid):undefined,
       thumbnail:l.payload?downloadFor(s,l,call,valid,true):undefined,
       pin:l.valid&&manage?()=>run(async()=>{if(valid())await load(room,{edit:{cmd:'pin',id:l.id,on:!l.pinned}})}):undefined,
