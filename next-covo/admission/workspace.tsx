@@ -96,19 +96,35 @@ export function mountDirectory(box:HTMLElement,uid:string,perform:WorkspaceProps
  const css=document.createElement('link');css.rel='stylesheet';css.href=releaseAsset(render?'/shell.css':'/account.css');
  const view=document.createElement("div"),slot=document.createElement("slot");
  const startup=document.createElement("div"),mark=new Image(124,124);
- startup.style.cssText="position:absolute;inset:0;display:grid;place-content:center";
+ startup.style.cssText="position:absolute;inset:0;display:grid;place-content:center;z-index:101;background:var(--dc-bg-canvas,#1b1c20)";
  startup.setAttribute("role","status");startup.setAttribute("aria-label","Covoを開いています");
  mark.src="/covo-splash-mark.png";mark.alt="";mark.style.cssText="display:block;width:clamp(90px,14vw,124px);height:auto";startup.append(mark);
- let styled=false,committed=false;
- const reveal=()=>{if(styled&&committed){view.style.visibility="";startup.remove()}};
+ const documentRoot=document.documentElement;
+ let startupOwner:string|undefined;
+ const finishStartup=()=>{
+  startupObserver.disconnect();
+  if(startupOwner&&documentRoot.getAttribute('data-covo-workspace-starting')===startupOwner)
+   documentRoot.removeAttribute('data-covo-workspace-starting');
+ };
+ let styled=false,committed=false,needsThread=false;
+ const reveal=()=>{
+  if(!styled||!committed||!startup.isConnected)return;
+  // The full shell replaces the slot with its placeholder until the thread
+  // stylesheet and first render are ready. Wait for the slot to return.
+  if(needsThread&&(wrap.querySelector('[data-next-loading],[data-timeline-pending]')||
+   !view.querySelector('slot[name="thread"]')||!wrap.querySelector('[data-timeline]')&&!hint.textContent?.trim()))return;
+  view.style.visibility="";startup.remove();finishStartup();
+ };
+ const startupObserver=new MutationObserver(reveal);
  css.onload=()=>{styled=true;reveal()};
  css.onerror=()=>{
+  finishStartup();
   startup.textContent="画面を読み込めませんでした。";
   const retry=document.createElement("button");retry.type="button";retry.textContent="再読み込み";
   retry.onclick=()=>location.reload();startup.append(retry);
  };
  function Ready({children}:{children:React.ReactNode}){
-  useLayoutEffect(()=>{committed=true;reveal()},[]);
+  useLayoutEffect(()=>{committed=true;reveal()});
   return children;
  }
  slot.style.cssText='position:absolute;bottom:12px;left:50%;transform:translateX(-50%);background:var(--dc-bg-floating);z-index:100';
@@ -142,13 +158,23 @@ export function mountDirectory(box:HTMLElement,uid:string,perform:WorkspaceProps
  window.addEventListener("covo-open-device-tools",open);
  const wrap=document.createElement('div');
  wrap.slot='thread';wrap.style.cssText='flex:1;min-width:0;overflow:hidden auto;padding:16px;color:var(--dc-text-primary);background:var(--dc-bg-canvas);text-align:left';
+ startupObserver.observe(view,{childList:true,subtree:true});
+ startupObserver.observe(wrap,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['data-next-loading','data-timeline-pending']});
  const settings=()=>box.querySelector<HTMLButtonElement>('[data-account]')?.click();
  return {
   supportsServerDirectory:true,
+  holdStartup(){
+   if(!startup.isConnected&&host.isConnected||startupOwner||!documentRoot.hasAttribute('data-covo-starting'))return;
+   startupOwner=crypto.randomUUID();
+   documentRoot.setAttribute('data-covo-workspace-starting',startupOwner);
+  },
   show(data:Directory,room?:string,friendsLoading=false,serverDirectory=false){
    box.dataset.handle=data.name;
    if(!host.isConnected){box.append(host);host.append(wrap);wrap.append(panel);placeDevices(true)}
    const showThread=!!room||serverDirectory;
+   const guild=data.guilds.find(entry=>entry.room===room);
+   const channel=guild?.channels?.find(entry=>entry.id===guild.selected);
+   needsThread=!!room&&(!guild||!!guild.selected&&channel?.kind!=='voice'&&channel?.kind!=='forum');
    if(showThread){if(!panel.contains(hint))panel.append(hint)}
    else if(!host.contains(hint)||panel.contains(hint))host.append(hint);
    const leavingThread=!showThread&&!panel.hidden&&wrap.contains(panel);
@@ -158,7 +184,8 @@ export function mountDirectory(box:HTMLElement,uid:string,perform:WorkspaceProps
    const update=()=>root.render(<Ready><FriendsLoadingContext.Provider value={friendsLoading}>{render?render(props):<DirectoryView {...props}/>}</FriendsLoadingContext.Provider></Ready>);
    if(leavingThread)flushSync(update);else update();
   },
-  hide(){if(host.isConnected){panel.append(hint);panel.hidden=false;panel.style.removeProperty("display");box.prepend(panel);tools.close();options.open=false;placeDevices(false);host.remove();root.render(null)}},
-  dispose(){window.removeEventListener("covo-open-device-tools",open);tools.remove();root.unmount();host.remove()}
+  cancelStartup(){startup.remove();finishStartup();if(styled)view.style.visibility="";},
+  hide(){finishStartup();if(host.isConnected){panel.append(hint);panel.hidden=false;panel.style.removeProperty("display");box.prepend(panel);tools.close();options.open=false;placeDevices(false);host.remove();root.render(null)}},
+  dispose(){finishStartup();window.removeEventListener("covo-open-device-tools",open);tools.remove();root.unmount();host.remove()}
  }
 }

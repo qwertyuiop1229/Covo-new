@@ -10,8 +10,8 @@ export async function activity(run,me,p){
  if(Number.isSafeInteger(p.seen)&&p.seen>0){
   const ack=await run(`INSERT INTO channel_seen SELECT ?,?,?,?,seq,(SELECT name FROM handles WHERE uid=?2),epoch FROM (${target}) WHERE EXISTS(${access})
    ON CONFLICT(room,uid,device) DO UPDATE SET seq=excluded.seq,since=excluded.since,observed=excluded.observed
-   WHERE excluded.seq>channel_seen.seq RETURNING seq`,room,uid,device,since,room,p.seen,since,path,...auth);
-  if(ack.length)me.ack=p.seen;
+   WHERE excluded.seq>channel_seen.seq RETURNING seq,observed`,room,uid,device,since,room,p.seen,since,path,...auth);
+  if(ack.length){me.ack=p.seen;me.ackEpoch=ack[0].observed}
  }
  if(!['activity','like'].includes(p.cmd))return;
  if(!Number.isSafeInteger(p.seq)||p.seq<1)return {error:'changed'};

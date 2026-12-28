@@ -4,6 +4,11 @@ import {sender,downloadFor,attachmentPicker,attachmentView,upload} from './chann
 import {fileInfo,label} from './media-file.mjs';
 import {changes} from './channel-window.mjs';
 import {sealPost,openPost} from './channel-crypto.mjs';
+export function applyReceipt(lines,c,epoch){
+ for(const line of lines){
+  if(line.seq<=c.seen&&line.epoch===epoch&&(c.actorUid?line.actor!==c.actorUid:line.name!==c.actor))line.read.add(c.actor);
+ }
+}
 export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=()=>({}),local,leave,call:request,client,keys,agreement,sign,live,run,chat,hint,form,action}){
  let state;
  const call=(op,p,...args)=>request(op,op==="channel"?carry(state,p,Date.now()):p,...args);
@@ -53,8 +58,13 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
     }
    }
    const anchor=s.lines.find(l=>l.seq===c.seen);
-   const epoch=anchor?.epoch??c.epoch;
-   for(const l of s.lines)if(l.seq<=c.seen&&l.epoch===epoch&&l.name!==c.actor)l.read.add(c.actor);
+   const epoch=c.epoch??anchor?.epoch;
+   if(epoch===undefined)return;
+   let readers=s.readCursors.get(epoch);
+   if(!readers)s.readCursors.set(epoch,readers=new Map());
+   const key=c.actorUid??c.actor;
+   if((readers.get(key)?.seen??0)<=c.seen)readers.set(key,c);
+   applyReceipt(s.lines,c,epoch);
   }
  }
  function badges(s){
@@ -74,7 +84,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
    return;
   }
   if(delta.row&&delta.revision===s.revision&&delta.row.epoch===s.epoch){
-   if(delta.row.seen){notice(s,{actorUid:delta.row.uid,actor:delta.row.name,seen:delta.row.seen});badges(s)}
+   if(delta.row.seen){notice(s,{actorUid:delta.row.uid,actor:delta.row.name,seen:delta.row.seen,epoch:delta.row.seenEpoch});badges(s)}
    if(delta.row.seq<=s.after)return;
    if(delta.row.seq===s.after+1){arrival(s,Date.now());return load(s.room,{delta})}
   }
@@ -170,7 +180,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
    seen:s?pending(s):undefined,cursors:Date.now()>=(s?.nextCursors??0)};
  }
  async function loadThread(room,{post,before,edit,delta,initialHistory,initialSeen}={}){
-  if(state?.room!==room){close();state={room,local,lines:[],after:0,seen:0,sent:0}}
+  if(state?.room!==room){close();state={room,local,lines:[],readCursors:new Map(),after:0,seen:0,sent:0}}
   const s=state;
   const seen=initialHistory?initialSeen:(!edit&&!before&&!delta)?pending(s):undefined;
   let result=initialHistory??(delta?{revision:s.revision,epoch:s.epoch,since:s.since,role:s.role,page:[delta.row],last:delta.row.seq}:await call('channel',{room,push:true,seen,cursors:Date.now()>=(s.nextCursors??0),cmd:post?'publish':'history',client,post,...edit,revision:s.revision,epoch:s.epoch,since:s.since,after:before?0:s.after,before}));
@@ -218,7 +228,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
   s.revision=result.revision;
   if(result.reset)before=undefined;
   if(result.reset||s.since!==result.since){
-   s.lines=[];s.first=s.after=0;
+   s.lines=[];s.readCursors.clear();s.first=s.after=0;
    if(s.since!==result.since){chat.replaceChildren();s.log=null;}else if(s.log)s.log.replaceChildren();
   }
   s.epoch=result.epoch;s.since=result.since;
@@ -239,6 +249,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
    s.first=result.first;s.older=result.more;
   }
   s.after=Math.max(s.after,result.last||0);
+  for(const [epoch,readers] of s.readCursors)for(const cursor of readers.values())applyReceipt(lines,cursor,epoch);
   s.lines=before?[...lines,...s.lines]:[...s.lines,...lines];
   if(result.cursors){s.nextCursors=Date.now()+120000;for(const c of result.cursors)notice(s,{seen:c.seq,actor:c.name,actorUid:c.uid,snapshot:true,epoch:c.epoch})}
   const viewport=s.log?.viewport?s.log.viewport():s.log;

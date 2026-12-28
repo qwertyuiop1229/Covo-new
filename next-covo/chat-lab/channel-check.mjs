@@ -1037,3 +1037,14 @@ await isolated(async(store,mf,restart)=>{
  }
  console.log('channel checks passed, MLS staged roundtrip and membership denial');
 },{restartLab:true});
+
+{
+ const {applyReceipt}=await import('./channel-ui.mjs');
+ const reader={seen:9,actor:'reader',actorUid:'reader-id'};
+ const row=(seq,epoch,actor)=>({seq,epoch,actor,name:'old-handle',read:new Set()});
+ const earlier=[row(2,4,'author'),row(3,4,'reader-id'),row(4,3,'author'),row(10,4,'author')];
+ applyReceipt(earlier,reader,4);
+ applyReceipt(earlier,reader,4);
+ assert.deepEqual(earlier.map(line=>[...line.read]),[['reader'],[],[],[]]);
+ console.log('replayed channel receipt remains limited to its observed epoch, reader and sequence');
+}

@@ -707,8 +707,30 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
  assert.equal(await g.getByRole('log').getByLabel('ピン留め済み',{exact:true}).count(),0);
  await click(g,'ピン留め一覧');
  console.log('DM pin received');
- await mail.reload();
+ if(liveTest){
+  let releaseStyle;
+  const delayedStyle=new Promise(resolve=>{releaseStyle=resolve});
+  const routedStyles=[];
+  const routeStyle=route=>{
+   const finish=delayedStyle.then(()=>route.continue());
+   routedStyles.push(finish);
+   return finish;
+  };
+  const threadStyle=/\/account\.css(?:\?|$)/;
+  await mail.route(threadStyle,routeStyle);
+  try{
+   await mail.reload({waitUntil:'domcontentloaded'});
+   await mail.locator('[data-timeline-pending]').waitFor({state:'attached',timeout:20000});
+   await mail.locator('[data-covo-splash]').waitFor({state:'visible'});
+  }finally{
+   releaseStyle();
+   await Promise.all(routedStyles);
+   await mail.unroute(threadStyle,routeStyle);
+  }
+ }else await mail.reload();
  await mail.getByRole('log').getByText('返信です',{exact:true}).waitFor();
+ await mail.locator('[data-covo-splash]').waitFor({state:'hidden'});
+ console.log('Reload keeps splash visible until the restored DM is rendered');
  await click(mail,'ピン留め一覧');
  await mail.getByLabel('ピン留め済みのメッセージ').getByText(/返信です/).first().waitFor({timeout:5000});
  await click(mail,'ピン留め一覧');

@@ -303,7 +303,7 @@ console.log('Silent disconnect, 1-hour cap, multiple devices, and a snapshot onl
    assert.deepEqual(new Map(w.messages[0].lastSeen),previous);
   }
   assert.equal(scans,1);
-  assert.equal(checks,1680);
+  assert.equal(checks,1650);
   assert.equal(queries,1);
   assert.equal(keys,20);
   assert.equal(rows,20);
@@ -354,7 +354,7 @@ console.log('Silent disconnect, 1-hour cap, multiple devices, and a snapshot onl
   await send({disconnect:'recent-peer',erased:true});
   await roster([unknown,'recent-peer']);
   assert.deepEqual(observer.messages.at(-1).lastSeen,[],'deletion invalidates the cached value');
-  assert.equal(group.presenceIndexes.byUid.has('recent-peer'),false);
+  assert.equal(group.presenceIndexes().byUid.has('recent-peer'),false);
  }finally{Date.now=now}
  console.log('SQLite retry, missing timestamp invalidation, per-connection roster revocation, and erasure verified');
 }
@@ -370,7 +370,8 @@ console.log('Silent disconnect, 1-hour cap, multiple devices, and a snapshot onl
    uid:'expiry-wave',device:'expiry-'+i,friends,presenceLease:true,presenceStatus:'online',
    presenceAt:time-300000,presenceUntil:time-12000+i*2000
   }));
-  let writes=0;
+  let writes=0,reads=0;
+  for(const ws of [...viewers,...devices])ws.deserializeAttachment=function(){reads++;return this.session};
   const storage={...signals.state.storage,sql:{exec(query,...args){
    if(query.startsWith('INSERT INTO last_online'))writes++;
    return sql.exec(query,...args);
@@ -378,6 +379,8 @@ console.log('Silent disconnect, 1-hour cap, multiple devices, and a snapshot onl
   const wave=new DirectSignals({...signals.state,storage,getWebSockets:()=>[...viewers,...devices]},{});
   wave._inbox={remind:async()=>{}};
   await wave.alarm();
+  const alarmReads=reads;
+  assert.equal(alarmReads,11);
   for(const device of devices)wave.webSocketClose(device);
   const frames=viewers.flatMap(w=>w.messages);
   const seen=sql.exec('SELECT seen FROM last_online WHERE uid=?','expiry-wave')[0].seen;
@@ -386,7 +389,7 @@ console.log('Silent disconnect, 1-hour cap, multiple devices, and a snapshot onl
   assert.equal(frames.length,5);
   assert.ok(frames.every(frame=>frame.status==='offline'&&frame.lastSeen===expected));
   assert.equal(seen,expected);
-  console.log('six expirations in a single alarm',JSON.stringify({writes,frames:frames.length,
+  console.log('six expirations in a single alarm',JSON.stringify({alarmReads,writes,frames:frames.length,
    bytes:frames.reduce((n,f)=>n+Buffer.byteLength(JSON.stringify(f)),0),saved:seen,expected}));
  }finally{Date.now=now}
 }
@@ -442,12 +445,12 @@ console.log('Silent disconnect, 1-hour cap, multiple devices, and a snapshot onl
   assert.equal(next,time+1000);
   assert.equal(devices[0].readyState,3);
   assert.ok(devices.slice(1).every(device=>device.readyState===1));
-  assert.deepEqual({scans,reads},{scans:0,reads:2});
+  assert.deepEqual({scans,reads},{scans:0,reads:1});
   const cold=new DirectSignals(group.state,{});
   assert.equal(cold.nextPresenceAlarm(),next);
   assert.equal(scans,1);
-  assert.equal(reads,62);
-  console.log('warm expiry across 60 sockets',JSON.stringify({scans:0,reads:2}));
+  assert.equal(reads,61);
+  console.log('warm expiry across 60 sockets',JSON.stringify({scans:0,reads:1}));
  }finally{Date.now=now}
 }
 
@@ -725,7 +728,7 @@ console.log('empty alarms over one hour',JSON.stringify({one,sixty,afterHibernat
   group._inbox={remind:async()=>{next=group.nextPresenceAlarm()}};
   await group.alarm();
   const rebuild={scans,reads};
-  assert.deepEqual(rebuild,{scans:1,reads:65});
+  assert.deepEqual(rebuild,{scans:1,reads:60});
   assert.equal(expired.readyState,3);
   assert.equal(surviving.readyState,1);
   assert.equal(surviving.session.previousOnlineAt,start);
@@ -770,9 +773,43 @@ console.log('empty alarms over one hour',JSON.stringify({one,sixty,afterHibernat
   group.webSocketClose(source);
   assert.equal(viewer.messages.at(-1).status,'offline');
   assert.equal(viewer.messages.at(-1).lastSeen,Math.floor(time/1000));
-  assert.equal(group.presenceIndexes.byUid.has('cold-close-user'),false);
+  assert.equal(group.presenceIndexes().byUid.has('cold-close-user'),false);
   assert.equal(group.nextPresenceAlarm(),Infinity);
-  assert.equal(group.presenceIndexes.byUid.size,1);
+  assert.equal(group.presenceIndexes().byUid.size,1);
   console.log('cold normal close excludes the closed lease and pending or ended sessions');
+ }finally{Date.now=realNow}
+}
+
+for(const total of [60,300]){
+ const time=clock+5_000_000,realNow=Date.now;
+ Date.now=()=>time;
+ try{
+  const viewers=Array.from({length:12},(_,i)=>socket({
+   uid:'roster-viewer-'+i,friends:['roster-owner','roster-shared'],presenceAt:time
+  }));
+  const viewerIds=viewers.map(ws=>ws.session.uid);
+  const owner=socket({uid:'roster-owner',client:'owner-browser',friends:viewerIds,presenceAt:time,presenceSnapshotAt:time});
+  const peer=socket({uid:'roster-shared',friends:viewerIds,presenceAt:time});
+  const sockets=[...Array.from({length:total-14},(_,i)=>socket({uid:'roster-other-'+i})),owner,peer,...viewers];
+  let scans=0,reads=0;
+  for(const ws of sockets)ws.deserializeAttachment=function(){reads++;return this.session};
+  const group=new DirectSignals({...signals.state,getWebSockets:()=>{scans++;return sockets}},{});
+  const roster=friends=>group.fetch(new Request('https://local/',{method:'POST',
+   body:JSON.stringify({roster:{uid:'roster-owner',client:'owner-browser',friends,hidden:false}})}));
+  assert.equal((await roster([])).status,204);
+  const revoked={scans,reads};
+  assert.equal(revoked.scans,1);
+  if(total===60)assert.equal(revoked.reads,60);
+  else assert.ok(revoked.reads>total,'sessions past the memory limit must be read normally');
+  for(const ws of viewers){
+   assert.equal(ws.messages.length,1);
+   assert.deepEqual(ws.messages[0].presence,['roster-shared']);
+  }
+  const restored=viewers[0];
+  assert.equal((await roster([restored.session.uid])).status,204);
+  assert.deepEqual(owner.messages.at(-1).presence,[restored.session.uid]);
+  assert.equal(restored.messages.at(-1).status,'online');
+  assert.ok(viewers.slice(1).every(ws=>ws.messages.length===1));
+  console.log('cold permission revoke with 12 refreshed views',JSON.stringify({total,...revoked}));
  }finally{Date.now=realNow}
 }

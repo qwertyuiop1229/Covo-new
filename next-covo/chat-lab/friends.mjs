@@ -782,6 +782,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    list.replaceChildren();
   }
   accessDenied=false;
+  home?.holdStartup?.();
   if(!stream&&!document.hidden){
    const saved=restore&&home&&!skipStartupWait&&resolvedNotice===undefined&&!selectedNotice
     &&!sessionStorage.getItem('next-notice')?previous():null;
@@ -791,7 +792,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
     // Let it restore the channel once, with a fallback for a slow connection.
     clearTimeout(startupRestoreTimer);
     startupRestoreTimer=setTimeout(()=>void run(async()=>{
-     if(restore&&!document.hidden&&navigator.onLine)await refresh({skipStartupWait:true});
+     if(restore&&live())await refresh({skipStartupWait:true});
     }),600);
     return;
    }
@@ -1130,6 +1131,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  function run(fn,clearHint=true){
   chain=chain.then(()=>navigator.locks.request(scope,async()=>{if(live()){if(clearHint)hint.textContent='';await fn()}})).catch(e=>{
    if(e.message==='channelChanged')return;
+   home?.cancelStartup?.();
    if(servers.active){servers.clear();list.replaceChildren();chat.replaceChildren()}
    if(e.message==='access'){
     accessDenied=true;servers.exit();delete panel.dataset.dmView;home?.hide();stop();

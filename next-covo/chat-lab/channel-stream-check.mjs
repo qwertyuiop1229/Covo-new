@@ -3,7 +3,7 @@ import {createRequire} from 'node:module';
 import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 const {Miniflare,convertV4MiniflareOptions}=createRequire(new URL('../../cloudflare-worker/package.json',import.meta.url))('miniflare');
-const cls=readFileSync('live-worker.mjs','utf8').split('export class DirectSignals')[1].split('export default')[0].replace(/this.env.DIRECT.prepare.*?\.first\(\)/,'Promise.resolve({epoch:4,revision:1})');
+const cls=readFileSync('live-worker.mjs','utf8').split('const maxPresenceSessions=')[1].split('export default')[0].replace(/this.env.DIRECT.prepare.*?\.first\(\)/,'Promise.resolve({epoch:4,revision:1})');
 const testLease=4000,testPulse=1800;
 const presence=readFileSync('presence.mjs','utf8').replace(/^export /gm,'')
  .replace(/presenceLease=\d+/,'presenceLease='+testLease).replace(/presencePulse=\d+/,'presencePulse='+testPulse);
@@ -16,7 +16,7 @@ class NextPush{
  nextReminderAlarm(){return Infinity}
  async remind(){await this.writeAlarm(this.deadline())}
 }
-export class DirectSignals`+cls+
+const maxPresenceSessions=`+cls+
  `
 const fetchSignals=DirectSignals.prototype.fetch;
 DirectSignals.prototype.fetch=function(req){

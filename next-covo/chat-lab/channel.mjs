@@ -70,7 +70,7 @@ export async function channel(store,notify,s,p){
    const seq=cmd==='like'?p.seq:me.ack;
    const [target]=await run("SELECT t.id,t.boxes,h.name FROM channel_posts t JOIN handles h ON h.uid=? WHERE t.room=? AND t.seq=? AND t.body<>'' AND EXISTS("+access+" AND epoch=?)",uid,room,seq,...self,epoch);
    if(target){
-    const change={seq,id:target.id,actorUid:uid,actor:target.name,seen:me.ack,...(cmd==='like'?{masks:r.masks,likes:r.likes,version:r.version}:{})};
+    const change={seq,id:target.id,actorUid:uid,actor:target.name,seen:me.ack,epoch:me.ackEpoch,...(cmd==='like'?{masks:r.masks,likes:r.likes,version:r.version}:{})};
     notify(null,room,undefined,{room,change,row:{epoch},boxes:Object.fromEntries(Object.keys(JSON.parse(target.boxes)).map(d=>[d,true])),revision:await version()});
    }
   }
@@ -127,7 +127,7 @@ export async function channel(store,notify,s,p){
    if(!same)return changed;
   }else{
     const [{name}]=await run('SELECT name FROM handles WHERE uid=?',uid);
-    const row={posted:Math.floor(Date.now()/1000),seen:me.ack,seq:result[0].seq,id:post.id,reply,epoch,uid,device,pub,name,body:post.body,sig:post.sig,pinned:0};
+    const row={posted:Math.floor(Date.now()/1000),seen:me.ack,seenEpoch:me.ackEpoch,seq:result[0].seq,id:post.id,reply,epoch,uid,device,pub,name,body:post.body,sig:post.sig,pinned:0};
     let packet={room,row,boxes:post.boxes,revision:result[0].rev};
     for(const id of new Set(roster.map(x=>x.uid))){notify(id,room,id===uid?p.client:undefined,packet);packet=undefined}
    }
