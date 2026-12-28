@@ -8,7 +8,7 @@ export function arrival(s,now){
  s.lastArrival=now;
 }
 export function receiptInterval(s,now){
- return busy(s,now)?120000:Math.min(60000,Math.max(5000,s.roster.length*1000));
+ return busy(s,now)?120000:s.roster.length<=4?3500:Math.min(60000,s.roster.length*1000);
 }
 export function draftSignal(s,room,now){
  if(!s||room!==s.room||!busy(s,now))return false;

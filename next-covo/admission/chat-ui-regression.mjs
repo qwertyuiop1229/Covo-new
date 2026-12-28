@@ -132,6 +132,27 @@ for(const engine of [chromium,webkit]){
    assert.equal(await page.getByRole("log").isVisible(),false);release();
    const composer=page.locator(".covo-message-input");
    await composer.waitFor();
+   const view=page.locator('.covo-thread-surface > .covo-view');
+   await view.evaluate(element=>{
+    const dataTransfer=new DataTransfer();
+    dataTransfer.items.add(new File(['drop'], 'drop.txt', {type:'text/plain'}));
+    element.dispatchEvent(new DragEvent('dragenter',{bubbles:true,cancelable:true,dataTransfer}));
+   });
+   await page.locator('.covo-file-drop').waitFor();
+   await view.evaluate(element=>{
+    const dataTransfer=new DataTransfer();
+    dataTransfer.items.add(new File(['drop'], 'drop.txt', {type:'text/plain'}));
+    element.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer}));
+   });
+   await page.locator('.covo-file-drop').waitFor({state:'detached'});
+   await page.getByRole('button',{name:'drop.txt の添付を取り消す'}).click();
+   await composer.evaluate(element=>{
+    const file=new File(['paste'], 'paste.txt', {type:'text/plain'});
+    const paste=new Event('paste',{bubbles:true,composed:true,cancelable:true});
+    Object.defineProperty(paste,'clipboardData',{value:{files:[file],items:[]}});
+    if(element.dispatchEvent(paste))throw Error('File paste was not handled');
+   });
+   await page.getByRole('button',{name:'paste.txt の添付を取り消す'}).click();
    if(tablet){
     await checkJumps(page,page.getByRole('log'),width);
     await page.close();

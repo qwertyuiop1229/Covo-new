@@ -24,7 +24,7 @@ observeTyping(s,'r',2,1000);
 assert.ok(fullIndicator(s,1050));
 assert.ok(!busy(s,3700));
 assert.equal(receiptInterval(s,3700),60000);
-assert.equal(receiptInterval({roster:[1,2]},500),5000);
+assert.equal(receiptInterval({roster:[1,2]},500),3500);
 for(const senders of [1,2,6,30,60,180]){
  for(const delay of [700,3000])for(const latency of [200,1200]){
   const active=Array.from({length:senders},state);

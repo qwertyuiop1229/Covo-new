@@ -1153,3 +1153,28 @@ button.covo-notice-main { cursor:pointer; min-height:32px; display:grid; align-c
 }
 [data-reduce-motion=true] :is(.covo-notice-card,.covo-notice-meter) { animation:none; }
 [data-reduce-motion=true] .covo-notice-stack[data-leaving] { animation:none; opacity:0; }
+
+.covo-file-drop {
+  position: absolute;
+  z-index: 10;
+  inset: 10px;
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--dc-text-link);
+  border-radius: 14px;
+  color: var(--dc-text-primary);
+  background: var(--dc-bg-canvas);
+  background: color-mix(in srgb, var(--dc-bg-canvas) 88%, transparent);
+  pointer-events: none;
+}
+.covo-file-drop > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--dc-border-subtle);
+  background: var(--dc-bg-elevated);
+  font-size: 14px;
+  font-weight: 600;
+}

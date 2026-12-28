@@ -151,7 +151,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
   const own=s.roster.filter(x=>x.uid===keys.uid);
   const rank=own.findIndex(x=>x.device===keys.deviceId);
   const previous=own.findIndex(x=>x.device===s.lastAckDevice);
-  const wait=Math.max(1800,(s.nextAck??0)-Date.now())+receiptOffset(s,rank,previous,own.length,secondary,Date.now());
+  const wait=Math.max(s.roster.length<=4?900:1800,(s.nextAck??0)-Date.now())+receiptOffset(s,rank,previous,own.length,secondary,Date.now());
   const ticket=s.flush=setTimeout(()=>void run(async()=>{
    if(ticket!==s.flush)return;
    s.flush=null;

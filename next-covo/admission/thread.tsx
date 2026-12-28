@@ -16,7 +16,7 @@ import {attachTouchMenus} from './touchMenus';
 import {attachQuietScrollbars} from '../../src/utils/quietScrollbars';
 import {useLayoutEffect,useRef,useState,useEffect} from 'react';
 import {createRoot} from 'react-dom/client';
-import {Send,X,Download} from 'lucide-react';
+import {Send,X,Download,Paperclip} from 'lucide-react';
 import {ChatTimeline,leaveTimeline,type PreviousPage,type TimelineHandle} from './ChatTimeline';
 import {AvatarWithStatus} from '../../src/components/AvatarWithStatus';
 import {AttachmentBatchDraft,AttachmentBatchPicker} from '../../src/components/DmAttachmentDraft';
@@ -525,6 +525,32 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
   if(!ok)warn('送信を取り消せませんでした。');
  }
  const disabled=busy||m.locked;
+ const canAttach=!!m.send&&!disabled&&!m.waiting;
+ const [fileDrag,setFileDrag]=useState(false);
+ const fileDragDepth=useRef(0);
+ const clearFileDrag=()=>{fileDragDepth.current=0;setFileDrag(false)};
+ useEffect(()=>{if(!canAttach)clearFileDrag()},[canAttach]);
+ const isFileDrag=(data:DataTransfer)=>Array.from(data.types).includes('Files');
+ const threadView=useRef<HTMLElement>(null);
+ useLayoutEffect(()=>{
+  const view=threadView.current;
+  if(!view)return;
+  const paste=(event:ClipboardEvent)=>{
+   if(!(event.target instanceof Element)||!event.target.closest('.covo-composer'))return;
+   const data=event.clipboardData;
+   if(!data)return;
+   const files=Array.from(data.files);
+   if(!files.length)for(const entry of Array.from(data.items)){
+    const file=entry.kind==='file'?entry.getAsFile():null;
+    if(file)files.push(file);
+   }
+   if(!files.length)return;
+   event.preventDefault();event.stopPropagation();
+   if(canAttach)batch.add(files);
+  };
+  view.addEventListener('paste',paste,true);
+  return ()=>view.removeEventListener('paste',paste,true);
+ },[canAttach,batch.add]);
  const dateHeader=useThreadDay(scroll);
  const avatarSize=Math.round(prefs.fontSize*32/15);
  const swipe=useSwipeReply(id=>{answer(id);focusChatComposer(input.current)},!!m.send&&!disabled);
@@ -614,7 +640,29 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
  const profiles=Object.fromEntries(rows.flatMap(r=>r.read).map(n=>[n,n===m.peer?.uid&&peerProfile?peerProfile:profile(n)]));
  return <div {...attributes(prefs)} className="covo-app-shell covo-thread-surface dc-theme-surface flex flex-col min-w-0" style={{...attributes(prefs).style,height:'100%'}}
   data-bubbles={prefs.appSettings.bubbleMessageMode||undefined} data-compact-messages={prefs.appSettings.compactMessageMode||undefined}>
-  <main className="relative covo-surface covo-view flex min-h-0 min-w-0 flex-1 flex-col text-[var(--dc-text-primary)]">
+  <main ref={threadView} className="relative covo-surface covo-view flex min-h-0 min-w-0 flex-1 flex-col text-[var(--dc-text-primary)]"
+   onDragEnter={event=>{
+    if(!isFileDrag(event.dataTransfer))return;
+    event.preventDefault();
+    if(canAttach){fileDragDepth.current++;setFileDrag(true)}
+   }}
+   onDragOver={event=>{
+    if(!isFileDrag(event.dataTransfer))return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect=canAttach?'copy':'none';
+   }}
+   onDragLeave={()=>{
+    if(fileDragDepth.current>0&&--fileDragDepth.current===0)setFileDrag(false);
+   }}
+   onDrop={event=>{
+    const files=Array.from(event.dataTransfer.files);
+    if(!files.length&&!isFileDrag(event.dataTransfer))return;
+    event.preventDefault();clearFileDrag();
+    if(canAttach&&files.length)batch.add(files);
+   }}>
+   {fileDrag&&canAttach&&<div className="covo-file-drop" aria-hidden="true">
+    <span><Paperclip size={18}/>ここにドロップして添付</span>
+   </div>}
   {m.manage&&scope&&kind&&<dialog ref={editor} onClose={()=>edit(undefined)} aria-label="サーバーの絵文字とスタンプ" className="covo-section m-auto w-full max-w-xl max-h-[85dvh] overflow-auto text-[var(--dc-text-primary)]">
     <div className="flex gap-2 mb-3"><button className="covo-secondary" aria-pressed={kind==='emoji'} onClick={()=>edit('emoji')}>絵文字</button><button className="covo-secondary" aria-pressed={kind==='sticker'} onClick={()=>edit('sticker')}>スタンプ</button>
     <button className="covo-icon ml-auto" aria-label="閉じる" onClick={()=>editor.current?.close()}><X size={18}/></button></div>
