@@ -37,7 +37,8 @@ export async function unread(db:any,room:string,seq:number,targets:string[],allo
 }
 export class NextPush {
  sql:Sql;
- constructor(private state:any,private db:any,private isForeground:(uid:string,device:string,room:string,seq:number)=>boolean=()=>false,private presenceAlarm:()=>number=()=>Infinity){
+ constructor(private state:any,private db:any,private isForeground:(uid:string,device:string,room:string,seq:number)=>boolean=()=>false,private presenceAlarm:()=>number=()=>Infinity,private writeAlarm=(deadline:number)=>
+  Number.isFinite(deadline)?state.storage.setAlarm(deadline):state.storage.deleteAlarm()){
   this.sql=state.storage.sql;
   this.sql.exec('CREATE TABLE IF NOT EXISTS reminders(room TEXT,id TEXT,start INTEGER,PRIMARY KEY(room,id))');
   this.sql.exec('CREATE INDEX IF NOT EXISTS due ON reminders(start)');
@@ -145,16 +146,18 @@ export class NextPush {
  }
  purge(uid:string){this.sql.exec('DELETE FROM subscribers WHERE uid=?',uid)}
  private pending=new Map<string,Map<string,number>>();
+ private reminderAt?:number;
+ nextReminderAlarm(){
+  return this.reminderAt??=this.sql.exec<{start:number}>('SELECT start FROM reminders ORDER BY start LIMIT 1').toArray()[0]?.start??Infinity;
+ }
  private async arm(){
-  const first=this.sql.exec<{start:number}>('SELECT start FROM reminders ORDER BY start LIMIT 1').toArray()[0];
-  const next=Math.min(first?.start??Infinity,this.presenceAlarm());
-  if(Number.isFinite(next))await this.state.storage.setAlarm(next);
-  else await this.state.storage.deleteAlarm();
+  await this.writeAlarm(Math.min(this.nextReminderAlarm(),this.presenceAlarm()));
  }
  async plan({room,id,start}:{room:string;id:string;start:number}){
   if(!id)this.sql.exec('DELETE FROM reminders WHERE room=?',room);
   else if(start>Date.now())this.sql.exec('INSERT OR REPLACE INTO reminders VALUES(?,?,?)',room,id,start);
   else this.sql.exec('DELETE FROM reminders WHERE room=? AND id=?',room,id);
+  this.reminderAt=undefined;
   await this.arm();
  }
  private async attendees(room:string,id:string,start:number){
@@ -180,6 +183,7 @@ export class NextPush {
     await Promise.allSettled(jobs);
    }
    this.sql.exec('DELETE FROM reminders WHERE room=? AND id=? AND start=?',room,id,start);
+   this.reminderAt=undefined;
   }
   await this.arm();
  }

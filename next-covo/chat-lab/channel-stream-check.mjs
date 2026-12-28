@@ -4,22 +4,26 @@ import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 const {Miniflare,convertV4MiniflareOptions}=createRequire(new URL('../../cloudflare-worker/package.json',import.meta.url))('miniflare');
 const cls=readFileSync('live-worker.mjs','utf8').split('export class DirectSignals')[1].split('export default')[0].replace(/this.env.DIRECT.prepare.*?\.first\(\)/,'Promise.resolve({epoch:4,revision:1})');
-const testLease=4000;
-const presence=readFileSync('presence.mjs','utf8').replace(/^export /gm,'').replace(/presenceLease=\d+/,'presenceLease='+testLease);
+const testLease=4000,testPulse=1800;
+const presence=readFileSync('presence.mjs','utf8').replace(/^export /gm,'')
+ .replace(/presenceLease=\d+/,'presenceLease='+testLease).replace(/presencePulse=\d+/,'presencePulse='+testPulse);
 const script=readFileSync('channel-push.mjs','utf8')+'\n'+presence+`
 const permitted=()=>true,generation=async token=>{if(!token)throw Error();return token},
  session=JSON.parse,blocked=async()=>false,policy=()=>({});
 class NextPush{
- constructor(state,_db,_foreground,deadline){this.state=state;this.deadline=deadline}
+ constructor(_state,_db,_foreground,deadline,writeAlarm){this.deadline=deadline;this.writeAlarm=writeAlarm}
  purge(){}
- async remind(){
-  const next=this.deadline();
-  if(Number.isFinite(next))await this.state.storage.setAlarm(next);
-  else await this.state.storage.deleteAlarm();
- }
+ nextReminderAlarm(){return Infinity}
+ async remind(){await this.writeAlarm(this.deadline())}
 }
 export class DirectSignals`+cls+
- 'export default {fetch(req,env){return env.SIGNALS.get(env.SIGNALS.idFromName("lab")).fetch(req)}}';
+ `
+const fetchSignals=DirectSignals.prototype.fetch;
+DirectSignals.prototype.fetch=function(req){
+ if(new URL(req.url).pathname==='/test-alarm')return this.state.storage.getAlarm().then(value=>Response.json(value));
+ return fetchSignals.call(this,req);
+};
+export default {fetch(req,env){return env.SIGNALS.get(env.SIGNALS.idFromName("lab")).fetch(req)}}`;
 const mf=new Miniflare(convertV4MiniflareOptions({cf:false,host:'127.0.0.1',modules:true,script,compatibilityDate:'2026-01-01',
  bindings:{CHANNEL_STREAM:'test'},durableObjects:{SIGNALS:{className:'DirectSignals',useSQLite:true}},durableObjectsPersist:false}));
 const url='http://localhost/',room='srv/'+crypto.randomUUID();
@@ -148,6 +152,26 @@ try{
  assert.equal(offlineEvents.length,1);
  assert.ok(Math.abs(offlineEvents[0].lastSeen-Math.floor((renewedAt+testLease)/1000))<=1);
  console.log('Real DO alarms retain a renewed sibling and publish one offline update at final lease expiry');
+
+ const readAlarm=async()=>(await mf.dispatchFetch(url+'test-alarm')).json();
+ const standalone=await presenceSocket('standalone','sole',[],true);
+ const initialAlarm=await readAlarm();
+ assert.ok(Number.isFinite(initialAlarm));
+ await new Promise(resolve=>setTimeout(resolve,Math.max(0,initialAlarm-Date.now()-testPulse/2+150)));
+ standalone.send('presence:online');
+ let retimed=initialAlarm;
+ for(let i=0;i<12&&retimed===initialAlarm;i++){
+  await new Promise(resolve=>setTimeout(resolve,25));
+  retimed=await readAlarm();
+ }
+ assert.ok(retimed>=initialAlarm+testLease/2,'renewal replaces the original stored alarm');
+ const lastExpiry=new Promise((resolve,reject)=>{
+  const timer=setTimeout(()=>reject(Error('retimed alarm timeout')),testLease+2000);
+  standalone.addEventListener('close',event=>{clearTimeout(timer);resolve(event)},{once:true});
+ });
+ assert.equal((await lastExpiry).reason,'presence expired');
+ assert.ok(Date.now()>=retimed);
+ console.log('Real DO storage moves a stale alarm and expires the last socket at its new deadline');
 }finally{
  for(const ws of sockets)if(ws.readyState<2)ws.close();
  await mf.dispose();

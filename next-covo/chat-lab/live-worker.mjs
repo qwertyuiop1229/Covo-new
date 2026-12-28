@@ -8,7 +8,7 @@ import {settleSession} from './session-finish.mjs';
 import {moderate,submitCase,config,permitted,statusFor} from './moderator.mjs';
 import {authorize,authority} from './authority.mjs';
 import {erase} from './erase.mjs';
-import {presenceAudience,presenceDeliveryLimit,presenceLease,presenceRemaining,presenceSnapshotInterval,socketStatus} from './presence.mjs';
+import {presenceAudience,presenceDeliveryLimit,presenceLease,presencePulse,presenceRemaining,presenceSnapshotInterval,socketStatus} from './presence.mjs';
 import {NextPush} from './next-push.ts';
 import {control,report,pruneDiagnostics,blocked,revoke} from './control.mjs';
 import {channelFiles} from './channel-files.mjs';
@@ -27,6 +27,7 @@ const reject=(status=403)=>new Response(null,{status,headers});
 export class DirectSignals{
  constructor(state,env){this.state=state;this.env=env;this.afterCommit=generationQueue(generation)}
  async alarm(){
+  this.alarmAt=undefined;
   const now=Date.now();
   const due=[],latest=new Map();
   for(const [ws,deadline] of this.presenceDeadlines){
@@ -67,9 +68,35 @@ export class DirectSignals{
   for(const deadline of this.presenceDeadlines.values())next=Math.min(next,deadline);
   return next;
  }
- async armPresence(deadline){
-  const next=await this.state.storage.getAlarm();
-  if(next===null||deadline<next)await this.state.storage.setAlarm(deadline);
+ async writeAlarm(deadline){
+  if(this.alarmAt===deadline)return;
+  this.alarmAt=deadline;
+  try{
+   if(Number.isFinite(deadline))await this.state.storage.setAlarm(deadline);
+   else await this.state.storage.deleteAlarm();
+  }catch(error){
+   if(this.alarmAt===deadline)this.alarmAt=undefined;
+   throw error;
+  }
+ }
+ async armPresence(deadline,renewal,now){
+  if(this.alarmAt===undefined){
+   const stored=await this.state.storage.getAlarm();
+   this.alarmAt??=stored??Infinity;
+  }
+  const scheduled=this.alarmAt;
+  if(deadline<scheduled){
+   await this.writeAlarm(this.nextPresenceAlarm());
+   return;
+  }
+  // Near the scheduled wake, move it only if both kinds of work are
+  // sufficiently far ahead. This bounds how often renewals write.
+  if(!renewal||scheduled<=now||scheduled-now>presencePulse/2)return;
+  const later=scheduled+presenceLease/2;
+  const earliest=this.nextPresenceAlarm();
+  if(earliest<later)return;
+  const next=Math.min(earliest,this.inbox.nextReminderAlarm());
+  if(next>=later)await this.writeAlarm(next);
  }
  dmForeground=new Map();
  foregroundFor(uid,device,room,seq){
@@ -81,7 +108,8 @@ export class DirectSignals{
   return ws.readyState===1&&s?.uid===uid&&s.device===device&&s.foreground===true&&(!s.presenceLease||s.presenceUntil>Date.now());
   });
  }
- get inbox(){return this._inbox??=new NextPush(this.state,this.env.DIRECT,(...args)=>this.foregroundFor(...args),()=>this.nextPresenceAlarm())}
+ get inbox(){return this._inbox??=new NextPush(this.state,this.env.DIRECT,
+  (...args)=>this.foregroundFor(...args),()=>this.nextPresenceAlarm(),deadline=>this.writeAlarm(deadline))}
  get presenceHistory(){
   if(!this._presenceHistory){
    this._presenceHistory=this.state.storage.sql;
@@ -383,7 +411,7 @@ export class DirectSignals{
   // receives its own list on roster changes or the usual catch-up pulse.
   if(a.presenceStatus!==presenceStatus)this.presence(ws,{snapshot:snapshotDue,lastOnline:presenceStatus==='offline'?this.lastOnlineAt(a,now):undefined});
   else if(presenceUntil&&snapshotDue)this.presence(ws,{snapshotOnly:true});
-  if(presenceUntil&&!a.presenceUntil)await this.armPresence(presenceUntil);
+  if(presenceUntil)await this.armPresence(presenceUntil,!!a.presenceUntil,now);
  }
  async webSocketMessage(ws,data){
   try{

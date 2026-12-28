@@ -524,3 +524,147 @@ console.log('Silent disconnect, 1-hour cap, multiple devices, and a snapshot onl
  assert.equal(run(true).standalone,0);
  console.log('60 foreground sockets for 10 minutes',JSON.stringify({before:run(false),after:run(true)}));
 }
+
+async function measureAlarmRenewals(count,hibernateAfter=Infinity,jitter=false){
+ const realNow=Date.now;
+ const start=clock+1_000_000, end=start+3_600_000;
+ let time=start, scheduled=null, writes=0, reads=0, reminderReads=0, empty=0;
+ Date.now=()=>time;
+ const fixtureDb=new DatabaseSync(':memory:');
+ try{
+  const devices=Array.from({length:count},(_,i)=>socket({uid:'timed-'+i,friends:[],presenceLease:true}));
+  const state={
+   getWebSockets:()=>devices.filter(ws=>ws.readyState===1),
+   storage:{
+    sql:{exec(query,...args){
+     if(query.startsWith('SELECT start FROM reminders'))reminderReads++;
+     const statement=fixtureDb.prepare(query);
+     const rows=query.startsWith('SELECT')||query.includes('RETURNING seen')?statement.all(...args):(statement.run(...args),[]);
+     return Object.assign(rows,{toArray:()=>rows});
+    }},
+    getAlarm:async()=>{reads++;return scheduled},
+    setAlarm:async deadline=>{writes++;scheduled=deadline},
+    deleteAlarm:async()=>{scheduled=null}
+   }
+  };
+  let group=new DirectSignals(state,{}), handledAt=start;
+  const pulses=devices.map((_,i)=>start+i*presencePulse/count);
+  let sample=1;
+  while(true){
+   const pulse=Math.min(...pulses), next=Math.min(pulse,scheduled??Infinity);
+   if(next>=end)break;
+   if(next-handledAt>=hibernateAfter)group=new DirectSignals(state,{});
+   time=handledAt=next;
+   if(next===scheduled){
+    scheduled=null;
+    const live=devices.filter(ws=>ws.readyState===1).length;
+    await group.alarm();
+    if(devices.filter(ws=>ws.readyState===1).length===live)empty++;
+   }else{
+    const index=pulses.indexOf(next);
+    const device=devices[index];
+    sample=(sample*48271)%2147483647;
+    pulses[index]+=presencePulse+(jitter?sample%40001-20000:0);
+    await group.webSocketMessage(device,'presence:online');
+    assert.equal(device.readyState,1);
+   }
+  }
+  return {empty,writes,reads,reminderReads};
+ }finally{fixtureDb.close();Date.now=realNow}
+}
+const one=await measureAlarmRenewals(1), sixty=await measureAlarmRenewals(60);
+assert.deepEqual(one,{empty:0,writes:20,reads:1,reminderReads:1});
+assert.ok(sixty.empty===0&&sixty.writes<=35);
+const afterHibernation=await measureAlarmRenewals(1,10000);
+assert.deepEqual(afterHibernation,{empty:0,writes:20,reads:40,reminderReads:19});
+const irregular=await measureAlarmRenewals(60,10000,true);
+assert.ok(irregular.empty<29);
+console.log('empty alarms over one hour',JSON.stringify({one,sixty,afterHibernation,irregular}));
+
+{
+ const realNow=Date.now;
+ const fixtureDb=new DatabaseSync(':memory:');
+ const start=clock+2_000_000;
+ let time=start,scheduled=null;
+ Date.now=()=>time;
+ try{
+  const viewer=socket({uid:'scheduled-viewer',friends:['scheduled-person'],presenceHistory:true});
+  const first=socket({uid:'scheduled-person',device:'first',friends:['scheduled-viewer'],presenceLease:true});
+  const second=socket({uid:'scheduled-person',device:'second',friends:['scheduled-viewer'],presenceLease:true});
+  const sockets=[viewer,first,second];
+  const state={
+   getWebSockets:()=>sockets.filter(ws=>ws.readyState===1),
+   storage:{
+    sql:{exec(query,...args){
+     const statement=fixtureDb.prepare(query);
+     const rows=query.startsWith('SELECT')||query.includes('RETURNING ')?statement.all(...args):(statement.run(...args),[]);
+     return Object.assign(rows,{toArray:()=>rows});
+    }},
+    getAlarm:async()=>scheduled,
+    setAlarm:async deadline=>{scheduled=deadline},
+    deleteAlarm:async()=>{scheduled=null}
+   }
+  };
+  const env={DIRECT:{prepare:()=>({bind:()=>({all:async()=>({results:[{uid:'scheduled-viewer',device:'browser'}]})})})}};
+  const received=[];
+  const newInstance=()=>{
+   const group=new DirectSignals(state,env);
+   group.inbox.send=async(...args)=>{received.push({args,time});return true};
+   return group;
+  };
+  let group=newInstance();
+  const pulse=ws=>group.webSocketMessage(ws,'presence:online');
+  const fire=async late=>{
+   assert.notEqual(scheduled,null);
+   time=scheduled+(late??0);
+   scheduled=null;
+   await group.alarm();
+  };
+  const reminder=(id,when)=>group.inbox.plan({room:'srv/test',id,start:when});
+  await group.inbox.settings('scheduled-viewer','browser',{op:'save',
+   endpoint:'https://fcm.googleapis.com/fcm/send/reminder0123456789',prefs:{group:true,dm:true,quiet:false,muted:[]}});
+  await pulse(first);
+  await pulse(second);
+  const initial=start+presenceLease;
+  assert.equal(scheduled,initial);
+  await reminder('later',initial+10_000);
+  await reminder('first',initial-10_000);
+  await reminder('dropped',initial-11_000);
+  assert.equal(scheduled,initial-11_000);
+  await reminder('dropped',0);
+  assert.equal(scheduled,initial-10_000);
+  time=start+2*presencePulse;
+  await pulse(first);
+  await pulse(second);
+  assert.equal(scheduled,initial-10_000,'renewals cannot postpone an earlier reminder');
+  group=newInstance();
+  await fire();
+  assert.deepEqual(received.map(item=>item.time),[initial-10_000]);
+  assert.equal(scheduled,initial+10_000);
+  assert.equal(viewer.messages.at(-1).status,'online');
+  await fire();
+  assert.deepEqual(received.map(item=>item.time),[initial-10_000,initial+10_000]);
+  const firstExpiry=first.session.presenceUntil;
+  assert.equal(scheduled,firstExpiry);
+  time=firstExpiry-30_000;
+  await pulse(second);
+  assert.equal(scheduled,firstExpiry,'a renewing sibling cannot postpone the first expiry');
+  await fire();
+  assert.equal(first.readyState,3);
+  assert.equal(second.readyState,1);
+  assert.equal(viewer.messages.at(-1).status,'online');
+  const lastExpiry=second.session.presenceUntil;
+  await reminder('together',lastExpiry);
+  group=newInstance();
+  await fire(600);
+  const last=viewer.messages.filter(message=>message.status==='offline');
+  assert.equal(last.length,1);
+  assert.equal(last[0].lastSeen,Math.floor(lastExpiry/1000));
+  assert.equal(second.readyState,3);
+  assert.deepEqual(received.map(item=>item.time),[initial-10_000,initial+10_000,lastExpiry+600]);
+  assert.equal(scheduled,null);
+  await group.alarm();
+  assert.equal(received.length,3,'a retried alarm must not re-send an already completed reminder');
+ }finally{fixtureDb.close();Date.now=realNow}
+ console.log('alarms preserve earlier and canceled reminders, sibling and final expiry, restart, and retry');
+}
