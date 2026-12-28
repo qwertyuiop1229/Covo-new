@@ -145,6 +145,7 @@ export const MemberList: React.FC<MemberListProps> = ({
                           aria-label="サーバーオーナー"
                         />
                       )}
+                      {member.status === 'offline' && !!member.lastOnlineAt && <LastOnline seconds={member.lastOnlineAt} compact />}
                     </div>
                     {(member.activity || member.customStatus) && (
                       <div className="text-[11px] text-[var(--dc-text-muted)] truncate leading-tight">
@@ -159,7 +160,6 @@ export const MemberList: React.FC<MemberListProps> = ({
                           : member.customStatus}
                       </div>
                     )}
-                    {member.status==='offline'&&member.lastOnlineAt&&<LastOnline seconds={member.lastOnlineAt}/>}
                   </div>
                 </button>
               );

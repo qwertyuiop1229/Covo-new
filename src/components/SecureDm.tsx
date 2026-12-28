@@ -934,6 +934,7 @@ export function SecureDm({ user, peerId, thread, name, profiles, legacy, blocked
             <AttachmentBatchPicker draft={fileDraft} disabled={busy || savingText} />
           }
           <EmojiComposer setValue={setDraft} value={draft} onChange={event => setDraft(event.target.value)} ref={messageInput} rows={1} enterKeyHint={enterToSend ? 'send' : 'enter'} name="message" aria-label="メッセージ" maxLength={reply || fileDraft.files.length ? replyTextLimit : 2000} disabled={busy} readOnly={savingText}
+            placeholder={name ? name + ' にメッセージ' : 'メッセージを入力'}
             className={input + ' covo-dm-emoji-editor covo-message-input min-w-0 flex-1'} onKeyDown={(event) => submitOnComposerEnter(event, enterToSend)} />
           <ChatEmojiPicker disabled={busy || savingText} onSticker={submitAction} onEmoji={(value) => {
             const input = messageInput.current;

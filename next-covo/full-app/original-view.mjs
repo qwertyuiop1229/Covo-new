@@ -39,6 +39,7 @@ export function adapted(includeArchive=true){
  const displayName=(n:string)=>n;
  function compose(){
   const busy=disabled,reply=target&&{sender:target.name,author:target.name};
+  const name=m.direct?(m.peer?.profile?.displayName?.trim()||m.title||m.peer?.name):serverName||'一般';
   return m.direct?(${composer(dm)}):(${composer(group)});
  }
  `;

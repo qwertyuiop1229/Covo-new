@@ -20,7 +20,7 @@ import {Send,X,Download} from 'lucide-react';
 import {ChatTimeline,type PreviousPage,type TimelineHandle} from './ChatTimeline';
 import {AvatarWithStatus} from '../../src/components/AvatarWithStatus';
 import {AttachmentBatchDraft,AttachmentBatchPicker} from '../../src/components/DmAttachmentDraft';
-import {AttachmentZoomImage,closePhotoViewer,useImageZoom} from '../../src/components/AttachmentZoomImage';
+import {AttachmentZoomImage,closePhotoViewer,dismissPhotoBackdrop,useImageZoom} from '../../src/components/AttachmentZoomImage';
 import {attachmentPreviewType} from '../../src/utils/attachmentPreview';
 import {useAttachmentSelection} from '../../src/hooks/useAttachmentSelection';
 import {attachmentMediaKind,attachmentOriginalNotice,prepareAttachmentMedia} from '../../src/utils/attachmentMedia';
@@ -161,10 +161,10 @@ function Media({row,queuePreview}:{row:Row,queuePreview:ReturnType<typeof create
   {!image&&<div className="flex items-center gap-2"><span className="truncate">{row.body}</span>{url&&<a href={url} download={row.body} aria-label="保存する"><Download size={16}/></a>}</div>}
   {broken&&<p role="status">開けませんでした。{!url&&<button type="button" onClick={()=>void load()}>再試行</button>}</p>}
   {url&&image&&opened&&<dialog onClose={()=>show(false)} ref={dialog} className="covo-attachment-preview covo-photo-viewer" aria-label={row.body}
-    onCancel={e=>{e.preventDefault();closePhotoViewer(e.currentTarget)}}>
+    onCancel={e=>{e.preventDefault();closePhotoViewer(e.currentTarget)}} onClick={dismissPhotoBackdrop}>
    <header className="covo-photo-viewer-header"><h2 className="flex-1 truncate text-sm font-semibold">{row.body}</h2>
-    <a href={url} download={row.body} aria-label="表示中のファイルを保存"><Download size={17}/></a>
-    <button className="covo-icon" aria-label="プレビューを閉じる" onClick={()=>closePhotoViewer(dialog.current)}><X size={18}/></button></header>
+    <a className="covo-icon" href={url} download={row.body} aria-label="表示中のファイルを保存"><Download size={17}/></a>
+    <button type="button" autoFocus className="covo-icon" aria-label="プレビューを閉じる" onClick={()=>closePhotoViewer(dialog.current)}><X size={18}/></button></header>
    <AttachmentZoomImage source={url} name={row.body} onError={()=>fail(true)}/>
   </dialog>}
   {url&&format?.kind==='video'&&<video src={url} controls playsInline preload="metadata"/>}
@@ -456,6 +456,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
     </article>;
  }
  const peerProfile=m.peer?{...profile(m.peer.name,m.peer.uid),...m.peer.profile}:undefined;
+ const destination=m.direct?(m.peer?.profile?.displayName?.trim()||m.title||m.peer?.name):m.title;
  const profiles=Object.fromEntries(rows.flatMap(r=>r.read).map(n=>[n,n===m.peer?.uid&&peerProfile?peerProfile:profile(n)]));
  return <div {...attributes(prefs)} className="covo-app-shell covo-thread-surface dc-theme-surface flex flex-col min-w-0" style={{...attributes(prefs).style,height:'100%'}}
   data-bubbles={prefs.appSettings.bubbleMessageMode||undefined} data-compact-messages={prefs.appSettings.compactMessageMode||undefined}>
@@ -505,7 +506,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
    <AttachmentBatchDraft draft={batch} disabled={disabled}/>
    <AttachmentBatchPicker draft={batch} disabled={disabled||m.waiting}/>
    <EmojiComposer expressionScope={scope} ref={input} setValue={setDraft} rows={1} enterKeyHint={prefs.appSettings.enterToSend?"send":"enter"} aria-label={m.direct?'メッセージ':'一般のメッセージ'} className="covo-field covo-message-input min-w-0 flex-1" maxLength={reply||files.length?1900:2000}
-    onKeyDown={e=>submitOnComposerEnter(e,prefs.appSettings.enterToSend)} value={draft} onChange={e=>setDraft(e.target.value)} disabled={disabled} placeholder="メッセージを入力"/>
+    onKeyDown={e=>submitOnComposerEnter(e,prefs.appSettings.enterToSend)} value={draft} onChange={e=>setDraft(e.target.value)} disabled={disabled} placeholder={destination ? `${destination} にメッセージ` : 'メッセージを入力'}/>
    <ChatEmojiPicker expressionScope={scope} disabled={disabled} onSticker={setSticker} onEmoji={value=>!!input.current&&insertChatEmoji(input.current,value)}/>
    <button className="covo-primary covo-send" aria-label="送信" disabled={disabled||(!files.length&&!draft.trim()&&!sticker&&!m.waiting)||!!reply&&!target}><Send size={17}/></button>
   </form>}

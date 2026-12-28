@@ -1,7 +1,7 @@
 import { useMemo, useState, type PointerEvent } from 'react';
 
-const hues = ['#c46e7e', '#c3896c', '#b7a06b', '#8fa773', '#69a68f', '#66a5ad',
-  '#709bc4', '#838cc6', '#a182c7', '#b87db0', '#c46e7e'];
+const hues = ['#d55e69', '#df8748', '#d8ad43', '#58a564', '#39ad91', '#35a7be',
+  '#488ddb', '#6776e4', '#9764d3', '#d067a9', '#d55e69'];
 const tint = '#dde0ed';
 type Point = { x: number; y: number };
 const middle: Point = { x: .65, y: .4 };
@@ -26,7 +26,7 @@ function pointFor(color: string): Point | undefined {
   const target = rgb(color);
   const dot = (a: number[], b: number[]) => a.reduce((sum, value, i) => sum + value * b[i], 0);
   let best: Point | undefined;
-  let error = 4;
+  let error = Infinity;
   for (let i = 0; i < colors.length - 1; i++) {
     const from = colors[i];
     const hue = from.map((value, channel) => colors[i + 1][channel] - value);

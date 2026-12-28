@@ -5,7 +5,7 @@ import {chromium,webkit} from "playwright";
 import {adapted} from "../full-app/original-view.mjs";
 const fixture=await build({
  plugins:[{name:"production-thread",setup(b){b.onLoad({filter:/thread\.tsx$/},()=>({contents:adapted(),resolveDir:import.meta.dirname,loader:"tsx"}))}}],
- stdin:{resolveDir:import.meta.dirname,loader:"tsx",contents:"import {renderThread} from \"./thread\";\nimport {load} from \"./display\";\nwindow.setFont=(fontSize,bottomSpacing=0,bubbleMessageMode)=>{const prefs=load(\"qa\");localStorage.setItem(\"next-display/qa\",JSON.stringify({...prefs,fontSize,appSettings:{...prefs.appSettings,bottomSpacing,bubbleMessageMode:bubbleMessageMode??prefs.appSettings.bubbleMessageMode}}));window.dispatchEvent(new Event(\"next-display\"))};\nimport {bindNext} from \"../full-app/actions\";\nbindNext(async(op,data)=>{if(op===\"diagnostic\"){if(window.failReport){window.failReport=false;throw Error(\"offline\")}window.sent=data;}return {ok:true,expires:Date.now()+3600000}});\nwindow.draw=(direct,failed)=>renderThread(document.querySelector(\"#log\"),{direct,title:\"会話\",uid:\"qa\",me:\"qa\",room:String(direct),peer:{uid:'fixture-peer',name:'peer',profile:{avatarColor:'#324961',avatarUrl:window.fixtureAvatar}},waiting:false,locked:false,profiles:{qa:{avatarUrl:window.fixtureAvatar}},rows:[{id:\"row\",name:\"qa\",mine:true,body:\"hello\",seq:1,read:direct?['fixture-peer']:[],likes:[],react:async()=>new Promise(resolve=>window.finishReaction=resolve),remove:async()=>new Promise(resolve=>window.finishRecall=resolve)},...(direct?[{id:'incoming',name:'peer',mine:false,body:'peer body',posted:1766801100,seq:2,read:[],likes:[]}]:[]),...(window.includeReply?[{id:'reference',name:'qa',mine:true,body:'quote target',seq:3,read:[],likes:[],pinned:true},{id:'answer',name:'peer',mine:false,body:'answer body',reply:'reference',seq:4,read:[],likes:[]}]:[])],observer:new IntersectionObserver(()=>{}),send:async(text,files,reply,id,progress)=>{if(window.pauseAttachment&&files.length){progress(files.length,files.length);await new Promise(resolve=>window.finishUpload=resolve)}window.message=text;window.attachments=await Promise.all(files.map(async f=>({name:f.name,type:f.type,size:f.size,sha:Array.from(new Uint8Array(await crypto.subtle.digest(\"SHA-256\",await f.arrayBuffer()))).join(\",\")})));window.files=files;if(window.failSend){await new Promise(resolve=>window.releaseSend=resolve);return false}return true},backup:direct?()=>{window.backup=true}:undefined,decryptFailed:failed});"},
+ stdin:{resolveDir:import.meta.dirname,loader:"tsx",contents:"import {renderThread} from \"./thread\";\nimport {load} from \"./display\";\nwindow.setFont=(fontSize,bottomSpacing=0,bubbleMessageMode)=>{const prefs=load(\"qa\");localStorage.setItem(\"next-display/qa\",JSON.stringify({...prefs,fontSize,appSettings:{...prefs.appSettings,bottomSpacing,bubbleMessageMode:bubbleMessageMode??prefs.appSettings.bubbleMessageMode}}));window.dispatchEvent(new Event(\"next-display\"))};\nimport {bindNext} from \"../full-app/actions\";\nbindNext(async(op,data)=>{if(op===\"diagnostic\"){if(window.failReport){window.failReport=false;throw Error(\"offline\")}window.sent=data;}return {ok:true,expires:Date.now()+3600000}});\nwindow.draw=(direct,failed)=>renderThread(document.querySelector(\"#log\"),{direct,title:\"会話\",uid:\"qa\",me:\"qa\",room:String(direct),peer:{uid:'fixture-peer',name:'peer',profile:{displayName:'相手の表示名',avatarColor:'#324961',avatarUrl:window.fixtureAvatar}},waiting:false,locked:false,profiles:{qa:{avatarUrl:window.fixtureAvatar}},rows:[{id:\"row\",name:\"qa\",mine:true,body:\"hello\",seq:1,read:direct?['fixture-peer']:[],likes:[],react:async()=>new Promise(resolve=>window.finishReaction=resolve),remove:async()=>new Promise(resolve=>window.finishRecall=resolve)},...(direct?[{id:'incoming',name:'peer',mine:false,body:'peer body',posted:1766801100,seq:2,read:[],likes:[]}]:[]),...(window.includeReply?[{id:'reference',name:'qa',mine:true,body:'quote target',seq:3,read:[],likes:[],pinned:true},{id:'answer',name:'peer',mine:false,body:'answer body',reply:'reference',seq:4,read:[],likes:[]}]:[])],observer:new IntersectionObserver(()=>{}),send:async(text,files,reply,id,progress)=>{if(window.pauseAttachment&&files.length){progress(files.length,files.length);await new Promise(resolve=>window.finishUpload=resolve)}window.message=text;window.attachments=await Promise.all(files.map(async f=>({name:f.name,type:f.type,size:f.size,sha:Array.from(new Uint8Array(await crypto.subtle.digest(\"SHA-256\",await f.arrayBuffer()))).join(\",\")})));window.files=files;if(window.failSend){await new Promise(resolve=>window.releaseSend=resolve);return false}return true},backup:direct?()=>{window.backup=true}:undefined,decryptFailed:failed});"},
  format:"iife",jsx:"automatic",bundle:true,write:false
 });
 let videoSource;
@@ -31,6 +31,7 @@ for(const engine of [chromium,webkit]){
    assert.equal(await page.getByRole("log").isVisible(),false);release();
    const composer=page.locator(".covo-message-input");
    await composer.waitFor();
+   assert.equal(await composer.getAttribute('placeholder'),'相手の表示名 にメッセージ');
    const pane=page.locator(".covo-thread-surface > .covo-view");
    await page.evaluate(()=>document.documentElement.style.setProperty("--covo-keyboard-safe-bottom","21px"));
    const tabletBrowser=await page.evaluate(()=>matchMedia("(display-mode: browser) and (any-pointer: coarse) and (min-width: 48rem)").matches);
@@ -40,7 +41,7 @@ for(const engine of [chromium,webkit]){
    assert.equal(await page.getByText("暗号化 DM",{exact:true}).count(),0);
    const incoming=page.getByRole('log').locator('article[data-mine=false]');
    assert.equal(await incoming.getByText('peer',{exact:true}).count(),0);
-   const initial=incoming.getByText('P',{exact:true});
+   const initial=incoming.getByText('相',{exact:true});
    assert.ok(await initial.isVisible());
    assert.equal(await initial.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(50, 73, 97)');
    await incoming.locator('time').waitFor();
@@ -165,7 +166,7 @@ for(const engine of [chromium,webkit]){
     return Math.abs(a.y+a.height/2-b.y-b.height/2)<24&&a.right<=b.x+1;
    }));
    await page.evaluate(()=>{window.fixtureAvatar='/covo.png';window.draw(true,false)});
-   await incoming.getByRole('img',{name:'peer'}).waitFor();
+   await incoming.getByRole('img',{name:'相手の表示名'}).waitFor();
    await page.waitForFunction(()=>document.querySelector('[data-timeline]').shadowRoot.querySelector('article[data-mine=false] img')?.naturalWidth>0);
    await page.getByRole("button",{name:"履歴のバックアップ"}).click();assert.ok(await page.evaluate(()=>window.backup));
    for(const key of ["Backspace","Delete"]){
@@ -322,7 +323,29 @@ for(const engine of [chromium,webkit]){
     }));
    });
    assert.equal(await page.getByRole('button',{name:'返信を取り消す'}).count(),0);
-   await imageDialog.getByRole('button',{name:'プレビューを閉じる'}).click();
+   const closeImage=imageDialog.getByRole('button',{name:'プレビューを閉じる'});
+   const saveImage=imageDialog.getByRole('link',{name:'表示中のファイルを保存'});
+   const zoomArea=imageDialog.locator('.covo-image-zoom');
+   const zoomImage=zoomArea.locator('img');
+   await zoomImage.evaluate(img=>img.decode());
+   await zoomImage.click();
+   assert.ok(await imageDialog.isVisible());
+   const saveStyle=await saveImage.evaluate(el=>getComputedStyle(el).backgroundColor);
+   assert.equal(saveStyle,await closeImage.evaluate(el=>getComputedStyle(el).backgroundColor));
+   assert.notEqual(saveStyle,'rgba(0, 0, 0, 0)');
+   const closeBox=await closeImage.boundingBox(),saveBox=await saveImage.boundingBox();
+   assert.ok(closeBox.x-saveBox.x-saveBox.width>=10);
+   const download=page.waitForEvent('download');
+   await saveImage.click();
+   assert.equal((await download).suggestedFilename(),'fallback.png');
+   assert.ok(await imageDialog.isVisible());
+   const blank={x:4,y:4};
+   if(width===1280)await zoomArea.tap({position:blank});
+   else await zoomArea.click({position:blank});
+   await imageDialog.waitFor({state:'hidden'});
+   await imageFallback.click();
+   await closeImage.click();
+   await imageDialog.waitFor({state:'hidden'});
    await page.evaluate(()=>{
     const host=document.querySelector('#log');
     const rows=Array.from({length:62},(_,i)=>({id:'resume-'+i,actor:'peer',name:'相手',mine:false,body:'復帰 '+i,seq:i+1,posted:1766801100+i,read:[],likes:[]}));

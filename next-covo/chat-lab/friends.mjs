@@ -908,7 +908,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    action(list,'フレンドに戻る',openFriends);
    log=document.createElement('div');log.setAttribute('role','log');log.dataset.thread='';
    log.style.cssText='max-height:36dvh;overflow:auto;display:flex;flex-direction:column;gap:6px';chat.append(log);
-   input=form(chat,'メッセージ','メッセージを入力','送信',async (msg,id)=>{
+   input=form(chat,'メッセージ',peer.name+' にメッセージ','送信',async (msg,id)=>{
     check(roomShown===peer.room&&current===peer.room);
     if(dm.files.length){
      try{

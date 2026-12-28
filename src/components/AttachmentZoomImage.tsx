@@ -1,5 +1,5 @@
 import { Minus, Plus, RotateCcw } from 'lucide-react';
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useRef, useState, type MouseEvent, type RefObject } from 'react';
 
 type Point = { x: number; y: number };
 type Transform = Point & { scale: number };
@@ -21,6 +21,19 @@ export function closePhotoViewer(dialog: HTMLDialogElement | null) {
     transition.cancel();
     delete dialog.dataset.closing;
   });
+}
+
+export function dismissPhotoBackdrop(event: MouseEvent<HTMLDialogElement>) {
+  if (event.target instanceof Element && event.target.closest('button, a, .covo-image-zoom')) return;
+  closePhotoViewer(event.currentTarget);
+}
+
+function photoContains(image: HTMLImageElement | null, point: Point) {
+  if (!image?.naturalWidth || !image.naturalHeight) return false;
+  const rect = image.getBoundingClientRect();
+  const fit = Math.min(rect.width / image.naturalWidth, rect.height / image.naturalHeight);
+  return Math.abs(point.x - (rect.left + rect.width / 2)) <= image.naturalWidth * fit / 2
+    && Math.abs(point.y - (rect.top + rect.height / 2)) <= image.naturalHeight * fit / 2;
 }
 
 export function useImageZoom(
@@ -115,7 +128,7 @@ export function AttachmentZoomImage({ source, name, onError }: { source: string;
   const image = useRef<HTMLImageElement>(null);
   const active = useRef(new Map<number, Point>());
   const tap = useRef<{ time: number; point: Point } | undefined>(undefined);
-  const start = useRef<{ time: number; point: Point } | undefined>(undefined);
+  const start = useRef<{ time: number; point: Point; outside: boolean } | undefined>(undefined);
   const moved = useRef(false);
   const lastTouch = useRef(-Infinity);
   const zoom = useImageZoom(area, image, source);
@@ -128,7 +141,8 @@ export function AttachmentZoomImage({ source, name, onError }: { source: string;
   return <>
     <div ref={area} className="covo-image-zoom" data-zoomed={zoom.scale > 1 || undefined} data-animate={zoom.animate || undefined}
       onDoubleClick={event => {
-        if (performance.now() - lastTouch.current >= 500) zoom.toggle({ x: event.clientX, y: event.clientY });
+        const point = { x: event.clientX, y: event.clientY };
+        if (performance.now() - lastTouch.current >= 500 && photoContains(image.current, point)) zoom.toggle(point);
       }}
       onPointerDown={event => {
         if (event.button !== 0 || active.current.size >= 2) return;
@@ -136,7 +150,7 @@ export function AttachmentZoomImage({ source, name, onError }: { source: string;
         event.currentTarget.setPointerCapture(event.pointerId);
         if (event.pointerType === 'touch') lastTouch.current = performance.now();
         if (!active.current.size) {
-          start.current = { time: performance.now(), point };
+          start.current = { time: performance.now(), point, outside: !photoContains(image.current, point) };
           moved.current = false;
         } else {
           moved.current = true;
@@ -158,14 +172,21 @@ export function AttachmentZoomImage({ source, name, onError }: { source: string;
       }}
       onPointerUp={event => {
         if (!active.current.delete(event.pointerId)) return;
-        if (event.pointerType !== 'touch') return;
+        const point = { x: event.clientX, y: event.clientY };
         const now = performance.now();
-        lastTouch.current = now;
-        if (moved.current || active.current.size || !start.current || now - start.current.time > 300) {
+        const touch = event.pointerType === 'touch';
+        if (touch) lastTouch.current = now;
+        if (moved.current || active.current.size || !start.current || distance(start.current.point, point) > 7
+          || (touch && now - start.current.time > 300)) {
           tap.current = undefined;
           return;
         }
-        const point = { x: event.clientX, y: event.clientY };
+        const inside = photoContains(image.current, point);
+        if (start.current.outside && !inside) {
+          closePhotoViewer(event.currentTarget.closest('dialog'));
+          return;
+        }
+        if (!touch || !inside) return;
         const last = tap.current;
         if (last && now - last.time < 325 && distance(last.point, point) < 30) {
           tap.current = undefined;

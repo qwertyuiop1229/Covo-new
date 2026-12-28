@@ -4,7 +4,7 @@ import type { DmAttachment } from '../crypto/dmAttachment';
 import { AttachmentUnavailable } from '../services/dmAttachmentClient';
 import { attachmentPreviewType, readAttachmentText, type AttachmentPreview } from '../utils/attachmentPreview';
 import { type AttachmentPreviewCache } from '../hooks/useAttachmentPreviewCache';
-import { AttachmentZoomImage, closePhotoViewer } from './AttachmentZoomImage';
+import { AttachmentZoomImage, closePhotoViewer, dismissPhotoBackdrop } from './AttachmentZoomImage';
 
 async function thumbnailFor(source: Blob) {
   if (source.size <= 256 * 1024 || (source.size<=2*1024*1024 && /gif|png|webp/.test(source.type)) || !globalThis.createImageBitmap) return source;
@@ -246,7 +246,9 @@ export function DmAttachmentCard({ attachment, download, cache }: {
       {preview && format && (
         <dialog ref={dialog} aria-labelledby={title} onClose={() => setPreview(null)}
           onCancel={event => { if (format.kind === 'image') { event.preventDefault(); closePhotoViewer(event.currentTarget); } }}
-          onClick={(event) => { if (event.target === event.currentTarget) event.currentTarget.close(); }}
+          onClick={format.kind === 'image' ? dismissPhotoBackdrop : event => {
+            if (event.target === event.currentTarget) event.currentTarget.close();
+          }}
           className={format.kind === 'image' ? 'covo-attachment-preview covo-photo-viewer' :
             'covo-attachment-preview animate-dc-pop m-auto w-[min(60rem,calc(100%_-_1.5rem))] max-h-[88dvh] overflow-y-auto rounded-2xl border border-[var(--dc-border-subtle)] bg-[var(--dc-bg-elevated)] text-[var(--dc-text-primary)] shadow-2xl'}>
           <header className={format.kind === 'image' ? 'covo-photo-viewer-header' :

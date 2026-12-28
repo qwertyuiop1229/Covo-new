@@ -229,7 +229,8 @@
 .covo-photo-viewer::backdrop { background: rgb(9 12 18 / .94); }
 .covo-photo-viewer[data-closing] { pointer-events: none; }
 .covo-photo-viewer[data-closing]::backdrop { opacity: 0; transition: opacity 120ms ease-in; }
-.covo-photo-viewer-header { min-width: 0; display: flex; align-items: center; gap: .35rem; padding: .1rem .3rem; }
+.covo-photo-viewer-header { min-width: 0; display: flex; align-items: center; gap: .75rem; padding: .1rem .3rem; }
+.covo-photo-viewer-header .covo-icon { flex: 0 0 2.75rem; height: 2.75rem; display: grid; place-items: center; }
 .covo-photo-viewer-header h2 { opacity: .8; }
 .covo-photo-viewer .covo-icon { color: #f1f3f8; background: rgb(255 255 255 / .07); border-radius: .65rem; }
 .covo-photo-viewer .covo-icon:hover { background: rgb(255 255 255 / .16); }
