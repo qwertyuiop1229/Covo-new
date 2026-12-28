@@ -1835,7 +1835,7 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await g.getByRole('log').waitFor({state:'detached'});
  assert.equal(await g.getByText('サーバーテストA',{exact:true}).count(),0);
  const posts=(await liveTest.db.prepare("SELECT * FROM channel_posts WHERE room LIKE 'srv/%'").all()).results;
- assert.equal(posts.length,(process.env.COVO_SETTINGS_TEST?6:4)+1+(process.env.COVO_ATTACHMENT_CHECK==='1'?7:0)+(process.env.COVO_UPLOAD_RESUME==='1'?3:0)+(process.env.COVO_ROLE_COLOR_TEST==='1'?1:0));
+ assert.equal(posts.length,(process.env.COVO_SETTINGS_TEST?6:4)+1+(process.env.COVO_ATTACHMENT_CHECK==='1'?7:0)+(process.env.COVO_UPLOAD_RESUME==='1'?3:0)+(process.env.COVO_ROLE_COLOR_TEST==='1'?1:0)+(process.env.COVO_GUILD_HISTORY_TEST==='1'?(process.env.COVO_GUILD_HISTORY_BASELINE==='1'?5:6):0));
  assert.doesNotMatch(JSON.stringify(posts),/サーバーテスト|参加前の本文|@sora|の未読確認|のEnter送信|ロール色の確認/);
  await click(mail,'ダイレクトメッセージ');
  await see(mail,'返信です');
@@ -1869,8 +1869,10 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
    const requests=[];
    const collect=request=>{
     if(request.method()!=='POST'||!request.url().endsWith(':8795/direct'))return;
-    const {op,cmd,kind}=request.postDataJSON();
-    if(['list','pull','guild','channel'].includes(op))requests.push({request,op:[op,cmd,cmd==='keys'?kind:undefined].filter(Boolean).join('/')});
+    const {op,cmd,kind,history}=request.postDataJSON();
+    if(['list','pull','guild','channel'].includes(op)){
+     requests.push({request,op:op==='guild'&&history?'guild/show+history':[op,cmd,cmd==='keys'?kind:undefined].filter(Boolean).join('/')});
+    }
    };
    assert.equal(await marker.isVisible(),false);
    mail.on('request',collect);
@@ -1882,7 +1884,7 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
    const requestBytes=requests.reduce((n,{request})=>n+request.postDataBuffer().length,0);
    const ops=requests.map(x=>x.op);
    console.log('notice open',JSON.stringify({kind:target.kind,ops,requestBytes,responseBytes:bodies.reduce((a,b)=>a+b,0),visibleMs}));
-   if(target.kind==='channel')assert.deepEqual(ops.slice(0,2),['guild/show','channel/history']);
+   if(target.kind==='channel')assert.equal(ops[0],'guild/show+history');
   }
  }
  if(process.env.COVO_NOTICE_VERIFY==='1'){
