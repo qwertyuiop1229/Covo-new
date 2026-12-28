@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import {cp,mkdtemp,readFile,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -53,5 +54,8 @@ const {hosting}=JSON.parse(await readFile(new URL('../firebase.json',import.meta
 for(const folder of ['prepare','final']){
  await writeFile(join(root,folder+'.json'),JSON.stringify({hosting:{...hosting,public:folder}}));
 }
+// Reject a staged Hosting snapshot built before the latest protected UI change.
+execFileSync(process.execPath,[fileURLToPath(new URL('./verify-chat-release.mjs',import.meta.url)),
+ '--local','--hosting',join(root,'final.json')],{stdio:['ignore','ignore','inherit']});
 console.log(JSON.stringify({root,prepare:join(root,'prepare.json'),final:join(root,'final.json'),
  previous:release.version,retained}));

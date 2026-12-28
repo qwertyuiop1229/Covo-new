@@ -1,12 +1,37 @@
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {readFile} from "node:fs/promises";
+import {dirname,resolve} from "node:path";
 
 const origin="https://covo-talk.web.app";
 const worker="https://covo-next-chat.astro-fray-server.workers.dev";
 const bundle=await readFile(new URL("../chat-lab/private.generated.txt",import.meta.url));
 const expected=createHash("sha256").update(bundle).digest("hex");
-const ui=createHash("sha256").update(await readFile(new URL("../chat-lab/ui.generated.json",import.meta.url))).digest("hex");
+const uiBytes=await readFile(new URL("../chat-lab/ui.generated.json",import.meta.url));
+const ui=createHash("sha256").update(uiBytes).digest("hex");
+const packages=JSON.parse(uiBytes);
+const args=process.argv.slice(2);
+const config=args.includes("--hosting")?args[args.indexOf("--hosting")+1]:undefined;
+if(args.includes("--hosting"))assert.ok(config,"Pass the exact Firebase Hosting configuration file after --hosting");
+const publicDir=config?resolve(dirname(resolve(config)),JSON.parse(await readFile(config,"utf8")).hosting.public):
+ new URL("../site/",import.meta.url);
+for(const file of ["index.html","admission.html"]){
+ let html;
+ if(args.includes("--live")){
+  const path=file==="index.html"?"/":"/"+file;
+  const page=await fetch(new URL(path,origin),{cache:"no-store",signal:AbortSignal.timeout(12000)});
+  assert.equal(page.status,200,file);
+  html=await page.text();
+ }else html=await readFile(config?resolve(publicDir,file):new URL(file,publicDir),"utf8");
+ for(const role of ["workspace","operator"]){
+  const revision=html.match(new RegExp('name="covo-'+role+'-release" content="([a-f0-9]{64})"'))?.[1];
+  assert.equal(revision,packages[role].revision,file+" has a different "+role+" build from the Worker release");
+ }
+}
+if(args.includes("--local")){
+ console.log("Hosting UI revisions match the local Worker build");
+ process.exit(0);
+}
 const response=await fetch(worker+"/release",{headers:{Origin:origin},cache:"no-store",signal:AbortSignal.timeout(12000)});
 assert.equal(response.status,200,"Chat release endpoint");
 assert.deepEqual(await response.json(),{chat:expected,ui},"The Worker is serving a different chat or UI build");
