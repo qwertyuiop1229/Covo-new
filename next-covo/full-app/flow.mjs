@@ -8,7 +8,8 @@ async function measureChatOpen(page,kind,open,marker){
   const data=request.postDataJSON();
   const relevant=kind==='dm'?['list','pull'].includes(data.op):
    data.op==='guild'&&data.cmd==='show'||data.op==='channel'&&data.cmd==='history'||kind==='server-resume'&&data.op==='list';
-  if(relevant)calls.push({request,op:data.op==='guild'&&data.history?'guild/show+history':[data.op,data.cmd].filter(Boolean).join('/')});
+  if(relevant)calls.push({request,op:data.activeGuild?.history?'list+guild/show+history':
+   data.op==='guild'&&data.history?'guild/show+history':[data.op,data.cmd].filter(Boolean).join('/')});
  };
  page.on('request',collect);
  const started=performance.now();
@@ -19,18 +20,24 @@ async function measureChatOpen(page,kind,open,marker){
   console.log('chat open failed',kind,await Promise.all(calls.map(async ({request,op})=>{
    const response=await request.response();
    const data=await response?.json().catch(()=>null);
-   const history=data?.history??data;
+   const history=data?.guildView?.history??data?.history??data;
    return {op,status:response?.status(),after:request.postDataJSON().history?.after,
     page:history?.page?.length,last:history?.last,reset:history?.reset};
   })),await page.evaluate(()=>({online:navigator.onLine,hidden:document.hidden})));
   throw error;
  }finally{page.off('request',collect)}
  const visibleMs=Math.round(performance.now()-started);
- const responses=await Promise.all(calls.map(async({request})=>(await (await request.response()).body()).length));
+ const responses=await Promise.all(calls.map(({request})=>request.response()));
+ const lengths=await Promise.all(responses.map(async response=>(await response.body()).length));
+ const presence=responses.flatMap(response=>{
+  const raw=response.headers()['x-covo-test-presence'];
+  return raw?[JSON.parse(raw)]:[];
+ });
  const result={kind,calls:calls.map(x=>x.op),requestBytes:calls.reduce((n,x)=>n+x.request.postDataBuffer().length,0),
-  responseBytes:responses.reduce((n,bytes)=>n+bytes,0),visibleMs};
+  responseBytes:lengths.reduce((n,bytes)=>n+bytes,0),visibleMs,
+  ...(kind==='server-resume'?{presence}: {})};
  console.log('chat open',JSON.stringify(result));
- assert.ok(calls.some(x=>(kind==='dm'?['pull']:['channel/history','guild/show+history']).includes(x.op)));
+ assert.ok(calls.some(x=>(kind==='dm'?['pull']:['channel/history','guild/show+history','list+guild/show+history']).includes(x.op)));
  return result;
 }
 
@@ -1552,6 +1559,8 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
    const body=request.postDataJSON();
    if(body.op==='list'&&body.iconTags?.[target])iconResponses.push(response.json().then(result=>
     result.guilds.find(row=>row.room===target)?.icon));
+   if(body.op==='list'&&body.activeGuild?.room===target&&body.activeGuild.iconTag)
+    iconResponses.push(response.json().then(result=>result.guildView?.icon));
    if(body.op==='guild'&&body.cmd==='show'&&body.room===target&&body.iconTag)iconResponses.push(response.json().then(result=>result.icon));
   };
   mail.on('response',collectIcon);
@@ -1583,9 +1592,13 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
    await g.getByRole('log').getByText(body,{exact:true}).waitFor();
    const latest=mail.getByRole('log').getByText(body,{exact:true});
    const result=await measureChatOpen(mail,'server-resume',()=>mail.context().setOffline(false),latest);
-   const expected=baseline?['list','guild/show','channel/history']:['list','guild/show+history'];
+   const expected=baseline?['list','guild/show','channel/history']:['list+guild/show+history'];
    assert.deepEqual(result.calls.slice(0,expected.length),expected);
-   if(!baseline)assert.deepEqual(result.calls,expected);
+   if(!baseline){
+    assert.deepEqual(result.calls,expected);
+    assert.equal(result.presence.length,1);
+    assert.ok(result.presence[0].reads>0);
+   }
    if(!baseline)assert.equal(await matchingIcon.getAttribute('src'),savedIcon);
    resumed.push(result);
   }
@@ -1599,6 +1612,78 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
   }
   if(!baseline){
    const endpoint='http://127.0.0.1:8795/direct';
+   const peer=await liveTest.db.prepare("SELECT uid FROM handles WHERE name='dev'").first('uid');
+   const owner=await liveTest.db.prepare("SELECT uid FROM handles WHERE name='sora'").first('uid');
+   assert.ok(peer&&owner);
+   const setRole=role=>liveTest.db.batch([
+    liveTest.db.prepare('UPDATE members SET role=? WHERE room=? AND uid=?').bind(role,target,owner),
+    liveTest.db.prepare('UPDATE guilds SET rev=rev+1 WHERE id=?').bind(target)
+   ]);
+   await g.bringToFront();
+   await g.waitForFunction(()=>document.hasFocus());
+   await mail.context().setOffline(true);
+   await mail.evaluate(uid=>{
+    window.dispatchEvent(new Event('offline'));
+    const arrived=event=>{
+     const {presence,connected,uid:person}=event.detail;
+     if(presence?.includes(uid)||person===uid&&connected){
+      document.body.dataset.resumedPresence='online';
+      window.removeEventListener('next-signal',arrived);
+     }
+    };
+    window.addEventListener('next-signal',arrived);
+   },peer);
+   const hold=liveTest.holdGuildResume();
+   let finished=false,timer;
+   const resumedOverview=mail.waitForResponse(response=>{
+    const request=response.request();
+    if(request.method()!=='POST'||!request.url().endsWith(':8795/direct'))return false;
+    return request.postDataJSON().activeGuild?.room===target;
+   }).then(response=>{finished=true;return response});
+   try{
+    try{
+     await mail.context().setOffline(false);
+     await Promise.race([
+      Promise.all([hold.entered,mail.waitForFunction(()=>document.body.dataset.resumedPresence==='online')]),
+      new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Presence or server-resume gate timed out')),10000)})
+     ]);
+     assert.equal(finished,false);
+     await setRole('reader');
+    }finally{clearTimeout(timer);hold.release()}
+    const {guildView}=await (await resumedOverview).json();
+    assert.equal(guildView.history.role,'reader');
+    await mail.getByRole('log').getByText('回線復帰の計測 4',{exact:true}).waitFor();
+    await mail.getByLabel('グループメッセージ',{exact:true}).waitFor({state:'detached'});
+   }finally{await setRole('owner')}
+   console.log('Presence arrived before the delayed overview, and a concurrent permission change removed the composer');
+   const omitView=async route=>{
+    const request=route.request(),body=request.method()==='POST'?request.postDataJSON():null;
+    if(body?.op!=='list'||!body.activeGuild)return route.fallback();
+    const response=await route.fetch();
+    const {guildView,...directory}=await response.json();
+    assert.ok(guildView.history?.page);
+    return route.fulfill({response,json:directory});
+   };
+   await mail.context().setOffline(true);
+   await mail.evaluate(()=>window.dispatchEvent(new Event('offline')));
+   await g.reload();
+   await g.getByRole('log').getByText('回線復帰の計測 4',{exact:true}).waitFor();
+   const legacyPost=g.waitForResponse(response=>{
+    const request=response.request();
+    if(request.method()!=='POST'||!request.url().endsWith(':8795/direct'))return false;
+    const data=request.postDataJSON();
+    return data.op==='channel'&&data.cmd==='publish'&&data.room===target;
+   });
+   await post(g,'以前の一覧応答でも回線復帰');
+   assert.ok((await (await legacyPost).json()).page?.length);
+   await g.getByRole('log').getByText('以前の一覧応答でも回線復帰',{exact:true}).waitFor();
+   await mail.route(endpoint,omitView);
+   try{
+    const compatible=await measureChatOpen(mail,'server-resume',()=>mail.context().setOffline(false),
+     mail.getByRole('log').getByText('以前の一覧応答でも回線復帰',{exact:true}));
+    assert.deepEqual(compatible.calls,['list+guild/show+history','guild/show+history']);
+    await mail.getByLabel('グループメッセージ',{exact:true}).waitFor();
+   }finally{await mail.unroute(endpoint,omitView)}
    let legacyResponse=false;
    const omitHistory=async route=>{
     const request=route.request(),body=request.method()==='POST'?request.postDataJSON():null;
@@ -1885,7 +1970,7 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await g.getByRole('log').waitFor({state:'detached'});
  assert.equal(await g.getByText('サーバーテストA',{exact:true}).count(),0);
  const posts=(await liveTest.db.prepare("SELECT * FROM channel_posts WHERE room LIKE 'srv/%'").all()).results;
- assert.equal(posts.length,(process.env.COVO_SETTINGS_TEST?6:4)+1+(process.env.COVO_ATTACHMENT_CHECK==='1'?7:0)+(process.env.COVO_UPLOAD_RESUME==='1'?3:0)+(process.env.COVO_ROLE_COLOR_TEST==='1'?1:0)+(process.env.COVO_GUILD_HISTORY_TEST==='1'?(process.env.COVO_GUILD_HISTORY_BASELINE==='1'?5:6):0));
+ assert.equal(posts.length,(process.env.COVO_SETTINGS_TEST?6:4)+1+(process.env.COVO_ATTACHMENT_CHECK==='1'?7:0)+(process.env.COVO_UPLOAD_RESUME==='1'?3:0)+(process.env.COVO_ROLE_COLOR_TEST==='1'?1:0)+(process.env.COVO_GUILD_HISTORY_TEST==='1'?(process.env.COVO_GUILD_HISTORY_BASELINE==='1'?5:7):0));
  assert.doesNotMatch(JSON.stringify(posts),/サーバーテスト|参加前の本文|@sora|の未読確認|のEnter送信|ロール色の確認/);
  await click(mail,'ダイレクトメッセージ');
  await see(mail,'返信です');

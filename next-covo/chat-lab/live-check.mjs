@@ -21,9 +21,18 @@ export async function testLive(origin,pin,protectedUi){
  assert.equal(process.env.FIREBASE_AUTH_EMULATOR_HOST,'127.0.0.1:9097');
  const appAdmin=initializeApp({projectId:'demo-covo-40b'},'qa-session');
  const revoke=privateRevoke(appAdmin);
- let attempts=0,stopAttempts=0,admissionOffline=false;
+ let attempts=0,stopAttempts=0,admissionOffline=false,pendingGuild;
  assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
- const worker=source('live-worker.mjs').replace('https://covo-talk.web.app',origin);
+ const worker=source('live-worker.mjs').replaceAll('\r\n','\n').replace('https://covo-talk.web.app',origin)
+ .replace('   const notices=[];\n   const store=', '   let presenceMetrics;\n   const notices=[];\n   const store=')
+ .replace('    const friends=await presenceAudience(store,s.uid);',`    const start=performance.now(),reads=store.reads;
+    const friends=await presenceAudience(store,s.uid);
+    presenceMetrics={reads:store.reads-reads,ms:performance.now()-start};`)
+ .replace('    const roster={uid:s.uid,client:p.client,hidden:false,friends};',
+   '    const roster={uid:s.uid,client:p.client,hidden:false,friends};\n    presenceMetrics.bytes=new TextEncoder().encode(JSON.stringify({roster})).length;')
+ .replace('    result.guildView=await dispatch(', '    await env.TEST_GUILD_READY.fetch(\'https://test.internal/\');\n    result.guildView=await dispatch(')
+ .replace('   return Response.json(result,{headers});\n  }catch(e){if(e.message?.includes(',`   return Response.json(result,{headers:presenceMetrics?{...headers,'X-Covo-Test-Presence':JSON.stringify(presenceMetrics)}:headers});
+  }catch(e){if(e.message?.includes(`);
  const gate=source('../admission/gate.ts').replaceAll('covo-talk','demo-covo-40b').replace('https://demo-covo-40b.web.app',origin)
  .replace('https://identitytoolkit.googleapis.com','http://127.0.0.1:9097/identitytoolkit.googleapis.com')
  .replaceAll('https://firestore.googleapis.com','http://127.0.0.1:8793');
@@ -52,7 +61,11 @@ export async function testLive(origin,pin,protectedUi){
   b.onResolve({filter:/ui\.generated\.json$/},a=>({path:dir+'/ui.generated.json'}));
  }}]})).outputFiles[0].text;
  const mf=new Miniflare(convertV4MiniflareOptions({host:'127.0.0.1',port:8795,cf:false,modules:true,script,compatibilityDate:'2026-01-01',
-  serviceBindings:{NEXT_AUTH_ADMIN:async req=>{
+  serviceBindings:{TEST_GUILD_READY:async()=>{
+   const hold=pendingGuild;
+   if(hold){pendingGuild=undefined;hold.entered.resolve();await hold.done.promise}
+   return new Response(null,{status:204});
+  },NEXT_AUTH_ADMIN:async req=>{
    if(admissionOffline&&req.url.endsWith('/admission'))return new Response(null,{status:503});
    if(process.env.COVO_K_INTERRUPT&&req.url.endsWith('/stopDevice')&&++stopAttempts===1){
     await revoke(req);return new Response(null,{status:503});
@@ -61,7 +74,14 @@ export async function testLive(origin,pin,protectedUi){
  const db=await mf.getD1Database('DIRECT');
  const schema=(source('direct.sql')+'\n'+source('direct-freeze.sql')+'\n'+source('direct-history.sql')+'\n'+source('direct-archive.sql')+'\n'+source('guild.sql')+'\n'+source('channel.sql')+'\n'+source('channel-retention.sql')+'\n'+source('channel-replies.sql')+'\n'+source('channel-activity.sql')+'\n'+source('reaction-mask.sql')+'\n'+source('channel-files.sql')+'\n'+source('channel-mls.sql')+'\n'+source('dm-retention.sql')).replace(/^--.*$/gm,'');
  await db.batch(schema.split(/;\s*(?=ALTER |CREATE |DROP |INSERT INTO policy|$)/).filter(q=>q.trim()).map(q=>db.prepare(q)));
- return {previous,setAdmissionOffline:value=>{admissionOffline=value},checkRotation:async uid=>{
+ return {previous,holdGuildResume:()=>{
+  assert.equal(pendingGuild,undefined);
+  const hold=pendingGuild={entered:Promise.withResolvers(),done:Promise.withResolvers()};
+  return {entered:hold.entered.promise,release(){
+   if(pendingGuild===hold)pendingGuild=undefined;
+   hold.done.resolve();
+  }};
+ },setAdmissionOffline:value=>{admissionOffline=value},checkRotation:async uid=>{
   const store=(await import('firebase-admin/firestore')).getFirestore(appAdmin);
   const ref=store.doc('keyRecovery/'+uid);
   const {device,backup}= (await ref.get()).data();

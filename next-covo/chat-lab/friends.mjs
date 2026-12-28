@@ -119,14 +119,22 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  const guildProfiles=new Map();
  const iconTags=new WeakMap();
  async function call(op,fields={},signal,binary){
-  const withProfiles=op==='guild'&&(fields.cmd==='show'||fields.view);
-  const cachedProfiles=withProfiles?{...me?.profiles,...guildProfiles.get(fields.room)}:undefined;
-  if(cachedProfiles)fields={...fields,profileVersions:Object.fromEntries(Object.entries(cachedProfiles).slice(-300).map(([id,p])=>[id,p.version]))};
+  const activeGuild=op==='list'?fields.activeGuild:undefined;
+  const guildRoom=activeGuild?.room??fields.room;
+  const withProfiles=activeGuild||op==='guild'&&(fields.cmd==='show'||fields.view);
+  const cachedProfiles=withProfiles?{...me?.profiles,...guildProfiles.get(guildRoom)}:undefined;
+  if(cachedProfiles){
+   const profileVersions=Object.fromEntries(Object.entries(cachedProfiles).slice(-300).map(([id,p])=>[id,p.version]));
+   fields=activeGuild?{...fields,activeGuild:{...activeGuild,profileVersions}}:{...fields,profileVersions};
+  }
   const index=op==='list'&&fields.directory||op==='guild'&&fields.cmd==='index';
   const show=op==='guild'&&fields.cmd==='show';
   const icons=new Map();
   if(index||show){
-   const known=(guilds??[]).filter(item=>!item.ticket&&item.icon&&(!show||item.room===fields.room)).slice(0,64);
+   const eligible=(guilds??[]).filter(item=>!item.ticket&&item.icon&&(!show||item.room===fields.room));
+   const known=eligible.slice(0,64);
+   const selected=activeGuild&&eligible.find(item=>item.room===guildRoom);
+   if(selected&&!known.includes(selected))known[known.length-1]=selected;
    const tags=await Promise.all(known.map(item=>{
     const icon=item.icon;
     let cached=iconTags.get(item);
@@ -138,6 +146,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
     return cached.tag;
    }));
    if(tags.length)fields=show?{...fields,iconTag:tags[0]}:{...fields,iconTags:Object.fromEntries(known.map((item,i)=>[item.room,tags[i]]))};
+   if(selected)fields.activeGuild.iconTag=tags[known.indexOf(selected)];
   }
   const token=await user.getIdToken(),body=JSON.stringify({op,...fields,...(['channel','watch','list','pull','dmAction','send','guild','typing'].includes(op)&&parent?{certificate:{keys:parent.keys,status:parent.status,email:parent.email,provider:parent.provider,signature:parent.signature,created:{seconds:parent.created.seconds,nanoseconds:parent.created.nanoseconds}}}:{})});
   const proof=await prove(key,JSON.stringify(['friends-v1',token,body]));
@@ -176,18 +185,20 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    // Only decorate authorized rows sent by the server. A removed icon is an empty string.
    const rows=show?[view]:op==='list'?view.guilds:view.rows;
    for(const row of rows??[]){
-    const icon=icons.get(show?fields.room:row.room);
+    const icon=icons.get(show?guildRoom:row.room);
     if(!row.ticket&&row.icon===null&&icon)row.icon=icon;
    }
+   if(result.guildView?.icon===null&&icons.has(guildRoom))result.guildView.icon=icons.get(guildRoom);
   }
-  if(withProfiles&&Array.isArray(view.profiles)){
-   const profiles=Object.fromEntries(view.profiles.flatMap(row=>{
+  const profileView=activeGuild?result.guildView:view;
+  if(withProfiles&&Array.isArray(profileView?.profiles)){
+   const profiles=Object.fromEntries(profileView.profiles.flatMap(row=>{
     const cached=cachedProfiles[row.uid];
     return row.profile?[[row.uid,{version:row.version,value:JSON.parse(row.profile)}]]:
      cached?.version===row.version?[[row.uid,cached]]:[];
    }));
-   view.profiles=profiles;
-   const guild=result.room??fields.room;
+   profileView.profiles=profiles;
+   const guild=result.room??guildRoom;
    if(guild){
     guildProfiles.delete(guild);
     guildProfiles.set(guild,profiles);
@@ -694,7 +705,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   }
  }
  let startupRestoreTimer;
- async function refresh({resolvedNotice,selectedNotice,skipStartupWait=false}={}){
+ async function refresh({resolvedNotice,selectedNotice,skipStartupWait=false,resumeGuild=false}={}){
   const cache=me?.profiles??{};
   const versions=Object.fromEntries(Object.entries(cache).slice(0,300).map(([id,v])=>[id,v.version]));
   const candidates=home&&dirty?await local.cachedChannels().catch(()=>[]):[];
@@ -703,8 +714,10 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   try{after=localStorage.getItem(cursorKey)??''}catch{}
   const cached=candidates.filter(id=>!id.startsWith('dm/')).sort().filter(id=>id>after).slice(0,256);
   const before=me?.rows?.filter(x=>x.accepted).map(x=>x.room)??[];
-  me=await call('list',{social:!!home,versions,client,channels:!registeredForChannels,prepareDevices:dirty||!registeredForChannels,directory:!!home&&dirty,
-   cached:cached.length?cached:undefined});check(live());
+  const activeGuild=home&&resumeGuild&&!restore&&!sessionStorage.getItem('next-notice')?servers.reconnectRequest():undefined;
+  const {guildView,...directory}=await call('list',{social:!!home,versions,client,channels:!registeredForChannels,prepareDevices:dirty||!registeredForChannels,directory:!!home&&dirty,
+   cached:cached.length?cached:undefined,activeGuild});check(live());
+  me=directory;
   if(me.name&&me.rows){
    // A complete directory already contains the caller's DM visibility.
    // Never upload the private list of cached DM identifiers on reconnect.
@@ -805,7 +818,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
     remember(null);
    }
   }
-  if(servers.active){delete panel.dataset.dmView;return servers.show(me)}
+  if(servers.active){delete panel.dataset.dmView;return servers.reconnected(me,activeGuild,guildView)}
   const peer=me.rows.find(x=>x.accepted&&x.room===current);
   if(peer)return openSelectedPeer(peer);
   current=roomShown=null;delete panel.dataset.dmView;chat.replaceChildren();
@@ -1142,7 +1155,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    if(home)window.dispatchEvent(new CustomEvent('next-invalid',{detail:[...rooms]}));
    if(rooms.has('guild'))dirty=true;
    if(rooms.size===1&&rooms.has('profile')&&servers.active)return servers.refreshProfiles(me);
-   if(rooms.has(null)||rooms.has(''))return refresh();
+   if(rooms.has(null)||rooms.has(''))return refresh({resumeGuild:true});
    if(rooms.has('guild')){
     if(home&&!servers.active){
      const result=await call('guild',{cmd:'index',client});

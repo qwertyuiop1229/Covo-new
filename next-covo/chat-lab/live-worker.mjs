@@ -546,6 +546,13 @@ export default {
     const roster={uid:s.uid,client:p.client,hidden:false,friends};
     ctx.waitUntil(signals.fetch('https://signals.internal/',{method:'POST',body:JSON.stringify({roster})}));
    }
+   const activeGuild=p.op==='list'&&p.social&&result.rows&&p.activeGuild;
+   if(activeGuild&&p.client&&typeof activeGuild.room==='string'){
+    // Initialize presence from the directory immediately. The overview can take
+    // longer, and still runs the same independent access checks as guild/show.
+    const {room,history,profileVersions,iconTag}=activeGuild;
+    result.guildView=await dispatch(store,(...args)=>notices.push(args),s,{op:'guild',cmd:'show',client:p.client,room,history,profileVersions,iconTag});
+   }
    const version=s.checked;
    if(env.CHANNEL_MEDIA&&p.op==='channel'&&p.cmd==='remove'&&!result.error){
     const files=await channelFiles(new Store(env.DIRECT),env.CHANNEL_MEDIA,false);
@@ -553,9 +560,11 @@ export default {
    }
    const packet=notices.find(x=>x[3])?.[3];
    const receipt=fast&&p.cmd==='seen'&&packet?.change?.seen&&packet.change.actorUid===s.uid;
-   const bundledHistory=p.op==='guild'&&p.cmd==='show'&&p.history?.push===true&&result.history?.page;
-   const watchRoom=bundledHistory?p.history.room:p.room;
-   const watchEpoch=bundledHistory?result.history.epoch:receipt?packet.row.epoch:result.epoch;
+   const historyRequest=p.op==='guild'&&p.cmd==='show'?p.history:activeGuild?.history;
+   const historyResult=result.guildView?.history??result.history;
+   const bundledHistory=historyRequest?.push===true&&historyResult?.page;
+   const watchRoom=bundledHistory?historyRequest.room:p.room;
+   const watchEpoch=bundledHistory?historyResult.epoch:receipt?packet.row.epoch:result.epoch;
    const bind=!result.error&&(bundledHistory&&(!s.link||version)||
     fast&&(receipt||result.page&&(p.cmd==='history'&&(!s.link||version)||p.cmd==='publish')))?{
     renew:!bundledHistory&&p.cmd!=='history',generation:version,uid:s.uid,device:s.device,client:p.client,room:watchRoom,epoch:watchEpoch,

@@ -26,11 +26,20 @@ export function guildUI({secondary,profiles,local,leave,uid,client,call,keys,agr
   el.style.cssText='width:auto;min-height:40px;margin:2px 0;padding:8px 13px;overflow-wrap:anywhere';
   return el;
  }
- async function show(me,updated,initialHistory,profileRefresh=false){
+ function reconnectRequest(){
+  return active&&room?{room,history:talking?channel.historyRequest(selected??room):undefined}:undefined;
+ }
+ function reconnected(me,request,view){
+  const now=reconnectRequest();
+  const reply=now&&request&&view&&request.room===now.room&&request.history?.room===now.history?.room?
+   {view,historyRequest:request.history}:undefined;
+  return show(me,undefined,undefined,false,reply);
+ }
+ async function show(me,updated,initialHistory,profileRefresh=false,bundled){
   const source=connection(),generation=overviewGeneration;
   const reusable=!updated||overviews.get(room)?.data===updated;
-  const historyRequest=!updated&&room&&talking&&!profileRefresh?channel.historyRequest(selected??room):undefined;
-  const result=updated??await api(room?'show':'index',profileRefresh?{profileRefresh:true}:{history:historyRequest});
+  const historyRequest=bundled?.historyRequest??(!updated&&room&&talking&&!profileRefresh?channel.historyRequest(selected??room):undefined);
+  const result=bundled?.view??updated??await api(room?'show':'index',profileRefresh?{profileRefresh:true}:{history:historyRequest});
   const {history,...overview}=result;
   // Never retain a history page in the overview cache.
   let data=history===undefined?result:overview;
@@ -195,7 +204,7 @@ export function guildUI({secondary,profiles,local,leave,uid,client,call,keys,agr
    if(confirm('「'+data.title+'」から退出しますか？ 再参加には新しい招待が必要です。'))await change('leave',{target:uid});
   });
  }
- return {resumeReceipts:channel.resumeReceipts,observeTyping:channel.observeTyping,typing:channel.typing,cancelTyping:channel.cancelTyping,clear,update:async rooms=>{const room=selected;if(talking&&rooms.has('edit/'+room))await channel.load(room);else if(talking){if(rooms.has("starting/"+room))channel.starting();if(rooms.has("keys/"+room))channel.prepare();if(rooms.has(room))await channel.changed();for(const delta of rooms)if(delta?.room===room)await channel.push(delta)}},viewing:(id,which)=>active&&talking&&room===id&&selected===which&&!!chat.querySelector('[data-timeline]'),get active(){return active},get room(){return room},exit(){share=undefined;invalidateOverview();clear();active=false;room=null},show,refreshProfiles:me=>show(me,undefined,undefined,true),invalidateOverview,open:async (me,id=null,talk=false,view,which=id,reuse=false,returning=false)=>{
+ return {reconnectRequest,reconnected,resumeReceipts:channel.resumeReceipts,observeTyping:channel.observeTyping,typing:channel.typing,cancelTyping:channel.cancelTyping,clear,update:async rooms=>{const room=selected;if(talking&&rooms.has('edit/'+room))await channel.load(room);else if(talking){if(rooms.has("starting/"+room))channel.starting();if(rooms.has("keys/"+room))channel.prepare();if(rooms.has(room))await channel.changed();for(const delta of rooms)if(delta?.room===room)await channel.push(delta)}},viewing:(id,which)=>active&&talking&&room===id&&selected===which&&!!chat.querySelector('[data-timeline]'),get active(){return active},get room(){return room},exit(){share=undefined;invalidateOverview();clear();active=false;room=null},show,refreshProfiles:me=>show(me,undefined,undefined,true),invalidateOverview,open:async (me,id=null,talk=false,view,which=id,reuse=false,returning=false)=>{
    const overview=overviews.get(id);
    let cached;
    // Text and announcement histories authorize the selected channel themselves.
