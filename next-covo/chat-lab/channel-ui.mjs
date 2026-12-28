@@ -156,8 +156,15 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
    if(ticket!==s.flush)return;
    s.flush=null;
    const seen=pending(s);
-   if(!seen||!live()||s!==state||document.hidden)return;
-   const r=await call('channel',{room:s.room,cmd:'seen',push:true,seen,epoch:s.epoch,client});
+   if(!seen||!live()||s!==state||document.hidden||!navigator.onLine)return;
+   let r;
+   try{r=await call('channel',{room:s.room,cmd:'seen',push:true,seen,epoch:s.epoch,client})}
+   catch(error){
+    // Keep the pending cursor for the reconnect history request. A failed
+    // background acknowledgement must not clear the open channel.
+    if(error instanceof TypeError)return;
+    throw error;
+   }
    if(!live()||s!==state)return;
    if(r.error)return load(s.room);
    if(seen>=s.sent)s.lastAckDevice=keys.deviceId;

@@ -6,11 +6,12 @@ const code=source.slice(source.indexOf(' function pending(s)'),source.indexOf(' 
 assert.ok(code.includes('function mark('));
 const state={room:'r',roster:Array.from({length:180},(_,i)=>({uid:i%30,device:i})),seen:0,sent:0,epoch:1,burst:0,lastAckDevice:null};
 let now=10000;
-const timers=new Map(), calls=[],doc={hidden:false};
+const timers=new Map(), calls=[],doc={hidden:false},network={onLine:true};
+let disconnectOnSend=false;
 const env={state,receiptInterval,receiptOffset,keys:{uid:0,deviceId:0},client:'test',secondary:false,
  setTimeout(fn,ms){timers.set(fn,now+ms);return fn},clearTimeout(fn){timers.delete(fn)},
- run:fn=>fn(),live:()=>true,document:doc,Date:{now:()=>now},
- call:async(_,p)=>{calls.push(carry(state,p,now));return {ok:true}}};
+ run:fn=>fn(),live:()=>true,document:doc,navigator:network,Date:{now:()=>now},
+ call:async(_,p)=>{calls.push(carry(state,p,now));if(disconnectOnSend){network.onLine=false;throw new TypeError('Failed to fetch')}return {ok:true}}};
 const mark=new Function(...Object.keys(env),code+';return mark')(...Object.values(env));
 async function advance(end){
  while(timers.size){
@@ -54,3 +55,15 @@ await advance(start+20000);
 assert.equal(calls.length,2);
 assert.equal(timers.size,0);
 console.log('Small channel acknowledged in 900 ms, bundled subsequent reads after 3.5 s, and sent nothing while idle');
+
+disconnectOnSend=true;
+mark(state,4);
+await advance(now+900);
+assert.equal(state.sent,3);
+assert.equal(state.seen,4);
+mark(state,5);
+await advance(now+5000);
+assert.equal(calls.length,3);
+assert.equal(state.sent,3);
+assert.equal(state.seen,5);
+console.log('A connection loss preserves the pending receipt without another offline request');
