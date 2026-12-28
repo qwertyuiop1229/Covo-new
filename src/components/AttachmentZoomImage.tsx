@@ -15,7 +15,12 @@ export function closePhotoViewer(dialog: HTMLDialogElement | null) {
     { opacity: 0, transform: 'scale(.985)' }], { duration: 120, easing: 'ease-in', fill: 'forwards' });
   void transition.finished.then(() => {
     if (dialog.open) dialog.close();
-  }).catch(() => undefined);
+  }, () => {
+    if (dialog.open) dialog.close();
+  }).finally(() => {
+    transition.cancel();
+    delete dialog.dataset.closing;
+  });
 }
 
 export function useImageZoom(
@@ -72,7 +77,7 @@ export function useImageZoom(
     current.current = origin;
     setDisplay({ transform: origin, animate: false });
     const wheel = (event: WheelEvent) => {
-      if (!media.naturalWidth || (inline && current.current.scale === 1 && event.deltaY >= 0)) return;
+      if (!media.naturalWidth || !event.deltaY || (inline && current.current.scale === 1 && event.deltaY >= 0)) return;
       event.preventDefault();
       event.stopPropagation();
       const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1);

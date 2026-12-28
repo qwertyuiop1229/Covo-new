@@ -78,6 +78,10 @@ for (const engine of [chromium, webkit]) {
     await page.waitForFunction(()=>document.querySelector('.covo-image-zoom')?.hasAttribute('data-zoomed'));
     const wheeled = await matrix();
     assert.ok(wheeled.scale > 1 && wheeled.x > 14 && wheeled.y > 7, JSON.stringify(wheeled));
+    await area.evaluate(el=>{
+      const zero=new WheelEvent('wheel',{deltaX:120,bubbles:true,cancelable:true});
+      if (!el.dispatchEvent(zero)) throw Error('Horizontal wheel intercepted');
+    });
     console.log(engine.name()+': pinch midpoint, one-finger pan, double tap, and pointer-anchored wheel zoom');
   } finally {
     await browser.close();

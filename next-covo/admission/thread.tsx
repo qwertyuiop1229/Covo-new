@@ -33,7 +33,7 @@ import {profileColors} from '../full-app/profile-colors';
 import type {User} from '../../src/types/covo';
 import {attributes,load,useDisplay} from './display';
 
-type Row={actor?:string,id:string,seq:number,mine:boolean,name:string,body:string,reply?:string,read:string[],likes:string[],pinned?:boolean,
+type Row={actor?:string,id:string,seq:number,readSeq?:number,mine:boolean,name:string,body:string,reply?:string,read:string[],likes:string[],pinned?:boolean,
  posted?:number,pending?:boolean,open?:(signal?:AbortSignal)=>Promise<Blob>,thumbnail?:(signal?:AbortSignal)=>Promise<Blob>,remove?:()=>Promise<boolean>,pin?:()=>void,batch?:string,album?:Row[],masks?:[string,number][],react?:(bit:number,on:boolean)=>Promise<boolean>};
 type Model={older?:PreviousPage,nameColors?:Record<string,string|undefined>,profiles?:Record<string,Partial<User>|undefined>,loadPins?:PinPageSource,archive?:LegacyHistorySource,backup?:()=>void,retry?:()=>void,decryptFailed?:boolean,recoveryNote?:string,rights?:number,manage?:boolean,epoch?:number,art?:ExpressionScope["call"],title?:string,nav?:(name:string)=>void,uid:string,room:string,direct:boolean,me:string,selfName?:string,peer?:{uid:string;name:string;profile?:Partial<User>},readThrough?:number,rows:Row[],locked:boolean,observer:IntersectionObserver,
  send?:(body:string,files:File[],reply?:string,id?:string,attachmentStatus?:true | ((position:number,total:number)=>void))=>Promise<boolean|'pending'|'attachments-sent'>,waiting:boolean};
@@ -270,7 +270,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
   const prev=display.at(-1);
   const image=(x:Row)=>x.open&&attachmentPreviewType(x.body)?.kind==='image';
   if(prev&&typeof row.batch==='string'&&row.batch.length===36&&prev.batch===row.batch&&prev.name===row.name&&prev.mine===row.mine&&(openingRead.current===undefined||(prev.seq<=openingRead.current)===(row.seq<=openingRead.current))&&image(row)&&image(prev)&&(prev.album?.length??1)<5){
-   (prev.album??=[{...prev}]).push(row);albumIds.set(row.id,prev.id);
+   (prev.album??=[{...prev}]).push(row);prev.readSeq=Math.max(prev.readSeq??prev.seq,row.seq);albumIds.set(row.id,prev.id);
   }else display.push({...row});
  }
  const jump=(id:string)=>timeline.current?.jump(albumIds.get(id)??id);

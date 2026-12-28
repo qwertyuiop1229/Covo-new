@@ -1,4 +1,4 @@
-import { useState, type PointerEvent } from 'react';
+import { useMemo, useState, type PointerEvent } from 'react';
 
 const hues = ['#c46e7e', '#c3896c', '#b7a06b', '#8fa773', '#69a68f', '#66a5ad',
   '#709bc4', '#838cc6', '#a182c7', '#b87db0', '#c46e7e'];
@@ -20,6 +20,32 @@ function colorAt({ x, y }: Point) {
   }).join('');
 }
 
+// Each pair of adjacent hues and the tint forms one triangle of the palette.
+function pointFor(color: string): Point | undefined {
+  if (!/^#[0-9a-f]{6}$/i.test(color)) return;
+  const target = rgb(color);
+  const dot = (a: number[], b: number[]) => a.reduce((sum, value, i) => sum + value * b[i], 0);
+  let best: Point | undefined;
+  let error = 4;
+  for (let i = 0; i < colors.length - 1; i++) {
+    const from = colors[i];
+    const hue = from.map((value, channel) => colors[i + 1][channel] - value);
+    const fade = from.map((value, channel) => mist[channel] - value);
+    const offset = from.map((value, channel) => target[channel] - value);
+    const aa = dot(hue, hue), ab = dot(hue, fade), bb = dot(fade, fade);
+    const det = aa * bb - ab * ab;
+    if (!det) continue;
+    const da = dot(offset, hue), db = dot(offset, fade);
+    const y = clamp((aa * db - ab * da) / det);
+    const across = y < 1 ? clamp((bb * da - ab * db) / det / (1 - y)) : .5;
+    const point = { x: (i + across) / (colors.length - 1), y };
+    const delta = rgb(colorAt(point)).map((value, channel) => value - target[channel]);
+    const score = dot(delta, delta);
+    if (score < error) { error = score; best = point; }
+  }
+  return best;
+}
+
 const gradient = `linear-gradient(in srgb, #dde0ed00, ${tint}), linear-gradient(90deg in srgb, ${hues.join(',')})`;
 
 export function RoleColorPalette({ color, disabled, onChange }: {
@@ -28,7 +54,7 @@ export function RoleColorPalette({ color, disabled, onChange }: {
   onChange(color: string): void;
 }) {
   const [selected, setSelected] = useState<Point>();
-  const point = selected && colorAt(selected) === color.toLowerCase() ? selected : undefined;
+  const point = useMemo(() => selected && colorAt(selected) === color.toLowerCase() ? selected : pointFor(color), [color, selected]);
 
   function select(next: Point) {
     setSelected(next);
@@ -52,6 +78,9 @@ export function RoleColorPalette({ color, disabled, onChange }: {
         if (!event.isPrimary || event.button !== 0) return;
         event.currentTarget.setPointerCapture(event.pointerId);
         selectPointer(event);
+      }}
+      onPointerUp={event => {
+        if (event.currentTarget.hasPointerCapture(event.pointerId)) selectPointer(event);
       }}
       onPointerMove={event => {
         if (event.currentTarget.hasPointerCapture(event.pointerId)) selectPointer(event);

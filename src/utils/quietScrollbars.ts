@@ -24,17 +24,18 @@ export function attachQuietScrollbars(root: Document | ShadowRoot) {
     hovered = undefined;
   };
   const scroll = (event: Event) => {
-    if (event.target instanceof HTMLElement) reveal(event.target);
+    if (event.target instanceof HTMLElement && event.target.getRootNode() === root) reveal(event.target);
   };
   const pointer = (event: Event) => {
     if (!(event instanceof PointerEvent) || event.pointerType !== 'mouse' || event.buttons) return;
     for (const element of event.composedPath()) {
       if (!(element instanceof HTMLElement) || element.getRootNode() !== root) continue;
       const bounds = element.getBoundingClientRect();
-      const nearEdge = Math.abs(bounds.right - event.clientX) <= 10;
-      if (!nearEdge || element.scrollHeight <= element.clientHeight + 1) continue;
+      const vertical = event.clientX >= bounds.right - 10 && event.clientX <= bounds.right + 1 && element.scrollHeight > element.clientHeight + 1;
+      const horizontal = event.clientY >= bounds.bottom - 10 && event.clientY <= bounds.bottom + 1 && element.scrollWidth > element.clientWidth + 1;
+      if (!vertical && !horizontal) continue;
       const style = getComputedStyle(element);
-      if (style.scrollbarWidth === 'none' || !/auto|scroll|overlay/.test(style.overflowY)) continue;
+      if (style.scrollbarWidth === 'none' || !/auto|scroll|overlay/.test(vertical ? style.overflowY : style.overflowX)) continue;
       if (hovered !== element) {
         leave();
         hovered = element;

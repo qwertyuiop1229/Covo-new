@@ -3,12 +3,15 @@ import { Component, useLayoutEffect, useRef, useState, type ReactNode } from 're
 
 const buffer = 20;
 const estimate = 68;
-type Line = { id: string; seq?: number; confirmedAt?: number };
+type Line = { id: string; seq?: number; readSeq?: number; confirmedAt?: number };
+// A rendered album covers several message sequences.
+const lastSequence = (line: Line) => line.readSeq ?? line.seq ?? 0;
 type WindowState = { start: number; end: number; before: number; after: number; head?: string; first?: string };
 type Position = { id: string; top: number; scrollTop: number };
 type ViewportAnchorProps = {
   head?: string;
   windowStart: number;
+  notice?: string;
   following: boolean;
   scroll: React.RefObject<HTMLDivElement | null>;
   list: React.RefObject<HTMLDivElement | null>;
@@ -21,8 +24,8 @@ class ViewportAnchor extends Component<ViewportAnchorProps> {
   private position?: Position;
 
   getSnapshotBeforeUpdate(previous: ViewportAnchorProps) {
-    const { head, windowStart, following, scroll, list } = this.props;
-    if (following || !scroll.current || !list.current || (previous.head === head && previous.windowStart === windowStart)) return null;
+    const { head, windowStart, notice, following, scroll, list } = this.props;
+    if (following || !scroll.current || !list.current || (previous.head === head && previous.windowStart === windowStart && previous.notice === notice)) return null;
     if (this.position && Math.abs(scroll.current.scrollTop - this.position.scrollTop) < 1) return this.position;
     const bounds = scroll.current.getBoundingClientRect();
     for (const row of list.current.querySelectorAll<HTMLElement>(':scope > [data-chat-row]')) {
@@ -64,7 +67,7 @@ function lastRead(key: string, lines: readonly Line[]) {
     const saved = JSON.parse(localStorage.getItem(key) ?? 'null') as { ids?: string[]; seq?: number } | string[] | null;
     const ids = Array.isArray(saved) ? saved : saved?.ids;
     const seq = !Array.isArray(saved) && Number.isSafeInteger(saved?.seq) ? saved!.seq! : 0;
-    return lines.findLastIndex(line => ((line.seq ?? 0) > 0 && (line.seq ?? 0) <= seq)
+    return lines.findLastIndex(line => (lastSequence(line) > 0 && lastSequence(line) <= seq)
       || (Array.isArray(ids) && ids.includes(line.id)));
   } catch { /* Storage can be disabled in private browsing. */ }
   return -1;
@@ -85,10 +88,10 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
   const [initial] = useState(() => {
     const local = roomKey ? lastRead(key, lines) : -1;
     const confirmed = initialReadThrough === undefined ? -1
-      : lines.findLastIndex(line => (line.seq ?? 0) > 0 && line.seq! <= initialReadThrough);
+      : lines.findLastIndex(line => lastSequence(line) > 0 && lastSequence(line) <= initialReadThrough);
     const seen = Math.max(local, confirmed);
     const first = lines.findIndex((line, i) => i > seen && !own(line) &&
-      (initialReadThrough === undefined ? local >= 0 : (line.seq ?? 0) > initialReadThrough));
+      (initialReadThrough === undefined ? local >= 0 : lastSequence(line) > initialReadThrough));
     return { seen, first };
   });
   const root = useRef<HTMLDivElement>(null);
@@ -101,8 +104,8 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
   const previous = useRef(lines);
   const anchor = useRef<Position | undefined>(undefined);
   const target = useRef<{ id?: string; focus?: boolean; measured?: boolean } | null>({ id: lines[initial.first]?.id });
-  const paging = useRef<{ movingUp: boolean; top: number; done?: number; pending: boolean }>({ movingUp: false, top: 0, pending: false });
-  const [failed, setFailed] = useState<number>();
+  const paging = useRef<{ movingUp: boolean; top: number; edge?: PreviousPage['cursor']; attempted: boolean; pending: boolean }>({ movingUp: false, top: 0, attempted: false, pending: false });
+  const [failed, setFailed] = useState<PreviousPage['cursor']>();
   const [windowRange, setRange] = useState<WindowState>(() => {
     const index = initial.first < 0 ? lines.length : initial.first;
     const start = Math.max(0, index - buffer - 10);
@@ -118,15 +121,15 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
   const range = shift ? { start, end, before: Math.max(0, windowRange.before + (start - windowRange.start) * estimate), after: windowRange.after } : windowRange;
   async function loadOlder(force = false) {
     const request = paging.current;
-    if (!older || request.pending || document.hidden || !navigator.onLine || !force && (request.done === older.cursor || failed === older.cursor)) return;
+    if (!older || request.pending || document.hidden || !navigator.onLine || (!force && request.attempted)) return;
     request.pending = true;
-    request.done = older.cursor;
+    request.attempted = true;
     if (force) setFailed(undefined);
     let ok = false;
     try { ok = await older.load(); }
     catch { /* The cursor stays available for a retry. */ }
     finally { request.pending = false; }
-    if (!ok) setFailed(older.cursor);
+    if (!ok && request.edge === older.cursor) setFailed(older.cursor);
     // A committed page can arrive before the promise resolves.
     scroll.current?.dispatchEvent(new Event('covo-history-ready'));
   }
@@ -134,6 +137,11 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
     const list = root.current;
     const viewport = scroll.current ?? list?.closest<HTMLElement>('.covo-history');
     if (!viewport || !list) return;
+    if (paging.current.edge !== older?.cursor) {
+      paging.current.edge = older?.cursor;
+      paging.current.attempted = false;
+      if (failed !== undefined) setFailed(undefined);
+    }
     const old = previous.current;
     previous.current = lines;
     const tail = lines.at(-1);
@@ -189,7 +197,8 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
       try {
         // A short chain keeps the position usable after a retraction.
         const recent = lines.slice(Math.max(0, index - 4), index + 1).reverse();
-        localStorage.setItem(key, JSON.stringify({ ids: recent.map(line => line.id), seq: recent.find(line => (line.seq??0)>0)?.seq }));
+        const seq = Math.max(...recent.map(lastSequence));
+        localStorage.setItem(key, JSON.stringify({ ids: recent.map(line => line.id), seq: seq || undefined }));
       } catch { /* Session-only position. */ }
     }
     let warmTimer:number|undefined;
@@ -384,7 +393,7 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
       handle.current = null;
     };
   }, [lines, windowRange, marker, roomKey, key, scroll, handle, own, onVisible, onReadReceipts, older, failed]);
-  return <ViewportAnchor head={lines[0]?.id} windowStart={range.start} following={follow.current || !!target.current}
+  return <ViewportAnchor head={lines[0]?.id} windowStart={range.start} notice={older && failed === older.cursor ? 'retry' : historyComplete && !older ? 'start' : undefined} following={follow.current || !!target.current}
     scroll={scroll} list={root} restored={position=>{anchor.current=position;paging.current.top=position.scrollTop}}>
     {historyComplete && !older && <p className="covo-history-start">これより前のメッセージはありません</p>}
     {older && failed === older.cursor && <button type="button" className="covo-load-older" onClick={() => void loadOlder(true)}>過去のメッセージの読み込みを再試行</button>}

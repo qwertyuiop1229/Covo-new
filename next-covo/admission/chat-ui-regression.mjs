@@ -385,7 +385,44 @@ for(const engine of [chromium,webkit]){
    assert.ok(Math.abs(result.delta)<=4,JSON.stringify({browser:engine.name(),width,before:anchored,resizedTop,result}));
    assert.equal(await page.evaluate(()=>window.historyLoads),1);
    await log.getByText('これより前のメッセージはありません',{exact:true}).waitFor();
+   await page.evaluate(()=>{
+    const host=document.querySelector('#log');
+    const rows=Array.from({length:30},(_,i)=>({id:'retry-'+i,actor:'peer',name:'相手',mine:false,body:'再試行 '+i,seq:i+31,posted:1766801100+i,read:[],likes:[]}));
+    const base={direct:false,title:'一般',uid:'qa',me:'qa',room:'history-failure',readThrough:60,waiting:false,locked:false,rows,observer:new IntersectionObserver(()=>{})};
+    window.retryCalls=0;
+    const older={cursor:31,load:async()=>{
+     if(++window.retryCalls===1)return false;
+     host.renderThread({...base,older:undefined});return true;
+    }};
+    window.restoreOlder=()=>host.renderThread({...base,older});
+    window.restoreOlder();
+   });
+   await log.getByText('再試行 29',{exact:true}).waitFor();
+   await log.evaluate(el=>{el.scrollTop=0});
+   const retryHistory=log.getByRole('button',{name:'過去のメッセージの読み込みを再試行'});
+   await retryHistory.waitFor();
+   assert.equal(await page.evaluate(()=>window.retryCalls),1);
+   await retryHistory.click();
+   await log.getByText('これより前のメッセージはありません',{exact:true}).waitFor();
+   assert.equal(await page.evaluate(()=>window.retryCalls),2);
+   await page.evaluate(()=>window.restoreOlder());
+   await log.evaluate(el=>{el.scrollTop=0});
+   await page.waitForFunction(()=>window.retryCalls===3);
    await page.setViewportSize({width,height:800});
+   await page.evaluate(()=>{
+    const host=document.querySelector('#log');
+    const canvas=document.createElement('canvas');canvas.width=10;canvas.height=10;
+    const batch='12345678-1234-1234-1234-123456789abc';
+    const rows=[31,32].map(seq=>({id:'read-album-'+seq,actor:'peer',name:'相手',mine:false,body:seq+'.png',batch,seq,
+     posted:1766801100,read:[],likes:[],open:()=>new Promise(resolve=>canvas.toBlob(resolve,'image/png'))}));
+    const room='read-album';
+    host.renderThread({direct:false,title:'写真',uid:'qa',me:'qa',room,waiting:false,locked:false,rows,observer:new IntersectionObserver(()=>{})});
+   });
+   await log.locator('.covo-attachment-album').waitFor();
+   await page.waitForFunction(()=>{
+    const saved=JSON.parse(localStorage.getItem('covo.read.v1.'+JSON.stringify(['qa','read-album']))||'null');
+    return saved?.seq===32;
+   });
    const literal='<strong data-covo-literal>タグ付きの文字</strong> <script type="text/plain">文字として扱う</script>';
    await page.evaluate(text=>{
     const host=document.querySelector('#log');

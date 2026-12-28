@@ -13,7 +13,8 @@ const { outputFiles: [fixture] } = await build({
     function Panel() {
       const [assigned, setAssigned] = useState(['blue']);
       const [color,setColor] = useState('#949cf7');
-      return <><RoleColorPalette color={color} onChange={setColor}/><MemberRoleEditor roles={roles} assigned={assigned} canEdit={()=>true}
+      const [picker,setPicker] = useState(0);
+      return <><RoleColorPalette key={picker} color={color} onChange={setColor}/><button onClick={()=>setPicker(picker+1)}>選択を開き直す</button><MemberRoleEditor roles={roles} assigned={assigned} canEdit={()=>true}
         save={(ids, done)=>{window.saves.push(ids);setAssigned(ids);done(true)}}/>
         <button onClick={()=>setAssigned(['pink'])}>外部から更新</button></>;
     }
@@ -40,6 +41,10 @@ for (const engine of [chromium, webkit]) {
     assert.notEqual(firstColor,'rgb(255, 0, 0)');
     await palette.press('ArrowDown');
     assert.notEqual(await sampled(),firstColor);
+    const savedColor=await sampled();
+    await page.getByRole('button',{name:'選択を開き直す'}).click();
+    await palette.locator('.covo-role-color-point').waitFor();
+    assert.equal(await sampled(),savedColor);
     assert.equal(await page.locator('input[type=color],input[type=number]').count(),0);
     const blue = page.getByRole('button', { name: '部員' });
     const pink = page.getByRole('button', { name: '先輩' });
