@@ -209,7 +209,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
   finally{delete chat.dataset.nextLoading}
  }
  function catchUpFields(s){
-  return s?.after?{compactKeys:true,emptyDelta:true,receiptDelta:true,receiptVersion:s.receiptVersion??null}:{};
+  return s?.after?{compactKeys:true,emptyDelta:true,receiptDelta:true,receiptVersion:s.receiptVersion??null,receiptSize:s.receiptSize??null}:{};
  }
  function historyRequest(room){
   const s=state?.room===room?state:undefined;
@@ -269,6 +269,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
   if(result.reset)before=undefined;
   if(result.reset||s.since!==result.since){
    s.receiptVersion=undefined;
+   s.receiptSize=undefined;
    s.lines=[];s.readCursors.clear();s.first=s.after=0;
    if(s.since!==result.since){chat.replaceChildren();s.log=null;}else if(s.log)s.log.replaceChildren();
   }
@@ -308,6 +309,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
   for(const [epoch,readers] of s.readCursors)for(const cursor of readers.values())applyReceipt(lines,cursor,epoch);
   s.lines=before?[...lines,...s.lines].sort((a,b)=>a.seq-b.seq):[...s.lines,...lines];
   if(result.cursors||result.receiptVersion!==undefined)s.receiptVersion=result.receiptVersion;
+  if(result.cursors&&!result.receiptDelta)s.receiptSize=result.receiptSize;
   if(result.cursors){s.nextCursors=Date.now()+120000;for(const c of result.cursors)notice(s,{seen:c.seq,actor:c.name,actorUid:c.uid,snapshot:true,epoch:c.epoch})}
   const viewport=s.log?.viewport?s.log.viewport():s.log;
   if(append&&lines.length&&!s.scanning&&s.lines.length>150&&(!s.log||viewport&&viewport.scrollHeight-viewport.clientHeight-viewport.scrollTop<36)){

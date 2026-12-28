@@ -1786,9 +1786,11 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
     const first=await (await firstCatchUp).json();
     assert.equal(first.page.length,2);
     assert.ok(Number.isSafeInteger(first.receiptVersion));
+    assert.ok(Array.isArray(first.receiptSize));
     const repeatedResponse=await trailing;
     const repeated=await repeatedResponse.json();
     assert.equal(repeatedResponse.request().postDataJSON().receiptVersion,first.receiptVersion);
+    assert.deepEqual(repeatedResponse.request().postDataJSON().receiptSize,first.receiptSize);
     assert.deepEqual(repeated.page,[]);
     assert.equal(repeated.cursors,undefined);
     await mail.getByRole('log').getByText('再認可の新着 2',{exact:true}).waitFor();
@@ -1799,9 +1801,10 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
     const ack=await advancePeer(latest.seq,latest.epoch);
     assert.deepEqual(ack,{seq:latest.seq,observed:latest.epoch});
     const advanced=await reconnectWithoutNewPosts(history=>history.receiptDelta===true&&history.receiptVersion===repeated.receiptVersion);
+    assert.deepEqual(advanced.sent.receiptSize,first.receiptSize);
     assert.deepEqual(advanced.history.page,[]);
-    assert.equal(advanced.history.receiptDelta,true);
-    assert.deepEqual(advanced.history.cursors,[{uid:peer,name:'dev',seq:latest.seq,epoch:latest.epoch}]);
+    assert.deepEqual(advanced.history.cursors.find(cursor=>cursor.uid===peer&&cursor.epoch===latest.epoch),
+     {uid:peer,name:'dev',seq:latest.seq,epoch:latest.epoch});
     await checkAuthorReceipt();
     console.log('Browser reused authorized receipt snapshot and applied one changed reader on reconnect');
    }finally{

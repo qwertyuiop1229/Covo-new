@@ -29,6 +29,9 @@ function receiptVisible(epoch,devicePath){
  return `(s.observed=${epoch} OR EXISTS(SELECT 1 FROM channel_posts t WHERE t.room=s.room AND t.seq=s.seq AND t.body<>'' AND json_extract(t.boxes,${devicePath}) IS NOT NULL))`;
 }
 const receiptProjection=visible=>`SELECT json_group_array(json_object('uid',s.uid,'name',h.name,'seq',s.seq,'epoch',s.observed,'visible',${visible}))`;
+function receiptSize(positions){
+ return [positions.length,new Set(positions.map(position=>position.uid)).size];
+}
 function historyCursors(positions){
  if(!positions)return;
  const latest=new Map();
@@ -55,8 +58,20 @@ export async function channel(store,notify,s,p){
  // A hole in the retained versions means a rename, removal, or an older snapshot.
  // In those cases keep using the complete authorized cursor projection.
  const tryReceiptDelta=useReceiptVersion&&p.receiptDelta===true&&Number.isSafeInteger(p.receiptVersion)&&p.receiptVersion>=0;
+ const useReceiptSize=useReceiptVersion&&p.receiptSize!==undefined;
+ const [receiptRows,receiptReaders]=Array.isArray(p.receiptSize)&&p.receiptSize.length===2?p.receiptSize:[];
+ const compareReceiptCost=tryReceiptDelta&&Number.isSafeInteger(receiptRows)&&receiptRows>=0&&receiptRows<=180&&
+  Number.isSafeInteger(receiptReaders)&&receiptReaders>=0&&receiptReaders<=30&&receiptReaders<=receiptRows&&
+  (receiptRows===0)===(receiptReaders===0);
  // The receipt parameters follow the four identity and four timeline parameters.
  const knownVersion='?9',devicePath='?10';
+ // Use the previous authorized snapshot to price a full read. Each missed
+ // version can add at most one reader to the delta. The upper bound lets
+ // dense updates skip opening the journal, which itself incurs billed reads.
+ // The measured costs are about five reads per full-snapshot row and seven
+ // plus the average device rows per changed account in the delta.
+ const receiptCost=compareReceiptCost?`AND 2+min(r.receiptVersion,16)
+  +(7+?11)*(r.receiptVersion-${knownVersion}) < 5*?12+1`:'';
  const [me]=resumeProbe?await run(`WITH actor AS MATERIALIZED (${access}),
   state AS MATERIALIZED (
    SELECT actor.*,coalesce((SELECT revision FROM channel_versions WHERE room=actor.room),0) revision
@@ -80,8 +95,8 @@ export async function channel(store,notify,s,p){
    WHERE json_extract(entry.value,'$[0]') BETWEEN ${knownVersion}+1 AND r.receiptVersion
     AND json_extract(entry.value,'$[2]')=r.epoch
   ), receiptResult AS MATERIALIZED (
-   SELECT r.*,r.receiptVersion-${knownVersion} BETWEEN 1 AND 16 AND
-    r.receiptVersion-${knownVersion}=(SELECT count(*) FROM changedReceipts) receiptDelta
+   SELECT r.*,CASE WHEN r.caughtUp AND r.receiptVersion-${knownVersion} BETWEEN 1 AND 16 ${receiptCost}
+    THEN r.receiptVersion-${knownVersion}=(SELECT count(*) FROM changedReceipts) ELSE 0 END receiptDelta
    FROM receiptState r
   )`:''}
   SELECT r.*,CASE WHEN caughtUp AND (receiptVersion IS NULL OR receiptVersion IS NOT ${knownVersion}) THEN
@@ -97,13 +112,18 @@ export async function channel(store,notify,s,p){
   END AS positions,
   CASE WHEN caughtUp THEN (SELECT rights FROM art_rights WHERE uid=r.uid AND room=coalesce((SELECT server FROM team_channels WHERE id=r.room),r.room)) END AS rights
   FROM ${tryReceiptDelta?'receiptResult':'receiptState'} r`,
-  ...self,p.epoch,p.since,p.revision,p.after,Number.isSafeInteger(p.receiptVersion)?p.receiptVersion:null,'$."'+device+'"'):await run(access,...self);
+  ...self,p.epoch,p.since,p.revision,p.after,Number.isSafeInteger(p.receiptVersion)?p.receiptVersion:null,'$."'+device+'"',
+  ...(compareReceiptCost?[Math.ceil(receiptRows/Math.max(1,receiptReaders)),receiptRows]:[])):await run(access,...self);
  if(!me)return denied;
  const {epoch,since,role}=me;
- if(me.caughtUp)return {scanKeys:undefined,contextEnd:undefined,rights:me.rights??0,guildRevision:undefined,
-  ...(useReceiptVersion?{receiptVersion:me.receiptVersion}:{}),...(me.receiptDelta?{receiptDelta:true}:{}),
-  cursors:me.positions===null?undefined:historyCursors(JSON.parse(me.positions)),epoch,since,role,remaining:me.remaining,revision:me.revision,
-  reset:false,roster:undefined,poolJoin:undefined,page:[],first:undefined,last:undefined,more:false};
+ if(me.caughtUp){
+  const positions=me.positions===null?undefined:JSON.parse(me.positions);
+  return {scanKeys:undefined,contextEnd:undefined,rights:me.rights??0,guildRevision:undefined,
+   ...(useReceiptVersion?{receiptVersion:me.receiptVersion}:{}),...(me.receiptDelta?{receiptDelta:true}:{}),
+   ...(useReceiptSize&&positions&&!me.receiptDelta?{receiptSize:receiptSize(positions)}:{}),
+   cursors:historyCursors(positions),epoch,since,role,remaining:me.remaining,revision:me.revision,
+   reset:false,roster:undefined,poolJoin:undefined,page:[],first:undefined,last:undefined,more:false};
+ }
  if(cmd==='art')return artwork(run,p,me);
  if(cmd==='keys'){
   if(p.epoch!==epoch)return changed;
@@ -297,5 +317,6 @@ export async function channel(store,notify,s,p){
  const cursors=pageOnly?undefined:historyCursors(positions);
  const target=seek&&readable.find(row=>row.id===p.around);
  const contextEnd=target?Math.min(before,target.seq+16):undefined;
- return {scanKeys,contextEnd,rights,guildRevision,cursors,...(receiptVersion===undefined?{}:{receiptVersion}),epoch,since,role,remaining:me.remaining,revision,reset,roster:epoch===p.epoch?undefined:roster,poolJoin:cmd==='history'&&epoch!==p.epoch?true:undefined,page:readable,first:page[0]?.seq,last,more:rows.length>limit};
+ return {scanKeys,contextEnd,rights,guildRevision,cursors,...(receiptVersion===undefined?{}:{receiptVersion}),
+  ...(useReceiptSize&&positions?{receiptSize:receiptSize(positions)}:{}),epoch,since,role,remaining:me.remaining,revision,reset,roster:epoch===p.epoch?undefined:roster,poolJoin:cmd==='history'&&epoch!==p.epoch?true:undefined,page:readable,first:page[0]?.seq,last,more:rows.length>limit};
 }
