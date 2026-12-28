@@ -11,6 +11,11 @@ for(const engine of [chromium,webkit]){
  try{
   for(const colorScheme of ['light','dark']){
    const page=await browser.newPage({colorScheme,viewport:{width:834,height:1194},hasTouch:true});
+   const slow=process.argv.includes('--slow')&&engine===chromium;
+   if(slow){
+    const client=await page.context().newCDPSession(page);
+    await client.send('Emulation.setCPUThrottlingRate',{rate:6});
+   }
    let images=0;
    await page.route('**/*',r=>{
     const file=new URL(r.request().url()).pathname.slice(1)||'index.html';
@@ -20,24 +25,53 @@ for(const engine of [chromium,webkit]){
    });
    await page.goto('https://covo.test/');
    await page.addScriptTag({content:entry.outputFiles[0].text});
-   const logo=page.locator('[data-covo-splash] img').last();
+   const logo=page.locator('[data-covo-splash] span').last();
    await page.evaluate(()=>{splash.advanceSplash(50);splash.advanceSplash(18)});
-   await page.waitForFunction(()=>getComputedStyle(document.querySelector('[data-covo-splash] img+img')).clipPath.includes('50%'));
+   const level=page.locator('.covo-level');
+   const height=await level.evaluate(el=>el.getBoundingClientRect().height);
+   await page.waitForFunction(h=>Math.abs(new DOMMatrix(getComputedStyle(document.querySelector('.covo-level')).transform).m42/h-.45)<.001,height,{timeout:2500});
+   const waves=page.locator('.covo-level svg');
+   const positions=()=>waves.evaluateAll(nodes=>nodes.map(el=>new DOMMatrix(getComputedStyle(el).transform).m41));
+   const before=await positions();
+   await page.waitForTimeout(110);
+   const after=await positions();
+   assert.ok(after[0]!==before[0]&&after[1]!==before[1]);
    const box=await logo.boundingBox();
    assert.ok(Math.abs(box.x+box.width/2-417)<1&&Math.abs(box.y+box.height/2-597)<1);
    assert.equal(images,1);
    if(process.argv.includes('--preview'))await page.screenshot({path:join(tmpdir(),'covo-fill-'+colorScheme+'.png'),clip:{x:267,y:487,width:300,height:220}});
+   if(slow){
+    const frames=await page.evaluate(async()=>{
+     const gaps=[];
+     let last=await new Promise(requestAnimationFrame);
+     for(let i=0;i<90;i++){
+      if(i%20===0)splash.advanceSplash(55+i*.4);
+      const now=await new Promise(requestAnimationFrame);
+      gaps.push(now-last);
+      last=now;
+     }
+     return gaps.sort((a,b)=>a-b);
+    });
+    console.log('Chromium 6x CPU slowdown',colorScheme,'rAF median/p95 ms',frames[45],frames[85]);
+   }
    await page.evaluate(()=>{
     document.documentElement.setAttribute('data-covo-workspace-starting','test');
     splash.releaseSplash('data-covo-starting');
    });
    assert.equal(await page.locator('main').isVisible(),false);
    await page.evaluate(()=>splash.releaseSplash('data-covo-workspace-starting',true));
+   await page.waitForFunction(()=>{
+    const el=document.querySelector('[data-covo-splash]');
+    const opacity=Number(getComputedStyle(el).opacity);
+    return opacity<1&&opacity>0;
+   },null,{timeout:1500});
    await logo.waitFor({state:'hidden',timeout:2000});
+   assert.equal(await page.evaluate(()=>document.getAnimations().filter(a=>a.playState==='running'&&a.effect?.target?.closest('[data-covo-splash]')).length),0);
    assert.ok(await page.locator('main').isVisible());
    await page.emulateMedia({reducedMotion:'reduce'});
    await page.evaluate(()=>{splash.resetSplash();document.documentElement.setAttribute('data-covo-starting','');splash.advanceSplash(25)});
-   assert.match(await logo.evaluate(el=>getComputedStyle(el).clipPath),/75%/);
+   assert.ok(Math.abs(await level.evaluate(el=>new DOMMatrix(getComputedStyle(el).transform).m42)/height-.70)<.001);
+   assert.deepEqual(await positions(),[0,0]);
    await page.evaluate(()=>splash.releaseSplash('data-covo-starting'));
    assert.equal(await logo.isVisible(),false);
    console.log(engine.name(),colorScheme,'center, single request, gates, retry, reduced motion passed');
