@@ -213,7 +213,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
    if(s.since!==result.since){chat.replaceChildren();s.log=null;}else if(s.log)s.log.replaceChildren();
   }
   s.epoch=result.epoch;s.since=result.since;
-  if(result.roster)s.roster=result.roster;
+  if(result.roster){s.roster=result.roster;s.poolJoin=result.poolJoin===true;}
   if(!before&&!delta){
    if(post||s.after>0)queue.marked(s.roster.length);
    else queue.reset();

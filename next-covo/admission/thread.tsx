@@ -156,7 +156,7 @@ function Media({row,queuePreview}:{row:Row,queuePreview:ReturnType<typeof create
     URL.revokeObjectURL(smallAddress.current);smallAddress.current='';setThumbnail('');setReady(false);
     thumbnailRetryAt.current=Infinity;
     void load(true);
-   }}/>:<span className="covo-inline-image-caption">{busy?'読み込み中…':'画像を開く'}</span>}</>:'プレビュー'}
+   }}/>:!busy&&<span className="covo-inline-image-caption">画像を開く</span>}</>:'プレビュー'}
   </button>
   {!image&&<div className="flex items-center gap-2"><span className="truncate">{row.body}</span>{url&&<a href={url} download={row.body} aria-label="保存する"><Download size={16}/></a>}</div>}
   {broken&&<p role="status">開けませんでした。{!url&&<button type="button" onClick={()=>void load()}>再試行</button>}</p>}

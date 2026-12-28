@@ -40,6 +40,34 @@ const room='srv/'+crypto.randomUUID();
  assert.equal(calls,2);
  assert.ok(channel.nextPool>Date.now());
  console.log('ready reopen uses no join; unchanged package pool has no vault write; failed upload retries');
+ const lockDescriptor=Object.getOwnPropertyDescriptor(navigator,'locks');
+ Object.defineProperty(navigator,'locks',{configurable:true,value:{request:(_name,work)=>work()}});
+ try{
+  for(const [supported,expected] of [[true,['join']],[false,['join','pool','join']]]){
+   const saved=new Map([['mls-pool/'+room,packages]]);
+   const fresh={...channel,poolJoin:true,ready:undefined,nextPool:undefined,local:{
+    get:async key=>saved.get(key),save:async(key,data)=>saved.set(key,data)
+   }};
+   const calls=[];
+   const open=()=>prepareChannel(fresh,{uid:'member',deviceId:device},async()=>'',async(_,request)=>{
+    calls.push(request.kind);
+    if(request.pool){
+     assert.equal(request.pool.length,2);
+     assert.equal(saved.has('mls-upload/'+room),false);
+    }
+    return request.kind==='pool'?{ok:true}:{value:[],recovery:{delay:0},poolAccepted:supported};
+   },()=>true,()=>{});
+   await open();
+   assert.deepEqual(calls,expected);
+   assert.deepEqual(saved.get('mls-upload/'+room),['ready-1','ready-2']);
+   await open();
+   assert.deepEqual(calls,[...expected,'join']);
+  }
+ }finally{
+  if(lockDescriptor)Object.defineProperty(navigator,'locks',lockDescriptor);
+  else delete navigator.locks;
+ }
+ console.log('cold open batches compatible servers, falls back on old servers, and does not upload twice');
 }
 {
  const file=new File([new Uint8Array(25*1024*1024)],'preview.png');
@@ -824,6 +852,49 @@ await isolated(async(store,mf,restart)=>{
   await reload();assert.equal((await resume(last)).state,r.state);
  }
  await assert.rejects(receiveChannelMessage(room,renewed,offline,last.keys,last.agreement,delayed.page[0]));
+  async function measureFirstOpen(bundled){
+   const rev=(await api(a,'show')).rev;
+   const channel=(await api(a,'channelAdd',{rev,title:'初回準備計測'})).created;
+   assert.ok(channel);
+   const history=await api(a,'history',{room:channel});
+   assert.equal(history.poolJoin,true);
+   assert.ok(history.roster.length>1);
+   const pool=[];
+   await reserve(channel,a,vault(a),(_,item)=>pool.push(item));
+   const fields={op:'channel',cmd:'keys',room:channel,epoch:history.epoch};
+   const results=[];
+   let requests=0,requestBytes=0,responseBytes=0;
+   const send=async payload=>{
+    requests++;requestBytes+=Buffer.byteLength(JSON.stringify(payload));
+    const response=await dispatch(store,()=>{},a.s,payload);
+    responseBytes+=Buffer.byteLength(JSON.stringify(response));results.push(response);
+   };
+   store.reset();
+   const start=performance.now();
+   if(!bundled)await send({...fields,kind:'pool',item:pool});
+   await send({...fields,kind:'join',recoverPending:true,...(bundled?{pool}:{})});
+   const metrics={requests,requestBytes,responseBytes,ms:Math.round(performance.now()-start),reads:store.reads,writes:store.writes};
+   if(bundled)assert.deepEqual(results,[{value:[],recovery:{value:null,delay:0},poolAccepted:true}]);
+   else assert.deepEqual(results,[{ok:true},{value:[],recovery:{value:null,delay:0}}]);
+   assert.equal((await api(a,'history',{room:channel,epoch:history.epoch})).poolJoin,undefined);
+   assert.deepEqual(await dispatch(store,()=>{},a.s,{...fields,kind:'join',pool:[...pool,...pool]}),{error:'membership'});
+   return metrics;
+  }
+  const measures={separate:[],bundled:[]};
+  for(let i=0;i<5;i++){
+   for(const bundled of i%2?[true,false]:[false,true]){
+    measures[bundled?'bundled':'separate'].push(await measureFirstOpen(bundled));
+   }
+  }
+  for(const [i,bundled] of measures.bundled.entries()){
+   const separate=measures.separate[i];
+   assert.equal(bundled.requests,1);
+   assert.equal(separate.requests,2);
+   assert.ok(bundled.requestBytes+bundled.responseBytes<separate.requestBytes+separate.responseBytes);
+   assert.ok(bundled.reads<separate.reads);
+   assert.equal(bundled.writes,separate.writes);
+  }
+  console.log('first channel preparation, JSON bytes and D1 rows outside unchanged join batch',JSON.stringify(measures));
  }finally{await browser.close()}
  console.log('MLS replacement, offline replay and restart passed');
  await isolated(async(_,runtime)=>{

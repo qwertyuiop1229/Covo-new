@@ -33,10 +33,11 @@ export async function channel(store,notify,s,p){
  if(cmd==='keys'){
   if(p.epoch!==epoch)return changed;
   const {kind,item}=p;
-  if(kind==='pool'){
-   if(!Array.isArray(item)||item.length>2)return denied;
-   for(const x of item)await relay(store,s,room,epoch,'reserve',x);
-   return {ok:true};
+  const pool=kind==='pool'?item:p.pool;
+  if(kind==='pool'||pool!==undefined){
+   if(!['pool','join'].includes(kind)||!Array.isArray(pool)||pool.length>2)return denied;
+   for(const x of pool)await relay(store,s,room,epoch,'reserve',x);
+   if(kind==='pool')return {ok:true};
   }
   if(typeof kind!=='string'||kind==='reserve')return denied;
   const signal=async prefix=>{
@@ -53,13 +54,13 @@ export async function channel(store,notify,s,p){
   const value=await relay(store,s,room,epoch,kind,item,()=>signal('starting/'));
   if(kind==='join'&&value.length){
    const steps=Object.fromEntries((await run(`SELECT kind,payload,device FROM channel_relay WHERE room=? AND epoch=? AND EXISTS(${access} AND epoch=?)`,room,epoch,...self,epoch)).map(x=>[x.kind,{...JSON.parse(x.payload),device:x.device}]));
-   return {value,steps};
+   return {value,steps,...(pool?{poolAccepted:true}:{})};
   }
   // With no join packets the client keeps its existing package stock and
   // would check recovery next. Use the same conditional update in this reply.
-  if(kind==='join'&&p.recoverPending===true&&role!=='reader')return {value,recovery:await recover()};
+  if(kind==='join'&&p.recoverPending===true&&role!=='reader')return {value,recovery:await recover(),...(pool?{poolAccepted:true}:{})};
   if(item&&value?.length&&Number(kind)+1===(await run('SELECT count(*) n FROM channel_roster WHERE room=? AND epoch=?',room,epoch))[0].n)await signal('keys/');
-  return {value};
+  return {value,...(pool?{poolAccepted:true}:{})};
  }
  const version=async()=> (await run('SELECT revision FROM channel_versions WHERE room=?',room))[0]?.revision??0;
  if(['seen','activity','like'].includes(cmd)){
@@ -177,5 +178,5 @@ export async function channel(store,notify,s,p){
   if((latest.get(k)?.seq??-1)<row.seq)latest.set(k,row);
  }
  const cursors=positions?[...latest.values()]:undefined;
- return {rights,guildRevision,cursors,epoch,since,role,remaining:me.remaining,revision,reset,roster:epoch===p.epoch?undefined:roster,page:page.filter(x=>x.box),first:page[0]?.seq,last,more:rows.length>limit};
+ return {rights,guildRevision,cursors,epoch,since,role,remaining:me.remaining,revision,reset,roster:epoch===p.epoch?undefined:roster,poolJoin:cmd==='history'&&epoch!==p.epoch?true:undefined,page:page.filter(x=>x.box),first:page[0]?.seq,last,more:rows.length>limit};
 }

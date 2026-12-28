@@ -281,13 +281,19 @@ for(const engine of [chromium,webkit]){
      observer:new IntersectionObserver(()=>{}),rows:[
       ...[1,2].map(seq=>({id:'same-minute-'+seq,actor:'qa',name:'表示名',mine:true,body:'本文 '+seq,seq,posted:1766801100,read:[],likes:[]})),
       {id:'preview-retry',actor:'member',name:'相手の表示名',mine:false,body:'fallback.png',seq:3,posted:1766801100,read:[],likes:[],
-       thumbnail:async()=>{window.previewRequests.push('thumbnail');return new Blob(['invalid image'],{type:'image/png'})},
+       thumbnail:()=>{window.previewRequests.push('thumbnail');return new Promise(resolve=>{
+        window.releaseThumbnail=()=>resolve(new Blob(['invalid image'],{type:'image/png'}));
+       })},
        open:original}
      ]});
    });
    const imageFallback=page.getByRole('button',{name:'プレビュー fallback.png'});
    await imageFallback.waitFor();
    await imageFallback.scrollIntoViewIfNeeded();
+   await page.waitForFunction(()=>typeof window.releaseThumbnail==='function');
+   await page.locator('.covo-inline-image[aria-busy=true]').waitFor();
+   assert.equal(await imageFallback.textContent(),'');
+   await page.evaluate(()=>window.releaseThumbnail());
    await page.locator('.covo-inline-image[data-ready=true] img[alt="fallback.png"]').waitFor({timeout:8000});
    assert.deepEqual(await page.evaluate(()=>window.previewRequests),['thumbnail','original']);
    assert.equal(await page.getByText('fallback.png',{exact:true}).count(),0);
