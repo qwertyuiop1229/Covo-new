@@ -25,7 +25,7 @@ const { outputFiles: [fixture] } = await build({
         unknown:{id:'unknown',displayName:'記録なし',status:'offline'},
       };
       const state={users,theme:'light',activeServerId:'server',servers:[{id:'server',ownerId:'long',
-        memberIds:['long','short','unknown','lower','higher'],roles:[{id:'rank-1',position:1},{id:'rank-2',position:2}],
+        memberIds:['long','short','unknown','lower','higher'],roles:[{id:'rank-1',name:'下位グループ',position:1,hoist:true},{id:'rank-2',position:2}],
         memberRoles:{lower:['rank-1'],higher:['rank-2']}}]};
       return <><div id="member-fixture"><MemberList state={state} width={200} onSelectUser={()=>{}} />
         <div id="friend-time"><LastOnline seconds={seen}/></div></div><ColorPaletteButton key={picker} label="カスタムロールカラー" color={color} onChange={setColor}/><form>

@@ -397,6 +397,45 @@ for(const engine of [chromium,webkit]){
    assert.equal(await page.evaluate(()=>window.retryImageFetches),2);
    await retryViewer.getByRole('button',{name:'プレビューを閉じる'}).click();
    await retryViewer.waitFor({state:'hidden'});
+   if(width===375){
+    await page.evaluate(()=>{
+     const host=document.querySelector('#log');
+     const canvas=document.createElement('canvas');canvas.width=canvas.height=24;
+     const png=()=>new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+     window.originalFetches=0;
+     host.renderThread({room:'bad-original',direct:true,title:'相手',uid:'qa',me:'qa',observer:new IntersectionObserver(()=>{}),
+      waiting:false,locked:false,rows:[{id:'bad-original',name:'qa',mine:true,body:'original.png',seq:1,read:[],likes:[],
+       thumbnail:png,open:async()=>++window.originalFetches===1?new Blob(['invalid image'],{type:'image/png'}):png()}]});
+    });
+    const tile=page.getByRole('button',{name:'プレビュー original.png'});
+    await tile.locator('img').waitFor();
+    await tile.click();
+    await retryImage.waitFor({state:'visible',timeout:3000});
+    const viewer=page.getByRole('dialog',{name:'original.png'});
+    await viewer.waitFor({state:'hidden'});
+    await retryImage.click();
+    await viewer.getByRole('img',{name:'original.png'}).evaluate(img=>img.decode());
+    await viewer.getByRole('button',{name:'プレビューを閉じる'}).click();
+    await viewer.waitFor({state:'hidden'});
+    assert.equal(await page.evaluate(()=>window.originalFetches),2);
+    await page.evaluate(()=>{
+     const host=document.querySelector('#log');
+     const canvas=document.createElement('canvas');canvas.width=canvas.height=16;
+     window.reconnectFetches=0;
+     const open=async()=>{
+      if(++window.reconnectFetches===1)throw Error('network disconnected');
+      return new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+     };
+     host.renderThread({room:'image-reconnect',direct:false,title:'一般',uid:'qa',me:'qa',observer:new IntersectionObserver(()=>{}),
+      waiting:false,locked:false,rows:[{id:'image-reconnect',name:'qa',mine:true,body:'reconnect.png',seq:1,read:[],likes:[],open}]});
+    });
+    await retryImage.waitFor();
+    await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+    const recovered=page.getByRole('button',{name:'プレビュー reconnect.png'});
+    await recovered.locator('img').evaluate(img=>img.decode());
+    await retryImage.waitFor({state:'hidden'});
+    assert.equal(await page.evaluate(()=>window.reconnectFetches),2);
+   }
    await page.evaluate(()=>{
     const host=document.querySelector('#log');
     const rows=Array.from({length:62},(_,i)=>({id:'resume-'+i,actor:'peer',name:'相手',mine:false,body:'復帰 '+i,seq:i+1,posted:1766801100+i,read:[],likes:[]}));

@@ -110,21 +110,36 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
  const inlineZoom=useImageZoom(button,inlineImage,image?thumbnailUrl||url:undefined,true);
  const address=useRef(''),smallAddress=useRef('');
  const thumbnailRetryAt=useRef(0);
- const failed=useRef(false);
- function showBlob(blob:Blob,small:boolean){
-  if(small){
-   smallAddress.current=URL.createObjectURL(blob);
-   setThumbnail(smallAddress.current);
-  }else{
-   address.current=URL.createObjectURL(blob.slice(0,blob.size,format&&format.kind!=='text'?format.mime:'application/octet-stream'));
-   set(address.current);
-  }
+ const failed=useRef<'automatic'|'manual'|undefined>(undefined);
+ function showSource(source:string,small:boolean){
+  if(small){smallAddress.current=source;setThumbnail(source)}
+  else{address.current=source;set(source)}
+ }
+ function objectUrl(blob:Blob,small:boolean){
+  return URL.createObjectURL(small?blob:blob.slice(0,blob.size,format&&format.kind!=='text'?format.mime:'application/octet-stream'));
+ }
+ async function decodeSource(blob:Blob,small:boolean,signal:AbortSignal){
+  const source=objectUrl(blob,small);
+  try{
+   const preview=new Image();
+   preview.src=source;
+   await preview.decode();
+   if(!signal.aborted&&button.current?.isConnected)return source;
+  }catch{/* The caller can fall back or show the retry control. */}
+  URL.revokeObjectURL(source);
+ }
+ function originalUnavailable(){
+  imageCache.remove(row.id,false);
+  URL.revokeObjectURL(address.current);
+  address.current='';
+  set('');show(false);setReady(!!smallAddress.current);
+  failed.current='manual';fail(true);
  }
  async function load(automatic=false){
   if(request.current||address.current||!row.open)return;
   const controller=new AbortController();
   const current=request.current={controller,automatic};
-  lock(true);failed.current=false;fail(false);
+  lock(true);failed.current=undefined;fail(false);
   try{
    if(automatic&&row.thumbnail&&Date.now()>=thumbnailRetryAt.current){
     const thumb=await row.thumbnail(controller.signal).catch(reason=>{
@@ -135,17 +150,12 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
     });
     if(controller.signal.aborted||!button.current?.isConnected)return;
     if(thumb){
-     const thumbUrl=URL.createObjectURL(thumb);
-     const preview=new Image();
-     preview.src=thumbUrl;
-     const decoded=await preview.decode().then(()=>true,()=>false);
-     if(decoded&&!controller.signal.aborted&&button.current?.isConnected){
+     const source=await decodeSource(thumb,true,controller.signal);
+     if(source){
       imageCache.put(row,true,thumb);
-      smallAddress.current=thumbUrl;
-      setThumbnail(thumbUrl);
+      showSource(source,true);
       return;
      }
-     URL.revokeObjectURL(thumbUrl);
      if(controller.signal.aborted)return;
     }
     // A stale or missing preview should never make the original unavailable.
@@ -153,23 +163,24 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
    const cached=image?imageCache.get(row.id,false):undefined;
    const blob=cached??await row.open(controller.signal);
    if(controller.signal.aborted||!button.current?.isConnected)return;
+   const source=image&&!cached?await decodeSource(blob,false,controller.signal):objectUrl(blob,false);
+   if(!source)throw Error('invalid image');
    if(image&&!cached)imageCache.put(row,false,blob);
-   showBlob(blob,false);
+   showSource(source,false);
    if(image&&!automatic)show(true);
-  }catch{if(!controller.signal.aborted){failed.current=true;fail(true)}}finally{
+  }catch{if(!controller.signal.aborted){failed.current=automatic?'automatic':'manual';fail(true)}}finally{
    if(request.current===current){request.current=null;lock(false)}
   }
  }
  useLayoutEffect(()=>{
-  if(!image||document.hidden)return;
-  const original=imageCache.get(row.id,false);
-  if(original)showBlob(original,false);
-  else{
-   const small=imageCache.get(row.id,true);
-   if(small)showBlob(small,true);
+  if(image&&!document.hidden){
+   const original=imageCache.get(row.id,false);
+   if(original)showSource(objectUrl(original,false),false);
+   else{
+    const small=imageCache.get(row.id,true);
+    if(small)showSource(objectUrl(small,true),true);
+   }
   }
- },[]);
- useEffect(()=>{
   let timer:number|undefined;
   let cancelQueued:(()=>void)|undefined;
   function cancelScheduled(){
@@ -187,22 +198,36 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
   }
   const io=new IntersectionObserver(entries=>{
    cancelScheduled();
-   if(document.hidden||!entries.some(e=>e.isIntersecting))return;
+   if(document.hidden||!navigator.onLine||!entries.some(e=>e.isIntersecting))return;
    if(!address.current&&!smallAddress.current&&!request.current&&!failed.current)timer=window.setTimeout(()=>{
     if(!document.hidden)cancelQueued=queuePreview(async()=>{if(!document.hidden)await load(true)});
    },450);
   });
   const start=()=>{
    io.disconnect();
-   cancelAutomatic();
-   if(!document.hidden&&image&&button.current&&!address.current&&!smallAddress.current)io.observe(button.current);
+   cancelScheduled();
+   if(document.hidden){cancelAutomatic();return}
+   if(image&&button.current&&!address.current&&!smallAddress.current)io.observe(button.current);
   };
-  start();document.addEventListener('visibilitychange',start);window.addEventListener('online',start);window.addEventListener('pagehide',cancelAutomatic);
+  const reconnect=()=>{
+   if(failed.current==='automatic')failed.current=undefined;
+   start();
+  };
+  start();
+  document.addEventListener('visibilitychange',start);
+  window.addEventListener('online',reconnect);
+  window.addEventListener('pagehide',cancelAutomatic);
+  window.addEventListener('pageshow',start);
   return ()=>{
-   cancelScheduled();document.removeEventListener('visibilitychange',start);window.removeEventListener('online',start);window.removeEventListener('pagehide',cancelAutomatic);io.disconnect();
+   cancelScheduled();io.disconnect();
+   document.removeEventListener('visibilitychange',start);
+   window.removeEventListener('online',reconnect);
+   window.removeEventListener('pagehide',cancelAutomatic);
+   window.removeEventListener('pageshow',start);
    request.current?.controller.abort();request.current=null;
    if(address.current)URL.revokeObjectURL(address.current);
    if(smallAddress.current)URL.revokeObjectURL(smallAddress.current);
+   address.current=smallAddress.current='';
   };
  },[]);
  return <div className="min-w-0">
@@ -212,7 +237,7 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
     imageCache.remove(row.id,!!thumbnailUrl);
     setReady(false);
     if(!thumbnailUrl){
-     URL.revokeObjectURL(address.current);address.current='';set('');show(false);failed.current=true;fail(true);
+     originalUnavailable();
      return;
     }
     URL.revokeObjectURL(smallAddress.current);smallAddress.current='';setThumbnail('');
@@ -227,7 +252,7 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
    <header className="covo-photo-viewer-header"><h2 className="flex-1 truncate text-sm font-semibold">{row.body}</h2>
     <a className="covo-icon" href={url} download={row.body} aria-label="表示中のファイルを保存"><Download size={17}/></a>
     <button type="button" autoFocus className="covo-icon" aria-label="プレビューを閉じる" onClick={()=>closePhotoViewer(dialog.current)}><X size={18}/></button></header>
-   <AttachmentZoomImage source={url} name={row.body} onError={()=>fail(true)}/>
+   <AttachmentZoomImage source={url} name={row.body} onError={originalUnavailable}/>
   </dialog>}
   {url&&format?.kind==='video'&&<video src={url} controls playsInline preload="metadata"/>}
   {url&&format?.kind==='audio'&&<audio src={url} controls preload="metadata"/>}

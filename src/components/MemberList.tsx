@@ -37,8 +37,6 @@ export const MemberList: React.FC<MemberListProps> = ({
     .sort((a,b)=>serverRoleRank(server,b.id)-serverRoleRank(server,a.id));
   const offlineMembers = members.filter((u) => u.status === 'offline')
     .sort((a,b)=>(b.lastOnlineAt??0)-(a.lastOnlineAt??0));
-  const assignedOnlineIds = new Set<string>();
-
   const groups: Array<{
     key: string;
     title: string;
@@ -47,30 +45,20 @@ export const MemberList: React.FC<MemberListProps> = ({
     isOffline?: boolean;
   }> = [];
 
-  for (const role of hoistedRoles) {
-    const roleMembers = onlineMembers.filter((u) => {
-      if (assignedOnlineIds.has(u.id)) return false;
-      const memberRoleIds = server.memberRoles?.[u.id] ?? [];
-      return memberRoleIds.includes(role.id);
+  // Keep group labels without moving a lower-ranked member ahead of another.
+  let previousRole: string | undefined;
+  for (const member of onlineMembers) {
+    const assigned = server.memberRoles?.[member.id] ?? [];
+    const role = hoistedRoles.find(candidate => assigned.includes(candidate.id));
+    const group = groups.at(-1);
+    if (group && previousRole === role?.id) group.list.push(member);
+    else groups.push({
+      key: 'online/' + member.id,
+      title: role?.name ?? 'オンライン',
+      color: role?.color,
+      list: [member],
     });
-    if (roleMembers.length > 0) {
-      roleMembers.forEach((u) => assignedOnlineIds.add(u.id));
-      groups.push({
-        key: `role_${role.id}`,
-        title: role.name,
-        color: role.color,
-        list: roleMembers,
-      });
-    }
-  }
-
-  const remainingOnline = onlineMembers.filter((u) => !assignedOnlineIds.has(u.id));
-  if (remainingOnline.length > 0) {
-    groups.push({
-      key: 'online',
-      title: 'オンライン',
-      list: remainingOnline,
-    });
+    previousRole = role?.id;
   }
 
   if (offlineMembers.length > 0) {

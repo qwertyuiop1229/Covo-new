@@ -31,10 +31,11 @@ function saveFile(bytes: ArrayBuffer, name: string) {
   window.setTimeout(() => URL.revokeObjectURL(address), 1000);
 }
 
-function AttachmentPreviewContent({ bytes, format, name }: {
+function AttachmentPreviewContent({ bytes, format, name, onImageError }: {
   bytes: ArrayBuffer;
   format: AttachmentPreview;
   name: string;
+  onImageError(): void;
 }) {
   const [source, setSource] = useState('');
   const [unplayable, setUnplayable] = useState(false);
@@ -57,7 +58,7 @@ function AttachmentPreviewContent({ bytes, format, name }: {
   }
   if (unplayable) return <p role="status" className="p-5 text-sm">このブラウザーでは表示・再生できません。保存して開いてください。</p>;
   if (!source) return null;
-  if (format.kind === 'image') return <AttachmentZoomImage source={source} name={name} onError={() => setUnplayable(true)} />;
+  if (format.kind === 'image') return <AttachmentZoomImage source={source} name={name} onError={onImageError} />;
   if (format.kind === 'video') return <video src={source} controls playsInline preload="metadata" aria-label={name} className="mx-auto block max-h-[65dvh] w-full" onError={() => setUnplayable(true)} />;
   return <div className="w-full p-4 sm:p-8"><audio src={source} controls preload="metadata" aria-label={name} className="mx-auto block w-full max-w-xl" onError={() => setUnplayable(true)} /></div>;
 }
@@ -191,6 +192,14 @@ export function DmAttachmentCard({ attachment, download, cache }: {
       if (!controller.signal.aborted) setBusy(false);
     }
   }
+  function imageUnavailable() {
+    cache?.evict(attachment);
+    hasThumbnail.current = false;
+    setThumbnail(undefined);
+    setImageReady(false);
+    setError('画像を開けませんでした。');
+  }
+
   const retrieveCurrent = useRef(retrieve);
   retrieveCurrent.current = retrieve;
 
@@ -228,7 +237,7 @@ export function DmAttachmentCard({ attachment, download, cache }: {
         aria-label={attachment.name + ' をプレビュー'} aria-busy={busy} disabled={busy || !imageReady} onClick={() => void retrieve('preview')}>
         <span className="covo-inline-image-placeholder" aria-hidden="true" />
         {thumbnailUrl && <img src={thumbnailUrl} alt="" draggable={false} onLoad={() => setImageReady(true)}
-          onError={() => { setThumbnail(undefined); setImageReady(false); }} />}
+          onError={imageUnavailable} />}
       </button>}
       <div className="flex min-w-0 items-center gap-2">
         <FileText size={20} className="shrink-0 text-[var(--dc-text-muted)]" aria-hidden="true" />
@@ -241,7 +250,7 @@ export function DmAttachmentCard({ attachment, download, cache }: {
         <button type="button" className="covo-icon shrink-0" onClick={() => void retrieve('save')} disabled={busy}
           aria-label={attachment.name + ' を保存'} title="保存"><Download size={18} /></button>
       </div>
-      {error && <p role="alert" className="mt-1 text-xs">{error}{inline && !expired &&
+      {error && <p role="alert" className="mt-1 text-xs">{error}{format?.kind === 'image' && !expired &&
         <button type="button" className="ml-2 underline" disabled={busy} onClick={() => void retrieve('preview')}>再試行</button>}</p>}
       {preview && format && (
         <dialog ref={dialog} aria-labelledby={title} onClose={() => setPreview(null)}
@@ -258,7 +267,10 @@ export function DmAttachmentCard({ attachment, download, cache }: {
             <button type="button" autoFocus className="covo-icon" aria-label="プレビューを閉じる"
               onClick={() => format.kind === 'image' ? closePhotoViewer(dialog.current) : dialog.current?.close()}><X size={19} /></button>
           </header>
-          <AttachmentPreviewContent bytes={preview} format={format} name={attachment.name} />
+          <AttachmentPreviewContent bytes={preview} format={format} name={attachment.name} onImageError={() => {
+            imageUnavailable();
+            setPreview(null);
+          }} />
         </dialog>
       )}
     </div>

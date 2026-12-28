@@ -44,6 +44,10 @@ test('39F crop, zoom, viewport, bounded prefetch, fast jumps and data saver', {t
         function App(){
           const cache=useAttachmentPreviewCache(owner,'test',true);
           const scroll=React.useRef(null),handle=React.useRef(null);
+          if(location.search==='?broken'){
+            return <DmAttachmentCard cache={cache} attachment={{name:'broken.png',id:'broken',bytes:raw.byteLength}}
+              download={async()=>++window.loads===1?new Uint8Array(24).buffer:raw.slice(0)}/>;
+          }
           if(location.search){
             window.images=[];window.jump=n=>handle.current.jump('item'+n);
             const lines=Array.from({length:80},(_,i)=>({id:'item'+i,i}));
@@ -125,7 +129,13 @@ test('39F crop, zoom, viewport, bounded prefetch, fast jumps and data saver', {t
       assert.equal(await page.locator('.avatar-editor canvas').evaluate(el=>getComputedStyle(el).borderRadius),'50%');
       await button('適用').click();await page.waitForFunction(()=>window.avatar?.startsWith('data:image/'));
       assert.deepEqual(saved.map(row=>row.slice(0,3)),[['emoji',128,128],['sticker',320,320]]);
-      await page.goto(page.url()+'?scroll');
+      const fixtureUrl=page.url();
+      await page.goto(fixtureUrl+'?broken');
+      const retry=page.getByRole('button',{name:'再試行',exact:true});
+      await retry.click();
+      await page.locator('dialog[open] img').evaluate(img=>img.decode());
+      assert.equal(await page.evaluate(()=>window.loads),2);
+      await page.goto(fixtureUrl+'?scroll');
       const at=n=>page.locator('[data-index="'+n+'"] .covo-inline-image[data-ready=true]');
       await page.waitForTimeout(1100);
 
