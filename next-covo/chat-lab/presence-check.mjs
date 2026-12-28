@@ -221,7 +221,7 @@ console.log('Silent disconnect, 1-hour cap, multiple devices, and a snapshot onl
    const observer=socket({uid:'returning',client,friends:[],presenceLease:true,presenceHistory:true,
     waitingForPresenceRoster:true});
    restored.push(observer);
-   if(group._presenceSockets)group.indexPresenceSocket(group._presenceSockets,observer.session.uid,observer);
+   if(group._presenceIndexes)group.indexPresenceSocket(group._presenceIndexes.byUid,observer.session.uid,observer);
    const roster=()=>group.fetch(new Request('https://signals.internal/',{method:'POST',
     body:JSON.stringify({roster:{uid:'returning',client,friends:['awake','gone'],hidden:false}})}));
    const pulse=()=>group.webSocketMessage(observer,'presence:online');
@@ -354,7 +354,7 @@ console.log('Silent disconnect, 1-hour cap, multiple devices, and a snapshot onl
   await send({disconnect:'recent-peer',erased:true});
   await roster([unknown,'recent-peer']);
   assert.deepEqual(observer.messages.at(-1).lastSeen,[],'deletion invalidates the cached value');
-  assert.equal(group.presenceSockets.has('recent-peer'),false);
+  assert.equal(group.presenceIndexes.byUid.has('recent-peer'),false);
  }finally{Date.now=now}
  console.log('SQLite retry, missing timestamp invalidation, per-connection roster revocation, and erasure verified');
 }
@@ -436,7 +436,6 @@ console.log('Silent disconnect, 1-hour cap, multiple devices, and a snapshot onl
   let next;
   group._inbox={remind:async()=>{next=group.nextPresenceAlarm()}};
   assert.equal(group.nextPresenceAlarm(),time+presenceLease);
-  void group.presenceSockets;
   scans=reads=0;
   time+=presenceLease;
   await group.alarm();
@@ -701,4 +700,79 @@ console.log('empty alarms over one hour',JSON.stringify({one,sixty,afterHibernat
   assert.equal(received.length,4,'a retried alarm must not re-send an already completed reminder');
  }finally{fixtureDb.close();Date.now=realNow}
  console.log('alarms preserve rescheduled and canceled reminders, sibling and final expiry, restart, and retry');
+}
+
+{
+ const realNow=Date.now;
+ const start=clock+3_000_000;
+ let time=start,scans=0,reads=0;
+ Date.now=()=>time;
+ try{
+  const visible=socket({uid:'cold-visible',friends:['cold-user'],presenceHistory:true});
+  const revoked=socket({uid:'cold-revoked',client:'cold-revoked-browser',friends:[],presenceHistory:true});
+  const audience=[visible.session.uid,revoked.session.uid];
+  const expired=socket({uid:'cold-user',friends:audience,presenceLease:true,presenceStatus:'online',
+   presenceAt:start-200000,presenceUntil:start});
+  const surviving=socket({uid:'cold-user',friends:audience,presenceLease:true,presenceStatus:'online',
+   presenceAt:start-190000,presenceUntil:start+10000});
+  const sockets=[visible,revoked,expired,surviving,...Array.from({length:56},(_,i)=>socket({
+   uid:'cold-unrelated-'+i,friends:[],presenceLease:true,presenceStatus:'online',presenceAt:start,presenceUntil:start+presenceLease
+  }))];
+  for(const ws of sockets)ws.deserializeAttachment=function(){reads++;return this.session};
+  const state={...signals.state,getWebSockets:()=>{scans++;return sockets.filter(ws=>ws.readyState<3)}};
+  let group=new DirectSignals(state,{});
+  let next;
+  group._inbox={remind:async()=>{next=group.nextPresenceAlarm()}};
+  await group.alarm();
+  const rebuild={scans,reads};
+  assert.deepEqual(rebuild,{scans:1,reads:65});
+  assert.equal(expired.readyState,3);
+  assert.equal(surviving.readyState,1);
+  assert.equal(surviving.session.previousOnlineAt,start);
+  assert.equal(visible.messages.at(-1).status,'online');
+  assert.equal(revoked.messages.length,0);
+  assert.equal(next,surviving.session.presenceUntil);
+
+  const updateRoster=friends=>group.fetch(new Request('https://local/',{method:'POST',
+   body:JSON.stringify({roster:{uid:'cold-revoked',client:'cold-revoked-browser',friends,hidden:false}})}));
+  assert.equal((await updateRoster(['cold-user'])).status,204);
+  assert.deepEqual(revoked.messages.at(-1).presence,['cold-user']);
+  assert.equal((await updateRoster([])).status,204);
+  assert.deepEqual(revoked.messages.at(-1).presence,[]);
+  const revokedFrames=revoked.messages.length;
+
+  time=next+1200;
+  group=new DirectSignals(state,{});
+  group._inbox={remind:async()=>{}};
+  await group.alarm();
+  assert.equal(surviving.readyState,3);
+  assert.equal(visible.messages.at(-1).status,'offline');
+  assert.equal(visible.messages.at(-1).lastSeen,Math.floor(next/1000));
+  assert.equal(revoked.messages.length,revokedFrames);
+  group.presence(visible);
+  assert.deepEqual(visible.messages.at(-1).lastSeen,[['cold-user',Math.floor(next/1000)]]);
+  group.presence(revoked);
+  assert.deepEqual(revoked.messages.at(-1).lastSeen,[]);
+  console.log('cold expiry with 60 sockets, per-viewer grants, revocation and history',JSON.stringify(rebuild));
+ }finally{Date.now=realNow}
+}
+
+{
+ const realNow=Date.now, time=clock+4_000_000;
+ Date.now=()=>time;
+ try{
+  const viewer=socket({uid:'cold-close-viewer',friends:['cold-close-user'],presenceHistory:true});
+  const source=socket({uid:'cold-close-user',friends:['cold-close-viewer'],presenceLease:true,
+   presenceStatus:'online',presenceAt:time,presenceUntil:time+presenceLease});
+  const pending=socket({pending:'cold-close-user'});
+  const ended=socket({ended:true});
+  const group=new DirectSignals({...signals.state,getWebSockets:()=>[source,viewer,pending,ended]},{});
+  group.webSocketClose(source);
+  assert.equal(viewer.messages.at(-1).status,'offline');
+  assert.equal(viewer.messages.at(-1).lastSeen,Math.floor(time/1000));
+  assert.equal(group.presenceIndexes.byUid.has('cold-close-user'),false);
+  assert.equal(group.nextPresenceAlarm(),Infinity);
+  assert.equal(group.presenceIndexes.byUid.size,1);
+  console.log('cold normal close excludes the closed lease and pending or ended sessions');
+ }finally{Date.now=realNow}
 }

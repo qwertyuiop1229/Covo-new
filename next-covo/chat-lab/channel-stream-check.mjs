@@ -26,8 +26,7 @@ DirectSignals.prototype.fetch=function(req){
   if(req.method==='POST'){
    this.alarmAt=undefined;
    this._inbox=undefined;
-   this._presenceDeadlines=undefined;
-   this._presenceSockets=undefined;
+   this._presenceIndexes=undefined;
   }
   return Response.json(this.alarmAt??null);
  }
@@ -92,6 +91,8 @@ try{
  times.sort((a,b)=>a-b);
  console.log('local DO 60 sockets deliveries',times.length,'p95 ms',times[Math.floor(times.length*.95)],'max',times.at(-1));
 
+ const presenceClients=new WeakMap();
+ const memoryUrl=url+'test-alarm-memory';
  async function presenceSocket(uid,device,friends,pulseFirst=false){
   const client=crypto.randomUUID();
   const {webSocket:ws}=await mf.dispatchFetch(url,{headers:{Upgrade:'websocket'}});
@@ -107,6 +108,7 @@ try{
   assert.ok(Array.isArray(initial.presence));
   assert.ok(Array.isArray(initial.lastSeen));
   assert.equal(initial.renewViaDm,true);
+  presenceClients.set(ws,client);
   return ws;
  }
  const desktop=await presenceSocket('multi','desktop',['observer']);
@@ -136,8 +138,16 @@ try{
  console.log('Real DO sockets keep shared presence when one device closes and update immediately on idle and final close');
 
  const expiryViewer=await presenceSocket('expiry-viewer','browser',['expiry-target']);
- const earlier=await presenceSocket('expiry-target','earlier',['expiry-viewer'],true);
- const renewed=await presenceSocket('expiry-target','renewed',['expiry-viewer'],true);
+ const revokedViewer=await presenceSocket('revoked-viewer','browser',['expiry-target']);
+ const expiryAudience=['expiry-viewer','revoked-viewer'];
+ const earlier=await presenceSocket('expiry-target','earlier',expiryAudience,true);
+ const renewed=await presenceSocket('expiry-target','renewed',expiryAudience,true);
+ const revokedSnapshot=next(revokedViewer);
+ await post({roster:{uid:'revoked-viewer',client:presenceClients.get(revokedViewer),friends:[],hidden:false}});
+ assert.deepEqual((await revokedSnapshot).presence,[]);
+ const revokedEvents=[];
+ revokedViewer.addEventListener('message',event=>revokedEvents.push(JSON.parse(event.data)));
+ await mf.dispatchFetch(memoryUrl,{method:'POST'});
  const earlierClosed=new Promise(resolve=>earlier.addEventListener('close',resolve,{once:true}));
  const renewedClosed=new Promise(resolve=>renewed.addEventListener('close',resolve,{once:true}));
  await new Promise(resolve=>setTimeout(resolve,1250));
@@ -161,13 +171,13 @@ try{
  }finally{clearTimeout(timer)}
  assert.equal(offlineEvents.length,1);
  assert.ok(Math.abs(offlineEvents[0].lastSeen-Math.floor((renewedAt+testLease)/1000))<=1);
- console.log('Real DO alarms retain a renewed sibling and publish one offline update at final lease expiry');
+ assert.deepEqual(revokedEvents,[]);
+ console.log('Real DO alarms after a cold rebuild retain a renewed sibling, exclude a revoked viewer, and publish one offline update');
 
  const readAlarm=async()=>(await mf.dispatchFetch(url+'test-alarm')).json();
  const standalone=await presenceSocket('standalone','sole',[],true);
  const initialAlarm=await readAlarm();
  assert.ok(Number.isFinite(initialAlarm));
- const memoryUrl=url+'test-alarm-memory';
  await mf.dispatchFetch(memoryUrl,{method:'POST'});
  standalone.send('presence:online');
  // Allow the early WebSocket renewal to reach the Worker.
