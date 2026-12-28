@@ -1,5 +1,11 @@
 // The cursor is per device. A newly added phone cannot mark messages it
 // cannot decrypt as read. Deduplicate users only when viewing a post.
+// Current-epoch posts share the same recipient roster. Keep independent
+// proofs, but suppress a second delivery of the same account position.
+export const receiptCovered=`channel_seen.observed=(SELECT epoch FROM rooms WHERE id=channel_seen.room)
+ AND EXISTS(SELECT 1 FROM channel_seen sibling WHERE sibling.room=channel_seen.room AND sibling.uid=channel_seen.uid
+ AND sibling.device<>channel_seen.device AND sibling.since=channel_seen.since
+ AND sibling.observed=channel_seen.observed AND sibling.seq>=channel_seen.seq)`;
 export async function activity(run,me,p){
  const {room,epoch,uid,device,since,pub}=me;
  const path='$."'+device+'"';
@@ -10,8 +16,8 @@ export async function activity(run,me,p){
  if(Number.isSafeInteger(p.seen)&&p.seen>0){
   const ack=await run(`INSERT INTO channel_seen SELECT ?,?,?,?,seq,(SELECT name FROM handles WHERE uid=?2),epoch FROM (${target}) WHERE EXISTS(${access})
    ON CONFLICT(room,uid,device) DO UPDATE SET seq=excluded.seq,since=excluded.since,observed=excluded.observed
-   WHERE excluded.seq>channel_seen.seq RETURNING seq,observed`,room,uid,device,since,room,p.seen,since,path,...auth);
-  if(ack.length){me.ack=p.seen;me.ackEpoch=ack[0].observed}
+   WHERE excluded.seq>channel_seen.seq RETURNING seq,observed,${receiptCovered} covered`,room,uid,device,since,room,p.seen,since,path,...auth);
+  if(ack.length&&!ack[0].covered){me.ack=p.seen;me.ackEpoch=ack[0].observed}
  }
  if(!['activity','like'].includes(p.cmd))return;
  if(!Number.isSafeInteger(p.seq)||p.seq<1)return {error:'changed'};

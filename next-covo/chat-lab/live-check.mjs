@@ -72,7 +72,7 @@ export async function testLive(origin,pin,protectedUi){
    }
    return req.url.endsWith("/revoke")&&++attempts===1?new Response(null,{status:503}):revoke(req)}},bindings:{CHANNEL_STREAM:"test",PUBLIC_KEY:pin,FIREBASE_WEB_KEY:'demo-key'},kvNamespaces:['CHANNEL_MEDIA'],kvPersist:false,d1Databases:['DIRECT'],durableObjects:{SIGNALS:{className:'DirectSignals',useSQLite:true}}}));
  const db=await mf.getD1Database('DIRECT');
- const schema=(source('direct.sql')+'\n'+source('direct-freeze.sql')+'\n'+source('direct-history.sql')+'\n'+source('direct-archive.sql')+'\n'+source('guild.sql')+'\n'+source('channel.sql')+'\n'+source('channel-retention.sql')+'\n'+source('channel-replies.sql')+'\n'+source('channel-activity.sql')+'\n'+source('reaction-mask.sql')+'\n'+source('channel-receipt-version.sql')+'\n'+source('channel-files.sql')+'\n'+source('channel-mls.sql')+'\n'+source('dm-retention.sql')).replace(/^--.*$/gm,'');
+ const schema=(source('direct.sql')+'\n'+source('direct-freeze.sql')+'\n'+source('direct-history.sql')+'\n'+source('direct-archive.sql')+'\n'+source('guild.sql')+'\n'+source('channel.sql')+'\n'+source('channel-retention.sql')+'\n'+source('channel-replies.sql')+'\n'+source('channel-activity.sql')+'\n'+source('reaction-mask.sql')+'\n'+source('channel-receipt-version.sql')+'\n'+source('channel-receipt-dedup.sql')+'\n'+source('channel-files.sql')+'\n'+source('channel-mls.sql')+'\n'+source('dm-retention.sql')).replace(/^--.*$/gm,'');
  await db.batch(schema.split(/;\s*(?=ALTER |CREATE |DROP |INSERT INTO policy|$)/).filter(q=>q.trim()).map(q=>db.prepare(q)));
  return {previous,holdGuildResume:()=>{
   assert.equal(pendingGuild,undefined);

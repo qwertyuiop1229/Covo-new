@@ -1193,6 +1193,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
       prepareConversations([event.slice('device-sync/'.length)]);
       continue;
      }
+     if(event?.change?.actorUid===uid&&servers.active)servers.confirmSibling(event);
      if(event?.service){rooms.delete(event);applyService(event.service);continue}
      if(event?.ownRead){
       if(dm&&event.room===current&&dm.room===current)dm.confirmed=Math.max(dm.confirmed??0,event.ownRead);

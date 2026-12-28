@@ -116,7 +116,19 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
    delta.epoch===s.epoch&&delta.revision===s.revision)return;
   return load(s.room);
  }
- function pending(s){return s.seen>s.sent?s.seen:undefined}
+ // Record a committed sibling receipt as it arrives, even if the render
+ // queue is busy. Only the exact active room and permission epoch qualify.
+ function confirmSibling(delta){
+  const s=state,c=delta.change;
+  if(!s||s.room!==delta.room||s.epoch!==delta.epoch||s.revision!==delta.revision||
+     c?.actorUid!==keys.uid||c.epoch!==s.epoch||!Number.isSafeInteger(c.seen)||c.seen<=s.sent)return;
+  s.siblingSeen=Math.max(s.siblingSeen??0,c.seen);
+ }
+ function pending(s){
+  if(s.seen<=s.sent)return;
+  if(s.seen<=(s.siblingSeen??0)&&s.lines.some(line=>line.seq===s.seen&&line.epoch===s.epoch))return;
+  return s.seen;
+ }
  // Trailing acknowledgement only for visible activity. Continuous traffic
  // already carries the cursor on the next history or publish request.
  function mark(s,seq){
@@ -135,7 +147,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
   scheduleReceipt(s);
  }
  function scheduleReceipt(s){
-  if(s.flush||s.seen<=s.sent)return;
+  if(s.flush||!pending(s))return;
   const own=s.roster.filter(x=>x.uid===keys.uid);
   const rank=own.findIndex(x=>x.device===keys.deviceId);
   const previous=own.findIndex(x=>x.device===s.lastAckDevice);
@@ -249,6 +261,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
    }
   }
   if(result.rights!==undefined)s.rights=result.rights;
+  if(s.revision!==result.revision||s.epoch!==result.epoch||s.since!==result.since)s.siblingSeen=0;
   s.revision=result.revision;
   if(result.reset)before=undefined;
   if(result.reset||s.since!==result.since){
@@ -502,6 +515,6 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
    }
   },1250);
   return true;
- },cancelTyping:room=>{if(state?.room===room){clearTimeout(state.typingTimer);state.typingUntil=0}},resumeReceipts,starting,prepare,push,load,close,historyRequest,changed:queue.changed};
+ },cancelTyping:room=>{if(state?.room===room){clearTimeout(state.typingTimer);state.typingUntil=0}},confirmSibling,resumeReceipts,starting,prepare,push,load,close,historyRequest,changed:queue.changed};
 }
 function sameColor(mine){return mine?'color-mix(in srgb,#8692ff 65%,currentColor)':'var(--muted)'}

@@ -142,7 +142,7 @@ async function make(uid,parent){
  return {s,keys,sign,agreement:dh.privateKey,seal:(view,msg)=>sealPost(room,view.epoch,view.roster,keys,sign,msg),open:e=>openPost(room,e,keys,dh.privateKey)};
 }
 await isolated(async(store,mf,restart)=>{
- const sql=src('direct').slice(src('direct').indexOf('CREATE TABLE handles'))+'\n'+src('guild')+'\n'+src('channel')+'\n'+src('channel-retention')+'\n'+src('channel-replies')+'\n'+src('channel-activity')+'\n'+src('reaction-mask')+'\n'+src('channel-receipt-version');
+ const sql=src('direct').slice(src('direct').indexOf('CREATE TABLE handles'))+'\n'+src('guild')+'\n'+src('channel')+'\n'+src('channel-retention')+'\n'+src('channel-replies')+'\n'+src('channel-activity')+'\n'+src('reaction-mask')+'\n'+src('channel-receipt-version')+'\n'+src('channel-receipt-dedup');
  for(const stmt of sql.split(/;\s*(?=ALTER |CREATE |$)/).filter(x=>x.trim()))await store.run(stmt);
  const run=(...a)=>store.run(...a);
  const api=(a,cmd,fields={})=>dispatch(store,()=>{},a.s,{op:['art','activity','like','history','pins','publish','pin','remove'].includes(cmd)?'channel':'guild',cmd,room,...fields});
@@ -831,13 +831,35 @@ await isolated(async(store,mf,restart)=>{
      document.hidden=true;
      jobs.shift()();
      assert.deepEqual(calls,[]);
-     if(sibling)await ui.push({...notices[0][3],epoch:tail.epoch});
+     if(sibling)ui.confirmSibling({...notices[0][3],epoch:tail.epoch});
      document.hidden=false;
      ui.resumeReceipts();ui.resumeReceipts();
      assert.equal(jobs.length,sibling?0:1);
      jobs.shift()?.();
      assert.deepEqual(calls,sibling?[]:[last.seq]);
     }finally{globalThis.setTimeout=saved;ui.close()}
+   }
+   for(const mode of ['baseline','current','other epoch']){
+    let observe,defer=false;
+    const queue=[],calls=[],timers=[];
+    globalThis.IntersectionObserver=class{constructor(fn){observe=fn} disconnect(){}};
+    const ui=channelUI({chat,keys:b.keys,agreement:b.agreement,leave(){},live:()=>true,
+     run:fn=>defer?queue.push(fn):fn(),call:async(_,p)=>{calls.push(p.seen);return {ok:true}}});
+    document.hidden=true;
+    await ui.load(room,{initialHistory:{...tail,role:'reader',cursors:[],more:false}});
+    const setTimer=globalThis.setTimeout;
+    try{
+     globalThis.setTimeout=fn=>{timers.push(fn);return fn};
+     document.hidden=false;defer=true;
+     observe([{isIntersecting:true,intersectionRatio:1,target:{isConnected:true,dataset:{seq:last.seq}}}]);
+     timers.shift()();
+     assert.equal(queue.length,1);
+     const packet={...notices[0][3],epoch:tail.epoch};
+     if(mode!=='baseline')ui.confirmSibling(mode==='current'?packet:{...packet,change:{...packet.change,epoch:tail.epoch-1}});
+     await queue.shift()();
+     assert.equal(calls.length,mode==='current'?0:1);
+     console.log('queued sibling send',mode,calls.length);
+    }finally{globalThis.setTimeout=setTimer;ui.close()}
    }
    console.log('Background receipt retry and sibling deduplication passed');
   }finally{[globalThis.document,globalThis.IntersectionObserver]=previous}
@@ -1014,17 +1036,17 @@ await isolated(async(store,mf,restart)=>{
   assert.ok(unchanged[1].reads<unchanged[0].reads&&unchanged[1].bytes<unchanged[0].bytes);
   console.log('unchanged receipt reconnect',JSON.stringify(unchanged));
   store.reset();
-  assert.ok((await dispatch(store,()=>{},last.s,{op:'channel',cmd:'seen',room,epoch:full.epoch,seen:full.last})).ok);
+  assert.ok((await dispatch(store,()=>{},users[4].s,{op:'channel',cmd:'seen',room,epoch:full.epoch,seen:full.last})).ok);
   assert.equal(store.writes,2);
   store.reset();
-  assert.ok((await dispatch(store,()=>{},last.s,{op:'channel',cmd:'seen',room,epoch:full.epoch,seen:full.last})).ok);
+  assert.ok((await dispatch(store,()=>{},users[4].s,{op:'channel',cmd:'seen',room,epoch:full.epoch,seen:full.last})).ok);
   assert.equal(store.writes,0);
   const changedOnly=await api(a,'history',{...caughtUp,emptyDelta:true,receiptVersion:versions[0]});
   const current=await api(a,'history',{...caughtUp,emptyDelta:true});
   assert.equal(changedOnly.page.length,0);
   assert.notEqual(changedOnly.receiptVersion,versions[0]);
   assert.deepEqual(changedOnly.cursors,current.cursors);
-  assert.ok(changedOnly.cursors.some(cursor=>cursor.uid===last.s.uid&&cursor.seq===full.last));
+  assert.ok(changedOnly.cursors.some(cursor=>cursor.uid===users[4].s.uid&&cursor.seq===full.last));
   assert.ok((await api(phone,'history',{...caughtUp,emptyDelta:true,receiptVersion:versions[0]})).error);
   const roleReset=await api(a,'history',{...caughtUp,epoch:full.epoch-1,emptyDelta:true,receiptVersion:versions[0]});
   assert.equal(roleReset.reset,true);
@@ -1053,6 +1075,25 @@ await isolated(async(store,mf,restart)=>{
   console.log('parallel catch-up requests, body bytes, reads, writes',count,copies.reduce((n,v)=>n+Buffer.byteLength(JSON.stringify(v)),0),store.reads,store.writes);
  }
  const seq=fetched.page[0].seq,fields={seq,epoch:full.epoch,seen:seq};
+ {
+  const notices=[];
+  const initial=await api(a,'history');
+  store.reset();
+  const started=performance.now();
+  const sendRead=peer=>dispatch(store,(...args)=>notices.push(args),peer.s,{op:'channel',cmd:'seen',room,epoch:full.epoch,seen:seq});
+  const replies=await Promise.all([sendRead(last),sendRead(extra)]);
+  const baseline=process.env.COVO_RECEIPT_BASELINE==='1';
+  assert.ok(replies.every(reply=>reply.ok));
+  const metrics={requests:2,reads:store.reads,writes:store.writes,notices:notices.length,ms:Math.round(performance.now()-started)};
+  assert.equal(metrics.writes,baseline?4:3);
+  assert.equal(metrics.notices,baseline?2:1);
+  console.log('simultaneous sibling receipt',JSON.stringify(metrics));
+  const restored=await api(a,'history',{after:initial.last,since:initial.since,epoch:initial.epoch,revision:initial.revision,emptyDelta:true});
+  assert.equal(restored.cursors.filter(cursor=>cursor.uid===last.s.uid).length,1);
+  assert.equal((await run('SELECT count(*) n FROM channel_seen WHERE room=? AND uid=? AND seq=?',room,last.s.uid,seq))[0].n,2);
+  const denied=await dispatch(store,()=>assert.fail('retired device emitted a receipt'),phone.s,{op:'channel',cmd:'seen',room,epoch:full.epoch,seen:seq});
+  assert.ok(denied.error);
+ }
  for(const user of [last,extra])assert.ok((await api(user,'like',{...fields,on:true})).mine);
  const info=await api(a,'activity',fields);
  assert.equal(info.version,1);assert.deepEqual(info.seen,['end']);assert.deepEqual(info.likes,['end']);

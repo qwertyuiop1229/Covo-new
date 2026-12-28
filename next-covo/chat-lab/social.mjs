@@ -1,3 +1,4 @@
+import {receiptCovered} from './channel-activity.mjs';
 import {profileImage} from './profile-image.mjs';
 const invalid={error:'invalid'};
 const color=s=>typeof s==='string'&&/^#[a-f0-9]{6}$/i.test(s);
@@ -217,10 +218,11 @@ export async function social(store,notify,s,p){
  WHERE a.uid=? AND a.device=? AND a.pub=? AND (a.room=? OR (?=0 AND a.room IN (SELECT id FROM team_channels WHERE server=?)))
  AND EXISTS(SELECT 1 FROM guild_active WHERE uid=? AND room=?)
  ON CONFLICT(room,uid,device) DO UPDATE SET seq=excluded.seq,since=excluded.since,observed=excluded.observed
- WHERE excluded.seq>channel_seen.seq RETURNING room,seq`,uid,device,pub,room,data.single?1:0,room,uid,room);
- if(rows.length){
-  const targets=await run('SELECT room,uid FROM guild_active WHERE room IN (SELECT value FROM json_each(?))',JSON.stringify(rows.map(x=>x.room)));
+ WHERE excluded.seq>channel_seen.seq RETURNING room,seq,${receiptCovered} covered`,uid,device,pub,room,data.single?1:0,room,uid,room);
+ const changedRooms=rows.filter(row=>!row.covered).map(row=>row.room);
+ if(changedRooms.length){
+  const targets=await run('SELECT room,uid FROM guild_active WHERE room IN (SELECT value FROM json_each(?))',JSON.stringify(changedRooms));
   for(const t of targets)notify(t.uid,t.room);
  }
- return {rows};
+ return {rows:rows.map(({room,seq})=>({room,seq}))};
 }
