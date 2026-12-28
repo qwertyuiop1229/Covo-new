@@ -1,3 +1,4 @@
+import {unpackReceiptFrame} from './channel-push.mjs';
 import {guildIconTag} from './guild-icons.mjs';
 import {retryFinish} from '../admission/retry-finish.ts';
 import {decodeSecureMessageAction} from '../../src/utils/secureMessageActions.ts';
@@ -1178,7 +1179,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    if(peer&&rooms.has(current))await showPeer(peer);
   });
   try{
-   const r=await call('watch',{client,push:true,ownRead:true,presenceLease:true,presenceHistory:true,social:!!home},c.signal);
+   const r=await call('watch',{client,push:true,ownRead:true,receiptBatch:true,presenceLease:true,presenceHistory:true,social:!!home},c.signal);
    let carry='';const decoder=new TextDecoder();
    for(;;){
     const {done,value}=await r.read();if(done)break;
@@ -1186,7 +1187,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
     if(Date.now()-c.opened>=15000)failures=0;
     carry+=decoder.decode(value,{stream:true});
     const lines=carry.split('\n');carry=lines.pop();
-    const rooms=new Set(lines.map(line=>JSON.parse(line)));
+    const rooms=new Set(lines.flatMap(line=>unpackReceiptFrame(JSON.parse(line))));
     if(live()&&stream===c)for(const event of rooms){
      if(typeof event==='string'&&event.startsWith('device-sync/')){
       rooms.delete(event);

@@ -300,10 +300,88 @@ export class DirectSignals{
    this.sendPresenceDelta(w,a.uid,visible.status,visible.until,b.presenceHistory?seen:undefined,now,payloads);
   }
  }
+ receiptRoom(room){
+  return this.env.DIRECT.prepare('SELECT r.epoch,coalesce(v.revision,0) revision,(SELECT config FROM next_ops WHERE id=1) serviceConfig FROM rooms r JOIN servers sr ON sr.id=r.id AND sr.closed=0 LEFT JOIN channel_versions v ON v.room=r.id WHERE r.id=?').bind(room).first();
+ }
+ queueReceipt(data){
+  return new Promise(resolve=>{
+   let batch=this.receiptBatch;
+   if(!batch){
+    batch=this.receiptBatch={entries:[]};
+    // Collect work already arriving this turn. Do not wait for a batch to fill.
+    batch.timer=setTimeout(()=>this.flushReceipts(batch),0);
+   }
+   batch.entries.push({data,resolve});
+   if(batch.entries.length>=16)this.flushReceipts(batch);
+  });
+ }
+ async flushReceipts(batch){
+  if(this.receiptBatch!==batch)return;
+  this.receiptBatch=undefined;
+  clearTimeout(batch.timer);
+  try{
+   const byRoom=new Map();
+   for(const {data} of batch.entries){
+    const room=data.packet.room;
+    if(!byRoom.has(room))byRoom.set(room,[]);
+    byRoom.get(room).push(data);
+   }
+   const sockets=this.state.getWebSockets();
+   const linked=sockets.some(ws=>{
+    const attachment=ws.deserializeAttachment();
+    return attachment?.linked&&byRoom.has(attachment.room);
+   });
+   // No completed authorization snapshot is reused for a later burst.
+   const generation=linked?this.afterCommit(batch.entries[0].data.token,true).catch(()=>null):null;
+   const snapshots=await Promise.all([...byRoom].map(async ([room,items])=>{
+    try{
+     const row=await this.receiptRoom(room);
+     return [room,items.filter(({packet})=>row?.epoch===packet.row.epoch&&row.revision===packet.revision),
+      row?.serviceConfig?JSON.parse(row.serviceConfig):null];
+    }catch{return [room,[],null]}
+   }));
+   const version=await generation;
+   const validated=new Map(snapshots.map(([room,items,service])=>[room,{items,service}]));
+   for(const ws of sockets){
+    const a=ws.deserializeAttachment(),snapshot=validated.get(a?.room);
+    if(ws.readyState!==1||!a?.push||!snapshot||snapshot.service&&!permitted(snapshot.service,a.uid,{op:'channel'}))continue;
+    const messages=[];
+    let renew=false,resync=false;
+    const now=Date.now();
+    for(const {packet,bind} of snapshot.items){
+     packet.valid=true;
+     packet.generation=version;
+     if(bind&&a.uid===bind.uid&&a.device===bind.device&&a.client===bind.client&&a.room===bind.room&&a.epoch===bind.epoch&&
+        (!a.linked||current(a.generation,version))){
+      a.until=Math.max(a.until??0,bind.until);
+      renew=true;
+     }
+     if(!channelRecipient(a,packet))continue;
+     if(!(a.until>now)){resync=true;continue}
+     messages.push({room:a.room,epoch:a.epoch,revision:packet.revision,change:packet.change,
+      ackDevice:bind?.uid===a.uid?bind.device:undefined});
+    }
+    if(renew)ws.serializeAttachment(a);
+    if(resync)messages.push({room:a.room,resync:true});
+    try{
+     if(a.receiptBatch&&messages.length>1){
+      const {room,epoch,revision}=messages[0];
+      const changes=messages.filter(message=>message.change).map(({change,ackDevice})=>({change,ackDevice}));
+      ws.send(JSON.stringify({receiptBatch:{room,epoch,revision,changes,resync:resync||undefined}}));
+     }else for(const message of messages)ws.send(JSON.stringify(message));
+    }catch{}
+   }
+  }finally{for(const {resolve} of batch.entries)resolve()}
+ }
  async fetch(req){
   if(req.method==='POST'){
    const targets=new Map();
    const data=await req.json(),{bind,packet}=data;
+   if(packet?.change?.seen&&!packet.change.likes&&data.token&&(!bind||bind.renew)&&
+      !data.alert&&!data.reminder&&data.notices?.length===1&&data.notices[0][0]===null){
+    await this.queueReceipt(data);
+    return new Response(null,{status:204});
+   }
    if(data.serviceUpdate){
     for(const ws of this.state.getWebSockets()){
      const uid=ws.deserializeAttachment()?.uid;
@@ -395,7 +473,7 @@ export class DirectSignals{
      const linked=sockets.some(ws=>{const a=ws.deserializeAttachment();return a?.linked&&a.room===packet.room&&(packet.change||targets.has(a.uid))});
      const [version,row]=await Promise.all([
        linked?this.afterCommit(data.token,!!packet.change?.seen):null,
-       this.env.DIRECT.prepare('SELECT r.epoch,coalesce(v.revision,0) revision,(SELECT config FROM next_ops WHERE id=1) serviceConfig FROM rooms r JOIN servers sr ON sr.id=r.id AND sr.closed=0 LEFT JOIN channel_versions v ON v.room=r.id WHERE r.id=?').bind(packet.room).first()
+       this.receiptRoom(packet.room)
      ]);
      packet.valid=row?.epoch===packet.row.epoch&&row.revision===packet.revision;
      packet.generation=version;
@@ -494,7 +572,7 @@ export class DirectSignals{
    if(a.uid&&data==='leave'){ws.serializeAttachment({...a,room:null});return}
    if(a.ended||a.pending||a.uid||a.started<Date.now()-30000||typeof data!=='string'||data.length>12000)throw Error();
    const {token,proof,body}=JSON.parse(data);
-   const {op,client,push,social,ownRead,presenceHistory,presenceLease:clientLease}=JSON.parse(body);
+   const {op,client,push,social,ownRead,presenceHistory,receiptBatch,presenceLease:clientLease}=JSON.parse(body);
    if(op!=='watch'||!/^[-a-f0-9]{36}$/.test(client))throw Error();
    ws.serializeAttachment({pending:true});
    const s=await session(token,proof,policy(this.env),fetch,body);
@@ -503,7 +581,7 @@ export class DirectSignals{
    ws.serializeAttachment({pending:s.uid,device:s.device,at:s.at});
    if(await blocked(this.env.DIRECT,s.uid,s.at))return ws.close(4004,"access");
    if(ws.deserializeAttachment()?.pending!==s.uid)return;
-   ws.serializeAttachment({uid:s.uid,at:s.at,presenceAt:Date.now(),...(social?{friends:[],waitingForPresenceRoster:true}:{}),device:s.device,client,presenceHistory:presenceHistory===true,presenceLease:clientLease===true,ownRead:ownRead===true,push:push===true,linked:s.parent!==s.device});
+   ws.serializeAttachment({uid:s.uid,at:s.at,presenceAt:Date.now(),...(social?{friends:[],waitingForPresenceRoster:true}:{}),device:s.device,client,presenceHistory:presenceHistory===true,presenceLease:clientLease===true,ownRead:ownRead===true,receiptBatch:receiptBatch===true,push:push===true,linked:s.parent!==s.device});
    if(this._presenceIndexes)this.indexPresenceSocket(this._presenceIndexes.byUid,s.uid,ws);
    ws.send('null');
   }catch{ws.close(4003,'access')}

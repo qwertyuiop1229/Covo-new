@@ -2,13 +2,15 @@
 import {createRequire} from 'node:module';
 import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
+import {unpackReceiptFrame} from './channel-push.mjs';
 const {Miniflare,convertV4MiniflareOptions}=createRequire(new URL('../../cloudflare-worker/package.json',import.meta.url))('miniflare');
 const cls=readFileSync('live-worker.mjs','utf8').split('const maxPresenceSessions=')[1].split('export default')[0].replace(/this.env.DIRECT.prepare.*?\.first\(\)/,'Promise.resolve({epoch:4,revision:1})');
 const testLease=4000,testPulse=1800;
 const presence=readFileSync('presence.mjs','utf8').replace(/^export /gm,'')
  .replace(/presenceLease=\d+/,'presenceLease='+testLease).replace(/presencePulse=\d+/,'presencePulse='+testPulse);
 const script=readFileSync('channel-push.mjs','utf8')+'\n'+presence+`
-const permitted=()=>true,generation=async token=>{if(!token)throw Error();return token},
+let roomReads=0,generationReads=0;
+const permitted=()=>true,generation=async token=>{generationReads++;if(!token)throw Error();return token},
  session=JSON.parse,blocked=async()=>false,policy=()=>({});
 class NextPush{
  constructor(_state,_db,_foreground,deadline,writeAlarm){this.deadline=deadline;this.writeAlarm=writeAlarm}
@@ -18,9 +20,12 @@ class NextPush{
 }
 const maxPresenceSessions=`+cls+
  `
+const readRoom=DirectSignals.prototype.receiptRoom;
+DirectSignals.prototype.receiptRoom=function(...args){roomReads++;return readRoom.apply(this,args)};
 const fetchSignals=DirectSignals.prototype.fetch;
 DirectSignals.prototype.fetch=function(req){
  const path=new URL(req.url).pathname;
+ if(path==='/test-receipt-metrics')return Response.json({roomReads,generationReads});
  if(path==='/test-alarm')return this.state.storage.getAlarm().then(value=>Response.json(value));
  if(path==='/test-alarm-memory'){
   if(req.method==='POST'){
@@ -50,7 +55,7 @@ try{
   const {webSocket:ws}=await mf.dispatchFetch(url,{headers:{Upgrade:'websocket'}});
   ws.accept();sockets.push(ws);
   const ready=next(ws);
-  ws.send(JSON.stringify({token:JSON.stringify({uid,device,at:i===1?101:100,parent:i%2?'main':device}),body:JSON.stringify({op:'watch',push:true,client})}));
+  ws.send(JSON.stringify({token:JSON.stringify({uid,device,at:i===1?101:100,parent:i%2?'main':device}),body:JSON.stringify({op:'watch',push:true,client,receiptBatch:i!==0})}));
   assert.equal(await ready,null);
   if(i===1)renew={uid,device,client,room,epoch:4,renew:true,until:Date.now()+120000};
   await post({notices:[],bind:{uid,device,client,room,generation:'2026-12-21T12:00:00.000001Z',epoch:4,until:i===1?0:Date.now()+120000}});
@@ -62,6 +67,71 @@ try{
  }});
  assert.deepEqual(await expired,{room,resync:true});
  console.log('Expired channel received only a reauthorization hint');
+ {
+  const metrics=()=>mf.dispatchFetch(url+'test-receipt-metrics').then(response=>response.json());
+  const updates=Array.from({length:8},(_,index)=>({
+   room,boxes:Object.fromEntries(Object.keys(boxes).filter(device=>device!=='d59').map(device=>[device,true])),
+   revision:1,row:{epoch:4},change:{seen:20+index,epoch:4,actor:'reader'+index,actorUid:'u'+index}
+  }));
+  let legacy;
+  for(const bundled of [false,true]){
+   const before=await metrics(),start=performance.now();
+   const devices=sockets.map((ws,index)=>{
+    const frames=[],payloads=[];
+    const listener=event=>{
+     const frame=JSON.parse(event.data);
+     frames.push(event.data);
+     payloads.push(...unpackReceiptFrame(frame));
+    };
+    ws.addEventListener('message',listener);
+    return {ws,index,frames,payloads,listener};
+   });
+   try{
+    await Promise.all(updates.map(packet=>post({
+     notices:bundled?[[null,room]]:[],
+     token:'2026-12-21T12:00:00.000001Z',packet
+    })));
+    const deadline=Date.now()+1000;
+    while(devices.some(device=>device.index!==1&&device.index!==59&&device.payloads.length<updates.length)&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,5));
+    const after=await metrics();
+    for(const {index,payloads} of devices){
+     if(index===59){assert.deepEqual(payloads,[]);continue}
+     if(index===1){assert.ok(payloads.length>0&&payloads.every(frame=>frame.resync&&!frame.change));continue}
+     assert.deepEqual(payloads.map(frame=>frame.change.actorUid).sort(),updates.map(packet=>packet.change.actorUid).sort());
+     assert.ok(payloads.every(frame=>frame.epoch===4&&frame.revision===1&&!frame.boxes));
+    }
+    const report={bundled,roomReads:after.roomReads-before.roomReads,generationReads:after.generationReads-before.generationReads,
+     frames:devices.reduce((sum,device)=>sum+device.frames.length,0),
+     bytes:devices.reduce((sum,device)=>sum+device.frames.reduce((n,frame)=>n+Buffer.byteLength(frame),0),0),
+     ms:Math.round(performance.now()-start)};
+    console.log('60-socket concurrent receipts',JSON.stringify(report));
+    if(bundled){
+     assert.ok(report.roomReads<legacy.roomReads);
+     assert.ok(report.frames<legacy.frames);
+     assert.ok(report.bytes<legacy.bytes);
+    }else{
+     assert.equal(report.roomReads,updates.length);
+     legacy=report;
+    }
+   }finally{for(const {ws,listener} of devices)ws.removeEventListener('message',listener)}
+  }
+ }
+ {
+  const received=[];
+  const record=event=>received.push(...unpackReceiptFrame(JSON.parse(event.data)));
+  sockets[2].addEventListener('message',record);
+  sockets[3].addEventListener('message',record);
+  try{
+   const valid=next(sockets[4]);
+   await Promise.all([4,3].map(epoch=>post({notices:[[null,room]],
+    token:'2026-12-21T12:00:00.000002Z',
+    packet:{room,boxes:{d3:true,d4:true},revision:1,row:{epoch},change:{seen:88,actorUid:'u15',epoch}}
+   })));
+   assert.equal((await valid).change.seen,88);
+   assert.deepEqual(received,[]);
+  }finally{for(const index of [2,3])sockets[index].removeEventListener('message',record)}
+  console.log('Concurrent receipts rejected a missing recipient, revoked link and stale membership epoch');
+ }
  for(let seq=1;seq<=54;seq++){
   if(seq===51)delete boxes.d59;
   const start=performance.now();

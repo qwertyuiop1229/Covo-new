@@ -41,3 +41,12 @@ export function generationQueue(read,ms=45){
   return pending.promise;
  };
 }
+
+export function unpackReceiptFrame(frame){
+ const batch=frame?.receiptBatch;
+ if(!Array.isArray(batch?.changes))return [frame];
+ const {room,epoch,revision,changes,resync}=batch;
+ const messages=changes.map(({change,ackDevice})=>({room,epoch,revision,change,ackDevice}));
+ if(resync)messages.push({room,resync:true});
+ return messages;
+}
