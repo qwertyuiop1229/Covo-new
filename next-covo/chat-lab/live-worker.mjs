@@ -32,7 +32,7 @@ export class DirectSignals{
    const s=ws.deserializeAttachment();
    if(s?.presenceUntil&&s.presenceUntil<=now){
     ws.serializeAttachment({...s,presenceStatus:'offline',presenceUntil:0,foreground:false});
-    this.presence(ws,true);ws.close(1000,'presence expired');
+    this.presence(ws,true,false,this.lastOnlineAt(s,s.presenceUntil));ws.close(1000,'presence expired');
    }
   }
   await this.inbox.remind();
@@ -45,16 +45,29 @@ export class DirectSignals{
   if(next===null||deadline<next)await this.state.storage.setAlarm(deadline);
  }
  dmForeground=new Map();
- get inbox(){return this._inbox??=new NextPush(this.state,this.env.DIRECT,(uid,device,room,seq)=>{
+ foregroundFor(uid,device,room,seq){
   // A browser can lose focus before its WebSocket state changes. Only suppress
   // a direct-message push when this device handled that exact arrival.
-  if(room.startsWith('dm/'))return (this.dmForeground.get(JSON.stringify([uid,device,room,seq]))??0)>Date.now();
+  if(room.startsWith('dm/')&&(this.dmForeground.get(JSON.stringify([uid,device,room,seq]))??0)<=Date.now())return false;
   return this.state.getWebSockets().some(ws=>{
   const s=ws.deserializeAttachment();
   return ws.readyState===1&&s?.uid===uid&&s.device===device&&s.foreground===true&&(!s.presenceLease||s.presenceUntil>Date.now());
   });
- },()=>this.nextPresenceAlarm())}
- presence(ws,closing=false,snapshotOnly=false){
+ }
+ get inbox(){return this._inbox??=new NextPush(this.state,this.env.DIRECT,(...args)=>this.foregroundFor(...args),()=>this.nextPresenceAlarm())}
+ get presenceHistory(){
+  if(!this._presenceHistory){
+   this._presenceHistory=this.state.storage.sql;
+   this._presenceHistory.exec('CREATE TABLE IF NOT EXISTS last_online (uid TEXT PRIMARY KEY, seen INTEGER NOT NULL)');
+  }
+  return this._presenceHistory;
+ }
+ lastOnlineAt(s,now){
+  if(s?.hidden||!s?.friends)return;
+  if(s.presenceStatus==='idle')return Math.min(now,s.presenceAt);
+  if(s.presenceStatus==='online'||!s.presenceLease)return now;
+ }
+ presence(ws,closing=false,snapshotOnly=false,lastOnline){
   const a=ws.deserializeAttachment();
   if(!a?.friends)return;
   const now=Date.now();
@@ -70,8 +83,13 @@ export class DirectSignals{
   }
   if(!closing)try{
    const seen=a.friends.filter(uid=>presence.has(uid));
+   let lastSeen;
+   if(a.presenceHistory&&!snapshotOnly)try{
+    lastSeen=a.friends.length?[...this.presenceHistory.exec('SELECT uid,seen FROM last_online WHERE uid IN (SELECT value FROM json_each(?))',JSON.stringify(a.friends))]
+     .filter(r=>!presence.has(r.uid)).map(r=>[r.uid,r.seen]):[];
+   }catch{}
    ws.send(JSON.stringify({presence:seen,away:seen.filter(uid=>presence.get(uid).status==='idle'),
-    ttl:seen.map(uid=>Math.ceil(presence.get(uid).remaining/1000))}));
+    ttl:seen.map(uid=>Math.ceil(presence.get(uid).remaining/1000)),lastSeen}));
    ws.serializeAttachment({...a,presenceSnapshotAt:now});
   }catch{}
   if(snapshotOnly)return;
@@ -80,9 +98,13 @@ export class DirectSignals{
   const others=other?.status??'offline';
   const status=own==='online'||others==='online'?'online':own==='idle'||others==='idle'?'idle':'offline';
   const ttl=Math.ceil(Math.max(own==='offline'?0:presenceRemaining(a,now),other?.remaining??0)/1000);
+  const seen=status==='offline'&&Number.isFinite(lastOnline)?Math.floor(lastOnline/1000):undefined;
+  if(seen!==undefined)try{
+   this.presenceHistory.exec('INSERT INTO last_online(uid,seen) VALUES (?,?) ON CONFLICT(uid) DO UPDATE SET seen=excluded.seen WHERE excluded.seen>=last_online.seen+60',a.uid,seen);
+  }catch{}
   for(const w of peers){
    const b=w.deserializeAttachment();
-   if(a.friends.includes(b?.uid)&&b?.friends?.includes(a.uid))try{w.send(JSON.stringify({presence:[],uid:a.uid,status,connected:status!=='offline',ttl}))}catch{}
+   if(a.friends.includes(b?.uid)&&b?.friends?.includes(a.uid))try{w.send(JSON.stringify({presence:[],uid:a.uid,status,connected:status!=='offline',ttl,lastSeen:b.presenceHistory?seen:undefined}))}catch{}
   }
  }
  async fetch(req){
@@ -131,8 +153,9 @@ export class DirectSignals{
      if(a?.uid===uid&&a.client===client&&a.friends){
       const members=new Set(friends);
       const removed=new Set(a.friends.filter(peer=>!members.has(peer)));
+      const changed=removed.size>0||a.friends.length!==members.size||a.hidden!==data.roster.hidden;
       w.serializeAttachment({...a,friends,hidden:data.roster.hidden});
-      this.presence(w);
+      this.presence(w,false,!changed);
       if(removed.size){
        for(const peer of this.state.getWebSockets()){
         if(removed.has(peer.deserializeAttachment()?.uid))this.presence(peer,false,true);
@@ -155,6 +178,7 @@ export class DirectSignals{
       ws.close(data.cutoff?4004:4003,'access');
      }
     }
+    if(data.erased)this.presenceHistory.exec('DELETE FROM last_online WHERE uid=?',data.disconnect);
     return new Response(null,{status:204});
    }
    for(const [uid,room='',skip] of data.notices??data){
@@ -219,7 +243,7 @@ export class DirectSignals{
     const now=Date.now(),presenceStatus=pulse[1],presenceAt=now-Math.min(3600,Number(pulse[2]??0))*1000;
     const presenceUntil=presenceStatus==='offline'?0:now+presenceLease;
     ws.serializeAttachment({...a,presenceStatus,presenceUntil,presenceAt,...(presenceStatus==='offline'?{foreground:false}:{})});
-    if(a.presenceStatus!==presenceStatus)this.presence(ws);
+    if(a.presenceStatus!==presenceStatus)this.presence(ws,false,false,presenceStatus==='offline'?this.lastOnlineAt(a,now):undefined);
     else if(presenceUntil&&now-(a.presenceSnapshotAt??0)>=presenceSnapshotInterval)this.presence(ws,false,true);
     if(presenceUntil&&!a.presenceUntil)await this.armPresence(presenceUntil);
     return;
@@ -239,7 +263,7 @@ export class DirectSignals{
    if(a.uid&&data==='leave'){ws.serializeAttachment({...a,room:null});return}
    if(a.ended||a.pending||a.uid||a.started<Date.now()-30000||typeof data!=='string'||data.length>12000)throw Error();
    const {token,proof,body}=JSON.parse(data);
-   const {op,client,push,social,ownRead,presenceLease:clientLease}=JSON.parse(body);
+   const {op,client,push,social,ownRead,presenceHistory,presenceLease:clientLease}=JSON.parse(body);
    if(op!=='watch'||!/^[-a-f0-9]{36}$/.test(client))throw Error();
    ws.serializeAttachment({pending:true});
    const s=await session(token,proof,policy(this.env),fetch,body);
@@ -248,11 +272,15 @@ export class DirectSignals{
    ws.serializeAttachment({pending:s.uid,device:s.device,at:s.at});
    if(await blocked(this.env.DIRECT,s.uid,s.at))return ws.close(4004,"access");
    if(ws.deserializeAttachment()?.pending!==s.uid)return;
-   ws.serializeAttachment({uid:s.uid,at:s.at,presenceAt:Date.now(),...(social?{friends:[]}:{}),device:s.device,client,presenceLease:clientLease===true,ownRead:ownRead===true,push:push===true,linked:s.parent!==s.device});
+   ws.serializeAttachment({uid:s.uid,at:s.at,presenceAt:Date.now(),...(social?{friends:[]}:{}),device:s.device,client,presenceHistory:presenceHistory===true,presenceLease:clientLease===true,ownRead:ownRead===true,push:push===true,linked:s.parent!==s.device});
    ws.send('null');
   }catch{ws.close(4003,'access')}
  }
- webSocketClose(ws){this.presence(ws,true);ws.close(1000)}
+ webSocketClose(ws){
+  const a=ws.deserializeAttachment();
+  this.presence(ws,true,false,this.lastOnlineAt(a,Math.min(Date.now(),a?.presenceUntil||Infinity)));
+  ws.close(1000);
+ }
 }
 export default {
  scheduled(_event,env,ctx){ctx.waitUntil(pruneDiagnostics(env.DIRECT))},
@@ -429,7 +457,7 @@ export default {
     const store=new Store(env.DIRECT);
     const task=erase(store,s,p.data,!!claims.covoReviewer).then(async result=>{
     if(result.ok){
-     await signals.fetch('https://signals.internal/',{method:'POST',body:JSON.stringify({disconnect:s.uid})});
+     await signals.fetch('https://signals.internal/',{method:'POST',body:JSON.stringify({disconnect:s.uid,erased:true})});
      if(result.peers.length)await signals.fetch('https://signals.internal/',{method:'POST',body:JSON.stringify({notices:result.peers.map(uid=>[uid,null])})});
      if(!env.CHANNEL_MEDIA)throw Error('media-limit');
      const files=await channelFiles(store,env.CHANNEL_MEDIA,false,true);

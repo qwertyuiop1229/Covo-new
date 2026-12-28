@@ -1,4 +1,5 @@
 import React, { useContext,useState } from 'react';
+import { LastOnline } from './LastOnline';
 import {
   ArrowLeft,
   Users,
@@ -218,6 +219,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({ state, dispatch, onOpe
                                   ? `${user.activity.name} — ${user.activity.detail}`
                                   : user.customStatus || getStatusLabelJa(user.status)}
                           </div>
+                          {relation.type==='friend'&&user.status==='offline'&&user.lastOnlineAt&&<LastOnline seconds={user.lastOnlineAt}/>}
                         </div>
                       </div>
 

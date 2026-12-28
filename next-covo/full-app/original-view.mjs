@@ -10,7 +10,7 @@ const original=kind=>source('../../src/components/Secure'+kind+'.tsx');
 function composer(s){
  const form=between(s,'<form className="relative covo-composer','</button>')+'</button></form>';
  return form.replaceAll('expressionScope={{ server, uid: user.uid }}','expressionScope={scope}')
- .replace('className={input +','className={inputClass +')
+ .replace(/className=\{input \+ '[^']*covo-message-input[^']*'\}/,'className="covo-field covo-message-input min-w-0 flex-1"')
  .replace('onSticker={submitAction}','onSticker={setSticker}')
  .replace('onSticker={(value) => submitMessage(value, false, true)}','onSticker={setSticker}')
  .replace('<AttachmentBatchDraft','{stickerDraft()}<AttachmentBatchDraft')
@@ -28,9 +28,8 @@ export function adapted(includeArchive=true){
  const old=between(src,'  {m.send&&<form','  </form>}')+'  </form>}';
  const head=between(src,'  <header className="covo-chat-header','   {m.decryptFailed');
  const parts=between(src,'   {m.decryptFailed','  </header>');
- const fields=between(dm,"const input = '","';").split(' = ')[1]+"'";
  const pre=`
- const messageInput=input,inputClass=${fields},enterToSend=prefs.appSettings.enterToSend;
+ const messageInput=input,enterToSend=prefs.appSettings.enterToSend;
  const name=m.title||'一般',serverName=m.title;
  const menu=()=>m.nav?.('フレンドに戻る');
  const send=(e:React.FormEvent)=>{e.preventDefault();void submit()};

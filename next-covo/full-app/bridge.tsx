@@ -112,8 +112,9 @@ export function useCovoSession(){
  const p=useContext(Session)!;
  const {uid,data,room,container,perform}=p;
  const [discover,explore]=useState(false);
- const [online,present]=useState(()=>new Map(p.presence()));
- const [localPresence,setLocalPresence]=useState<'online'|'idle'|'offline'>('online');
+ const [online,present]=useState(()=>new Map(p.presence().online));
+ const [lastSeen,setLastSeen]=useState(()=>new Map(p.presence().lastSeen));
+ const [localPresence,setLocalPresence]=useState<'online'|'idle'|'offline'>(()=>!document.hidden&&document.hasFocus()?'online':'offline');
  const [saved,save]=useState<{version:number,value:Partial<User>}>();
  const profiles=(data as typeof data & {profiles?:Record<string,{version:number,value:Partial<User>}>}).profiles??{};
  const own=(saved?.version??0)>(profiles[uid]?.version??0)?saved:profiles[uid];
@@ -121,6 +122,7 @@ export function useCovoSession(){
   const signal=(e:Event)=>{
    const x=(e as CustomEvent).detail;
    if(x.account!==uid||!x.presence)return;
+   if(x.lastSeen!==undefined)setLastSeen(new Map(p.presence().lastSeen));
    present(prev=>{
     if(!x.uid)return new Map<string,'online'|'idle'>(x.presence.map((id:string)=>[id,x.away?.includes(id)?'idle':'online']));
     const next=new Map(prev);if(x.connected)next.set(x.uid,x.status==='idle'?'idle':'online');else next.delete(x.uid);return next;
@@ -129,7 +131,8 @@ export function useCovoSession(){
   const local=(e:Event)=>{const value=(e as CustomEvent).detail;if(value?.uid===uid)setLocalPresence(value.status)};
   window.addEventListener('next-signal',signal);
   window.addEventListener('next-local-presence',local);
-  present(new Map(p.presence()));
+  present(new Map(p.presence().online));
+  setLastSeen(new Map(p.presence().lastSeen));
   return ()=>{window.removeEventListener('next-signal',signal);window.removeEventListener('next-local-presence',local)};
  },[uid]);
  const muteKey='next-mute/'+uid;
@@ -188,7 +191,7 @@ export function useCovoSession(){
   const value=id===uid?own?.value:(serverProfile&&(serverProfile.version>(profiles[id]?.version??0))?serverProfile:profiles[id])?.value;
   const presence=id===uid?localPresence:online.get(id)??'offline';
   const status=presence;
-  return [id,{...user,...value,serverNicknames:nicknames[id],status}];
+  return [id,{...user,...value,serverNicknames:nicknames[id],status,lastOnlineAt:lastSeen.get(id)}];
  }));
  const inbox=useSyncExternalStore(mentions.subscribe,mentions.current);
  useLayoutEffect(()=>{
@@ -344,7 +347,7 @@ export function useCovoSession(){
    if(thread)hide({id:thread.id,closed:false});
   }
   if(a.type==='TOGGLE_CATEGORY')return toggle(a.serverId+'|'+a.categoryId);
-  if(a.type==='SELECT_HOME'&&(!a.subView||a.subView==='friends')&&!room)return raw({type:'SET_FRIENDS_TAB',tab:'all'});
+  if(a.type==='SELECT_HOME'&&a.subView==='friends'&&!room)return raw({type:'SET_FRIENDS_TAB',tab:'all'});
 
   if(a.type==='SET_MODAL'&&a.modal?.type==='create_server'&&!data.guilds.some(g=>g.ticket))return raw(a);
   if(a.type==='UPSERT_SERVER_ROLE'||a.type==='DELETE_SERVER_ROLE'||a.type==='SET_MEMBER_ROLES'||a.type==='KICK_MEMBER'){
@@ -362,10 +365,7 @@ export function useCovoSession(){
    }else if(a.type==='DELETE_SERVER_ROLE')change={cmd:'roleDrop',id:a.roleId};
    else if(a.type==='KICK_MEMBER')change={cmd:'kick',target:a.userId};
    else {
-    const before=g.grants?.filter(t=>t.uid===a.userId).map(t=>t.role)??[];
-    const delta=g.roles?.filter(r=>before.includes(r.id)!==a.roleIds.includes(r.id));
-    if(delta?.length!==1)return done(false);
-    change={cmd:'grant',target:a.userId,id:delta[0].id,on:a.roleIds.includes(delta[0].id)};
+    change={cmd:'grantBatch',target:a.userId,roles:a.roleIds};
    }
    return perform({type:'TEAM_CHANGE',serverId:g.room,rev:g.rev,change,done} as unknown as CovoAction);
   }

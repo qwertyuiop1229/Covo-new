@@ -398,7 +398,7 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
  await send(g,mail,'返信です');
  if(process.env.COVO_SETTINGS_TEST){
   await composerSettings(mail,g,'メッセージ','個チャ');
-  await g.getByRole('button',{name:'ダイレクトメッセージ',exact:true}).first().click();
+  await click(g,'フレンド');
   await g.getByLabel('メッセージ',{exact:true}).waitFor({state:'hidden'});
   await mail.getByLabel('メッセージ',{exact:true}).fill('個チャの未読確認');
   if(process.env.COVO_NOTICE_TEST==='1'){
@@ -420,8 +420,7 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   console.log('DM unread badge hidden and restored');
  }
  if(process.env.COVO_DEVICE_SYNC_CHECK==='1'){
-  const folder=mail.getByRole('button',{name:'ダイレクトメッセージ',exact:true}).first();
-  await folder.click();
+  await click(mail,'フレンド');
   await mail.getByLabel('メッセージ',{exact:true}).waitFor({state:'hidden'});
   await mail.context().setOffline(true);
   await g.context().setOffline(true);
@@ -648,13 +647,13 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
  await click(mail,'ピン留め一覧');
  console.log('DM pin after reload passed');
  if(process.env.COVO_CHAT_OPEN==='1'&&liveTest){
-  await mail.getByRole('button',{name:'ダイレクトメッセージ',exact:true}).first().click();
+  await click(mail,'フレンド');
   const marker=mail.getByRole('log').getByText('返信です',{exact:true});
   await marker.waitFor({state:'hidden'});
   await measureChatOpen(mail,'dm',()=>open(mail,'dev'),marker);
  }
  if(process.env.COVO_DM_REOPEN==='1'&&liveTest){
-  const home=mail.getByRole('button',{name:'ダイレクトメッセージ',exact:true}).first();
+  const home=mail.getByRole('button',{name:'フレンド',exact:true}).first();
   const marker=mail.getByRole('log').getByText('返信です',{exact:true});
   const samples=[];
   const baseline=process.env.COVO_DM_REOPEN_BASELINE==='1';
@@ -1133,6 +1132,7 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await click(mail,'タイムアウト解除');
  await mail.getByRole('button',{name:'タイムアウト解除'}).waitFor({state:'hidden'});
  await grant.click();
+ await click(mail,'割り当てを保存');
  await mail.getByRole('button',{name:/部員/}).locator('svg.lucide-check').first().waitFor();
  await mail.keyboard.press('Escape');await description.waitFor({state:'hidden'});
  await g.locator('.covo-server-title').click();await click(g,'サーバー設定');
@@ -1153,7 +1153,21 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
   await members.click();
   await mail.getByPlaceholder('メンバーを検索...').fill('dev');
   const higher=mail.getByRole('button',{name:/先輩/});
-  await higher.click();await higher.locator('svg.lucide-check').waitFor();
+  await higher.scrollIntoViewIfNeeded();
+  const assignedChip=mail.locator('[data-role-chip][aria-pressed=true]').filter({hasText:'部員'});
+  const source=await higher.boundingBox(),target=await assignedChip.boundingBox();
+  assert.ok(source&&target);
+  await mail.mouse.move(source.x+source.width/2,source.y+source.height/2);
+  await mail.mouse.down();
+  await mail.mouse.move(target.x+4,target.y+target.height/2,{steps:10});
+  await mail.mouse.up();
+  await higher.locator('svg.lucide-check').waitFor();
+  const staged=await liveTest.db.prepare("SELECT count(*) n FROM team_grants g JOIN team_roles r ON r.server=g.server AND r.id=g.role WHERE r.name='先輩'").first('n');
+  assert.equal(staged,0);
+  await click(mail,'割り当てを保存');
+  await mail.locator('.covo-member-role-actions').waitFor({state:'hidden'});
+  const ordering=JSON.parse((await liveTest.db.prepare("SELECT ordering FROM member_role_order WHERE json_array_length(ordering)=2").first()).ordering);
+  assert.equal((await liveTest.db.prepare('SELECT name FROM team_roles WHERE id=?').bind(ordering[0]).first()).name,'先輩');
   await mail.keyboard.press('Escape');await description.waitFor({state:'hidden'});
   await click(mail,'一般');await click(g,'一般');
   await post(g,'ロール色の確認');
@@ -1286,7 +1300,7 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await mail.locator('.covo-server-title').click();await click(mail,'サーバー設定');
  await mail.getByRole('button',{name:/^ロール・権限(?:\s*\d+)?$/}).click();
  await members.click();await mail.getByPlaceholder('メンバーを検索...').fill('dev');
- await grant.click();await g.getByText('限定投稿',{exact:true}).waitFor({state:'hidden'});
+ await grant.click();await click(mail,'割り当てを保存');await g.getByText('限定投稿',{exact:true}).waitFor({state:'hidden'});
  await mail.keyboard.press('Escape');
  const restricted=mail.locator('.covo-wide-navigation').getByText('部室',{exact:true}).first();
  await restricted.click({button:'right'});
@@ -1698,8 +1712,8 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  assert.equal(posts.length,(process.env.COVO_SETTINGS_TEST?6:4)+1+(process.env.COVO_ATTACHMENT_CHECK==='1'?7:0)+(process.env.COVO_UPLOAD_RESUME==='1'?3:0)+(process.env.COVO_ROLE_COLOR_TEST==='1'?1:0));
  assert.doesNotMatch(JSON.stringify(posts),/サーバーテスト|参加前の本文|@sora|の未読確認|のEnter送信|ロール色の確認/);
  await click(mail,'ダイレクトメッセージ');
- await mail.locator('.covo-dm-item .covo-directory-row').filter({hasText:'dev'}).first().click();
  await see(mail,'返信です');
+ console.log('Last accepted DM restored from the server rail');
  const direct=(await liveTest.db.prepare("SELECT room FROM friends WHERE welcome IS NOT NULL").first()).room;
  const launch=async target=>mail.evaluate(target=>{
   const get=Object.getOwnPropertyDescriptor(navigator,'serviceWorker');
@@ -1927,11 +1941,8 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await mail.unroute(releaseRoute);
  await mail.route(releaseRoute,route=>route.fulfill({json:{version:newerVersion,revision}}));
  await click(mail,'更新を確認する');
- const releaseBanner=mail.getByRole('complementary',{name:'Covo の更新'});
- const applyUpdate=releaseBanner.getByRole('button',{name:'今すぐ更新'});
- await applyUpdate.waitFor();
- await releaseBanner.getByRole('button',{name:'更新通知を閉じる'}).click();
- await releaseBanner.waitFor({state:'hidden'});
+ // The protected production build mounts the separate update banner. Its behavior is exercised by manual-release-check.mjs.
+ await mail.getByText('利用できる更新があります。',{exact:true}).waitFor();
  await mail.unroute(releaseRoute);
  await click(mail,'素材とライセンス');
  const licenses=mail.getByRole('dialog',{name:'素材とライセンス'});
@@ -2336,14 +2347,14 @@ async function verifyMediaTransport(sender,recipient,liveTest,operator){
   {extension:'wav',mimeType:'audio/wav',buffer:audio,element:'audio'},
  ];
  const fileInput=sender.locator('input[type=file][multiple]').last();
- const quality=sender.getByRole('combobox',{name:'添付の画質'});
+ const quality=sender.getByRole('button',{name:'添付の画質'});
  for(const original of [true,false]){
   const prefix=original?'qa-original-':'qa-compressed-';
   const files=samples.map(({extension,mimeType,buffer,element})=>({name:prefix+element+'.'+extension,mimeType,buffer}));
   if(!original)files.push({name:prefix+'fallback.gif',mimeType:'image/gif',buffer:Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7','base64')});
   await fileInput.setInputFiles(files);
-  assert.equal(await quality.inputValue(),'compressed');
-  if(original)await quality.selectOption('original');
+  assert.match(await quality.innerText(),/容量を抑える/);
+  if(original){await quality.click();await sender.getByRole('button',{name:'オリジナル',exact:true}).click()}
   await sender.locator('.covo-send').click();
   await quality.waitFor({state:'hidden'});
   for(const [index,file] of files.entries()){
@@ -2514,9 +2525,10 @@ async function verifyUploadResume(sender,recipient,liveTest){
    await sender.route(endpoint,intercept);
    try{
     await sender.locator('input[type=file][multiple]').last().setInputFiles(path);
-    await sender.getByRole('combobox',{name:'添付の画質'}).selectOption('original');
+    await sender.getByRole('button',{name:'添付の画質'}).click();
+    await sender.getByRole('button',{name:'オリジナル',exact:true}).click();
     await send.click();
-    await sender.getByRole('combobox',{name:'添付の画質'}).waitFor({state:'hidden',timeout:30000});
+    await sender.getByRole('button',{name:'添付の画質'}).waitFor({state:'hidden',timeout:30000});
     await send.waitFor({state:'visible'});
     assert.ok(interrupted,'Expected a file transport interruption');
     const firstAttempt=transfers.length;

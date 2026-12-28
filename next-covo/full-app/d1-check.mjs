@@ -15,7 +15,7 @@ export async function verify(page){
   const call=p=>dispatch(store,()=>{},s,p);
   await call({op:'register',name:'sample'});
   if(upgrade){
-   const statements=['upgrade-guild.sql','upgrade-description.sql','channels.sql','team-detail.sql','moderation.sql','control.sql','social.sql','community.sql','sync.sql','continuity.sql','contacts.sql','erase.sql','authority.sql','moderator.sql','admission-threads.sql','root-threads.sql','retry-session.sql','upgrade-13u.sql'].map(f=>readFileSync(new URL(f,import.meta.url),'utf8')).join('\n').replace(/^--.*$/gm,'').split(/;\s*(?=ALTER |DROP |INSERT INTO next_thread_upgrade |CREATE |$)/).filter(x=>x.trim());
+   const statements=['upgrade-guild.sql','upgrade-description.sql','channels.sql','team-detail.sql','moderation.sql','control.sql','social.sql','community.sql','sync.sql','continuity.sql','contacts.sql','erase.sql','authority.sql','moderator.sql','admission-threads.sql','root-threads.sql','retry-session.sql','upgrade-13u.sql','upgrade-13v-role-order.sql'].map(f=>readFileSync(new URL(f,import.meta.url),'utf8')).join('\n').replace(/^--.*$/gm,'').split(/;\s*(?=ALTER |DROP |INSERT INTO next_thread_upgrade |CREATE |$)/).filter(x=>x.trim());
    await store.db.batch(statements.map(x=>store.db.prepare(x)));
    assert.equal((await control(store.db,'reviewer',{cmd:'accounts',uid:'@Sample'}))[0].uid,s.uid);
    assert.deepEqual(await control(store.db,s.uid,{cmd:'accounts',uid:'@sample'}),[]);

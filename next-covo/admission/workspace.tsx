@@ -18,7 +18,7 @@ import type {CovoAction,CovoState} from '../../src/state/covoReducer';
 
 type Row={uid:string,name:string,accepted:number,outgoing:number,room:string};
 type Directory={joinedAt?:number;serverOrder?:string[];blocked?:{uid:string;name:string}[];groups?:{id:string;name:string;color:string;servers:string[];collapsed:boolean}[];folds?:Record<string,boolean>;hiddenItems?:{room:string;id:string}[];name:string,rows:Row[],guilds:import('../full-app/directory').Guild[]};
-export type WorkspaceProps={serverDirectory?:boolean,friendsLoading?:boolean,presence:()=>ReadonlyMap<string,'online'|'idle'>,container:HTMLElement,room?:string,uid:string,data:Directory,perform:(action:CovoAction)=>void,settings:()=>void};
+export type WorkspaceProps={serverDirectory?:boolean,friendsLoading?:boolean,presence:()=>{online:ReadonlyMap<string,'online'|'idle'>;lastSeen:ReadonlyMap<string,number>},container:HTMLElement,room?:string,uid:string,data:Directory,perform:(action:CovoAction)=>void,settings:()=>void};
 function DirectoryView({container,room,serverDirectory,uid,data,perform,settings}:WorkspaceProps){
  const prefs=useDisplay(uid);
  useWorkspaceZoom(prefs.appSettings.zoomLevel);
@@ -88,7 +88,7 @@ function DirectoryView({container,room,serverDirectory,uid,data,perform,settings
 export function directory(...args:[HTMLElement,string,WorkspaceProps['perform'],HTMLElement,WorkspaceProps['presence']?]){
  return mountDirectory(...args);
 }
-export function mountDirectory(box:HTMLElement,uid:string,perform:WorkspaceProps['perform'],hint:HTMLElement,presence:WorkspaceProps['presence']=()=>new Map(),render?:(props:WorkspaceProps)=>React.ReactNode){
+export function mountDirectory(box:HTMLElement,uid:string,perform:WorkspaceProps['perform'],hint:HTMLElement,presence:WorkspaceProps['presence']=()=>({online:new Map(),lastSeen:new Map()}),render?:(props:WorkspaceProps)=>React.ReactNode){
  const host=document.createElement('div');
  host.dataset.nextWorkspace='';
  host.style.cssText='position:fixed;inset:0;z-index:10;background:var(--dc-bg-canvas,#1b1c20)';

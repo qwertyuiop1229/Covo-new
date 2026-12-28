@@ -78,10 +78,18 @@ await isolated(async(store,mf,restart)=>{
  assert.equal(adminView.channels.find(c=>c.id===restricted)?.role,'owner');
  assert.equal((await run('SELECT rights FROM art_rights WHERE room=? AND uid=?',room,'u1'))[0].rights,3);
  assert.ok(!(await act('u1','grant','u1',{id:ownRole,on:true})).error);
+ const beforeOrder=await rev();
+ assert.ok(!(await act('u0','grantBatch','u1',{roles:[ownRole,admin]})).error);
+ assert.equal(await rev(),beforeOrder);
+ assert.deepEqual((await api('u0','show')).roleOrder.u1,[ownRole,admin]);
+ await deny(act('u0','grantBatch','u1',{roles:[ownRole,'missing']}));
+ assert.deepEqual((await api('u0','show')).roleOrder.u1,[ownRole,admin]);
+ await deny(act('u1','grantBatch','u1',{roles:[ownRole,admin,admin]}));
  await deny(act('u1','ban','u0'));
  const adminRev=await rev();
  assert.ok(!(await act('u0','grant','u1',{id:admin,on:false})).error);
  await deny(api('u1','roleSave',{...role,rev:adminRev}));
+ await deny(act('u1','grantBatch','u1',{roles:[ownRole,admin]}));
  assert.equal((await api('u1','show')).role,'member');
  assert.ok(!(await act('u0','grant','u1',{id:ownRole,on:false})).error);
  assert.equal((await api('u1','show')).channels.some(c=>c.id===restricted),false);

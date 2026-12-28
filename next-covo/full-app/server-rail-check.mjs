@@ -9,7 +9,8 @@ const fixture=await build({
   import {createRoot} from 'react-dom/client';
   import {ServerRail} from '../../src/components/ServerRail';
   import {INITIAL_STATE,covoReducer} from '../../src/state/covoReducer';
-  const initial={...INITIAL_STATE,folders:[],servers:['Alpha','Beta','Gamma'].map(name=>({
+  const names=['Alpha','Beta','Gamma',...(window.many?Array.from({length:24},(_,i)=>'Server '+i):[])];
+  const initial={...INITIAL_STATE,folders:[],servers:names.map(name=>({
    id:name,name,shortName:name[0],channels:[],categories:[],accentColor:'#435f76',memberIds:[]
   }))};
   window.reorders=0;
@@ -92,6 +93,23 @@ for(const engine of [chromium,webkit]){
   await page.getByRole('button',{name:'並べ替えを取り消す'}).click();
   assert.deepEqual(await ordered(),['Beta','Gamma','Alpha']);
   assert.equal(await page.evaluate(()=>window.writes),1);
-  console.log(engine.name()+': vertical mouse and touch reordering, explicit save and discard');
+  await page.reload();
+  await page.setContent('<div id="app"></div>');
+  await page.addStyleTag({content:css+' nav{width:72px;height:450px;display:flex;flex-direction:column} [data-rail-server]{height:50px;display:grid;place-items:center}'});
+  await page.evaluate(()=>{window.many=true});
+  await page.addScriptTag({content:fixture.outputFiles[0].text});
+  const list=page.locator('.covo-rail-list');
+  await alpha.waitFor();
+  assert.ok(await list.evaluate(e=>e.scrollHeight>e.clientHeight));
+  await alpha.locator('button').press('Alt+ArrowDown');
+  await save.waitFor();
+  await list.evaluate(e=>{e.scrollTop=e.scrollHeight});
+  const final=page.locator('[data-rail-server="Server 23"]');
+  const [bounds,tail,controls]=await Promise.all([list.boundingBox(),final.boundingBox(),save.boundingBox()]);
+  assert.ok(tail.y>=bounds.y&&tail.y<bounds.y+bounds.height);
+  assert.ok(controls.y>=bounds.y+bounds.height);
+  await save.click();
+  await save.waitFor({state:'hidden'});
+  console.log(engine.name()+': vertical mouse and touch reordering, explicit save, discard, and controls with 27 servers');
  }finally{await browser.close()}
 }

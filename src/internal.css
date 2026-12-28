@@ -134,6 +134,9 @@
 }
 .covo-composer:focus-within { border-color: color-mix(in srgb, var(--covo-accent) 50%, transparent); }
 .covo-composer .covo-field { border: 0; background: transparent; }
+.covo-composer .covo-message-input:focus { outline:none; box-shadow:none; }
+.covo-load-older { display:block; margin:0 auto .65rem; border-radius:.5rem; padding:.35rem .7rem; color:var(--dc-text-secondary); font-size:.75rem; }
+.covo-load-older:hover { background:var(--dc-bg-modifier-hover); }
 .covo-send { min-width: 2.5rem; min-height: 2.5rem; padding: .45rem; }
 .covo-emoji-panel { transform-origin: bottom right; animation: covo-emoji-open 145ms ease-out both; }
 @keyframes covo-emoji-open {

@@ -1,3 +1,4 @@
+import { MemberRoleEditor } from './MemberRoleEditor';
 import { AvatarEditor } from './AvatarEditor';
 import { ServerExpressionsSettings } from './ServerExpressions';
 import { Smile, Sticker } from 'lucide-react';
@@ -13,7 +14,6 @@ import {
   Plus,
   Trash2,
   Crown,
-  Check,
   Search,
   UserMinus,
   AlertTriangle,
@@ -1059,7 +1059,9 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
                   const isTargetOwner = server.ownerId === member.id;
                   const isSelf = member.id === myUid;
                   const targetRoles = getMemberServerRoles(server, member.id);
-                  const targetRoleIds = server.memberRoles?.[member.id] ?? [];
+                  const assignedOrder = server.memberRoleOrder?.[member.id] ?? [];
+                  const assigned = [...assignedOrder.filter(id=>targetRoles.some(role=>role.id===id)),
+                    ...targetRoles.map(role=>role.id).filter(id=>!assignedOrder.includes(id))];
                   const targetIsAdmin = hasServerPermission(server, member.id, 'administrator');
                   const canEditTargetRoles = canManageRoles && (isOwner || (!isSelf && !isTargetOwner && !targetIsAdmin && roleManagementRank > serverRoleRank(server, member.id)));
                   const canKickTarget = canModerateServerMember(server, myUid, member.id);
@@ -1141,69 +1143,12 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
                           onClick={() => void perform({ op: 'timeout', target: member.id, minutes: 0 })} disabled={adminBusy}>タイムアウト解除</button>}
                       </div>}
 
-                      {/* Assigned Role Chips / Toggle Pills */}
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {sortedRoles.length === 0 ? (
-                          <span className="text-[11px] text-[var(--dc-text-muted)]">
-                            「ロール・権限」タブからロールを作成すると割り当てできます
-                          </span>
-                        ) : (
-                          sortedRoles.map((role) => {
-                            const hasRole = targetRoleIds.includes(role.id);
-                            const roleForbiddenForMe =
-                              !canEditServerRole(server, myUid, role);
-                            const toggleAllowed = canEditTargetRoles && !roleForbiddenForMe;
-                            if (!toggleAllowed && !hasRole) return null;
-
-                            return (
-                              <button
-                                key={role.id}
-                                type="button"
-                                disabled={!toggleAllowed}
-                                onClick={() => {
-                                  const nextIds = hasRole
-                                    ? targetRoleIds.filter((id) => id !== role.id)
-                                    : [...targetRoleIds, role.id];
-                                  dispatch({
-                                    type: 'SET_MEMBER_ROLES',
-                                    serverId: server.id,
-                                    userId: member.id,
-                                    roleIds: nextIds,
-                                  });
-                                }}
-                                className={`px-2 py-1 rounded-md text-[11px] font-semibold border flex items-center gap-1.5 transition-colors ${
-                                  toggleAllowed ? 'cursor-pointer' : 'cursor-default opacity-85'
-                                }`}
-                                style={{
-                                  backgroundColor: hasRole
-                                    ? `${role.color}22`
-                                    : 'var(--dc-bg-sidebar)',
-                                  borderColor: hasRole ? role.color : 'var(--dc-border-subtle)',
-                                  color: hasRole
-                                    ? 'var(--dc-text-primary)'
-                                    : 'var(--dc-text-muted)',
-                                }}
-                              >
-                                <span
-                                  className="w-2 h-2 rounded-full shrink-0"
-                                  style={{ backgroundColor: role.color }}
-                                />
-                                <span>{role.name}</span>
-                                {hasRole ? (
-                                  <Check className="w-3 h-3" style={{ color: role.color }} />
-                                ) : (
-                                  <Plus className="w-3 h-3 opacity-60" />
-                                )}
-                              </button>
-                            );
-                          })
-                        )}
-                        {targetRoles.length === 0 && sortedRoles.length > 0 && !canEditTargetRoles && (
-                          <span className="text-[11px] text-[var(--dc-text-muted)]">
-                            割り当てロールなし（一般メンバー）
-                          </span>
-                        )}
-                      </div>
+                      <MemberRoleEditor key={server.id+member.id} roles={sortedRoles} assigned={assigned}
+                        canEdit={role=>canEditTargetRoles&&canEditServerRole(server,myUid,role)}
+                        save={(roleIds,done)=>{
+                          dispatch({type:'SET_MEMBER_ROLES',serverId:server.id,userId:member.id,roleIds,done});
+                          if(!embedded&&!firebaseMode)done(true);
+                        }} />
                     </div>
                   );
                 })}

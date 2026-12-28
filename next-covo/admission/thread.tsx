@@ -34,7 +34,7 @@ import {attributes,load,useDisplay} from './display';
 
 type Row={actor?:string,id:string,seq:number,mine:boolean,name:string,body:string,reply?:string,read:string[],likes:string[],pinned?:boolean,
  posted?:number,pending?:boolean,open?:(signal?:AbortSignal)=>Promise<Blob>,thumbnail?:(signal?:AbortSignal)=>Promise<Blob>,remove?:()=>Promise<boolean>,pin?:()=>void,batch?:string,album?:Row[],masks?:[string,number][],react?:(bit:number,on:boolean)=>Promise<boolean>};
-type Model={nameColors?:Record<string,string|undefined>,profiles?:Record<string,Partial<User>|undefined>,loadPins?:PinPageSource,archive?:LegacyHistorySource,backup?:()=>void,retry?:()=>void,decryptFailed?:boolean,recoveryNote?:string,rights?:number,manage?:boolean,epoch?:number,art?:ExpressionScope["call"],title?:string,nav?:(name:string)=>void,uid:string,room:string,direct:boolean,me:string,selfName?:string,peer?:{uid:string;name:string;profile?:Partial<User>},readThrough?:number,rows:Row[],locked:boolean,observer:IntersectionObserver,
+type Model={older?:()=>Promise<boolean>,nameColors?:Record<string,string|undefined>,profiles?:Record<string,Partial<User>|undefined>,loadPins?:PinPageSource,archive?:LegacyHistorySource,backup?:()=>void,retry?:()=>void,decryptFailed?:boolean,recoveryNote?:string,rights?:number,manage?:boolean,epoch?:number,art?:ExpressionScope["call"],title?:string,nav?:(name:string)=>void,uid:string,room:string,direct:boolean,me:string,selfName?:string,peer?:{uid:string;name:string;profile?:Partial<User>},readThrough?:number,rows:Row[],locked:boolean,observer:IntersectionObserver,
  send?:(body:string,files:File[],reply?:string,id?:string,attachmentStatus?:true | ((position:number,total:number)=>void))=>Promise<boolean|'pending'|'attachments-sent'>,waiting:boolean};
 function createAutomaticPreviews(){
  const pending=new Set<()=>Promise<void>>();
@@ -78,9 +78,17 @@ function Media({row,queuePreview}:{row:Row,queuePreview:ReturnType<typeof create
     });
     if(controller.signal.aborted||!button.current?.isConnected)return;
     if(thumb){
-     smallAddress.current=URL.createObjectURL(thumb);
-     setThumbnail(smallAddress.current);
-     return;
+     const thumbUrl=URL.createObjectURL(thumb);
+     const preview=new Image();
+     preview.src=thumbUrl;
+     const decoded=await preview.decode().then(()=>true,()=>false);
+     if(decoded&&!controller.signal.aborted&&button.current?.isConnected){
+      smallAddress.current=thumbUrl;
+      setThumbnail(thumbUrl);
+      return;
+     }
+     URL.revokeObjectURL(thumbUrl);
+     if(controller.signal.aborted)return;
     }
     // A stale or missing preview should never make the original unavailable.
    }
@@ -121,9 +129,9 @@ function Media({row,queuePreview}:{row:Row,queuePreview:ReturnType<typeof create
    cancelAutomatic();
    if(!document.hidden&&image&&button.current&&!address.current&&!smallAddress.current)io.observe(button.current);
   };
-  start();document.addEventListener('visibilitychange',start);
+  start();document.addEventListener('visibilitychange',start);window.addEventListener('online',start);
   return ()=>{
-   cancelScheduled();document.removeEventListener('visibilitychange',start);io.disconnect();
+   cancelScheduled();document.removeEventListener('visibilitychange',start);window.removeEventListener('online',start);io.disconnect();
    request.current?.controller.abort();request.current=null;
    if(address.current)URL.revokeObjectURL(address.current);
    if(smallAddress.current)URL.revokeObjectURL(smallAddress.current);
@@ -135,9 +143,11 @@ function Media({row,queuePreview}:{row:Row,queuePreview:ReturnType<typeof create
    {image?<><span aria-hidden="true" className={"covo-inline-image-placeholder"+(busy?" covo-chat-loading-rows":"")}/>{thumbnailUrl||url?<img src={thumbnailUrl||url} onLoad={()=>setReady(true)} alt={row.body} onError={()=>{
     if(!thumbnailUrl){fail(true);return}
     URL.revokeObjectURL(smallAddress.current);smallAddress.current='';setThumbnail('');setReady(false);
+    thumbnailRetryAt.current=Infinity;
+    void load(true);
    }}/>:<span className="covo-inline-image-caption">{busy?'読み込み中…':'画像を開く'}</span>}</>:'プレビュー'}
   </button>
-  <div className="flex items-center gap-2"><span className="truncate">{row.body}</span>{url&&<a href={url} download={row.body} aria-label="保存する"><Download size={16}/></a>}</div>
+  {!image&&<div className="flex items-center gap-2"><span className="truncate">{row.body}</span>{url&&<a href={url} download={row.body} aria-label="保存する"><Download size={16}/></a>}</div>}
   {broken&&<p role="status">開けませんでした。{!url&&<button type="button" onClick={()=>void load()}>再試行</button>}</p>}
   {url&&image&&opened&&<dialog onClose={()=>show(false)} ref={dialog} className="covo-attachment-preview covo-photo-viewer" aria-label={row.body}
     onCancel={e=>{e.preventDefault();closePhotoViewer(e.currentTarget)}}>
@@ -201,6 +211,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
  
  const prefs=useDisplay(m.uid),scroll=useRef<HTMLDivElement>(null),timeline=useRef<TimelineHandle>(null),input=useRef<HTMLTextAreaElement>(null);
  const [typing,setTyping]=useState('');
+ const [loadingOlder,setLoadingOlder]=useState(false),[olderFailed,setOlderFailed]=useState(false);
  useEffect(()=>{
   const people=new Map<string,{name:string,timer:number}>();
   const refresh=()=>setTyping(people.size?[...people.values()].map(x=>x.name).slice(0,2).join('、')+(people.size>2?' ほか'+(people.size-2)+'人':'')+' が入力中…':'');
@@ -217,10 +228,9 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
  },[m.room,m.uid]);
  const [draft,setDraft]=useState(''),[reply,answer]=useState<string>(),[busy,setBusy]=useState(false),[notice,warn]=useState('');
  useEffect(()=>{
-  if(!draft||!m.send)return;
-  const timer=window.setTimeout(()=>window.dispatchEvent(new CustomEvent("next-input",{detail:{room:m.room,uid:m.uid}})),350);
-  return ()=>{clearTimeout(timer);window.dispatchEvent(new CustomEvent("next-input",{detail:{room:m.room,uid:m.uid,cancel:true}}))};
- },[!!draft,m.uid,m.room]);
+  if(m.send)window.dispatchEvent(new CustomEvent('next-input',{detail:{room:m.room,uid:m.uid,cancel:!draft}}));
+ },[draft,m.uid,m.room,!!m.send]);
+ useEffect(()=>()=>{window.dispatchEvent(new CustomEvent('next-input',{detail:{room:m.room,uid:m.uid,cancel:true}}))},[m.uid,m.room]);
  const [attachmentStatus,setAttachmentStatus]=useState(''),[attachmentNotice,setAttachmentNotice]=useState(''),[attachmentError,setAttachmentError]=useState('');
  const [sticker,setSticker]=useState<string>();
  const [outgoing,setOutgoing]=useState<Row[]>([]);
@@ -360,7 +370,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
   const id=row.mine?m.uid:row.actor??row.name;
   return {...profile(row.name,id),...m.profiles?.[id]};
  }
- function renderRow(r:Row,tile=false,grouped=false,showTime=true):React.ReactElement{
+ function renderRow(r:Row,tile=false,grouped=false):React.ReactElement{
     const reacts=new Map<string,Set<string>>();
     reactionChoices.forEach((emoji,i)=>{
      const users=new Set((r.masks??[]).filter(([,mask])=>mask&(1<<i)).map(([who])=>who));
@@ -393,6 +403,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
     const author=authorFor(r);
     const authorId=r.mine?m.uid:r.actor??(m.direct?m.peer?.uid:undefined);
     const nameColor=authorId&&!m.direct?m.nameColors?.[authorId]:undefined;
+    const displayName=r.name;
     const showProfile=(event:React.MouseEvent<HTMLButtonElement>)=>{
      event.currentTarget.dispatchEvent(new CustomEvent('covo-thread-profile',{bubbles:true,composed:true,
       detail:{uid:authorId,rect:event.currentTarget.getBoundingClientRect()}}));
@@ -404,7 +415,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
       {avatarControl}
       <div className="min-w-0 flex-1 covo-attachment-album">{r.album.map(file=>renderRow(file,true))}</div>
      </div>:<>
-      <p className="text-sm font-semibold" style={{color:nameColor}}><ChatEmojiText text={r.name} inline/></p>
+      <p className="text-sm font-semibold" style={{color:nameColor}}><ChatEmojiText text={displayName} inline/></p>
       <div className="covo-attachment-album">{r.album.map(file=>renderRow(file,true))}</div>
      </>}
     </div>;
@@ -413,9 +424,8 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
      {quote&&<div className="covo-thread-quote">{quote}</div>}
      <div className="min-w-0 flex-1" style={tile?{width:"100%",maxWidth:"100%"}:undefined}>
       {(!m.direct||r.mine)&&!tile&&!grouped&&<header className="covo-message-heading">
-       {authorId?<button type="button" className="covo-message-author covo-thread-author-trigger text-sm font-semibold" style={{color:nameColor}} onClick={showProfile}><ChatEmojiText text={r.name} inline/></button>
-        :<span className="covo-message-author text-sm font-semibold"><ChatEmojiText text={r.name} inline/></span>}
-       {!!r.posted&&<time>{messageTime(r.posted)}</time>}
+       {authorId?<button type="button" className="covo-message-author covo-thread-author-trigger text-sm font-semibold" style={{color:nameColor}} onClick={showProfile}><ChatEmojiText text={displayName} inline/></button>
+        :<span className="covo-message-author text-sm font-semibold"><ChatEmojiText text={displayName} inline/></span>}
       </header>}
       <div className="covo-receipted-content">
        <div ref={el=>{if(el&&!r.mine&&r.seq)m.observer.observe(el);return ()=>{if(el)m.observer.unobserve(el)}}} data-seq={r.seq} data-id={r.id}>
@@ -423,7 +433,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
        </div>
        <div className="covo-thread-meta">
         {r.mine&&<ReadReceipt readers={r.read} profiles={profiles} group={!m.direct}/>}
-        {showTime&&!!r.posted&&<time>{messageTime(r.posted)}</time>}
+        {!!r.posted&&<time>{messageTime(r.posted)}</time>}
        </div>
       </div>
       <SecureReactions reactions={reacts} uid={m.me} busy={!r.react||disabled} toggle={react}/>
@@ -460,20 +470,24 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
    {(m.direct||m.loadPins)&&<SecurePins pins={rows.filter(r=>r.pinned).reverse().map(r=>({id:r.id,label:r.name+' · '+r.body}))}
     load={m.loadPins} canJump={id=>byId.has(id)} jump={jump}/>}
   </header>
-  <div className="relative min-h-0 flex-1"><div ref={scroll} {...swipe} role="log" className={m.direct?"covo-history covo-message-list flex h-full w-full flex-col overflow-y-auto p-4":"covo-history h-full overflow-y-auto px-4 py-5 sm:px-7"}>
+  <div className="relative min-h-0 flex-1"><div ref={scroll} {...swipe} tabIndex={-1} role="log" className={m.direct?"covo-history covo-message-list flex h-full w-full flex-col overflow-y-auto p-4":"covo-history h-full overflow-y-auto px-4 py-5 sm:px-7"}>
+   {m.older&&<button type="button" className="covo-load-older" disabled={loadingOlder} onClick={async()=>{
+    setLoadingOlder(true);setOlderFailed(false);
+    try{setOlderFailed(!await m.older?.())}finally{setLoadingOlder(false)}
+   }}>{loadingOlder?'過去のメッセージを読み込み中…':olderFailed?'読み込みを再試行':'過去のメッセージを読み込む'}</button>}
    <List {...(m.direct?{}:{className:"covo-message-list flex flex-col"})}>
    {!!rows.length&&<ChatTimeline lines={display} scroll={scroll} handle={timeline} prefix="next-" initialReadThrough={openingRead.current} roomKey={JSON.stringify([m.uid,m.room])} own={r=>r.mine} render={(r,index)=>{
     const before=display[index-1],after=display[index+1];
     const day=messageDay(r.posted);
     const same=(other:Row|undefined)=>!!other&&!!r.posted&&messageDay(other.posted)===day&&other.mine===r.mine&&(m.direct||(other.actor??other.name)===(r.actor??r.name))&&!other.album&&!r.album&&messageTime(other.posted)===messageTime(r.posted);
-    return <div className="covo-thread-entry" data-message-day={day||undefined}>
+    return <div className="covo-thread-entry" data-own-continuation={r.mine&&!!after&&after.mine&&!!day&&messageDay(after.posted)===day&&Math.abs((after.posted??0)-(r.posted??0))<=300&&!after.reply||undefined} data-message-day={day||undefined}>
      {day&&day!==messageDay(before?.posted)&&<div className="covo-day-divider"><span>{dayLabel(day)}</span></div>}
-     {renderRow(r,false,same(before)&&!r.reply,!same(after))}
+     {renderRow(r,false,same(before)&&!r.reply)}
     </div>;
    }}/> }
    </List>
   </div><div className="covo-scroll-day-track" aria-hidden="true"><div className="covo-scroll-day" ref={dateHeader.chip} data-visible={dateHeader.visible||undefined}><span>{dateHeader.label}</span></div></div></div>
-  {typing&&<div className="px-2 pb-1 text-[11px] font-medium text-[var(--dc-text-muted)] flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-[var(--dc-green)] animate-pulse"/><span>{typing}</span></div>}
+  {typing&&<div className="covo-thread-typing" role="status"><span aria-hidden="true"><i/><i/><i/></span><b>{typing}</b></div>}
   {m.recoveryNote&&<p className="mx-4 my-3 text-sm text-[var(--dc-text-secondary)]" role="status">{m.recoveryNote}</p>}
   {m.retry&&<button type="button" className="covo-secondary self-start mx-4 my-2" onClick={m.retry}>もう一度確認</button>}
   {attachmentError&&(m.direct?<p role="alert" className="px-4 py-2 text-sm">{attachmentError}</p>:
@@ -484,7 +498,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
    {stickerDraft()}
    <AttachmentBatchDraft draft={batch} disabled={disabled}/>
    <AttachmentBatchPicker draft={batch} disabled={disabled||m.waiting}/>
-   <EmojiComposer expressionScope={scope} ref={input} setValue={setDraft} rows={1} enterKeyHint={prefs.appSettings.enterToSend?"send":"enter"} aria-label={m.direct?'メッセージ':'一般のメッセージ'} className={m.direct?"rounded-lg border border-[var(--dc-border-subtle)] bg-[var(--dc-bg-input)] px-3 py-2 text-sm covo-dm-emoji-editor covo-message-input min-w-0 flex-1":"covo-field covo-message-input min-w-0 flex-1"} maxLength={reply||files.length?1900:2000}
+   <EmojiComposer expressionScope={scope} ref={input} setValue={setDraft} rows={1} enterKeyHint={prefs.appSettings.enterToSend?"send":"enter"} aria-label={m.direct?'メッセージ':'一般のメッセージ'} className="covo-field covo-message-input min-w-0 flex-1" maxLength={reply||files.length?1900:2000}
     onKeyDown={e=>submitOnComposerEnter(e,prefs.appSettings.enterToSend)} value={draft} onChange={e=>setDraft(e.target.value)} disabled={disabled} placeholder="メッセージを入力"/>
    <ChatEmojiPicker expressionScope={scope} disabled={disabled} onSticker={setSticker} onEmoji={value=>!!input.current&&insertChatEmoji(input.current,value)}/>
    <button className="covo-primary covo-send" aria-label="送信" disabled={disabled||(!files.length&&!draft.trim()&&!sticker&&!m.waiting)||!!reply&&!target}><Send size={17}/></button>

@@ -41,7 +41,7 @@ export function guildUI({secondary,profiles,local,leave,uid,client,call,keys,agr
   const child=data.channels?.find(c=>c.id===selected);
   if(selected&&selected!==room&&!child){clear();selected=null}
   serverProfiles=data.profiles??{};
-  displayNames=new Map((data.people??[]).filter(p=>p.nickname).map(p=>[p.uid,p.nickname]));
+  displayNames=new Map((data.people??[]).map(p=>[p.uid,p.nickname||serverProfiles[p.uid]?.value?.displayName||profiles?.()?.[p.uid]?.value?.displayName||p.name]));
   const memberRoles=Object.create(null);
   for(const grant of data.grants??[])(memberRoles[grant.uid]??=[]).push(grant.role);
   const directory={roles:data.roles,memberRoles};

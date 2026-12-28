@@ -205,7 +205,7 @@ export type CovoAction =
   | { type: 'DELETE_SERVER'; serverId: string }
   | { type: 'UPSERT_SERVER_ROLE'; serverId: string; role: ServerRole }
   | { type: 'DELETE_SERVER_ROLE'; serverId: string; roleId: string }
-  | { type: 'SET_MEMBER_ROLES'; serverId: string; userId: string; roleIds: string[] }
+  | { type: 'SET_MEMBER_ROLES'; serverId: string; userId: string; roleIds: string[]; done?: (ok: boolean) => void }
   | { type: 'KICK_MEMBER'; serverId: string; userId: string }
   | { type: 'ADD_CHANNEL'; serverId: string; categoryId: string | null; name: string; channelType: ChannelType }
   | { type: 'UPDATE_CHANNEL'; serverId: string; channelId: string; name: string; topic: string }

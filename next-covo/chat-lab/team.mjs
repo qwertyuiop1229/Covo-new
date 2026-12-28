@@ -6,7 +6,15 @@ export async function team({p,actor,uid,q,guard,tx,run,signal}){
  const delegated=actor.role!=='owner';
  const forumTopic=cmd==='channelAdd'&&p.forumTopic===true;
  if(p.administrator!==undefined&&(typeof p.administrator!=='boolean'||cmd!=='roleSave'))return denied;
- const roleTask=['roleSave','roleDrop','grant'].includes(cmd);
+ const roleTask=['roleSave','roleDrop','grant','grantBatch'].includes(cmd);
+ const batch=cmd==='grantBatch';
+ let additions=[],removals=[];
+ if(batch){
+  if(!name(target,128)||!Array.isArray(p.roles)||p.roles.length>30||!p.roles.every(role=>name(role,64))||new Set(p.roles).size!==p.roles.length)return denied;
+  const current=(await run('SELECT role FROM team_grants WHERE server=? AND uid=?',room,target)).map(row=>row.role);
+  additions=p.roles.filter(role=>!current.includes(role));
+  removals=current.filter(role=>!p.roles.includes(role));
+ }
  if(forumTopic&&(typeof p.parent!=='string'||actor.role==='reader'))return denied;
  if(rev!==actor.rev||delegated&&!forumTopic&&!roleTask&&(!['channelAdd','channelEdit','channelArrange','channelDrop'].includes(cmd)||gate!==null||actor.role==='reader'))return denied;
  const ops=[guard("SELECT 1 FROM guild_active WHERE room=? AND uid=? AND rev=? AND role=?",room,uid,rev,actor.role)];
@@ -25,7 +33,11 @@ export async function team({p,actor,uid,q,guard,tx,run,signal}){
   const rank=Math.max(0,...mine.filter(r=>r.manageRoles).map(r=>r.position));
   const manageable=r=>r&&r.position<rank&&!r.manageRoles&&!r.administrator&&!r.mine&&
    ['writable','moderate','createArt','manageArt','events','kick','manageServer'].every(key=>!r[key]||mine.some(m=>m[key]));
-  if(!rank||id!==undefined&&!manageable(roles.find(r=>r.id===id))||cmd==='roleSave'&&!manageable(p))return denied;
+  const changedRoles=batch?[...additions,...removals]:id===undefined?[]:[id];
+  if(!rank||changedRoles.some(id=>!manageable(roles.find(r=>r.id===id)))||cmd==='roleSave'&&!manageable(p))return denied;
+  if(batch&&p.roles.some(id=>!roles.some(r=>r.id===id)))return denied;
+  if(batch)ops.push(guard('SELECT 1 FROM guild_active WHERE room=? AND uid=? AND role=\'member\' AND NOT EXISTS(SELECT 1 FROM team_grants g JOIN team_detail t ON g.server=t.server AND g.role=t.id WHERE g.server=? AND g.uid=? AND t.position>=?)',room,target,room,target,rank));
+  if(batch&&changedRoles.length)ops.push(guard('SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM team_channels WHERE server=? AND gate IN (SELECT value FROM json_each(?)))',room,JSON.stringify(changedRoles)));
   if(id!==undefined)ops.push(guard('SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM team_channels WHERE server=? AND gate=?)',room,id));
   ops.push(guard('SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM team_timeout WHERE server=? AND uid=? AND until>unixepoch())',room,uid));
   if(cmd==='grant')ops.push(guard(`SELECT 1 FROM guild_active WHERE room=? AND uid=? AND role='member'
@@ -37,7 +49,20 @@ export async function team({p,actor,uid,q,guard,tx,run,signal}){
  const requireRole=id=>guard('SELECT 1 FROM team_roles WHERE server=? AND id=?',room,id);
  const requireChannel=id=>guard('SELECT 1 FROM team_channels WHERE server=? AND id=?',room,id);
  let created,invalidated=[],auditLabel=title??'';
- if(cmd==='timeout'){
+ if(batch){
+  const desired=JSON.stringify(p.roles),added=JSON.stringify(additions),removed=JSON.stringify(removals);
+  ops.push(
+   guard('SELECT 1 FROM guild_active WHERE room=? AND uid=?',room,target),
+   guard('SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM json_each(?) j WHERE NOT EXISTS(SELECT 1 FROM team_roles r WHERE r.server=? AND r.id=j.value))',desired,room),
+   guard(`SELECT 1 FROM guild_active WHERE room=? AND uid=? AND (role<>'reader' OR NOT EXISTS(
+    SELECT 1 FROM guild_administrator WHERE server=? AND id IN (SELECT value FROM json_each(?))))`,room,target,room,added),
+   q('DELETE FROM team_grants WHERE server=? AND uid=? AND role IN (SELECT value FROM json_each(?))',room,target,removed),
+   q('INSERT INTO team_grants SELECT ?,?,value FROM json_each(?)',room,target,added),
+   q(`DELETE FROM team_timeout WHERE server=? AND uid=? AND EXISTS(
+    SELECT 1 FROM guild_administrator WHERE server=? AND id IN (SELECT value FROM json_each(?)))`,room,target,room,added),
+   q(`INSERT INTO member_role_order VALUES(?,?,?) ON CONFLICT(server,uid) DO UPDATE SET ordering=excluded.ordering
+    WHERE member_role_order.ordering<>excluded.ordering`,room,target,desired));
+ }else if(cmd==='timeout'){
   if(!name(target,128)||target===uid||![0,1,5,10,60,1440,10080].includes(p.minutes))return denied;
   if(p.minutes){
    invalidated=await run('SELECT recipient FROM guild_invites WHERE room=? AND sender=?',room,target);
@@ -167,8 +192,9 @@ export async function team({p,actor,uid,q,guard,tx,run,signal}){
   if(p.on&&!delegated)ops.push(guard(`SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM guild_administrator WHERE server=? AND id=?) OR EXISTS(SELECT 1 FROM guild_active WHERE room=? AND uid=? AND role<>'reader')`,room,id,room,target),q(`DELETE FROM team_timeout WHERE server=? AND uid=? AND
    EXISTS(SELECT 1 FROM guild_administrator WHERE server=? AND id=?)`,room,target,room,id));
  }else return denied;
- const action=({timeout:'timeout',channelAdd:p.parent?'threadCreated':'channelCreated',channelEdit:'channelUpdated',channelArrange:'channelArranged',channelDrop:'channelDeleted',roleSave:'roleUpdated',roleDrop:'roleDeleted',grant:'rolesAssigned'})[cmd];
- ops.push(q('UPDATE guilds SET rev=rev+1 WHERE id=?',room),auditEntry(q,room,uid,action,target??created??id??'',auditLabel,cmd==='timeout'?p.minutes:null));
+ const action=({timeout:'timeout',channelAdd:p.parent?'threadCreated':'channelCreated',channelEdit:'channelUpdated',channelArrange:'channelArranged',channelDrop:'channelDeleted',roleSave:'roleUpdated',roleDrop:'roleDeleted',grant:'rolesAssigned',grantBatch:'rolesAssigned'})[cmd];
+ if(!batch||additions.length||removals.length)ops.push(q('UPDATE guilds SET rev=rev+1 WHERE id=?',room));
+ ops.push(auditEntry(q,room,uid,action,target??created??id??'',auditLabel,cmd==='timeout'?p.minutes:null));
  if(!await tx(ops))return denied;
  for(const i of invalidated)signal(i.recipient);
  for(const m of await run("SELECT uid FROM members WHERE room=? AND role NOT IN ('out','ban')",room))signal(m.uid);

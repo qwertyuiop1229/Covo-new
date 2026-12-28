@@ -74,7 +74,7 @@ export async function guild(store,notify,s,p){
    return manageShare({p,room,uid,actor,permissions,q,guard,tx,one,run});
   }
   if(['destroy','answer','eventAdd','eventDrop'].includes(cmd))return community({room,uid,p,actor,run,q,guard,tx,signal});
-  if(['timeout','channelAdd','channelEdit','channelArrange','channelDrop','roleSave','roleDrop','grant'].includes(cmd))
+  if(['timeout','channelAdd','channelEdit','channelArrange','channelDrop','roleSave','roleDrop','grant','grantBatch'].includes(cmd))
    return team({p,actor,uid,q,guard,tx,run,signal});
   if(cmd==='overview'){
    if(actor.role==='reader'||actor.rev!==p.rev)return changed;
@@ -111,6 +111,8 @@ export async function guild(store,notify,s,p){
    const power=owner?{events:1,kick:1,manageServer:1,manageRoles:1}:actor.role==='reader'||people.some(x=>x.uid===uid&&x.timeout>Date.now())?{events:0,kick:0,invites:0,manageRoles:0}:await one(powers,room,uid);
    const roles=await run('SELECT id,name,color,writable,position,hoist,moderate,createArt,manageArt,events,kick,manageServer,NOT EXISTS(SELECT 1 FROM next_invite_flags f WHERE f.server=team_roles.server AND f.id=team_roles.id) createInvites,EXISTS(SELECT 1 FROM guild_delegation d WHERE d.server=team_roles.server AND d.id=team_roles.id) manageRoles,EXISTS(SELECT 1 FROM guild_administrator x WHERE x.server=team_roles.server AND x.id=team_roles.id) administrator FROM team_roles LEFT JOIN guild_overview USING(server,id) LEFT JOIN team_detail USING(server,id) LEFT JOIN team_art USING(server,id) LEFT JOIN guild_power USING(server,id) WHERE server=? ORDER BY coalesce(position,0) DESC, name, id',room);
    const grants=roles.length?await run('SELECT uid,role FROM team_grants WHERE server=?',room):[];
+   const order=roles.length?await run('SELECT uid,ordering FROM member_role_order WHERE server=?',room):[];
+   const roleOrder=Object.fromEntries(order.map(row=>[row.uid,JSON.parse(row.ordering)]));
    const events=await scheduled(run,room,uid);
 
    const versions=p.profileVersions;
@@ -120,7 +122,7 @@ export async function guild(store,notify,s,p){
     WHERE m.room=?2 AND EXISTS(SELECT 1 FROM guild_active WHERE room=?2 AND uid=?3)
      AND NOT EXISTS(SELECT 1 FROM blocks WHERE uid=?3 AND peer=n.uid)
      AND NOT EXISTS(SELECT 1 FROM blocks WHERE uid=n.uid AND peer=?3)`,JSON.stringify(versions),room,uid):undefined;
-   return {...actor,events,power,people,pending,channels,roles,grants,...(profiles?{profiles}:{})};
+   return {...actor,events,power,people,pending,channels,roles,grants,roleOrder,...(profiles?{profiles}:{})};
   }
   if(!valid(target)||actor.rev!==p.rev)return changed;
   const ops=[guard('SELECT 1 FROM guild_active WHERE room=? AND uid=? AND rev=?',room,uid,p.rev)];

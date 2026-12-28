@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Plus, Compass, FolderOpen, Check, X } from 'lucide-react';
 import type { CovoAction, CovoState } from '../state/covoReducer';
 import type { Server } from '../types/covo';
@@ -60,7 +60,7 @@ const ServerButton: React.FC<{
         <button
           type="button"
           onClick={onSelect}
-          data-hold-menu="" onContextMenu={onContextMenu}
+          onContextMenu={onContextMenu}
           aria-label={server.name}
           aria-current={active ? 'page' : undefined}
           className="dc-server-icon relative w-11 h-11 flex items-center justify-center overflow-hidden cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--dc-brand)]"
@@ -93,47 +93,76 @@ export const ServerRail: React.FC<ServerRailProps> = ({ state, dispatch, onSelec
   const [discoverHovered, setDiscoverHovered] = useState(false);
   const sorting=Boolean(state.serverOrderEdit);
   const saving=state.serverOrderEdit==='saving';
-  const gesture=useRef<{row:HTMLElement;id:number;start:number;initialScroll:number;target?:HTMLElement;active:boolean}|null>(null);
+  const list=useRef<HTMLDivElement>(null);
+  const positions=useRef<Map<string,number>>(null);
+  const gesture=useRef<{row:HTMLElement;id:number;start:number;initialScroll:number;target?:HTMLElement;active:boolean;touchAt?:number;panning?:boolean}|null>(null);
   const suppressClick=useRef(false);
+  const autoScroll=useRef(0);
+  useEffect(()=>()=>cancelAnimationFrame(autoScroll.current),[]);
 
   function pointerDown(event:React.PointerEvent<HTMLElement>){
     suppressClick.current=false;
     if(saving||!event.isPrimary||event.button!==0)return;
     const row=(event.target as Element).closest<HTMLElement>('[data-rail-server]');
-    if(row)gesture.current={row,id:event.pointerId,start:event.clientY,initialScroll:event.currentTarget.scrollTop,active:false};
+    if(row&&list.current)gesture.current={row,id:event.pointerId,start:event.clientY,initialScroll:list.current.scrollTop,active:false,touchAt:event.pointerType==='touch'?performance.now():undefined};
   }
   function pointerMove(event:React.PointerEvent<HTMLElement>){
     const drag=gesture.current;
     if(!drag||drag.id!==event.pointerId)return;
-    const rail=event.currentTarget;
+    const rail=list.current;
+    if(!rail)return;
     const delta=event.clientY-drag.start;
+    if(drag.panning){rail.scrollTop=drag.initialScroll-delta/(rail.currentCSSZoom||1);return}
     if(!drag.active){
       if(Math.abs(delta)<6)return;
-      drag.active=true;
       suppressClick.current=true;
-      rail.setPointerCapture(event.pointerId);
+      event.currentTarget.setPointerCapture(event.pointerId);
+      if(drag.touchAt!==undefined&&performance.now()-drag.touchAt<230&&rail.scrollHeight>rail.clientHeight){
+        drag.panning=true;
+        rail.scrollTop=drag.initialScroll-delta/(rail.currentCSSZoom||1);
+        return;
+      }
+      drag.active=true;
       drag.row.dataset.railDragging='';
     }
+    cancelAnimationFrame(autoScroll.current);
+    const y=event.clientY;
     const bounds=rail.getBoundingClientRect();
-    if(event.clientY<bounds.top+30)rail.scrollTop-=8;
-    if(event.clientY>bounds.bottom-30)rail.scrollTop+=8;
+    const speed=y<bounds.top+30?-8:y>bounds.bottom-30?8:0;
+    updateDrag(rail,drag,y);
+    if(speed){
+      const scroll=()=>{
+        if(gesture.current!==drag)return;
+        const before=rail.scrollTop;
+        rail.scrollTop+=speed;
+        if(rail.scrollTop===before)return;
+        updateDrag(rail,drag,y);
+        autoScroll.current=requestAnimationFrame(scroll);
+      };
+      autoScroll.current=requestAnimationFrame(scroll);
+    }
+  }
+  function updateDrag(rail:HTMLDivElement,drag:NonNullable<typeof gesture.current>,y:number){
+    const zoom=rail.currentCSSZoom||1;
+    const delta=(y-drag.start)/zoom+rail.scrollTop-drag.initialScroll;
     const siblings=Array.from(rail.querySelectorAll<HTMLElement>('[data-rail-server]'))
       .filter(row=>row!==drag.row&&row.dataset.railGroup===drag.row.dataset.railGroup);
     const previous=drag.target;
     drag.target=(delta<0?siblings:siblings.reverse()).find(row=>{
       const rect=row.getBoundingClientRect();
       const midpoint=(rect.top+rect.bottom)/2;
-      const initial=drag.start+(drag.initialScroll-rail.scrollTop)*(rail.currentCSSZoom||1);
-      return delta<0?midpoint<initial&&event.clientY<=midpoint:midpoint>initial&&event.clientY>=midpoint;
+      const initial=drag.start+(drag.initialScroll-rail.scrollTop)*zoom;
+      return delta<0?midpoint<initial&&y<=midpoint:midpoint>initial&&y>=midpoint;
     });
     if(previous!==drag.target)previous?.removeAttribute('data-rail-drop');
     if(drag.target)drag.target.dataset.railDrop=delta<0?'before':'after';
-    drag.row.style.translate='0 '+(delta/(rail.currentCSSZoom||1)+rail.scrollTop-drag.initialScroll)+'px';
+    drag.row.style.translate='0 '+delta+'px';
   }
   function finish(event:React.PointerEvent<HTMLElement>,save:boolean){
     const drag=gesture.current;
     if(!drag||drag.id!==event.pointerId)return;
     gesture.current=null;
+    cancelAnimationFrame(autoScroll.current);
     const target=drag.target;
     const destination=target?.dataset.railDrop;
     target?.removeAttribute('data-rail-drop');
@@ -158,6 +187,19 @@ export const ServerRail: React.FC<ServerRailProps> = ({ state, dispatch, onSelec
       });
     }
   }
+
+  useLayoutEffect(()=>{
+    const old=positions.current;
+    positions.current=null;
+    if(!old||state.appSettings.reduceMotion||matchMedia('(prefers-reduced-motion:reduce)').matches)return;
+    for(const row of list.current?.querySelectorAll<HTMLElement>('[data-rail-server]')??[]){
+      const from=old.get(row.dataset.railServer!);
+      if(from===undefined)continue;
+      const distance=(from-row.getBoundingClientRect().top)/(row.currentCSSZoom||1);
+      if(distance)row.animate([{translate:`0 ${distance}px`},{translate:'0 0'}],
+        {duration:290,easing:'cubic-bezier(.2,.75,.32,1)'});
+    }
+  },[state.servers,state.appSettings.reduceMotion]);
 
   const showUnread = state.appSettings.unreadBadge;
   const totalDmUnread = state.dmThreads.reduce((sum, t) => sum + t.unreadCount, 0);
@@ -195,9 +237,10 @@ export const ServerRail: React.FC<ServerRailProps> = ({ state, dispatch, onSelec
         order.splice(order.indexOf(target.id)+(event.key==='ArrowDown'?1:0),0,id);
         dispatch({type:'REORDER_SERVERS',order});
       }}
-      className="dc-theme-surface w-[72px] shrink-0 flex flex-col items-center pt-1.5 pb-[76px] gap-1.5 overflow-y-auto overflow-x-hidden dc-rail-scroll"
+      className="dc-theme-surface w-[72px] shrink-0 flex flex-col min-h-0 covo-rail-shell"
       style={{ backgroundColor: 'var(--dc-bg-rail)' }}
     >
+      <div ref={list} className="covo-rail-list dc-rail-scroll">
       {/* Home / Direct Messages (Covo Speech Bubble Mark) */}
       <div
         className="dc-server-item relative w-[72px] flex items-center justify-center py-0.5"
@@ -406,14 +449,18 @@ export const ServerRail: React.FC<ServerRailProps> = ({ state, dispatch, onSelec
           </button>
         </Tooltip>
       </div>
+      </div>
       {sorting&&<div className="covo-rail-order-controls" data-server-order-controls="" aria-busy={saving}>
-        <button type="button" className="covo-rail-order-save" disabled={saving}
+        <button type="button" className="dc-server-icon covo-rail-order-save" disabled={saving} aria-label={saving?'保存中':'並び順を保存'} title="並び順を保存"
           onClick={()=>dispatch({type:'SAVE_SERVER_ORDER'})}>
-          <Check size={15} aria-hidden="true"/>{saving?'保存中':'並び順を保存'}
+          <Check size={20} aria-hidden="true"/>
         </button>
         {state.serverOrderEdit==='failed'&&<span role="status">保存失敗</span>}
-        <button type="button" className="covo-rail-order-cancel" disabled={saving} aria-label="並べ替えを取り消す"
-          title="並べ替えを取り消す" onClick={()=>dispatch({type:'DISCARD_SERVER_ORDER'})}><X size={16} aria-hidden="true"/></button>
+        <button type="button" className="dc-server-icon covo-rail-order-cancel" disabled={saving} aria-label="並べ替えを取り消す"
+          title="並べ替えを取り消す" onClick={()=>{
+            positions.current=new Map(Array.from(list.current?.querySelectorAll<HTMLElement>('[data-rail-server]')??[],row=>[row.dataset.railServer!,row.getBoundingClientRect().top]));
+            dispatch({type:'DISCARD_SERVER_ORDER'});
+          }}><X size={20} aria-hidden="true"/></button>
       </div>}
     </nav>
   );

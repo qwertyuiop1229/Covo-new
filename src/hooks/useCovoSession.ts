@@ -1413,8 +1413,14 @@ export function useCovoSession(preview = DEMO_ONLY) {
               expectedRoleIds: server?.memberRoles?.[action.userId] ?? [] }
             : { op: 'kick' as const, target: action.userId };
           void updateServerAdministration(firebaseUser, action.serverId, command)
-            .then(() => rawDispatch({ type: 'SHOW_TOAST', message: action.type === 'KICK_MEMBER' ? 'メンバーをキックしました。' : 'ロールの変更を保存しました。' }))
-            .catch((error: Error) => rawDispatch({ type: 'SHOW_TOAST', message: error.message }));
+            .then(() => {
+              if (action.type === 'SET_MEMBER_ROLES') action.done?.(true);
+              rawDispatch({ type: 'SHOW_TOAST', message: action.type === 'KICK_MEMBER' ? 'メンバーをキックしました。' : 'ロールの変更を保存しました。' });
+            })
+            .catch((error: Error) => {
+              if (action.type === 'SET_MEMBER_ROLES') action.done?.(false);
+              rawDispatch({ type: 'SHOW_TOAST', message: error.message });
+            });
           return;
         }
 

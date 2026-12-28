@@ -30,13 +30,12 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
 }) {
   const key = 'covo.read.v1.' + roomKey;
   const [initial] = useState(() => {
-    const authoritative = initialReadThrough !== undefined;
-    const seen = authoritative
-      ? lines.findLastIndex(line => (line.seq ?? 0) > 0 && line.seq! <= initialReadThrough)
-      : roomKey ? lastRead(key, lines) : -1;
-    const first = authoritative
-      ? lines.findIndex(line => (line.seq ?? 0) > initialReadThrough && !own(line))
-      : seen < 0 ? -1 : lines.findIndex((line, i) => i > seen && !own(line));
+    const local = roomKey ? lastRead(key, lines) : -1;
+    const confirmed = initialReadThrough === undefined ? -1
+      : lines.findLastIndex(line => (line.seq ?? 0) > 0 && line.seq! <= initialReadThrough);
+    const seen = Math.max(local, confirmed);
+    const first = lines.findIndex((line, i) => i > seen && !own(line) &&
+      (initialReadThrough === undefined ? local >= 0 : (line.seq ?? 0) > initialReadThrough));
     return { seen, first };
   });
   const root = useRef<HTMLDivElement>(null);
@@ -250,7 +249,7 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
     }
     const observer = new ResizeObserver(() => {
       measure();
-      if (follow.current && !target.current && !document.hidden && document.hasFocus()) viewport.scrollTop = viewport.scrollHeight;
+      if (follow.current && !target.current) viewport.scrollTop = viewport.scrollHeight;
       schedule();
     });
     observer.observe(viewport);
@@ -279,8 +278,8 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
         </div>
       ))}
     </div>
-    <button type="button" aria-label="最新のメッセージへ" className="covo-jump" aria-hidden={!away} tabIndex={away ? 0 : -1}
-      aria-controls={prefix + 'timeline'} onClick={() => handle.current?.latest()}>
+    <button type="button" aria-label="最新のメッセージへ" className="covo-jump" hidden={!away}
+      aria-controls={prefix + 'timeline'} onClick={() => { scroll.current?.focus({preventScroll:true}); handle.current?.latest(); }}>
       <ArrowDown size={21} strokeWidth={2.4} aria-hidden="true" />
     </button>
   </>;

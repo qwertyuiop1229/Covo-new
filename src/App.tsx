@@ -190,7 +190,7 @@ export default function App({ preview, serverDirectory }: { preview?: boolean; s
     dispatch(action);
     if (action.type === 'OPEN_DM_WITH_USER' || action.type === 'SELECT_CHANNEL' ||
         action.type === 'SELECT_SERVER' || action.type === 'SELECT_DISCOVER' ||
-        (action.type === 'SELECT_HOME' && action.subView) ||
+        action.type === 'SELECT_HOME' ||
         (action.type === 'SET_MODAL' && (action.modal?.type === 'server_settings' || action.modal?.type === 'invite'))) closeMobile();
   };
   const [profilePopout, setProfilePopout] = useState<{

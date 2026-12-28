@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AudioLines, ChevronDown, FileText, Paperclip, SlidersHorizontal, Video, X } from 'lucide-react';
+import { AudioLines, Check, ChevronDown, FileText, Paperclip, SlidersHorizontal, Video, X } from 'lucide-react';
 import { attachmentMediaKind, compressAttachmentMedia } from '../utils/attachmentMedia';
 import { CHAT_ATTACHMENT_BATCH, DM_ATTACHMENT_MAX_BYTES } from '../security/attachmentLimits';
 import { attachmentPreviewType } from '../utils/attachmentPreview';
@@ -67,6 +67,15 @@ function AttachmentDraftThumbnail({ file, remove, locked }: { file: File; remove
 }
 
 export function AttachmentBatchDraft({ draft, disabled }: { draft: Pick<ReturnType<typeof useAttachmentComposer>, 'add' | 'files' | 'original' | 'setOriginal' | 'qualityLocked' | 'processing' | 'notice' | 'remove'>; disabled: boolean }) {
+  const [qualityOpen,setQualityOpen]=useState(false);
+  const quality=useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    if(!qualityOpen)return;
+    const close=(event:PointerEvent)=>{if(!event.composedPath().includes(quality.current!))setQualityOpen(false)};
+    window.addEventListener('pointerdown',close,true);
+    return ()=>window.removeEventListener('pointerdown',close,true);
+  },[qualityOpen]);
+  useEffect(()=>{if(disabled||draft.qualityLocked||!draft.files.length)setQualityOpen(false)},[disabled,draft.qualityLocked,draft.files.length]);
   if (!draft.files.length) return draft.notice
     ? <p role="status" className="w-full px-1 text-xs text-[var(--dc-text-secondary)]">{draft.notice}</p> : null;
   return <section aria-label="送信する添付ファイル" className="covo-draft-attachments w-full min-w-0">
@@ -77,15 +86,22 @@ export function AttachmentBatchDraft({ draft, disabled }: { draft: Pick<ReturnTy
     <div className="flex min-h-8 items-center justify-between gap-2">
       <span role="status" className="text-xs text-[var(--dc-text-secondary)]">{draft.processing || `${draft.files.length}/${CHAT_ATTACHMENT_BATCH} 件`}</span>
       {draft.files.some(({ file }) => attachmentMediaKind(file)) &&
-        <label className="covo-draft-quality" title="すべての添付に適用">
-          <SlidersHorizontal size={14} aria-hidden="true" />
-          <select value={draft.original ? 'original' : 'compressed'} aria-label="添付の画質"
-            disabled={disabled || draft.qualityLocked} onChange={event => draft.setOriginal(event.currentTarget.value === 'original')}>
-            <option value="compressed">容量を抑える</option>
-            <option value="original">オリジナル</option>
-          </select>
-          <ChevronDown size={13} aria-hidden="true" />
-        </label>}
+        <div ref={quality} className="covo-draft-quality-menu" onKeyDown={event=>{
+          if(event.key==='Escape'&&qualityOpen){event.stopPropagation();setQualityOpen(false);quality.current?.querySelector('button')?.focus()}
+        }}>
+          <button type="button" className="covo-secondary covo-draft-quality" aria-label="添付の画質" aria-expanded={qualityOpen}
+            disabled={disabled||draft.qualityLocked} onClick={()=>setQualityOpen(open=>!open)}>
+            <SlidersHorizontal size={13} aria-hidden="true" />
+            {draft.original?'オリジナル':'容量を抑える'}
+            <ChevronDown size={12} aria-hidden="true" />
+          </button>
+          {qualityOpen&&<div className="covo-draft-quality-options" role="group" aria-label="添付の画質を選択">
+            {[false,true].map(original=><button type="button" key={String(original)} aria-pressed={draft.original===original}
+              onClick={()=>{draft.setOriginal(original);setQualityOpen(false);quality.current?.querySelector('button')?.focus()}}>
+              {original?'オリジナル':'容量を抑える'}{draft.original===original&&<Check size={13} aria-hidden="true"/>}
+            </button>)}
+          </div>}
+        </div>}
     </div>
   </section>;
 }

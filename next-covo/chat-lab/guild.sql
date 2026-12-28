@@ -53,6 +53,10 @@ CREATE TABLE IF NOT EXISTS team_grants(
  FOREIGN KEY(server,role) REFERENCES team_roles(server,id) ON DELETE CASCADE,
  FOREIGN KEY(server,uid) REFERENCES members(room,uid) ON DELETE CASCADE
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS member_role_order(
+ server TEXT, uid TEXT, ordering TEXT NOT NULL, PRIMARY KEY(server,uid),
+ FOREIGN KEY(server,uid) REFERENCES members(room,uid) ON DELETE CASCADE
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS team_channels(
  id TEXT PRIMARY KEY REFERENCES guilds, server TEXT NOT NULL REFERENCES guilds, gate TEXT,
  FOREIGN KEY(server,gate) REFERENCES team_roles(server,id)
@@ -91,6 +95,7 @@ END;
 CREATE TRIGGER IF NOT EXISTS team_remove AFTER UPDATE OF role ON members
  WHEN NEW.room LIKE 'srv/%' AND NEW.role IN ('out','ban') BEGIN
  DELETE FROM team_grants WHERE server=NEW.room AND uid=NEW.uid;
+ DELETE FROM member_role_order WHERE server=NEW.room AND uid=NEW.uid;
 END;
 CREATE TRIGGER IF NOT EXISTS team_close AFTER UPDATE OF closed ON servers
  WHEN NEW.closed=1 AND NEW.id LIKE 'srv/%' BEGIN

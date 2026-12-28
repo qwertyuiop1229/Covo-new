@@ -43,6 +43,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
    }
   }
   if(c.seen&&c.actor){
+   if(c.actorUid===keys.uid)s.hasOwnCursor=true;
    if(c.actorUid===keys.uid&&c.seen>s.sent){
     s.sent=c.seen;
     if(!c.snapshot){
@@ -182,7 +183,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
    const cursor=Math.max(0,...(result.cursors??[]).filter(c=>c.uid===keys.uid).map(c=>c.seq));
    // New unread history may start before the latest page. Load the retained
    // recent window only when the current page cannot contain the boundary.
-   for(let pages=1;pages<4&&result.more&&result.first>cursor+1;pages++){
+   for(let pages=1;pages<4&&cursor>0&&result.more&&result.first>cursor+1;pages++){
     const older=await call('channel',{room,cmd:'history',client,push:true,cursors:false,
      revision:result.revision,epoch:result.epoch,since:result.since,before:result.first});
     if(!live()||state!==s)return;
@@ -195,7 +196,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
    }
   }
   if(seen)s.sent=Math.max(s.sent,seen);
-  if(s.since!==result.since||s.epoch!==result.epoch){clearTimeout(s.flush);s.flush=null;clearTimeout(s.tail);s.sent=s.seen=s.nextAck=s.burst=s.typingUntil=0;s.lastAckDevice=null;s.typists?.clear()}
+  if(s.since!==result.since||s.epoch!==result.epoch){clearTimeout(s.flush);s.flush=null;clearTimeout(s.tail);s.sent=s.seen=s.nextAck=s.burst=s.typingUntil=0;s.hasOwnCursor=false;s.lastAckDevice=null;s.typists?.clear()}
   if(result.reset||s.epoch!==result.epoch){
    if(s.epoch!==result.epoch&&s.files?.length){s.files=[];s.draw();hint.textContent="参加状況が変わったため添付を選び直してください。";s.log=null;chat.replaceChildren()}
    if(s.panel){s.panel.replaceChildren();s.panel.hidden=true}
@@ -244,7 +245,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
     action(chat,'ピン留め一覧',()=>s.panel.hidden?pins(s):s.panel.hidden=true);
     chat.append(s.panel);
    }
-   s.more=action(chat,'以前の投稿を表示',()=>load(room,{before:s.first}));
+   if(!chat.parentElement.renderThread)s.more=action(chat,'以前の投稿を表示',()=>load(room,{before:s.first}));
    s.observer?.disconnect();
    s.observer=new IntersectionObserver(entries=>{
     if(!live()||state!==s||document.hidden||!document.hasFocus())return;
@@ -284,8 +285,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
    });
    if(s.role!=='reader')await attachmentPicker(s,hint,action);
   }
-  s.more.hidden=!s.older;
-  s.more.style.display=s.older?'':'none';
+  if(s.more){s.more.hidden=!s.older;s.more.style.display=s.older?'':'none'}
   const panel=chat.parentElement;
   if(panel.renderThread){
    const valid=()=>state===s&&live()&&s.log?.isConnected;
@@ -299,7 +299,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
    s.repaint=()=>{
     if(!valid())return;
     const me=panel.closest('[data-handle]')?.dataset.handle;
-    panel.renderThread(s.log,{uid:keys.uid,me,selfName:me,profiles:profiles?.(),nameColors:nameColors(),room,title:chat.dataset.channelName,direct:false,readThrough:s.sent,manage:!!s.rights,rights:s.rights,epoch,art:async data=>{if(!valid()||epoch!==s.epoch)throw Error("changed");const r=await call("channel",{...data,room,epoch,cmd:"art",client});if(!valid()||epoch!==s.epoch||r.error)throw Error("changed");return r},observer:s.observer,locked:false,
+    panel.renderThread(s.log,{uid:keys.uid,me,selfName:me,profiles:profiles?.(),nameColors:nameColors(),room,title:chat.dataset.channelName,direct:false,readThrough:s.hasOwnCursor?s.sent:undefined,older:s.older?act(()=>load(room,{before:s.first})):undefined,manage:!!s.rights,rights:s.rights,epoch,art:async data=>{if(!valid()||epoch!==s.epoch)throw Error("changed");const r=await call("channel",{...data,room,epoch,cmd:"art",client});if(!valid()||epoch!==s.epoch||r.error)throw Error("changed");return r},observer:s.observer,locked:false,
      loadPins:async before=>{
       let result;
       // Share the operation queue with pin/unpin so the list never reads ahead of a local edit.

@@ -85,14 +85,14 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   check(await crypto.subtle.verify(alg,pub,decode(sig),binding(peer.room,peer.uid,uid,data)));
  }
  let socket;
- let lastActivity=Date.now(),presenceTimer,sentStatus,sentAt=0;
+ let lastActivity=Date.now(),presenceTimer,sentStatus,sentAt=0,localPresence;
  const updatePresence=(hidden=false)=>{
   clearTimeout(presenceTimer);
+  const now=Date.now(),status=localStatus(lastActivity,now,hidden||document.hidden||!document.hasFocus());
+  if(status!==localPresence){localPresence=status;window.dispatchEvent(new CustomEvent('next-local-presence',{detail:{uid,status}}))}
   if(!stream?.ready||socket?.readyState!==WebSocket.OPEN)return;
-  const now=Date.now(),status=localStatus(lastActivity,now,hidden||document.hidden);
   if(status!==sentStatus||status!=='offline'&&now-sentAt>=presencePulse){
    socket.send('presence:'+status+(status==='offline'?'':':'+Math.max(0,Math.floor((now-lastActivity)/1000))));
-   if(status!==sentStatus)window.dispatchEvent(new CustomEvent('next-local-presence',{detail:{uid,status}}));
    sentStatus=status;sentAt=now;
   }
   if(status==='offline')return;
@@ -107,6 +107,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  };
  let checkDmReceipt=()=>{};
  const syncFocus=()=>{
+  if(!document.hidden&&document.hasFocus()&&localPresence==='offline')lastActivity=Date.now();
   if(stream?.ready&&socket?.readyState===WebSocket.OPEN)socket.send(!document.hidden&&document.hasFocus()?'foreground':'background');
   updatePresence();
   if(!document.hidden&&document.hasFocus()){
@@ -471,7 +472,8 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  let serverButton,registeredForChannels=false;
  const entry=()=>{serverButton=action(list,'サーバー',()=>servers.open(me));};
  let guilds,dirty=true,restore=true;
- const lastKey='next-last/'+scope;
+ const lastKey='next-last/'+scope,lastDmKey='next-last-dm/'+scope;
+ function savedDm(){try{return localStorage.getItem(lastDmKey)??(previous()?.kind==='dm'?previous().thread:null)}catch{return null}}
  function remember(value){try{if(value)localStorage.setItem(lastKey,JSON.stringify(value));else localStorage.removeItem(lastKey)}catch{}}
  async function notification(){
   const received=Number(sessionStorage.getItem('next-notice'));
@@ -512,11 +514,11 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    return
   }
   if(data.selected)remember({kind:'channel',server:id,channel:data.selected});
-  guilds=[...(guilds??[]).filter(x=>x.room!==id),{room:id,title:data.title,ownerId:data.ownerId,profiles:data.profiles,events:data.events,power:data.power,channels:data.channels,selected:data.selected,people:data.people,roles:data.roles,grants:data.grants,role:data.role,accent:data.accent,icon:data.icon,description:data.description,rev:data.rev}];
+  guilds=[...(guilds??[]).filter(x=>x.room!==id),{room:id,title:data.title,ownerId:data.ownerId,profiles:data.profiles,events:data.events,power:data.power,channels:data.channels,selected:data.selected,people:data.people,roles:data.roles,grants:data.grants,roleOrder:data.roleOrder,role:data.role,accent:data.accent,icon:data.icon,description:data.description,rev:data.rev}];
   delete panel.dataset.dmView;
   home.show({...me,guilds},id);
  }
- let presence=new Map(),presenceTimeout;
+ let presence=new Map(),lastSeen=new Map(),presenceTimeout;
  function clearPresence(){
   if(!presence.size)return;
   presence.clear();
@@ -577,7 +579,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   }
   if(a.type==='TEAM_CHANGE'){
    const item=guilds?.find(g=>g.room===a.serverId);
-   if(!servers.active||!item||item.role!=='owner'&&!a.change.forumTopic&&!(a.change.cmd==='kick'?item.power?.kick:['roleSave','roleDrop','grant'].includes(a.change.cmd)?item.power?.manageRoles:item.power?.events)||item.rev!==a.rev){a.done(false);return}
+   if(!servers.active||!item||item.role!=='owner'&&!a.change.forumTopic&&!(a.change.cmd==='kick'?item.power?.kick:['roleSave','roleDrop','grant','grantBatch'].includes(a.change.cmd)?item.power?.manageRoles:item.power?.events)||item.rev!==a.rev){a.done(false);return}
    try{
     const result=await call('guild',{...a.change,room:item.room,client,view:true,rev:item.rev});
     if(!live())return;
@@ -600,6 +602,10 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    if(result.error||result.room!==id){a.onError?.(result.error==='image'?'サーバーアイコンの画像を選び直してください。':'サーバー名と作成上限を確認してください。');return}
    current=roomShown=null;chat.replaceChildren();chat.dataset.nextLoading='';dirty=true;
    try{return await servers.open(me,id,true,result.view)}finally{delete chat.dataset.nextLoading}
+  }
+  if(a.type==='SELECT_HOME'&&!a.subView){
+   const thread=current??savedDm();
+   if(thread&&me.rows.some(row=>row.accepted&&row.room===thread)&&!me.hiddenItems?.some(item=>item.room===thread&&!item.id))a={...a,subView:{threadId:thread}};
   }
   if(a.type==='SELECT_HOME'&&(!a.subView||a.subView==='friends'))return openFriends();
   if(['SELECT_SERVER','SELECT_CHANNEL','SET_MODAL'].includes(a.type)){
@@ -647,7 +653,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   else return;
   try{await refresh()}
   finally{delete chat.dataset.nextLoading}
- }),hint,()=>presence);
+ }),hint,()=>({online:presence,lastSeen}));
  async function openFriends(){
   list.hidden=false;delete list.dataset.nextServerPanel;
   current=roomShown=null;remember(null);
@@ -848,6 +854,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   if(home)panel.dataset.dmView='';
   if(roomShown!==peer.room){chat.replaceChildren();list.replaceChildren();header.textContent='@'+peer.name;roomShown=null}
   remember({kind:'dm',thread:peer.room});
+  try{localStorage.setItem(lastDmKey,peer.room)}catch{}
   if(!roomShown)chat.dataset.nextLoading='';
   home?.show({...me,guilds:guilds??[]},peer.room);
   try{return await showPeer(peer)}
@@ -1106,7 +1113,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    if(peer&&rooms.has(current))await showPeer(peer);
   });
   try{
-   const r=await call('watch',{client,push:true,ownRead:true,presenceLease:true,social:!!home},c.signal);
+   const r=await call('watch',{client,push:true,ownRead:true,presenceLease:true,presenceHistory:true,social:!!home},c.signal);
    let carry='';const decoder=new TextDecoder();
    for(;;){
     const {done,value}=await r.read();if(done)break;
@@ -1143,6 +1150,9 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
      }
      if(event?.typing||event?.presence){
       if(Array.isArray(event.presence)){
+       if(Array.isArray(event.lastSeen)){
+        lastSeen=new Map(event.lastSeen.map(([id,seen])=>[id,Math.max(seen,lastSeen.get(id)??0)]));
+       }else if(event.uid&&Number.isSafeInteger(event.lastSeen))lastSeen.set(event.uid,Math.max(event.lastSeen,lastSeen.get(event.uid)??0));
        const now=Date.now(),until=ttl=>now+(Number.isSafeInteger(ttl)?Math.max(0,Math.min(presenceMaxAge,ttl*1000)):presenceMaxAge);
        if(!event.uid){
         presence=new Map(event.presence.map(id=>[id,event.away?.includes(id)?'idle':'online']));
@@ -1151,7 +1161,9 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
        else{presence.delete(event.uid);freshPresence.delete(event.uid)}
        expirePresence();
       }
-      const name=me.rows.find(x=>x.accepted&&x.uid===event.uid)?.name??guilds?.flatMap(g=>g.people??[]).find(x=>x.uid===event.uid)?.name;
+      const guild=guilds?.find(g=>g.room===servers.room);
+      const member=guild?.people?.find(x=>x.uid===event.uid);
+      const name=member?.nickname??guild?.profiles?.[event.uid]?.value?.displayName??me.profiles?.[event.uid]?.value?.displayName??member?.name??me.rows.find(x=>x.accepted&&x.uid===event.uid)?.name;
       if(event.typing&&name)servers.observeTyping(event.typing,event.uid);
       window.dispatchEvent(new CustomEvent('next-signal',{detail:{...event,account:uid,name}}));
       rooms.delete(event);

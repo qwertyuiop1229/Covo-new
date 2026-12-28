@@ -3,6 +3,7 @@ import { Crown } from 'lucide-react';
 import type { CovoState } from '../state/covoReducer';
 import type { User } from '../types/covo';
 import { compareServerRolePriority, getMemberTopRole } from '../utils/covoModel';
+import { LastOnline } from './LastOnline';
 import { AvatarWithStatus } from './AvatarWithStatus';
 
 interface MemberListProps {
@@ -119,7 +120,7 @@ export const MemberList: React.FC<MemberListProps> = ({
                     onContextMenuUser(member.id, e.clientX, e.clientY);
                   }}
                   className={`w-full px-2 py-1.5 rounded-md flex items-center gap-2.5 text-left hover:bg-[var(--dc-bg-modifier-hover)] transition-colors cursor-pointer ${
-                    group.isOffline ? 'opacity-45 hover:opacity-90' : ''
+                    group.isOffline ? 'opacity-70 hover:opacity-100' : ''
                   }`}
                 >
                   <AvatarWithStatus
@@ -158,6 +159,7 @@ export const MemberList: React.FC<MemberListProps> = ({
                           : member.customStatus}
                       </div>
                     )}
+                    {member.status==='offline'&&member.lastOnlineAt&&<LastOnline seconds={member.lastOnlineAt}/>}
                   </div>
                 </button>
               );

@@ -31,6 +31,7 @@ export interface User {
   bannerUrl?: string;
   profileThemeColors?: [string, string];
   status: UserStatus;
+  lastOnlineAt?: number;
   customStatus?: string;
   activity?: {
     type: 'playing' | 'listening' | 'streaming' | 'working';
@@ -159,6 +160,7 @@ export interface Server {
   roles?: ServerRole[];
   events?: ServerEvent[] | null;
   memberRoles?: Record<string, string[]>;
+  memberRoleOrder?: Record<string, string[]>;
   memberTimeouts?: Record<string, number>;
   memberJoinedAt?: Record<string, number>;
   memberPermissions?: Record<string, ServerPermissionsMap>;
