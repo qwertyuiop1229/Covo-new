@@ -205,7 +205,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
   if(state?.room!==room){close();state={room,local,lines:[],readCursors:new Map(),after:0,seen:0,sent:0}}
   const s=state;
   const seen=initialHistory?initialSeen:(!edit&&!before&&!delta)?pending(s):undefined;
-  let result=initialHistory??(delta?{revision:s.revision,epoch:s.epoch,since:s.since,role:s.role,page:[delta.row],last:delta.row.seq}:await call('channel',{room,push:true,seen,cursors:Date.now()>=(s.nextCursors??0),cmd:post?'publish':'history',client,post,...edit,revision:s.revision,epoch:s.epoch,since:s.since,after:before?0:s.after,before,around,floor,scan,compactKeys:scan===true||undefined,forward}));
+  let result=initialHistory??(delta?{revision:s.revision,epoch:s.epoch,since:s.since,role:s.role,page:[delta.row],last:delta.row.seq}:await call('channel',{room,push:true,seen,cursors:before?'page':Date.now()>=(s.nextCursors??0),cmd:post?'publish':'history',client,post,...edit,revision:s.revision,epoch:s.epoch,since:s.since,after:before?0:s.after,before,around,floor,scan,compactKeys:!!before||undefined,forward}));
   if(!live()||state!==s)return;
   if(!delta&&!before&&!post&&!edit)s.refreshOnFocus=false;
   if(!delta){
@@ -226,7 +226,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
    // New unread history may start before the latest page. Load the retained
    // recent window only when the current page cannot contain the boundary.
    for(let pages=1;pages<4&&cursor>0&&result.more&&result.first>cursor+1;pages++){
-    const older=await call('channel',{room,cmd:'history',client,push:true,cursors:false,
+    const older=await call('channel',{room,cmd:'history',client,push:true,cursors:'page',
      revision:result.revision,epoch:result.epoch,since:result.since,before:result.first});
     if(!live()||state!==s)return;
     if(older.error||older.reset||older.since!==result.since||older.epoch!==result.epoch||older.role!==result.role||older.revision!==result.revision){

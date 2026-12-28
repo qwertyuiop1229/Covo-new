@@ -152,12 +152,16 @@ export async function channel(store,notify,s,p){
   WHERE t.room=? ${cmd==='pins'?"AND t.pinned=1 AND json_extract(t.boxes,?1) IS NOT NULL":''} AND t.body<>'' AND t.epoch>=? AND t.seq${after?'>':'<'}${bound}${floor?' AND t.seq>=?':''} AND EXISTS(${access} AND epoch=? AND since=?)
   ORDER BY t.seq ${ascending?'ASC':'DESC'} LIMIT ${limit+1}`;
  const historyArgs=['$."'+device+'"',...(cmd==='pins'?[]:[uid]),room,since,after||before||Number.MAX_SAFE_INTEGER,...(seek?[room,p.around,since]:floor?[floor]:[]),...self,epoch,since];
- const cursorSql=`SELECT s.uid,h.name,s.seq,s.observed epoch,s.device,s.since,
-   (s.observed=? OR EXISTS(SELECT 1 FROM channel_posts t WHERE t.room=s.room AND t.seq=s.seq AND t.body<>'' AND json_extract(t.boxes,?) IS NOT NULL)) visible
+ // An older page needs per-post reader evidence, but already-open clients
+ // do not need the room-wide cursor snapshot again. A reset ignores the
+ // older boundary and returns a full snapshot for the new timeline.
+ const pageOnly=cmd==='history'&&!!before&&p.cursors==='page';
+ const cursorVisibility=pageOnly?'':", (s.observed=? OR EXISTS(SELECT 1 FROM channel_posts t WHERE t.room=s.room AND t.seq=s.seq AND t.body<>'' AND json_extract(t.boxes,?) IS NOT NULL)) visible";
+ const cursorSql=`SELECT s.uid,h.name,s.seq,s.observed epoch,s.device,s.since${cursorVisibility}
    FROM channel_seen s JOIN members m ON m.room=s.room AND m.uid=s.uid AND m.since=s.since AND m.role NOT IN ('out','ban')
    JOIN handles h ON h.uid=s.uid JOIN users u ON u.uid=s.uid AND u.disabled=0
    WHERE s.room=? AND s.observed>=? AND EXISTS(${access} AND epoch=?)`;
- const cursorArgs=[epoch,'$."'+device+'"',room,since,...self,epoch];
+ const cursorArgs=[...(pageOnly?[]:[epoch,'$."'+device+'"']),room,since,...self,epoch];
  let rows,positions,rights,guildRevision;
  // Mutations that replace a window must include the same reader proof as
  // opening it. An edit advances channel_versions and clears client cursors.
@@ -205,7 +209,7 @@ export async function channel(store,notify,s,p){
  });
  // Older clients still receive a public key on every row.
  let scanKeys;
- if(cmd==='history'&&p.scan===true&&p.compactKeys===true&&readable.length){
+ if(cmd==='history'&&(p.scan===true||pageOnly)&&p.compactKeys===true&&readable.length){
   const keys=Object.fromEntries(readable.map(row=>[row.device,row.pub]));
   const repeatedBytes=readable.reduce((sum,row)=>sum+9+row.pub.length,0);
   if(JSON.stringify(keys).length+12<repeatedBytes){
@@ -213,7 +217,7 @@ export async function channel(store,notify,s,p){
    for(const row of readable)delete row.pub;
   }
  }
- const cursors=positions?[...latest.values()]:undefined;
+ const cursors=positions&&!pageOnly?[...latest.values()]:undefined;
  const target=seek&&readable.find(row=>row.id===p.around);
  const contextEnd=target?Math.min(before,target.seq+16):undefined;
  return {scanKeys,contextEnd,rights,guildRevision,cursors,epoch,since,role,remaining:me.remaining,revision,reset,roster:epoch===p.epoch?undefined:roster,poolJoin:cmd==='history'&&epoch!==p.epoch?true:undefined,page:readable,first:page[0]?.seq,last,more:rows.length>limit};

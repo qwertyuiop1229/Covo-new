@@ -760,6 +760,7 @@ await isolated(async(store,mf,restart)=>{
    assert.equal(await scan(),true);
    assert.equal(requests.length,2);
    assert.equal(requests.at(-1).compactKeys,true);
+   assert.equal(requests.at(-1).cursors,'page');
    assert.equal(model.history,undefined);
    assert.deepEqual(model.rows.map(r=>r.body),Array.from({length:32},(_,i)=>'page '+i));
    ui.close();
@@ -858,9 +859,40 @@ await isolated(async(store,mf,restart)=>{
  assert.ok((await dispatch(store,()=>{},b.s,{op:'channel',cmd:'seen',room,epoch:newView.epoch,seen:readThrough})).ok);
  const oldPage=await api(a,'history',{epoch:newView.epoch,since:newView.since,before:oldPost.seq+1});
  const oldRow=oldPage.page.find(row=>row.id===oldPost.id);
+ {
+  // Measure two consecutive history pages with persisted read positions
+  // after a device change. Compare the full rows, including reader proof.
+  const samples=[];
+  for(const compact of [false,true]){
+   const startReads=store.reads;
+   let before=readThrough+1, responseBytes=0, requestBytes=0;
+   const pages=[];
+   for(let step=0;step<2;step++){
+    const fields={epoch:newView.epoch,since:newView.since,revision:newView.revision,before,
+     ...(compact?{cursors:'page',compactKeys:true}:{cursors:false})};
+    const result=await api(a,'history',fields);
+    assert.equal(result.reset,false);
+    if(compact)assert.equal(result.cursors,undefined);
+    else assert.ok(result.cursors.length>0);
+    before=result.first;
+    requestBytes+=bytes(fields);
+    responseBytes+=bytes(result);
+    pages.push(result.page.map(row=>result.scanKeys?{...row,pub:result.scanKeys[row.device]}:row));
+   }
+   samples.push({reads:store.reads-startReads,requestBytes,responseBytes,pages});
+  }
+  assert.deepEqual(samples[1].pages,samples[0].pages);
+  assert.ok(samples[1].responseBytes<samples[0].responseBytes);
+  assert.ok(samples[1].reads<=samples[0].reads);
+  console.log('two older pages',samples.map(({pages,...metrics})=>metrics));
+  const resetPage=await api(a,'history',{epoch:newView.epoch,since:newView.since,revision:newView.revision+1,before:oldPost.seq+1,cursors:'page',compactKeys:true});
+  assert.equal(resetPage.reset,true);
+  assert.ok(resetPage.cursors.some(cursor=>cursor.uid===b.s.uid&&cursor.seq===readThrough));
+  assert.deepEqual(resetPage.page.find(row=>row.id===oldPost.id).readers,oldRow.readers);
+ }
  assert.deepEqual(oldRow.readers,[before.roster.find(item=>item.uid===b.s.uid)?.name??'user1']);
  assert.ok(!Object.hasOwn(oldRow,'receiptBoxes'));
- for(const mode of [{around:oldPost.id},{scan:true}]){
+ for(const mode of [{around:oldPost.id},{scan:true},{around:oldPost.id,cursors:'page',compactKeys:true},{scan:true,cursors:'page',compactKeys:true}]){
   const query={epoch:newView.epoch,since:newView.since,before:readThrough,...mode};
   const found=await api(a,'history',query);
   assert.deepEqual(found.page.find(row=>row.id===oldPost.id)?.readers,oldRow.readers);
