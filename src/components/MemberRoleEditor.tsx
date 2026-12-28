@@ -10,21 +10,24 @@ type Props = {
 };
 
 export function MemberRoleEditor({roles,assigned,canEdit,save}:Props) {
-  const [draft,setDraft]=useState<string[]>();
+  const [draft,setDraft]=useState<{ ids: string[]; base: string }>();
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState(false);
   const area=useRef<HTMLDivElement>(null);
   const gesture=useRef<{id:string;pointer:number;x:number;y:number;active:boolean;assigned:boolean;row:HTMLElement;target?:string}|undefined>(undefined);
   const suppress=useRef(false);
   const valid=new Set(roles.map(role=>role.id));
-  const order=(draft??assigned).filter(id=>valid.has(id));
+  const saved=assigned.filter(id=>valid.has(id));
+  const base=saved.join('\n');
+  const order=(draft?.ids??saved).filter(id=>valid.has(id));
   const assignedRoles=order.flatMap(id=>roles.filter(role=>role.id===id));
   const available=roles.filter(role=>!order.includes(role.id)&&canEdit(role));
-  const dirty=order.join()!==assigned.filter(id=>valid.has(id)).join();
+  const dirty=order.join('\n')!==base;
+  const conflicted=dirty&&draft?.base!==base;
 
   function change(ids:string[]) {
     setError(false);
-    setDraft(ids);
+    setDraft({ids,base:dirty?draft?.base??base:base});
   }
   function move(id:string,before?:string) {
     if(id===before)return;
@@ -35,7 +38,7 @@ export function MemberRoleEditor({roles,assigned,canEdit,save}:Props) {
   }
   function pointerDown(event:PointerEvent<HTMLButtonElement>,id:string,active:boolean) {
     suppress.current=false;
-    if(!event.isPrimary||event.button!==0||busy)return;
+    if(!event.isPrimary||event.button!==0||busy||conflicted)return;
     gesture.current={id,pointer:event.pointerId,x:event.clientX,y:event.clientY,active:false,assigned:active,row:event.currentTarget};
   }
   function pointerMove(event:PointerEvent<HTMLDivElement>) {
@@ -88,11 +91,15 @@ export function MemberRoleEditor({roles,assigned,canEdit,save}:Props) {
     });
   }
   function chip(role:ServerRole,active:boolean) {
-    return <button key={role.id} type="button" disabled={busy||!canEdit(role)}
+    return <button key={role.id} type="button" disabled={busy||conflicted||!canEdit(role)}
       aria-pressed={active} data-role-chip={role.id} onPointerDown={event=>pointerDown(event,role.id,active)}
-      onClick={()=>{if(suppress.current){suppress.current=false;return}change(active?order.filter(id=>id!==role.id):[...order,role.id])}}
-      className="covo-member-role-chip" style={{borderColor:active?role.color:undefined}}>
-      <Grip size={13} aria-hidden="true"/><i style={{background:role.color}}/><span>{role.name}</span>
+      onClick={event=>{
+        const dragged=suppress.current;
+        suppress.current=false;
+        if(dragged&&event.detail!==0)return;
+        change(active?order.filter(id=>id!==role.id):[...order,role.id]);
+      }} className="covo-role-chip covo-member-role-chip">
+      <Grip size={13} aria-hidden="true"/><span className="covo-role-dot" style={{backgroundColor:role.color}}/><span>{role.name}</span>
       {active?<Check className="lucide-check" size={12} aria-hidden="true"/>:<Plus size={12} aria-hidden="true"/>}
     </button>;
   }
@@ -103,9 +110,10 @@ export function MemberRoleEditor({roles,assigned,canEdit,save}:Props) {
     </div></section>
     {available.length>0&&<section><h4>未付与</h4><div className="covo-member-role-chips">{available.map(role=>chip(role,false))}</div></section>}
     {dirty&&<div className="covo-member-role-actions">
-      {error&&<span role="alert">保存に失敗しました</span>}
+      {conflicted?<span role="alert">編集中にロールが更新されました。取り消してからやり直してください。</span>:
+        error&&<span role="alert">保存に失敗しました</span>}
       <button type="button" className="covo-secondary" disabled={busy} onClick={()=>{setDraft(undefined);setError(false)}}>取り消す</button>
-      <button type="button" className="covo-primary" disabled={busy} onClick={()=>{
+      <button type="button" className="covo-primary" disabled={busy||conflicted} onClick={()=>{
         setBusy(true);setError(false);
         save(order,ok=>{setBusy(false);if(ok)setDraft(undefined);else setError(true)});
       }}>{busy?'保存中…':'割り当てを保存'}</button>

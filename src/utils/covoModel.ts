@@ -191,8 +191,8 @@ export function hasServerPermission(
     return Boolean(stored.administrator || stored[permission]);
   }
 
-  if (getMemberServerRoles(server, uid).some((role) => role.permissions.administrator)) return true;
-  if (permission === 'manageRoles') return getMemberServerRoles(server, uid).some((role) => role.delegation && role.permissions.manageRoles);
+  if (getRankedMemberRoles(server, uid).some((role) => role.permissions.administrator)) return true;
+  if (permission === 'manageRoles') return getRankedMemberRoles(server, uid).some((role) => role.delegation && role.permissions.manageRoles);
 
   const roleIds = server.memberRoles?.[uid] ?? [];
   const roles = server.roles ?? [];
@@ -212,12 +212,12 @@ export function canModerateServerMember(server: Server | undefined, actorId: str
       && serverRoleRank(server, actorId) > serverRoleRank(server, targetId))));
 }
 
-export function serverRoleRank(server: Server, uid: string): number {
-  return getMemberServerRoles(server, uid)[0]?.position ?? -1;
+export function serverRoleRank(server: RoleDirectory<RankedServerRole>, uid: string): number {
+  return getRankedMemberRoles(server, uid)[0]?.position ?? -1;
 }
 
 export function serverRoleManagementRank(server: Server, uid: string): number {
-  return getMemberServerRoles(server, uid).find(role=>role.delegation&&role.permissions.manageRoles)?.position??0;
+  return getRankedMemberRoles(server, uid).find(role=>role.delegation&&role.permissions.manageRoles)?.position??0;
 }
 
 export function canEditServerRole(server: Server, uid: string, role: ServerRole): boolean {
@@ -256,9 +256,10 @@ export function compareServerRolePriority(a: RankedServerRole, b: RankedServerRo
 type RoleDirectory<Role extends RankedServerRole> = {
   roles?: readonly Role[];
   memberRoles?: Record<string, string[]>;
+  memberRoleOrder?: Record<string, string[]>;
 };
 
-export function getMemberServerRoles<Role extends RankedServerRole>(
+function getRankedMemberRoles<Role extends RankedServerRole>(
   server: RoleDirectory<Role> | undefined,
   uid: string,
 ): Role[] {
@@ -266,9 +267,19 @@ export function getMemberServerRoles<Role extends RankedServerRole>(
   const ids = server.memberRoles?.[uid] ?? [];
   if (ids.length === 0) return [];
   const idSet = new Set(ids);
-  return server.roles
-    .filter((r) => idSet.has(r.id))
-    .sort(compareServerRolePriority);
+  return server.roles.filter(role => idSet.has(role.id)).sort(compareServerRolePriority);
+}
+
+export function getMemberServerRoles<Role extends RankedServerRole>(
+  server: RoleDirectory<Role> | undefined,
+  uid: string,
+): Role[] {
+  const ranked = getRankedMemberRoles(server, uid);
+  const saved = server?.memberRoleOrder?.[uid];
+  if (!saved?.length) return ranked;
+  const order = new Map(saved.map((id, index) => [id, index]));
+  const position = (id: string) => order.get(id) ?? Number.MAX_SAFE_INTEGER;
+  return ranked.sort((a, b) => position(a.id) - position(b.id));
 }
 
 export function getMemberTopRole<Role extends RankedServerRole>(

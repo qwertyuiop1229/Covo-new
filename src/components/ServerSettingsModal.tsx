@@ -1058,10 +1058,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
                 {memberList.map((member) => {
                   const isTargetOwner = server.ownerId === member.id;
                   const isSelf = member.id === myUid;
-                  const targetRoles = getMemberServerRoles(server, member.id);
-                  const assignedOrder = server.memberRoleOrder?.[member.id] ?? [];
-                  const assigned = [...assignedOrder.filter(id=>targetRoles.some(role=>role.id===id)),
-                    ...targetRoles.map(role=>role.id).filter(id=>!assignedOrder.includes(id))];
+                  const assigned = getMemberServerRoles(server, member.id).map(role => role.id);
                   const targetIsAdmin = hasServerPermission(server, member.id, 'administrator');
                   const canEditTargetRoles = canManageRoles && (isOwner || (!isSelf && !isTargetOwner && !targetIsAdmin && roleManagementRank > serverRoleRank(server, member.id)));
                   const canKickTarget = canModerateServerMember(server, myUid, member.id);

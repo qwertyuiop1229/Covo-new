@@ -994,6 +994,7 @@ export function covoReducer(state: CovoState, action: CovoAction): CovoState {
           return {
             ...s,
             memberRoles: nextMemberRoles,
+            memberRoleOrder: { ...s.memberRoleOrder, [action.userId]: uniqueRoleIds },
             memberPermissions: nextMemberPermissions,
           };
         }),

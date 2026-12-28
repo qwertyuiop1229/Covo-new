@@ -1721,15 +1721,10 @@ export const UserProfilePopout: React.FC<{
                         {serverRoles.map((r) => (
                           <span
                             key={r.id}
-                            className="px-2 py-0.5 rounded text-[11px] font-medium border flex items-center gap-1.5"
-                            style={{
-                              backgroundColor: 'var(--dc-bg-sidebar)',
-                              borderColor: `${r.color}55`,
-                              color: 'var(--dc-text-primary)',
-                            }}
+                            className="covo-role-chip"
                           >
                             <span
-                              className="w-2 h-2 rounded-full shrink-0"
+                              className="covo-role-dot"
                               style={{ backgroundColor: r.color }}
                             />
                             <span>{r.name}</span>

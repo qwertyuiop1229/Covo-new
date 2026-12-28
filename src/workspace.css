@@ -247,11 +247,17 @@
 .covo-member-role-editor h4 { margin-bottom:4px; color:var(--dc-text-secondary); font-size:11px; font-weight:650; }
 .covo-member-role-chips { display:flex; flex-wrap:wrap; align-items:center; gap:5px; min-height:34px; padding:4px; border:1px solid var(--dc-border-subtle); border-radius:7px; }
 .covo-member-role-chips > span { padding:2px 5px; font-size:11px; color:var(--dc-text-secondary); }
-.covo-member-role-chip { position:relative; display:inline-flex; align-items:center; gap:4px; min-height:27px; padding:3px 6px; border:1px solid var(--dc-border-subtle); border-radius:6px; background:var(--dc-bg-sidebar); font-size:11px; touch-action:none; cursor:grab; -webkit-touch-callout:none; }
+.covo-role-chip {
+  display:inline-flex; align-items:center; gap:5px; min-width:0; min-height:23px; padding:2px 7px;
+  border:1px solid var(--dc-border-subtle); border-radius:8px; background:var(--dc-bg-sidebar);
+  color:var(--dc-text-primary); font-size:11px; font-weight:500; line-height:1.35;
+}
+.covo-role-dot { flex:0 0 auto; width:10px; height:10px; border-radius:50%; }
+.covo-member-role-chip { position:relative; min-height:27px; touch-action:none; cursor:grab; -webkit-touch-callout:none; }
+.covo-member-role-chip svg { color:var(--dc-text-secondary); }
 .covo-member-role-chip:hover { background:var(--dc-bg-elevated); }
 .covo-member-role-chip:disabled { cursor:default; opacity:.7; }
 .covo-member-role-chip[data-role-dragging] { z-index:10; pointer-events:none; box-shadow:0 4px 14px #0005; }
-.covo-member-role-chip i { width:7px; height:7px; border-radius:50%; }
 .covo-member-role-actions { display:flex; flex-wrap:wrap; gap:6px; justify-content:flex-end; align-items:center; }
 .covo-member-role-actions span { font-size:11px; color:var(--dc-red); }
 .covo-draft-quality-menu { position:relative; }

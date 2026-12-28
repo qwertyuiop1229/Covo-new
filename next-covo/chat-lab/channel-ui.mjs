@@ -121,12 +121,6 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
   const r=await call('channel',{room:s.room,cmd:on===undefined?'activity':'like',epoch:s.epoch,client,seq:l.seq,seen,on});
   if(!live()||state!==s||!options.isConnected)return;
   if(r.error||r.id!==l.id){options.remove();return load(s.room)}
-  if(!delta){
-   clearTimeout(s.timeoutEnd);
-   if(result.remaining>0)s.timeoutEnd=setTimeout(()=>{
-    if(state===s&&live()&&!document.hidden)void run(()=>load(room));
-   },result.remaining*1000+100);
-  }
   if(seen)s.sent=Math.max(s.sent,seen);
   options.replaceChildren();
   const info=document.createElement('small');
@@ -172,6 +166,12 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
   const seen=(!edit&&!before&&!delta)?pending(s):undefined;
   let result=initialHistory??(delta?{revision:s.revision,epoch:s.epoch,since:s.since,role:s.role,page:[delta.row],last:delta.row.seq}:await call('channel',{room,push:true,seen,cursors:Date.now()>=(s.nextCursors??0),cmd:post?'publish':'history',client,post,...edit,revision:s.revision,epoch:s.epoch,since:s.since,after:before?0:s.after,before}));
   if(!live()||state!==s)return;
+  if(!delta){
+   clearTimeout(s.timeoutEnd);
+   if(result.remaining>0)s.timeoutEnd=setTimeout(()=>{
+    if(state===s&&live()&&!document.hidden)void run(()=>load(room));
+   },result.remaining*1000+100);
+  }
   if(result.error){
    if(result.error==='changed'){
     hint.textContent='メンバーか端末が変わりました。内容を確認してもう一度送信してください。';
@@ -245,13 +245,29 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
     action(chat,'ピン留め一覧',()=>s.panel.hidden?pins(s):s.panel.hidden=true);
     chat.append(s.panel);
    }
-   if(!chat.parentElement.renderThread)s.more=action(chat,'以前の投稿を表示',()=>load(room,{before:s.first}));
    s.observer?.disconnect();
    s.observer=new IntersectionObserver(entries=>{
     if(!live()||state!==s||document.hidden||!document.hasFocus())return;
     for(const e of entries)if(e.isIntersecting&&e.intersectionRatio>=0.75&&e.target.isConnected)mark(s,Number(e.target.dataset.seq));
    },{threshold:0.75});
    s.log=document.createElement('div');s.log.setAttribute('role','log');
+   if(!chat.parentElement.renderThread){
+    const log=s.log;
+    let lastTop=0,loading=false;
+    function nearStart(){
+     if(loading||state!==s||s.log!==log||document.hidden||!navigator.onLine||!s.older||!s.first||log.scrollTop>log.clientHeight)return;
+     loading=true;
+     const before=s.first;
+     void run(async()=>{
+      if(state===s&&s.log===log&&s.first===before)await load(room,{before});
+     }).finally(()=>{loading=false});
+    }
+    log.addEventListener('scroll',()=>{
+     if(log.scrollTop<lastTop)nearStart();
+     lastTop=log.scrollTop;
+    },{passive:true});
+    log.addEventListener('wheel',e=>{if(e.deltaY<0)nearStart()},{passive:true});
+   }
    const note=document.createElement('small');note.style.display='block';note.style.color='var(--muted)';
    note.textContent='投稿をタップすると操作できます。最新100件・ピン留め・返信元を除き、7日後から自動で削除します。';
    if(!chat.parentElement.renderThread)chat.append(note);
@@ -285,7 +301,6 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
    });
    if(s.role!=='reader')await attachmentPicker(s,hint,action);
   }
-  if(s.more){s.more.hidden=!s.older;s.more.style.display=s.older?'':'none'}
   const panel=chat.parentElement;
   if(panel.renderThread){
    const valid=()=>state===s&&live()&&s.log?.isConnected;
