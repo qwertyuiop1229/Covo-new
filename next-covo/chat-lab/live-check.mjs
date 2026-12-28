@@ -24,6 +24,19 @@ export async function testLive(origin,pin,protectedUi){
  let attempts=0,stopAttempts=0,admissionOffline=false,pendingGuild;
  assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
  const worker=source('live-worker.mjs').replaceAll('\r\n','\n').replace('https://covo-talk.web.app',origin)
+ .replace('   const targets=new Map();',`   if(new URL(req.url).pathname==='/test-expire-channel'){
+    const {uid,room}=await req.json();
+    let expired=0;
+    for(const ws of this.state.getWebSockets()){
+     const session=ws.deserializeAttachment();
+     if(session?.uid!==uid||session.room!==room)continue;
+     ws.serializeAttachment({...session,until:0});
+     expired++;
+    }
+    return Response.json(expired);
+   }
+   const targets=new Map();`)
+ .replace("  const signals=env.SIGNALS.get(env.SIGNALS.idFromName('covo-next-chat-v1'));",m=>m+"\n  if(new URL(req.url).pathname==='/test-expire-channel')return signals.fetch(req);")
  .replace('   const notices=[];\n   const store=', '   let presenceMetrics;\n   const notices=[];\n   const store=')
  .replace('    const friends=await presenceAudience(store,s.uid);',`    const start=performance.now(),reads=store.reads;
     const friends=await presenceAudience(store,s.uid);
@@ -74,7 +87,11 @@ export async function testLive(origin,pin,protectedUi){
  const db=await mf.getD1Database('DIRECT');
  const schema=(source('direct.sql')+'\n'+source('direct-freeze.sql')+'\n'+source('direct-history.sql')+'\n'+source('direct-archive.sql')+'\n'+source('guild.sql')+'\n'+source('channel.sql')+'\n'+source('channel-retention.sql')+'\n'+source('channel-replies.sql')+'\n'+source('channel-activity.sql')+'\n'+source('reaction-mask.sql')+'\n'+source('channel-receipt-version.sql')+'\n'+source('channel-receipt-dedup.sql')+'\n'+source('channel-files.sql')+'\n'+source('channel-mls.sql')+'\n'+source('dm-retention.sql')).replace(/^--.*$/gm,'');
  await db.batch(schema.split(/;\s*(?=ALTER |CREATE |DROP |INSERT INTO policy|$)/).filter(q=>q.trim()).map(q=>db.prepare(q)));
- return {previous,holdGuildResume:()=>{
+ return {previous,expireChannel:async (uid,room)=>{
+  const response=await mf.dispatchFetch(endpoint+'/test-expire-channel',{method:'POST',headers:{Origin:origin},body:JSON.stringify({uid,room})});
+  assert.equal(response.status,200);
+  assert.ok(await response.json()>0,'No active channel subscription to expire');
+ },holdGuildResume:()=>{
   assert.equal(pendingGuild,undefined);
   const hold=pendingGuild={entered:Promise.withResolvers(),done:Promise.withResolvers()};
   return {entered:hold.entered.promise,release(){

@@ -1726,16 +1726,10 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
     await mail.getByRole('log').getByText('回線復帰の計測 4',{exact:true}).waitFor();
     return {history:guildView.history, sent:response.request().postDataJSON().activeGuild.history};
    };
-   // The first attempt may carry the previous observation. That write
-   // intentionally uses full history before version reuse is available.
-   let empty=await reconnectWithoutNewPosts(()=>true);
-   if(empty.sent.seen){
-    assert.ok(empty.history.cursors.length>0);
-    empty=await reconnectWithoutNewPosts(()=>true);
-   }
+   const empty=await reconnectWithoutNewPosts(()=>true);
    assert.deepEqual(empty.history.page,[]);
    assert.equal(empty.history.reset,false);
-   assert.ok(empty.history.cursors.length>0);
+   if(empty.sent.seen||empty.sent.receiptVersion===null)assert.ok(empty.history.cursors.length>0);
    const version=empty.history.receiptVersion;
    assert.ok(Number.isSafeInteger(version));
    const repeat=await reconnectWithoutNewPosts(history=>history.receiptVersion===version);
@@ -1743,6 +1737,61 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
    assert.equal(repeat.history.cursors,undefined);
    assert.equal(repeat.history.receiptVersion,version);
    console.log('Empty reconnect retained history and read receipts');
+   await mail.bringToFront();
+   const requestIsCatchUp=request=>{
+    if(request.method()!=='POST'||request.url()!==endpoint)return false;
+    const body=request.postDataJSON();
+    return body.op==='channel'&&body.cmd==='history'&&body.room===target&&body.emptyDelta===true;
+   };
+   const resumeHistory=Promise.withResolvers();
+   let held=false;
+   const holdCatchUp=async route=>{
+    if(requestIsCatchUp(route.request())&&!held){
+     held=true;
+     await resumeHistory.promise;
+    }
+    return route.fallback();
+   };
+   await mail.route(endpoint,holdCatchUp);
+   const firstRequest=mail.waitForRequest(requestIsCatchUp);
+   const firstCatchUp=mail.waitForResponse(response=>requestIsCatchUp(response.request()));
+   void firstRequest.catch(()=>{});
+   void firstCatchUp.catch(()=>{});
+   try{
+    await liveTest.expireChannel(owner,target);
+    await post(g,'再認可の新着 1');
+    await firstRequest;
+    const trailing=mail.waitForResponse(response=>requestIsCatchUp(response.request())&&
+     response.request().postDataJSON().after>repeat.sent.after);
+    void trailing.catch(()=>{});
+    const secondPost=g.waitForResponse(response=>{
+     const request=response.request();
+     if(request.method()!=='POST'||request.url()!==endpoint)return false;
+     const body=request.postDataJSON();
+     return body.op==='channel'&&body.cmd==='publish'&&body.room===target;
+    });
+    void secondPost.catch(()=>{});
+    await post(g,'再認可の新着 2');
+    assert.equal((await (await secondPost).json()).page.length,1);
+    // Observe live delivery without generating a new local read marker.
+    await mail.evaluate(()=>{document.hasFocus=()=>false});
+    resumeHistory.resolve();
+    const first=await (await firstCatchUp).json();
+    assert.equal(first.page.length,2);
+    assert.ok(Number.isSafeInteger(first.receiptVersion));
+    const repeatedResponse=await trailing;
+    const repeated=await repeatedResponse.json();
+    assert.equal(repeatedResponse.request().postDataJSON().receiptVersion,first.receiptVersion);
+    assert.deepEqual(repeated.page,[]);
+    assert.equal(repeated.cursors,undefined);
+    await mail.getByRole('log').getByText('再認可の新着 2',{exact:true}).waitFor();
+    await checkAuthorReceipt();
+    console.log('Expired channel caught two live posts, then skipped unchanged history and receipt snapshots');
+   }finally{
+    resumeHistory.resolve();
+    await mail.unroute(endpoint,holdCatchUp);
+    await mail.evaluate(()=>{delete document.hasFocus});
+   }
    const setRole=role=>liveTest.db.batch([
     liveTest.db.prepare('UPDATE members SET role=? WHERE room=? AND uid=?').bind(role,target,owner),
     liveTest.db.prepare('UPDATE guilds SET rev=rev+1 WHERE id=?').bind(target)

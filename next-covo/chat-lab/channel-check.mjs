@@ -1017,24 +1017,41 @@ await isolated(async(store,mf,restart)=>{
   const populated=await api(a,'history',{...caughtUp,after:beforeBurst.last,emptyDelta:true});
   assert.equal(populated.page.length,4);
   assert.ok(populated.cursors.some(cursor=>cursor.uid===extra.s.uid));
-  const withReceipt=await api(a,'history',{...caughtUp,emptyDelta:true,seen:full.last});
+  const withReceipt=await api(a,'history',{...caughtUp,emptyDelta:true,receiptVersion:null,seen:full.last});
   assert.ok(withReceipt.cursors.some(cursor=>cursor.uid===a.s.uid&&cursor.seq===full.last));
-  // Establish each client's receipt snapshot, then reconnect the same
-  // 60 devices with no intervening writes. Compare real response bytes.
-  const sessions=await Promise.all(peers.map(peer=>api(peer,'history',{...caughtUp,emptyDelta:true,receiptVersion:null})));
+  assert.ok(Number.isSafeInteger(withReceipt.receiptVersion));
+  // A reauthorization can catch new posts before a trailing hint runs.
+  // The trailing fetch can reuse the snapshot from that populated history.
+  const sessions=await Promise.all(peers.map(peer=>api(peer,'history',{...caughtUp,after:beforeBurst.last,emptyDelta:true,receiptVersion:null})));
+  assert.ok(sessions.every(view=>view.page.length===4&&view.cursors.length>0));
   const versions=sessions.map(view=>view.receiptVersion);
   assert.ok(versions.every(Number.isSafeInteger));
   const unchanged=[];
-  for(const reuse of [false,true]){
+  for(const path of ['full','receiptSnapshot','reuse']){
+   const reuse=path==='reuse';
    store.reset();
    const start=performance.now();
-   const views=await Promise.all(peers.map((peer,index)=>api(peer,'history',{...caughtUp,emptyDelta:true,
+   const views=await Promise.all(peers.map((peer,index)=>api(peer,'history',{...caughtUp,emptyDelta:path!=='full',
     ...(reuse?{receiptVersion:versions[index]}:{})})));
    assert.ok(views.every(view=>view.page.length===0&&(reuse?view.cursors===undefined:view.cursors.length>0)));
-   unchanged.push({reads:store.reads,writes:store.writes,bytes:bytes(views),ms:Math.round(performance.now()-start)});
+   unchanged.push({path,reads:store.reads,writes:store.writes,bytes:bytes(views),ms:Math.round(performance.now()-start)});
   }
-  assert.ok(unchanged[1].reads<unchanged[0].reads&&unchanged[1].bytes<unchanged[0].bytes);
-  console.log('unchanged receipt reconnect',JSON.stringify(unchanged));
+  assert.ok(unchanged[2].reads<unchanged[1].reads&&unchanged[2].bytes<unchanged[0].bytes);
+  assert.ok(unchanged[1].reads<unchanged[0].reads);
+  assert.ok(unchanged.every(result=>result.writes===0));
+  console.log('60-device unchanged reauthorization catch-up',JSON.stringify(unchanged));
+  const restricted=peers.find(peer=>peer.s.uid!==a.s.uid);
+  const knownReceipt={...caughtUp,emptyDelta:true,receiptVersion:versions[0]};
+  await run('INSERT INTO team_timeout VALUES(?,?,unixepoch()+120)',room,restricted.s.uid);
+  try{
+   const view=await api(restricted,'history',knownReceipt);
+   assert.equal(view.role,'reader');
+   assert.ok(view.remaining>0);
+   assert.equal(view.cursors,undefined);
+  }finally{await run('DELETE FROM team_timeout WHERE server=? AND uid=?',room,restricted.s.uid)}
+  const restored=await api(restricted,'history',knownReceipt);
+  assert.notEqual(restored.role,'reader');
+  assert.equal(restored.remaining,0);
   store.reset();
   assert.ok((await dispatch(store,()=>{},users[4].s,{op:'channel',cmd:'seen',room,epoch:full.epoch,seen:full.last})).ok);
   assert.equal(store.writes,2);

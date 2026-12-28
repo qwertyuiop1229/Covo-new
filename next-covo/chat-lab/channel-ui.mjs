@@ -30,7 +30,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
   // position is already in s.seen, so re-observing alone will skip it.
   if(s.refreshOnFocus){
    s.refreshOnFocus=false;
-   void run(async()=>{if(state===s&&live())await load(s.room)});
+   void run(async()=>{if(state===s&&live())await load(s.room,{catchUp:true})});
   }
   if(pending(s))scheduleReceipt(s);
   for(const row of viewport.querySelectorAll('[data-seq]')){
@@ -114,7 +114,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
   // is in flight. Its committed cursor may already be in that history.
   if(delta.resync&&Number.isSafeInteger(delta.after)&&delta.after>0&&delta.after<=s.after&&
    delta.epoch===s.epoch&&delta.revision===s.revision)return;
-  return load(s.room);
+  return load(s.room,{catchUp:true});
  }
  // Record a committed sibling receipt as it arrives, even if the render
  // queue is busy. Only the exact active room and permission epoch qualify.
@@ -208,16 +208,19 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
   try{return await loadThread(room,options)}
   finally{delete chat.dataset.nextLoading}
  }
+ function catchUpFields(s){
+  return s?.after?{compactKeys:true,emptyDelta:true,receiptVersion:s.receiptVersion??null}:{};
+ }
  function historyRequest(room){
   const s=state?.room===room?state:undefined;
   return {room,push:true,epoch:s?.epoch,since:s?.since,revision:s?.revision,after:s?.after??0,
-   seen:s?pending(s):undefined,compactKeys:Boolean(s?.after)||undefined,emptyDelta:Boolean(s?.after)||undefined,receiptVersion:s?.after?s.receiptVersion??null:undefined,cursors:Date.now()>=(s?.nextCursors??0)};
+   seen:s?pending(s):undefined,...catchUpFields(s),cursors:Date.now()>=(s?.nextCursors??0)};
  }
- async function loadThread(room,{post,before,around,floor,scan,forward,edit,delta,initialHistory,initialSeen}={}){
+ async function loadThread(room,{post,before,around,floor,scan,forward,edit,delta,catchUp,initialHistory,initialSeen}={}){
   if(state?.room!==room){close();state={room,local,lines:[],readCursors:new Map(),after:0,seen:0,sent:0}}
   const s=state;
   const seen=initialHistory?initialSeen:(!edit&&!before&&!delta)?pending(s):undefined;
-  let result=initialHistory??(delta?{revision:s.revision,epoch:s.epoch,since:s.since,role:s.role,page:[delta.row],last:delta.row.seq}:await call('channel',{room,push:true,seen,cursors:before?'page':Date.now()>=(s.nextCursors??0),cmd:post?'publish':'history',client,post,...edit,revision:s.revision,epoch:s.epoch,since:s.since,after:before?0:s.after,before,around,floor,scan,compactKeys:!!before||undefined,forward}));
+  let result=initialHistory??(delta?{revision:s.revision,epoch:s.epoch,since:s.since,role:s.role,page:[delta.row],last:delta.row.seq}:await call('channel',{room,push:true,seen,cursors:before?'page':Date.now()>=(s.nextCursors??0),cmd:post?'publish':'history',client,post,...edit,revision:s.revision,epoch:s.epoch,since:s.since,after:before?0:s.after,before,around,floor,scan,compactKeys:!!before||undefined,forward,...(catchUp?catchUpFields(s):{})}));
   if(!live()||state!==s)return;
   if(!delta&&!before&&!post&&!edit)s.refreshOnFocus=false;
   if(!delta){
@@ -313,7 +316,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
    s.gaps=[...s.gaps.filter(([lo])=>lo>=cut),[0,cut]];
    s.first=cut;s.older=true;
   }
-  if(append&&result.more)return load(room);
+  if(append&&result.more)return load(room,{catchUp});
   if(!s.log?.isConnected||s.role!==result.role){
    s.role=result.role;chat.replaceChildren();
    if(!chat.parentElement.renderThread){

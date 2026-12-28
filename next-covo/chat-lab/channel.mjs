@@ -44,12 +44,14 @@ export async function channel(store,notify,s,p){
  const run=(...args)=>store.run(...args);
  const self=[room,uid,device,pub];
  const access='SELECT * FROM channel_roster WHERE room=? AND uid=? AND device=? AND pub=? AND NOT EXISTS(SELECT 1 FROM guild_channel_types WHERE id=channel_roster.room)';
- const resumeProbe=cmd==='history'&&p.emptyDelta===true&&!p.seen&&!p.overview&&p.cursors!=='page'&&
+ const liveHistory=cmd==='history'&&!p.before&&!p.around&&!p.floor&&!p.scan&&!p.forward&&p.cursors!=='page';
+ const useReceiptVersion=liveHistory&&p.receiptVersion!==undefined;
+ const resumeProbe=liveHistory&&p.emptyDelta===true&&!p.seen&&!p.overview&&
   Number.isSafeInteger(p.after)&&p.after>0&&Number.isSafeInteger(p.revision)&&
   Number.isSafeInteger(p.epoch)&&Number.isSafeInteger(p.since);
  // A single SQLite snapshot proves device access and that the history
  // cursor is current. Only then project the still-live read positions.
- const receiptVersionSql=p.receiptVersion===undefined?'NULL':`CASE WHEN caughtUp THEN
+ const receiptVersionSql=!useReceiptVersion?'NULL':`CASE WHEN caughtUp THEN
     coalesce((SELECT version FROM channel_receipt_version WHERE room=candidate.room),0)
    END`;
  const [me]=resumeProbe?await run(`WITH actor AS MATERIALIZED (${access}),
@@ -74,7 +76,7 @@ export async function channel(store,notify,s,p){
  if(!me)return denied;
  const {epoch,since,role}=me;
  if(me.caughtUp)return {scanKeys:undefined,contextEnd:undefined,rights:me.rights??0,guildRevision:undefined,
-  ...(p.receiptVersion!==undefined?{receiptVersion:me.receiptVersion}:{}),
+  ...(useReceiptVersion?{receiptVersion:me.receiptVersion}:{}),
   cursors:me.positions===null?undefined:historyCursors(JSON.parse(me.positions)),epoch,since,role,remaining:me.remaining,revision:me.revision,
   reset:false,roster:undefined,poolJoin:undefined,page:[],first:undefined,last:undefined,more:false};
  if(cmd==='art')return artwork(run,p,me);
@@ -217,18 +219,21 @@ export async function channel(store,notify,s,p){
    ${receiptSources}
    WHERE s.room=? AND s.observed>=? AND EXISTS(${access} AND epoch=?)`;
  const cursorArgs=[...(pageOnly?[]:[epoch,'$."'+device+'"']),room,since,...self,epoch];
- let rows,positions,rights,guildRevision;
+ let rows,positions,rights,guildRevision,receiptVersion;
  // Mutations that replace a window must include the same reader proof as
  // opening it. An edit advances channel_versions and clears client cursors.
  if(cmd==='history'||edit||cmd==='publish'&&reset){
   const q=(sql,...args)=>store.db.prepare(sql).bind(...args);
+  // Return the marker from the same D1 batch as the full receipt snapshot.
+  // A catch-up that actually found posts can still skip a subsequent unchanged read.
+  const versionColumn=useReceiptVersion?', coalesce((SELECT version FROM channel_receipt_version WHERE room=?),0) receiptVersion':'';
   const rightsQuery=p.overview===true&&room.startsWith('srv/')
-    ?q('SELECT (SELECT rights FROM art_rights WHERE uid=? AND room=?) rights,rev AS guildRevision FROM guilds WHERE id=?',uid,room,room)
-    :q('SELECT rights FROM art_rights WHERE uid=? AND room=coalesce((SELECT server FROM team_channels WHERE id=?),?)',uid,room,room);
+    ?q('SELECT (SELECT rights FROM art_rights WHERE uid=? AND room=?) rights,rev AS guildRevision'+versionColumn+' FROM guilds WHERE id=?',uid,room,room,...(useReceiptVersion?[room]:[]))
+    :q('SELECT (SELECT rights FROM art_rights WHERE uid=? AND room=coalesce((SELECT server FROM team_channels WHERE id=?),?)) rights'+versionColumn,uid,room,room,...(useReceiptVersion?[room]:[]));
   const [history,receipts,permissions]=await store.readBatch([
    q(historySql,...historyArgs),q(cursorSql,...cursorArgs),rightsQuery
   ]);
-  rows=history;positions=receipts;rights=permissions[0]?.rights??0;guildRevision=permissions[0]?.guildRevision;
+  rows=history;positions=receipts;rights=permissions[0]?.rights??0;guildRevision=permissions[0]?.guildRevision;receiptVersion=permissions[0]?.receiptVersion;
  }else{
   rows=await run(historySql,...historyArgs);
   if(cmd==='publish'&&p.cursors)positions=await run(cursorSql,...cursorArgs);
@@ -267,5 +272,5 @@ export async function channel(store,notify,s,p){
  const cursors=pageOnly?undefined:historyCursors(positions);
  const target=seek&&readable.find(row=>row.id===p.around);
  const contextEnd=target?Math.min(before,target.seq+16):undefined;
- return {scanKeys,contextEnd,rights,guildRevision,cursors,epoch,since,role,remaining:me.remaining,revision,reset,roster:epoch===p.epoch?undefined:roster,poolJoin:cmd==='history'&&epoch!==p.epoch?true:undefined,page:readable,first:page[0]?.seq,last,more:rows.length>limit};
+ return {scanKeys,contextEnd,rights,guildRevision,cursors,...(receiptVersion===undefined?{}:{receiptVersion}),epoch,since,role,remaining:me.remaining,revision,reset,roster:epoch===p.epoch?undefined:roster,poolJoin:cmd==='history'&&epoch!==p.epoch?true:undefined,page:readable,first:page[0]?.seq,last,more:rows.length>limit};
 }
