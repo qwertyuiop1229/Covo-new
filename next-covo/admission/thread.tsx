@@ -144,13 +144,10 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
   lock(true);failed.current=undefined;fail(false);setAwaitingUpload(false);
   try{
    if(automatic&&row.thumbnail&&Date.now()>=thumbnailRetryAt.current){
-    const thumb=await row.thumbnail(controller.signal).catch(reason=>{
-     // A preview can be absent during upload or skipped by the storage budget.
-     if(!controller.signal.aborted&&reason instanceof Error&&reason.message==='access'){
-      thumbnailRetryAt.current=Date.now()+15000;
-     }
-    });
+    const thumb=await row.thumbnail(controller.signal).catch(()=>undefined);
     if(controller.signal.aborted||!button.current?.isConnected)return;
+    // A preview can be absent during upload or skipped by the storage budget.
+    if(!thumb)thumbnailRetryAt.current=Date.now()+15000;
     if(thumb){
      const source=await decodeSource(thumb,true,controller.signal);
      if(source){
@@ -203,8 +200,12 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
    }
   }
   const io=new IntersectionObserver(entries=>{
+   if(document.hidden||!entries.some(e=>e.isIntersecting)){
+    cancelAutomatic();
+    return;
+   }
    cancelScheduled();
-   if(document.hidden||!navigator.onLine||!entries.some(e=>e.isIntersecting))return;
+   if(navigator.onLine===false)return;
    if(!address.current&&!smallAddress.current&&!request.current&&!failed.current)timer=window.setTimeout(()=>{
     if(!document.hidden)cancelQueued=queuePreview(async()=>{if(!document.hidden)await load(true)});
    },450);

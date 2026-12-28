@@ -33,7 +33,7 @@ const visibility = () => {
   schedule();
 };
 
-export function LastOnline({ seconds, compact = false }: { seconds: number; compact?: boolean }) {
+export function LastOnline({ seconds, compact = false, inline = false }: { seconds: number; compact?: boolean; inline?: boolean }) {
   const captured = seconds * 1000;
   const [now, setNow] = useState(Date.now);
   const [label] = relative(Math.max(0, Math.floor((now - captured) / 1000)));
@@ -53,7 +53,7 @@ export function LastOnline({ seconds, compact = false }: { seconds: number; comp
       schedule();
     };
   }, [captured]);
-  return <time className={`block text-[11px] leading-tight text-[var(--dc-text-muted)] ${compact ? 'ml-auto shrink-0 whitespace-nowrap' : 'truncate'}`}
+  return <time className={inline ? 'shrink-0 whitespace-nowrap' : `block text-[11px] leading-tight text-[var(--dc-text-muted)] ${compact ? 'ml-auto shrink-0 whitespace-nowrap' : 'truncate'}`}
     dateTime={new Date(captured).toISOString()} title={'最終オンライン ' + absolute.format(captured)}>
     {compact ? label : label + 'にオンライン'}
   </time>;

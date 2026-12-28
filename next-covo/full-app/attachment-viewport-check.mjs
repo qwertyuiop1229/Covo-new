@@ -10,7 +10,7 @@ const entry=`
  const report=window.transfer={starts:0,aborts:0,completed:0};
  const missing=location.search==='?missing';
  const burst=location.search==='?burst';
- const image=()=>new Blob([Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jS9sAAAAASUVORK5CYII='),c=>c.charCodeAt(0))]);
+ const image=()=>new Blob([Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMwz1sKAAIqAUvrH2RjAAAAAElFTkSuQmCC'),c=>c.charCodeAt(0))],{type:'image/png'});
  const pending=new Map();
  if(burst){
   report.requested=[];
@@ -24,7 +24,7 @@ const entry=`
     pending.set(i,resolve);
     signal.addEventListener('abort',()=>reject(signal.reason),{once:true});
    })})): [{seq:1,id:'image',mine:false,name:'friend',body:'sample.png',read:[],likes:[],
-   thumbnail:missing?async()=>{++report.thumbnail;throw Error('access')}:undefined,
+   thumbnail:missing?async()=>{++report.thumbnail;return undefined}:undefined,
    open:signal=>new Promise((resolve,reject)=>{
     ++report.starts;
     if(report.starts===1){
@@ -105,14 +105,24 @@ for(const engine of [chromium,webkit]){
   await tiles.last().waitFor();
   await page.waitForFunction(()=>window.transfer.requested.length===2);
   const started=await page.evaluate(()=>window.transfer.requested);
-  const [hidden,manual]=[0,1,2,3].filter(id=>!started.includes(id));
-  await page.getByRole('button',{name:'プレビュー burst-'+hidden+'.png'}).evaluate(el=>{el.style.transform='translateX(-200vw)'});
-  const other=page.getByRole('button',{name:'プレビュー burst-'+manual+'.png'});
+  const [hidden,remaining]=[0,1,2,3].filter(id=>!started.includes(id));
+  await page.getByRole('button',{name:'プレビュー burst-'+hidden+'.png'}).evaluate(el=>new Promise(resolve=>{
+   const observer=new IntersectionObserver(([entry])=>{
+    if(entry.isIntersecting)return;
+    observer.disconnect();
+    resolve();
+   });
+   observer.observe(el);
+   el.style.transform='translateX(-200vw)';
+  }));
+  const other=page.getByRole('button',{name:'プレビュー burst-'+remaining+'.png'});
+  await page.evaluate(ids=>ids.forEach(window.completeImage),started);
+  await page.waitForFunction(id=>window.transfer.requested.includes(id),remaining);
+  await page.evaluate(id=>window.completeImage(id),remaining);
+  await other.locator('img').waitFor();
   await other.click();
-  await page.waitForFunction(id=>window.transfer.requested.includes(id),manual);
-  await page.evaluate(ids=>ids.forEach(window.completeImage),[...started,manual]);
-  await page.getByRole('dialog',{name:'burst-'+manual+'.png'}).locator('img').waitFor();
-  assert.deepEqual(await page.evaluate(()=>window.transfer.requested),[...started,manual]);
+  await page.getByRole('dialog',{name:'burst-'+remaining+'.png'}).locator('img').waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.transfer.requested),[...started,remaining]);
   console.log(engine.name()+': scroll cancellation, visibility retry and 3 of 4 image requests after canceling one queued preview.');
  }finally{await browser.close()}
 }

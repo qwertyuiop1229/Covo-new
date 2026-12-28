@@ -11,11 +11,14 @@ const { outputFiles: [fixture] } = await build({
     import { ColorPaletteButton, ColorPaletteField } from '../../src/components/RoleColorPalette';
     import { MemberList } from '../../src/components/MemberList';
     import { LastOnline } from '../../src/components/LastOnline';
+    import { UserProfilePopout } from '../../src/components/ModalsAndPopovers';
     const roles = [{id:'blue',name:'部員',color:'#3388cc'},{id:'pink',name:'先輩',color:'#cc3399'}];
     function Panel() {
       const [assigned, setAssigned] = useState(['blue']);
       const [color,setColor] = useState('#949cf7');
       const [picker,setPicker] = useState(0);
+      const [profileStatus,setProfileStatus] = useState('offline');
+      const [showProfile,setShowProfile] = useState(false);
       const seen=Math.floor(Date.now()/1000)-7*60;
       const users={
         long:{id:'long',displayName:'長い表示名'.repeat(12),status:'offline',lastOnlineAt:seen,customStatus:'ステータスメッセージ'},
@@ -24,10 +27,17 @@ const { outputFiles: [fixture] } = await build({
         lower:{id:'lower',displayName:'オンライン下位',status:'online'},
         unknown:{id:'unknown',displayName:'記録なし',status:'offline'},
       };
+      const profile={...users.long,username:'handle'.repeat(10),customStatus:undefined,
+        status:profileStatus==='unknown'?'offline':profileStatus,
+        lastOnlineAt:profileStatus==='unknown'?undefined:seen-3600};
       const state={users,theme:'light',activeServerId:'server',servers:[{id:'server',ownerId:'long',
         memberIds:['long','short','unknown','lower','higher'],roles:[{id:'rank-1',name:'下位グループ',position:1,hoist:true},{id:'rank-2',position:2}],
         memberRoles:{lower:['rank-1'],higher:['rank-2']}}]};
-      return <><div id="member-fixture"><MemberList state={state} width={200} onSelectUser={()=>{}} />
+      window.setProfileStatus=setProfileStatus;
+      return <><button onClick={()=>setShowProfile(true)}>プロフィールを開く</button>
+        {showProfile&&<UserProfilePopout userId="long" rect={new DOMRect(335,600,24,24)}
+          state={{...state,users:{...users,long:profile},friends:[]}} dispatch={()=>{}} onClose={()=>setShowProfile(false)}/>}
+        <div id="member-fixture"><MemberList state={state} width={200} onSelectUser={()=>{}} />
         <div id="friend-time"><LastOnline seconds={seen}/></div></div><ColorPaletteButton key={picker} label="カスタムロールカラー" color={color} onChange={setColor}/><form>
         <ColorPaletteField name="color" defaultValue="#949CF7" label="フォームの色"/>
         <button type="button" onClick={event=>window.formColor=new FormData(event.currentTarget.form).get('color')}>フォーム値を確認</button>
@@ -39,6 +49,11 @@ const { outputFiles: [fixture] } = await build({
     createRoot(document.querySelector('main')).render(<Panel/>);
   ` },
   bundle: true, jsx: 'automatic', write: false, format: 'iife',
+  define: {
+    __COVO_AUTH__: JSON.stringify({apiKey:'fixture',projectId:'demo-covo-profile'}),
+    'import.meta.env':'{}',
+    'import.meta.glob':'window.fixtureGlob',
+  },
 });
 const css = readFileSync(new URL('../../src/workspace.css', import.meta.url), 'utf8');
 
@@ -46,9 +61,11 @@ for (const engine of [chromium, webkit]) {
   const browser = await engine.launch();
   try {
     const page = await browser.newPage({ viewport: { width: 375, height: 680 }, hasTouch: true });
+    page.on('pageerror', error => console.error(error));
     await page.setContent('<main style="--dc-border-subtle:#42454b;--dc-bg-sidebar:#292b30;--dc-text-primary:#f2f3f5"></main>');
     await page.addStyleTag({ content: readFileSync(new URL('../site/shell.css', import.meta.url), 'utf8') });
     await page.addStyleTag({ content: css + '\n#member-fixture aside {display:block;position:static;height:auto}' });
+    await page.evaluate(() => { window.fixtureGlob = () => ({}); });
     await page.addScriptTag({ content: fixture.text });
     const trigger=page.getByRole('button',{name:'カスタムロールカラー'});
     const palette = page.getByRole('button', { name: 'カスタムカラーをパレットで選ぶ' });
@@ -122,6 +139,17 @@ for (const engine of [chromium, webkit]) {
     await blue.press('Space');
     await save.click();
     assert.deepEqual(await page.evaluate(() => window.saves), [['pink', 'blue']]);
+    await page.getByRole('button',{name:'プロフィールを開く'}).click();
+    const profile=page.getByRole('dialog',{name:/のプロフィール/});
+    assert.equal(await profile.locator('time').textContent(),'1時間前にオンライン');
+    const profileBounds=await profile.boundingBox(),timeBounds=await profile.locator('time').boundingBox();
+    assert.ok(timeBounds.x>=profileBounds.x && timeBounds.x+timeBounds.width<=profileBounds.x+profileBounds.width);
+    await page.evaluate(()=>window.setProfileStatus('online'));
+    await profile.getByText('オンライン',{exact:true}).waitFor();
+    assert.equal(await profile.locator('time').count(),0);
+    await page.evaluate(()=>window.setProfileStatus('unknown'));
+    await profile.getByText('オフライン',{exact:true}).waitFor();
+    assert.equal(await profile.locator('time').count(),0);
     console.log(engine.name() + ': neutral role chips, concurrent changes, cancellation and one confirmed save');
   } finally {
     await browser.close();

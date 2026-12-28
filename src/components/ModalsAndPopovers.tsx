@@ -61,6 +61,7 @@ import {
   type InvitePreview,
 } from '../services/covoService';
 import { AvatarWithStatus } from './AvatarWithStatus';
+import { LastOnline } from './LastOnline';
 import { Tooltip } from './Tooltip';
 import { useAnimatedValue } from './AnimatedPresence';
 
@@ -1534,6 +1535,7 @@ export const UserProfilePopout: React.FC<{
   isExiting?: boolean;
 }> = ({ userId, rect, state, dispatch, onClose, isExiting = false }) => {
   const user = state.users[userId];
+  const lastOnlineAt = user?.status === 'offline' ? user.lastOnlineAt : undefined;
   const [quickDm, setQuickDm] = useState('');
   const popoutRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number }>(() => {
@@ -1673,8 +1675,14 @@ export const UserProfilePopout: React.FC<{
                   </span>
                 )}
               </div>
-              <div className="text-xs text-[var(--dc-text-muted)]">
-                @{user.username} · {getStatusLabelJa(user.status)}
+              <div className="flex items-baseline gap-1.5 text-xs text-[var(--dc-text-muted)]">
+                <span className="min-w-0 truncate" title={`@${user.username}`}>@{user.username}</span>
+                <span aria-hidden="true">·</span>
+                {lastOnlineAt ? (
+                  <LastOnline seconds={lastOnlineAt} inline />
+                ) : (
+                  <span className="shrink-0">{getStatusLabelJa(user.status)}</span>
+                )}
               </div>
             </div>
 
