@@ -35,9 +35,9 @@ import {attributes,load,useDisplay} from './display';
 
 type Gap={cursor:string;load():Promise<boolean>;forward():Promise<boolean>};
 type Row={gap?:Gap,actor?:string,id:string,seq:number,readSeq?:number,mine:boolean,name:string,body:string,reply?:string,read:string[],likes:string[],pinned?:boolean,
- posted?:number,pending?:boolean,open?:(signal?:AbortSignal)=>Promise<Blob>,thumbnail?:(signal?:AbortSignal)=>Promise<Blob>,remove?:()=>Promise<boolean>,pin?:()=>void,batch?:string,album?:Row[],masks?:[string,number][],react?:(bit:number,on:boolean)=>Promise<boolean>};
+ posted?:number,pending?:boolean,uploading?:string,open?:(signal?:AbortSignal)=>Promise<Blob>,thumbnail?:(signal?:AbortSignal)=>Promise<Blob>,remove?:()=>Promise<boolean>,pin?:()=>void,batch?:string,album?:Row[],masks?:[string,number][],react?:(bit:number,on:boolean)=>Promise<boolean>};
 type Model={history?:HistorySource,older?:PreviousPage,nameColors?:Record<string,string|undefined>,profiles?:Record<string,Partial<User>|undefined>,loadPins?:PinPageSource,archive?:LegacyHistorySource,backup?:()=>void,retry?:()=>void,decryptFailed?:boolean,recoveryNote?:string,rights?:number,manage?:boolean,epoch?:number,art?:ExpressionScope["call"],title?:string,nav?:(name:string)=>void,uid:string,room:string,direct:boolean,me:string,selfName?:string,peer?:{uid:string;name:string;profile?:Partial<User>},readThrough?:number,rows:Row[],locked:boolean,observer:IntersectionObserver,
- send?:(body:string,files:File[],reply?:string,id?:string,attachmentStatus?:true | ((position:number,total:number)=>void))=>Promise<boolean|'pending'|'attachments-sent'>,waiting:boolean};
+ send?:(body:string,files:File[],reply?:string,id?:string,attachmentStatus?:true | ((position:number,total:number)=>void))=>Promise<boolean|'pending'|'attachments-sent'>,waiting:boolean,attachmentWarning?:string,waitingFiles?:{name:string,remove:()=>void}[]};
 function createAutomaticPreviews(){
  const pending=new Set<()=>Promise<void>>();
  let active=0;
@@ -103,6 +103,7 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
  const [url,set]=useState(''),[busy,lock]=useState(false),[broken,fail]=useState(false);
  const [thumbnailUrl,setThumbnail]=useState('');
  const [opened,show]=useState(false),[ready,setReady]=useState(false);
+ const [awaitingUpload,setAwaitingUpload]=useState(false);
  useEffect(()=>{if(opened&&!dialog.current?.open)dialog.current?.showModal()},[opened]);
  const dialog=useRef<HTMLDialogElement>(null),button=useRef<HTMLButtonElement>(null);
  const request=useRef<{controller:AbortController;automatic:boolean}|null>(null);
@@ -140,7 +141,7 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
   if(request.current||address.current||!row.open)return;
   const controller=new AbortController();
   const current=request.current={controller,automatic};
-  lock(true);failed.current=undefined;fail(false);
+  lock(true);failed.current=undefined;fail(false);setAwaitingUpload(false);
   try{
    if(automatic&&row.thumbnail&&Date.now()>=thumbnailRetryAt.current){
     const thumb=await row.thumbnail(controller.signal).catch(reason=>{
@@ -169,7 +170,11 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
    if(image&&!cached)imageCache.put(row,false,blob);
    showSource(source,false);
    if(image&&!automatic)show(true);
-  }catch{if(!controller.signal.aborted){failed.current=automatic?'automatic':'manual';fail(true)}}finally{
+  }catch(error){if(!controller.signal.aborted){
+   failed.current=automatic?'automatic':'manual';
+   setAwaitingUpload(error instanceof Error&&error.message==='attachment-pending');
+   fail(true);
+  }}finally{
    if(request.current===current){request.current=null;lock(false)}
   }
  }
@@ -247,7 +252,7 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
    }}/>:null}</>:'プレビュー'}
   </button>
   {!image&&<div className="flex items-center gap-2"><span className="truncate">{row.body}</span>{url&&<a href={url} download={row.body} aria-label="保存する"><Download size={16}/></a>}</div>}
-  {broken&&<p role="status">開けませんでした。{!url&&<button type="button" onClick={()=>void load()}>再試行</button>}</p>}
+  {broken&&<p role="status">{awaitingUpload?'添付の準備ができていません。':'開けませんでした。'}{!url&&<button type="button" onClick={()=>void load()}>再試行</button>}</p>}
   {url&&image&&opened&&<dialog onClose={()=>show(false)} ref={dialog} className="covo-attachment-preview covo-photo-viewer" aria-label={row.body}
     onCancel={e=>{e.preventDefault();closePhotoViewer(e.currentTarget)}} onClick={dismissPhotoBackdrop}>
    <header className="covo-photo-viewer-header"><h2 className="flex-1 truncate text-sm font-semibold">{row.body}</h2>
@@ -457,6 +462,16 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
   warn('');sendText(sticker);setSticker(undefined);
   if(!matchMedia('(any-pointer: coarse)').matches)focusChatComposer(input.current);
  }
+ function waitingAttachmentDraft(){
+  if(busy||!m.waitingFiles?.length)return null;
+  return <section aria-label="再開を待っている添付" className="covo-draft-attachments w-full min-w-0">
+   <p role="status" className="text-xs text-[var(--dc-text-secondary)]">{m.attachmentWarning||'送信ボタンを押すと添付の送信を再開します。'}</p>
+   {m.waitingFiles.map((file,index)=><div className="covo-thread-attachment-retry" key={index}>
+    <span className="min-w-0 flex-1 truncate">{file.name}</span>
+    <button type="button" className="covo-icon" aria-label={file.name+' の送信を取り消す'} onClick={file.remove}><X size={14}/></button>
+   </div>)}
+  </section>;
+ }
  function stickerDraft(){
   return sticker&&<div className="covo-sticker-draft w-full">
    <button type="button" aria-label="選んだスタンプを送信" onClick={sendSticker} disabled={disabled||m.waiting}>
@@ -620,7 +635,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
       </header>}
       <div className="covo-receipted-content" data-image-preview={image||undefined}>
        <MessageContent row={r} observer={m.observer} image={image}>
-        {r.open?<Media key={r.id} row={r} queuePreview={queuePreview} imageCache={imageCache}/>:<p className="covo-message-body whitespace-pre-wrap break-words">{scope?<ServerExpressionText scope={scope} text={r.body}/>:<ChatEmojiText text={r.body}/>}</p>}
+        {r.uploading?<span className="covo-thread-attachment-pending">{r.uploading}</span>:r.open?<Media key={r.id} row={r} queuePreview={queuePreview} imageCache={imageCache}/>:<p className="covo-message-body whitespace-pre-wrap break-words">{scope?<ServerExpressionText scope={scope} text={r.body}/>:<ChatEmojiText text={r.body}/>}</p>}
        </MessageContent>
        <div className="covo-thread-meta">
         {!r.pending&&r.mine&&<ReadReceipt readers={r.read} profiles={profiles} group={!m.direct}/>}
@@ -706,6 +721,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
   {m.send&&<form className="relative covo-composer mx-4 my-4 flex flex-wrap items-center gap-2 sm:mx-6" onSubmit={e=>{e.preventDefault();void submit()}}>
    {reply&&<SecureReplyDraft name={target?.name} cancel={()=>answer(undefined)}/>}
    {stickerDraft()}
+   {waitingAttachmentDraft()}
    <AttachmentBatchDraft draft={batch} disabled={disabled}/>
    <AttachmentBatchPicker draft={batch} disabled={disabled||m.waiting}/>
    <EmojiComposer expressionScope={scope} ref={input} setValue={setDraft} rows={1} enterKeyHint={prefs.appSettings.enterToSend?"send":"enter"} aria-label={m.direct?'メッセージ':'一般のメッセージ'} className="covo-field covo-message-input min-w-0 flex-1" maxLength={reply||files.length?1900:2000}

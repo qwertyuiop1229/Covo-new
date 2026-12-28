@@ -1,6 +1,6 @@
 import {arrival,draftSignal,carry,receiptInterval,typingFallback,observeTyping,fullIndicator,receiptOffset} from './channel-traffic.mjs';
 import {prepareChannel} from './channel-auto.mjs';
-import {sender,downloadFor,attachmentPicker,attachmentView,upload} from './channel-file-ui.mjs';
+import {sender,downloadFor,attachmentPicker,attachmentView,upload,attachmentPending,uploadingAttachment} from './channel-file-ui.mjs';
 import {fileInfo,label} from './media-file.mjs';
 import {changes} from './channel-window.mjs';
 import {sealPost,openPost,postKeyCache} from './channel-crypto.mjs';
@@ -156,7 +156,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
    if(ticket!==s.flush)return;
    s.flush=null;
    const seen=pending(s);
-   if(!seen||!live()||s!==state||document.hidden||!navigator.onLine)return;
+   if(!seen||!live()||s!==state||document.hidden||navigator.onLine===false)return;
    let r;
    try{r=await call('channel',{room:s.room,cmd:'seen',push:true,seen,epoch:s.epoch,client})}
    catch(error){
@@ -443,8 +443,9 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
       if(!valid()||result.epoch!==s.epoch)throw Error('changed');
       return {entries,next:result.more?result.first:undefined};
      },
-     decryptFailed:s.lines.some(l=>!l.valid),waiting:!!s.files?.length,send:canSend?sender(s,valid,run,()=>s.repaint()):undefined,
+     decryptFailed:s.lines.some(l=>!l.valid),...attachmentPending(s,valid,run),send:canSend?sender(s,valid,run,()=>s.repaint()):undefined,
      rows:s.lines.map(l=>({...l,gap:gaps.get(l.id),name:nickname(l.actor)||l.name,read:[...l.read],likes:[...l.likes],seq:l.valid?l.seq:0,
+      uploading:uploadingAttachment(s,l.id),
       open:l.payload?downloadFor(s,l,call,valid):undefined,
       thumbnail:l.payload?downloadFor(s,l,call,valid,true):undefined,
       pin:l.valid&&manage?()=>run(async()=>{if(valid())await load(room,{edit:{cmd:'pin',id:l.id,on:!l.pinned}})}):undefined,

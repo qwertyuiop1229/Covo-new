@@ -818,6 +818,7 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
  console.log('shell encrypted roundtrip, reload, requests',before,'idle 0',liveTest?count():JSON.stringify(host.metrics()));
  await verifySticker(g,mail,true);
  if(process.env.COVO_ATTACHMENT_CHECK==='1')await verifyMediaTransport(g,mail,liveTest, process.env.COVO_STORAGE_ACTIONS==='1'?reviewer:undefined);
+ if(process.env.COVO_ATTACHMENT_RACE==='1')await verifyAttachmentRace(g,mail);
  if(process.env.COVO_RESUME==='1'){
   let lists=0;
   const measure=r=>{if(r.method()==='POST'&&new URL(r.url()).port==='8795'){
@@ -2892,6 +2893,45 @@ async function cropImage(editor){
 }
 
 let videoSample;
+async function verifyAttachmentRace(sender,recipient){
+ const endpoint='http://127.0.0.1:8795/direct';
+ const name='upload-race.png';
+ const release=Promise.withResolvers();
+ const intercepted=Promise.withResolvers();
+ const isFile=(request,cmd)=>{
+  if(request.method()!=='POST'||request.url()!==endpoint)return false;
+  const header=request.headers()['x-file'];
+  const p=header?JSON.parse(header):request.postDataJSON();
+  return p?.op==='file'&&p.cmd===cmd&&p.part===0;
+ };
+ const intercept=async route=>{
+  if(!isFile(route.request(),'put'))return route.fallback();
+  intercepted.resolve();
+  await release.promise;
+  return route.continue();
+ };
+ await sender.route(endpoint,intercept);
+ try{
+  const waiting=recipient.waitForResponse(response=>isFile(response.request(),'get')&&response.status()===202,{timeout:15000});
+  void waiting.catch(()=>{});
+  await sender.locator('input[type=file][multiple]').last().setInputFiles({name,mimeType:'image/png',
+   buffer:readFileSync(new URL('../../public/covo-splash-mark.png',import.meta.url))});
+  await sender.getByRole('button',{name:'添付の画質'}).click();
+  await sender.getByRole('button',{name:'オリジナル',exact:true}).click();
+  await sender.locator('.covo-send').click();
+  await Promise.race([intercepted.promise,waiting]);
+  await sender.getByText('添付を送信中',{exact:true}).waitFor();
+  assert.equal(await sender.getByRole('button',{name:'送信待ちから外す'}).count(),0);
+  await waiting;
+  release.resolve();
+  for(const page of [sender,recipient]){
+   const preview=page.getByRole('button',{name:'プレビュー '+name,exact:true});
+   await preview.locator('img').waitFor();
+   assert.equal(await page.getByText('開けませんでした。',{exact:false}).count(),0);
+  }
+  console.log('DM attachment pending, retry and live preview passed on both devices');
+ }finally{release.resolve();await sender.unroute(endpoint,intercept)}
+}
 async function verifyMediaTransport(sender,recipient,liveTest,operator){
  const downloads=new Map();
  const previewGets=new Map();

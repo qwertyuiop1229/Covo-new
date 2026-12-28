@@ -81,15 +81,27 @@ export async function channelFiles(store,kv,install=true,dm=false,{thumbnails=fa
    }
    if(!(await run(thumbnail?read+activeOriginal:read,s.device,s.uid,s.pub,...args)).length){await remove(tag);throw Error('denied')}
   },
-  async get(s,room,id,slot,part){
+  async get(s,room,id,slot,part,reportAvailability=false){
    validate(slot,part);
    const args=[s.device,s.uid,s.pub,room,id,slot,part];
    const query=part===-1?read+activeOriginal:read;
    const [item]=await run(query,...args);
-   if(!item)throw Error('denied');
-   const data=await kv.get(item.tag,'arrayBuffer');
-   if(!data||(await run(query,...args))[0]?.tag!==item.tag)throw Error('denied');
-   return data;
+   if(item){
+    const data=await kv.get(item.tag,'arrayBuffer');
+    if((await run(query,...args))[0]?.tag!==item.tag)throw Error('denied');
+    if(data)return data;
+   }
+   if(reportAvailability){
+    const authorized=dm?`SELECT dm_posted posted FROM events t
+     JOIN access a ON a.room=t.room AND a.device=? AND a.uid=? AND a.pub=?
+     WHERE t.room=? AND t.id=? AND t.grouped=0 AND t.kind='post' AND t.wire<>'' AND a.frozen=0`:`
+     SELECT t.posted FROM channel_posts t JOIN channel_roster r ON r.room=t.room AND r.device=? AND r.uid=? AND r.pub=?
+     WHERE t.room=? AND t.id=? AND t.body<>'' AND t.epoch>=r.since AND json_extract(t.boxes,'$."'||r.device||'"') IS NOT NULL`;
+    const [grant]=await run(authorized,...args.slice(0,5));
+    if(grant&&part===-1)return null;
+    if(grant&&grant.posted>Math.floor(Date.now()/1000)-300)return undefined;
+   }
+   throw Error('denied');
   },
   async eraseBatch(uid){
    const rows=await run('SELECT tag,expires<=unixepoch() expired FROM next_erase_files WHERE uid=? LIMIT 17',uid);

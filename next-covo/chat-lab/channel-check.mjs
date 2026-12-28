@@ -1419,6 +1419,9 @@ await isolated(async(store,mf,restart)=>{
   const upload=i=>media.put(a.s,room,post.id,0,i,parts[i]);
   const uploadPreview=()=>media.put(a.s,room,post.id,0,-1,preview);
   await assert.rejects(uploadPreview(),/denied/);
+  assert.equal(await media.get(last.s,room,post.id,0,0,true),undefined);
+  assert.equal(await media.get(last.s,room,post.id,0,-1,true),null);
+  await assert.rejects(media.get({...last.s,pub:'different-device-key'},room,post.id,0,0,true),/denied/);
   await run("INSERT INTO media_usage VALUES('put',unixepoch()/86400,799)");
   const digest=Buffer.from(await crypto.subtle.digest('SHA-256',parts[0])).toString('hex');
   const status=(session=a.s,hash=digest)=>media.status(session,room,post.id,0,0,hash);

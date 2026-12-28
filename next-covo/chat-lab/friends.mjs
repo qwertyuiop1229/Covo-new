@@ -4,7 +4,7 @@ import {retryFinish} from '../admission/retry-finish.ts';
 import {decodeSecureMessageAction} from '../../src/utils/secureMessageActions.ts';
 import {roomCode} from '../full-app/history-key.ts';
 import {openPost} from './channel-crypto.mjs';
-import {downloadFor,sender,attachmentPicker,attachmentView,upload} from './channel-file-ui.mjs';
+import {downloadFor,sender,attachmentPicker,attachmentView,upload,attachmentPending,uploadingAttachment} from './channel-file-ui.mjs';
 import {fileInfo,label} from './media-file.mjs';
 import {guildUI} from './guild-ui.mjs';
 import {archiveFor} from './direct-archive.mjs';
@@ -179,7 +179,11 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   if(r.status===401&&live()&&user.auth.currentUser===user){await user.auth.signOut();throw Error('channelChanged')}
   if(r.status===403)throw Error('access');check(live()&&r.ok);
   if(op==='watch')return r.body.getReader();
-  if(op==='file'&&fields.cmd==='get')return r.arrayBuffer();
+  if(op==='file'&&fields.cmd==='get'){
+   if(r.status===202)throw Error('attachment-pending');
+   if(r.status===204)return null;
+   return r.arrayBuffer();
+  }
   const result=await r.json();
   const view=result.view??result;
   if(icons.size){
@@ -1044,7 +1048,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    const render=()=>{
     if(!active()||store.lines!==s.lines)return;
     input.disabled=!!s.pending;
-    panel.renderThread(log,{uid,title:peer.name,room:peer.room,epoch:s.epoch,direct:true,me:uid,profiles:{[uid]:me.profiles?.[uid]?.value},peer:{uid:peer.uid,name:peer.name,profile:me.profiles?.[peer.uid]?.value},readThrough:dm.confirmed??0,observer:reader,locked:!!s.pending,waiting:!!store.files.length,
+    panel.renderThread(log,{uid,title:peer.name,room:peer.room,epoch:s.epoch,direct:true,me:uid,profiles:{[uid]:me.profiles?.[uid]?.value},peer:{uid:peer.uid,name:peer.name,profile:me.profiles?.[peer.uid]?.value},readThrough:dm.confirmed??0,observer:reader,locked:!!s.pending,...attachmentPending(store,active,run),
      backup:store.backup,
      send:sender(store,active,run,()=>store.repaint?.()),
      rows:s.lines.map(line=>{
@@ -1056,6 +1060,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
        await draw(peer,await sync(peer));
       }),batch:fileInfo(line.body)?.batch,masks:(s.reactions??[]).filter(r=>r.post===line.id).map(r=>[r.uid,r.mask]),body:label(line.body),actor:line.mine?uid:peer.uid,name:line.mine?me.name:peer.name,
        read:line.mine&&line.seq<=seen(peer.uid)?[peer.uid]:[],likes,
+       uploading:uploadingAttachment(store,line.id),
        open:fileInfo(line.body)?downloadFor(store,{...line,payload:line.body},call,active):undefined,
        thumbnail:fileInfo(line.body)?.thumb?downloadFor(store,{...line,payload:line.body},call,active,true):undefined,
        react:(bit,on)=>mutate(async()=>{

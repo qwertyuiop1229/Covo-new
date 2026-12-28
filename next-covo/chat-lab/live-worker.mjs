@@ -834,7 +834,8 @@ export default {
     if(dm)await dispatch(store,()=>{},s,{...p,op:'dmAction',cmd:'file'});
     const files=await channelFiles(store,env.CHANNEL_MEDIA,false,dm,{thumbnails:true});
     if(p.cmd==='get'&&!fileHeader){
-     const part=await files.get(s,p.room,p.id,0,p.part);
+     const part=await files.get(s,p.room,p.id,0,p.part,p.availability===true);
+     if(part==null)return new Response(null,{status:part===null?204:202,headers});
      const kind=p.part===-1?'thumbnail':'original';
      try{env.MEDIA_METRICS?.writeDataPoint({indexes:[kind],doubles:[part.byteLength]})}catch{
       // Metrics are optional and cannot interrupt an attachment download.

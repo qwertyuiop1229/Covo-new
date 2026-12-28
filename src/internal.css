@@ -1178,3 +1178,19 @@ button.covo-notice-main { cursor:pointer; min-height:32px; display:grid; align-c
   font-size: 14px;
   font-weight: 600;
 }
+
+.covo-thread-attachment-pending {
+  display: inline-block;
+  padding: 8px 12px;
+  border: 1px solid var(--dc-border-subtle);
+  border-radius: 12px;
+  background: var(--dc-bg-elevated);
+  color: var(--dc-text-secondary);
+  font-size: 13px;
+}
+.covo-thread-attachment-retry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}

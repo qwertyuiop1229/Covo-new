@@ -27,7 +27,7 @@ export async function attachmentPicker(s,hint,action){
  tray.style.cssText='display:flex;gap:8px;overflow-x:auto;max-width:100%';
  const warning=document.createElement('p');
  warning.setAttribute('aria-live','polite');warning.hidden=true;
- s.warn=text=>{warning.textContent=text;warning.hidden=!text};
+ s.warn=text=>{s.attachmentWarning=text;warning.textContent=text;warning.hidden=rich||!text};
  const form=s.input.form;form.before(warning,tray,input);
  const button=document.createElement('button');button.type='button';button.textContent='＋';button.onclick=()=>input.click();form.append(button);button.setAttribute('aria-label','ファイルを添付');
  button.style.cssText='width:40px;flex:none';form.prepend(button);s.input.style.minWidth='0';
@@ -44,7 +44,10 @@ export async function attachmentPicker(s,hint,action){
  s.files=[];s.input.hasFiles=()=>s.files.length>0;
  function draw(){
   if(!s.files.length)s.warn('');
-  tray.style.display=rich&&!token?'none':'flex';tray.replaceChildren();button.disabled=!!token||s.files.length>=5;s.input.required=!s.files.length;
+  tray.replaceChildren();button.disabled=!!token||s.files.length>=5;s.input.required=!s.files.length;
+  tray.hidden=rich;
+  tray.style.display=rich?'none':'flex';
+  if(rich)return;
   for(const entry of s.files){
    const row=document.createElement('div');row.style.cssText='flex:0 0 120px;font-size:12px;overflow-wrap:anywhere;margin:6px 0';row.textContent=entry.file.name;
    tray.append(row);
@@ -80,6 +83,7 @@ export async function attachmentPicker(s,hint,action){
 }
 export async function upload(s,call,publish,live){
  if(!s.files.length)return;
+ s.warn?.('');
  const chunks=[],batch=crypto.randomUUID(),signal=AbortSignal.timeout(5000);
  // Keep the original array of parts readable by earlier clients after a reload.
  chunks.previews=[];
@@ -117,6 +121,17 @@ export async function upload(s,call,publish,live){
    const hash=await digest(part);
    await call('file',{cmd:'put',room:s.room,epoch:s.epoch,id:f.post.id,part:-1,digest:hash},AbortSignal.timeout(5000),part).catch(()=>{});
   }
+  if(f.file instanceof Blob){
+   // An edge can briefly miss freshly written KV objects. Reuse the
+   // sender's file once the original upload has been confirmed.
+   const recent=s.recentAttachments??=new Map();
+   recent.set(f.post.id,{file:f.file,epoch:s.epoch,until:Date.now()+300000});
+   let bytes=[...recent.values()].reduce((total,entry)=>total+entry.file.size,0);
+   for(const [id,entry] of recent){
+    if(bytes<=max&&entry.until>Date.now()&&entry.epoch===s.epoch)break;
+    recent.delete(id);bytes-=entry.file.size;
+   }
+  }
   s.lastFile=f.post.id;s.files.shift();await s.checkpoint();s.draw();
  }
 }
@@ -141,16 +156,36 @@ export function attachmentView(item,l,s,call,live){
 }
 
 const downloadsInProgress=new WeakMap();
+async function readAttachmentPart(call,fields,signal){
+ for(const wait of [0,1000,2500,6000]){
+  signal.throwIfAborted();
+  if(wait)await new Promise((resolve,reject)=>{
+   const done=()=>{signal.removeEventListener('abort',abort);resolve()};
+   const timer=setTimeout(done,wait);
+   function abort(){clearTimeout(timer);reject(signal.reason)}
+   signal.addEventListener('abort',abort,{once:true});
+  });
+  try{return await call('file',{cmd:'get',...fields,availability:true},signal)}
+  catch(error){if(error.message!=='attachment-pending'||wait===6000)throw error}
+ }
+}
 
+function recentAttachment(s,id){
+ const entry=s.recentAttachments?.get(id);
+ if(entry&&entry.epoch===s.epoch&&entry.until>Date.now())return entry.file;
+ s.recentAttachments?.delete(id);
+}
 export function downloadFor(s,line,call,valid,small=false){
  const info=fileInfo(line.payload);
- if(!info||small&&!info.thumb)return;
+ if(!info||small&&(!info.thumb||recentAttachment(s,line.id)))return;
  const epoch=s.epoch;
  const key=JSON.stringify([epoch,line.id,info.token,small]);
  return async(signal)=>{
   const check=()=>{if(!valid()||s.epoch!==epoch||!s.lines.some(row=>row.id===line.id))throw Error('membership')};
   signal?.throwIfAborted();
   check();
+  const local=!small&&recentAttachment(s,line.id);
+  if(local)return local;
   let downloads=downloadsInProgress.get(s);
   if(!downloads)downloadsInProgress.set(s,downloads=new Map());
   let job=downloads.get(key);
@@ -162,10 +197,10 @@ export function downloadFor(s,line,call,valid,small=false){
     if(small){
      const timeout=setTimeout(()=>controller.abort(new DOMException('Request timeout','TimeoutError')),5000);
      try{
-      const bytes=await call('file',{cmd:'get',room:s.room,epoch,id:line.id,part:-1},controller.signal);
+      const bytes=await call('file',{cmd:'get',room:s.room,epoch,id:line.id,part:-1,availability:true},controller.signal);
       controller.signal.throwIfAborted();
       check();
-      return openThumb(s.room,line.payload,bytes);
+      return bytes?openThumb(s.room,line.payload,bytes):undefined;
      }finally{clearTimeout(timeout)}
     }
     const parts=[];
@@ -173,7 +208,7 @@ export function downloadFor(s,line,call,valid,small=false){
      controller.signal.throwIfAborted();
      check();
      const timeout=setTimeout(()=>controller.abort(new DOMException('Request timeout','TimeoutError')),90000);
-     try{parts.push(await call('file',{cmd:'get',room:s.room,epoch,id:line.id,part:i},controller.signal))}
+     try{parts.push(await readAttachmentPart(call,{room:s.room,epoch,id:line.id,part:i},controller.signal))}
      finally{clearTimeout(timeout)}
     }
     controller.signal.throwIfAborted();
@@ -203,6 +238,24 @@ export function downloadFor(s,line,call,valid,small=false){
    release();
   }
  };
+}
+export function attachmentPending(s,valid,run){
+ const files=s.files??[];
+ return {
+  attachmentWarning:s.attachmentWarning,
+  waiting:files.length>0,
+  waitingFiles:files.map(entry=>({name:entry.file.name,remove:()=>run(async()=>{
+   if(!valid()||!s.files.includes(entry))return;
+   s.files.splice(s.files.indexOf(entry),1);
+   await s.checkpoint();
+   s.draw();
+   s.repaint?.();
+  })}))
+ };
+}
+export function uploadingAttachment(s,id){
+ if(s.files?.some(f=>(f.post?.id??f.attempt?.id??f.attemptId)===id))
+  return s.attachmentWarning?'添付の送信待ち':'添付を送信中';
 }
 export function sender(s,valid,run,refresh){
  const input=s.input,epoch=s.epoch;

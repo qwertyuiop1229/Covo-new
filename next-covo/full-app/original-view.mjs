@@ -13,7 +13,7 @@ function composer(s){
  .replace(/className=\{input \+ '[^']*covo-message-input[^']*'\}/,'className="covo-field covo-message-input min-w-0 flex-1"')
  .replace('onSticker={submitAction}','onSticker={setSticker}')
  .replace('onSticker={(value) => submitMessage(value, false, true)}','onSticker={setSticker}')
- .replace('<AttachmentBatchDraft','{stickerDraft()}<AttachmentBatchDraft')
+ .replace('<AttachmentBatchDraft','{stickerDraft()}{waitingAttachmentDraft()}<AttachmentBatchDraft')
  .replace('!fileDraft.files.length &&','!m.waiting && !sticker && !fileDraft.files.length &&')
  .replace(/<(ChatEmojiPicker|AttachmentBatchPicker)([^>]*?)disabled=\{/g,'<$1$2disabled={m.waiting || ')
  .replace('disabled={!!fileDraft.processing}', 'disabled={busy || !!fileDraft.processing}');
