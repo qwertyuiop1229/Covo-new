@@ -157,6 +157,33 @@ await isolated(async(store,mf,restart)=>{
  }
  const [a,phone,b,other]=users;
  await api(a,'create',{title:'一般'});
+ {
+  const counts=[];
+  for(const bundled of [false,true]){
+   const request={op:'guild',cmd:'show',room,client:'fixture',profileVersions:{}};
+   const history={room,after:0,cursors:true};
+   const standalone={op:'channel',cmd:'history',client:request.client,...history};
+   const requests=bundled?[{...request,history}]:[request,standalone];
+   store.reset();
+   const responses=[];
+   for(const payload of requests)responses.push(await dispatch(store,()=>{},a.s,payload));
+   const [overview,separatePage]=responses;
+   const page=bundled?overview.history:separatePage;
+   assert.ok(page&&!page.error);
+   const {history:_,...view}=overview;
+   const bytes=parts=>parts.reduce((total,part)=>total+Buffer.byteLength(JSON.stringify(part)),0);
+   counts.push({view,page,reads:store.reads,writes:store.writes,requestBytes:bytes(requests),responseBytes:bytes(responses)});
+  }
+  assert.deepEqual(counts[0].view,counts[1].view);
+  assert.deepEqual(counts[0].page,counts[1].page);
+  assert.ok(counts[1].reads<counts[0].reads);
+  assert.equal(counts[1].writes,counts[0].writes);
+  assert.ok(counts[1].requestBytes+counts[1].responseBytes<counts[0].requestBytes+counts[0].responseBytes);
+  console.log('server overview plus first history D1 and JSON bytes',counts.map(({view,page,...metrics})=>metrics));
+  const invalid=await api(a,'show',{history:{room:'chn/'+crypto.randomUUID()}});
+  assert.equal(invalid.history,undefined);
+  assert.equal((await api(b,'show',{history:{room}})).error,'membership');
+ }
  if(process.env.COVO_6_CHANNELS==='yes'){
   for(let i=1;i<30;i++)await run("INSERT INTO members VALUES(?,?,'member',1)",room,'user'+i);
   const measure=async receivers=>{
@@ -236,6 +263,16 @@ await isolated(async(store,mf,restart)=>{
  const send=(u,post)=>api(u,'publish',{post});
  const initial=await a.seal(first,'first');
  assert.equal((await send(a,initial)).page.length,1);
+ {
+  const current=await api(phone,'history');
+  const latest=current.page.at(-1).seq;
+  const history={room,epoch:current.epoch,since:current.since,revision:current.revision,after:latest,seen:latest,cursors:true};
+  const combined=await api(phone,'show',{history});
+  assert.equal(combined.history.page.length,0);
+  assert.equal(combined.history.roster,undefined);
+  assert.ok(combined.history.cursors.some(cursor=>cursor.uid===phone.s.uid&&cursor.seq===latest));
+  await run('DELETE FROM channel_seen WHERE room=? AND device=?',room,phone.s.device);
+ }
  const control=(user,cmd,id,view,on=true)=>api(user,cmd,{id,epoch:view.epoch,revision:view.revision,on});
  assert.equal((await control(a,'pin',initial.id,first)).page[0].pinned,1);
  assert.ok((await control(a,'remove',initial.id,first)).error);

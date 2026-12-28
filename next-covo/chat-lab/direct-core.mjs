@@ -41,6 +41,16 @@ export async function dispatch(store,notify,s,p){
   if(extra)return social(store,notify,s,p);
   if(p.op==='guild'){
    const result=await guild(store,notify,s,p);
+   if(p.cmd==='show'&&!result.error&&p.history){
+    const {room,epoch,since,revision,after,seen,cursors}=p.history;
+    const child=result.channels?.find(entry=>entry.id===room);
+    if(room===p.room||child&&[null,undefined,'text','announcement'].includes(child.kind)){
+     // The directory describes the selected channel. Its history still performs
+     // the same independent device, membership and history-cursor checks.
+     const history=await channel(store,notify,s,{room,cmd:'history',client:p.client,epoch,since,revision,after,seen,cursors});
+     return {...result,history};
+    }
+   }
    if(!p.view||['index','show'].includes(p.cmd)||result.error)return result;
    const index=['decline','leave'].includes(p.cmd);
    try{

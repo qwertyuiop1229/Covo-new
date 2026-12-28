@@ -497,7 +497,8 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  const canUseLiveDirectory=()=>home&&stream?.ready&&!dirty&&me?.name&&!me.child&&!me.replaced&&!restore&&!document.hidden&&navigator.onLine;
  function previous(){try{return JSON.parse(localStorage.getItem(lastKey))}catch{return null}}
  async function openNoticeChannel(target){
-  const view=await call('guild',{cmd:'show',room:target.server,client});
+  const history=servers.viewing(target.server,target.channel)?undefined:{room:target.channel,push:true,cursors:true};
+  const view=await call('guild',{cmd:'show',room:target.server,client,history});
   if(!live()||view.error||target.channel!==target.server&&!view.channels?.some(channel=>channel.id===target.channel))return false;
   current=roomShown=null;
   delete panel.dataset.dmView;
@@ -665,7 +666,8 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    throw error;
   }
  }
- async function refresh({resolvedNotice,selectedNotice}={}){
+ let startupRestoreTimer;
+ async function refresh({resolvedNotice,selectedNotice,skipStartupWait=false}={}){
   const cache=me?.profiles??{};
   const versions=Object.fromEntries(Object.entries(cache).slice(0,300).map(([id,v])=>[id,v.version]));
   const candidates=home&&dirty?await local.cachedChannels().catch(()=>[]):[];
@@ -740,11 +742,25 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    list.replaceChildren();
   }
   accessDenied=false;
-  if(!stream&&!document.hidden)void watch();
+  if(!stream&&!document.hidden){
+   const saved=restore&&home&&!skipStartupWait&&resolvedNotice===undefined&&!selectedNotice
+    &&!sessionStorage.getItem('next-notice')?previous():null;
+   void watch();
+   if(saved?.kind==='channel'&&guilds?.some(g=>!g.ticket&&g.room===saved.server)){
+    // The first socket snapshot refreshes the directory after subscribing.
+    // Let it restore the channel once, with a fallback for a slow connection.
+    clearTimeout(startupRestoreTimer);
+    startupRestoreTimer=setTimeout(()=>void run(async()=>{
+     if(restore&&!document.hidden&&navigator.onLine)await refresh({skipStartupWait:true});
+    }),600);
+    return;
+   }
+  }
   if(me.child)prepareConversations(me.rows.filter(row=>row.accepted&&!requested.has(row.room)).map(row=>row.room),true);
   if(me.preparing?.length)prepareConversations(me.preparing);
   if(home&&(restore||selectedNotice||sessionStorage.getItem('next-notice'))){
    const initial=restore&&!sessionStorage.getItem('next-notice');
+   clearTimeout(startupRestoreTimer);
    restore=false;
    const captured=resolvedNotice===undefined&&!selectedNotice?await notification():resolvedNotice;
    const notice=captured?takeNotice(captured):selectedNotice;
@@ -757,7 +773,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    }
    if(!current&&!servers.active&&target?.kind==='dm'&&!me.hiddenItems?.some(h=>h.room===target.thread&&!h.id)&&me.rows.some(x=>x.accepted&&x.room===target.thread))current=target.thread;
    else if(!notice&&!current&&!servers.active&&target?.kind==='channel'&&guilds?.some(g=>!g.ticket&&g.room===target.server)){
-    const view=await call('guild',{cmd:'show',room:target.server,client});
+    const view=await call('guild',{cmd:'show',room:target.server,client,history:{room:target.channel,push:true,cursors:true}});
     if(!view.error&&(target.channel===target.server||view.channels.some(x=>x.id===target.channel)))return servers.open(me,target.server,true,view,target.channel);
     remember(null);
    }
@@ -1258,7 +1274,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  const activityEvents=['pointerdown','pointermove','keydown','touchstart','wheel'];
  const activityOptions={passive:true,capture:true};
  for(const type of activityEvents)window.addEventListener(type,activity,activityOptions);
- const dispose=()=>{clearTimeout(presenceTimeout);for(const type of activityEvents)window.removeEventListener(type,activity,activityOptions);window.removeEventListener('focus',syncFocus);window.removeEventListener('blur',syncFocus);window.removeEventListener('next-notice',onNotice);window.removeEventListener('next-input',typing);unbind?.();home?.dispose();stop();observer.disconnect();document.removeEventListener('visibilitychange',visibility);window.removeEventListener('offline',stop);window.removeEventListener('online',online);window.removeEventListener('pagehide',stop);window.removeEventListener('pageshow',resume)};
+ const dispose=()=>{clearTimeout(startupRestoreTimer);clearTimeout(presenceTimeout);for(const type of activityEvents)window.removeEventListener(type,activity,activityOptions);window.removeEventListener('focus',syncFocus);window.removeEventListener('blur',syncFocus);window.removeEventListener('next-notice',onNotice);window.removeEventListener('next-input',typing);unbind?.();home?.dispose();stop();observer.disconnect();document.removeEventListener('visibilitychange',visibility);window.removeEventListener('offline',stop);window.removeEventListener('online',online);window.removeEventListener('pagehide',stop);window.removeEventListener('pageshow',resume)};
  const observer=new MutationObserver(()=>{if(!live())dispose()});observer.observe(box,{childList:true});
  window.addEventListener('focus',syncFocus);window.addEventListener('blur',syncFocus);
  document.addEventListener('visibilitychange',visibility);window.addEventListener('offline',stop);window.addEventListener('online',online);window.addEventListener('pagehide',stop);window.addEventListener('pageshow',resume);

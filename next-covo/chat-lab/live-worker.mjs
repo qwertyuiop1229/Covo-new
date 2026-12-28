@@ -551,7 +551,12 @@ export default {
    }
    const packet=notices.find(x=>x[3])?.[3];
    const receipt=fast&&p.cmd==='seen'&&packet?.change?.seen&&packet.change.actorUid===s.uid;
-   const bind=fast&&!result.error&&(receipt||(result.page&&((p.cmd==='history'&&(!s.link||version))||p.cmd==='publish')))?{renew:p.cmd!=='history',generation:version,uid:s.uid,device:s.device,client:p.client,room:p.room,epoch:receipt?packet.row.epoch:result.epoch,
+   const bundledHistory=p.op==='guild'&&p.cmd==='show'&&p.history?.push===true&&result.history?.page;
+   const watchRoom=bundledHistory?p.history.room:p.room;
+   const watchEpoch=bundledHistory?result.history.epoch:receipt?packet.row.epoch:result.epoch;
+   const bind=!result.error&&(bundledHistory&&(!s.link||version)||
+    fast&&(receipt||result.page&&(p.cmd==='history'&&(!s.link||version)||p.cmd==='publish')))?{
+    renew:!bundledHistory&&p.cmd!=='history',generation:version,uid:s.uid,device:s.device,client:p.client,room:watchRoom,epoch:watchEpoch,
     until:Math.min(Date.now()+240000,JSON.parse(atob(token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/'))).exp*1000)}:null;
    const ack=p.op==='dmAction'&&p.cmd==='seen'&&result.cursor?{uid:s.uid,room:p.room,seq:result.cursor}:undefined;
    const seq=p.op==='send'&&p.event.kind==='post'?result.seq:packet&&!packet.change?packet.row?.seq:0;

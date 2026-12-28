@@ -160,10 +160,15 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
   try{return await loadThread(room,options)}
   finally{delete chat.dataset.nextLoading}
  }
- async function loadThread(room,{post,before,edit,delta,initialHistory}={}){
+ function historyRequest(room){
+  const s=state?.room===room?state:undefined;
+  return {room,push:true,epoch:s?.epoch,since:s?.since,revision:s?.revision,after:s?.after??0,
+   seen:s?pending(s):undefined,cursors:Date.now()>=(s?.nextCursors??0)};
+ }
+ async function loadThread(room,{post,before,edit,delta,initialHistory,initialSeen}={}){
   if(state?.room!==room){close();state={room,local,lines:[],after:0,seen:0,sent:0}}
   const s=state;
-  const seen=(!edit&&!before&&!delta)?pending(s):undefined;
+  const seen=initialHistory?initialSeen:(!edit&&!before&&!delta)?pending(s):undefined;
   let result=initialHistory??(delta?{revision:s.revision,epoch:s.epoch,since:s.since,role:s.role,page:[delta.row],last:delta.row.seq}:await call('channel',{room,push:true,seen,cursors:Date.now()>=(s.nextCursors??0),cmd:post?'publish':'history',client,post,...edit,revision:s.revision,epoch:s.epoch,since:s.since,after:before?0:s.after,before}));
   if(!live()||state!==s)return;
   if(!delta){
@@ -415,6 +420,6 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
    }
   },1250);
   return true;
- },cancelTyping:room=>{if(state?.room===room){clearTimeout(state.typingTimer);state.typingUntil=0}},resumeReceipts,starting,prepare,push,load,close,changed:queue.changed};
+ },cancelTyping:room=>{if(state?.room===room){clearTimeout(state.typingTimer);state.typingUntil=0}},resumeReceipts,starting,prepare,push,load,close,historyRequest,changed:queue.changed};
 }
 function sameColor(mine){return mine?'color-mix(in srgb,#8692ff 65%,currentColor)':'var(--muted)'}

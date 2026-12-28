@@ -7,8 +7,8 @@ async function measureChatOpen(page,kind,open,marker){
   if(request.method()!=='POST'||!request.url().endsWith(':8795/direct'))return;
   const data=request.postDataJSON();
   const relevant=kind==='dm'?['list','pull'].includes(data.op):
-   data.op==='guild'&&data.cmd==='show'||data.op==='channel'&&data.cmd==='history';
-  if(relevant)calls.push({request,op:[data.op,data.cmd].filter(Boolean).join('/')});
+   data.op==='guild'&&data.cmd==='show'||data.op==='channel'&&data.cmd==='history'||kind==='server-resume'&&data.op==='list';
+  if(relevant)calls.push({request,op:data.op==='guild'&&data.history?'guild/show+history':[data.op,data.cmd].filter(Boolean).join('/')});
  };
  page.on('request',collect);
  const started=performance.now();
@@ -21,7 +21,7 @@ async function measureChatOpen(page,kind,open,marker){
  const result={kind,calls:calls.map(x=>x.op),requestBytes:calls.reduce((n,x)=>n+x.request.postDataBuffer().length,0),
   responseBytes:responses.reduce((n,bytes)=>n+bytes,0),visibleMs};
  console.log('chat open',JSON.stringify(result));
- assert.ok(calls.some(x=>x.op===(kind==='dm'?'pull':'channel/history')));
+ assert.ok(calls.some(x=>(kind==='dm'?['pull']:['channel/history','guild/show+history']).includes(x.op)));
  return result;
 }
 
@@ -1320,7 +1320,7 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
    await g.route(endpoint,rejectFirstHistory);
    try{
     const result=await measureChatOpen(g,'server',()=>channelLink.click(),marker);
-    assert.deepEqual(result.calls,['channel/history','guild/show','channel/history']);
+    assert.deepEqual(result.calls,['channel/history','guild/show+history']);
     assert.ok(denied);
     console.log('channel switch reloads server overview after membership rejection');
    }finally{await g.unroute(endpoint,rejectFirstHistory)}
@@ -1508,7 +1508,7 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
    await mail.route(endpoint,stale);
    try{
     const result=await measureChatOpen(mail,'server',()=>click(mail,serverTitle),marker);
-    assert.deepEqual(result.calls,['channel/history','guild/show','channel/history']);
+    assert.deepEqual(result.calls,['channel/history','guild/show+history']);
     console.log('server hop refreshes mismatched overview revision');
    }finally{await mail.unroute(endpoint,stale)}
    await click(mail,alternate);await alternatePost.waitFor();
@@ -1518,6 +1518,66 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
   await click(mail,'完全に削除する');
   await mail.locator('.dc-server-icon').and(mail.getByRole('button',{name:alternate,exact:true})).waitFor({state:'detached'});
   await click(mail,serverTitle);await marker.waitFor();
+ }
+ if(process.env.COVO_GUILD_HISTORY_TEST==='1'){
+  const serverTitle=(await mail.locator('.covo-server-title').innerText()).trim();
+  const original=mail.getByRole('log').getByText('サーバーテストB',{exact:true});
+  const baseline=process.env.COVO_GUILD_HISTORY_BASELINE==='1';
+  const opened=[],resumed=[];
+  for(let i=0;i<5;i++){
+   await mail.getByRole('button',{name:'ダイレクトメッセージ',exact:true}).first().click();
+   await original.waitFor({state:'hidden'});
+   const openResult=await measureChatOpen(mail,'server',()=>click(mail,serverTitle),original);
+   assert.deepEqual(openResult.calls,baseline?['guild/show','channel/history']:['guild/show+history']);
+   opened.push(openResult);
+   await mail.context().setOffline(true);
+   await mail.evaluate(()=>window.dispatchEvent(new Event('offline')));
+   const body='回線復帰の計測 '+i;
+   await post(g,body);
+   await g.getByRole('log').getByText(body,{exact:true}).waitFor();
+   const latest=mail.getByRole('log').getByText(body,{exact:true});
+   const result=await measureChatOpen(mail,'server-resume',()=>mail.context().setOffline(false),latest);
+   const expected=baseline?['list','guild/show','channel/history']:['list','guild/show+history'];
+   assert.deepEqual(result.calls.slice(0,expected.length),expected);
+   assert.ok(result.calls.slice(expected.length).every(op=>op==='channel/history'));
+   resumed.push(result);
+  }
+  for(const [kind,samples] of [['open',opened],['resume',resumed]]){
+   const median=field=>samples.map(sample=>sample[field]).sort((a,b)=>a-b)[2];
+   console.log('guild history '+kind+' median',JSON.stringify({samples:samples.length,calls:samples.map(sample=>sample.calls.length),
+    requestBytes:median('requestBytes'),responseBytes:median('responseBytes'),visibleMs:median('visibleMs')}));
+  }
+  if(!baseline){
+   const endpoint='http://127.0.0.1:8795/direct';
+   let legacyResponse=false;
+   const omitHistory=async route=>{
+    const request=route.request(),body=request.method()==='POST'?request.postDataJSON():null;
+    if(body?.op!=='guild'||body.cmd!=='show'||!body.history)return route.fallback();
+    const response=await route.fetch();
+    const {history,...view}=await response.json();
+    if(history)legacyResponse=true;
+    return route.fulfill({response,json:view});
+   };
+   await mail.getByRole('button',{name:'ダイレクトメッセージ',exact:true}).first().click();
+   await original.waitFor({state:'hidden'});
+   await mail.route(endpoint,omitHistory);
+   try{
+    const legacy=await measureChatOpen(mail,'server',()=>click(mail,serverTitle),original);
+    assert.deepEqual(legacy.calls,['guild/show+history','channel/history']);
+    assert.ok(legacyResponse);
+   }finally{await mail.unroute(endpoint,omitHistory)}
+   const connects=mail.waitForEvent('websocket',{predicate:socket=>socket.url().endsWith('/watch')});
+   const restore=await measureChatOpen(mail,'server',()=>mail.reload(),original);
+   assert.deepEqual(restore.calls,['guild/show+history']);
+   const watch=await connects;
+   const delta=watch.waitForEvent('framereceived',{predicate:frame=>{
+    try{return !!JSON.parse(frame.payload)?.row?.box}catch{return false}
+   }});
+   await post(g,'復元直後のリアルタイム配信');
+   await delta;
+   await mail.getByRole('log').getByText('復元直後のリアルタイム配信',{exact:true}).waitFor();
+   console.log('restoring a server with combined history receives the next message over the existing socket');
+  }
  }
  if(process.env.COVO_CHAT_OPEN==='1'){
   const serverTitle=(await mail.locator('.covo-server-title').innerText()).trim();
@@ -1529,7 +1589,7 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
    assert.ok((await response).ok());
    await marker.waitFor({state:'hidden'});
    const result=await measureChatOpen(mail,'server',()=>click(mail,serverTitle),marker);
-   assert.deepEqual(result.calls,['guild/show','channel/history']);
+   assert.deepEqual(result.calls,['guild/show+history']);
    samples.push(result);
   }
   const median=field=>samples.map(sample=>sample[field]).sort((a,b)=>a-b)[3];

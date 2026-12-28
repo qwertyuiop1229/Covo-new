@@ -29,7 +29,12 @@ export function guildUI({secondary,profiles,local,leave,uid,client,call,keys,agr
  async function show(me,updated,initialHistory,profileRefresh=false){
   const source=connection(),generation=overviewGeneration;
   const reusable=!updated||overviews.get(room)?.data===updated;
-  let data=updated??await api(room?'show':'index',profileRefresh?{profileRefresh:true}:{});
+  const historyRequest=!updated&&room&&talking&&!profileRefresh?channel.historyRequest(selected??room):undefined;
+  const result=updated??await api(room?'show':'index',profileRefresh?{profileRefresh:true}:{history:historyRequest});
+  const {history,...overview}=result;
+  // Never retain a history page in the overview cache.
+  let data=history===undefined?result:overview;
+  const fetchedHistory=historyRequest||updated?history:undefined;
   if(data.error){invalidateOverview();hint.textContent=notices.membership;room=null;data=await api('index')}
   if(!active||!list.isConnected)return;
   if(!room||!reusable)invalidateOverview();
@@ -116,7 +121,7 @@ export function guildUI({secondary,profiles,local,leave,uid,client,call,keys,agr
    chat.dataset.channelName=child?.title??'一般';
    if(child?.kind==='voice'||child?.kind==='forum'){channel.close();return}
    if(profileRefresh&&sameMembership&&channel.repaint(selected??room))return;
-   await channel.load(selected??room,initialHistory?{initialHistory}:undefined);return;
+   await channel.load(selected??room,{initialHistory:initialHistory??fetchedHistory,initialSeen:fetchedHistory?historyRequest?.seen:undefined});return;
   }
   if(!modern)button(list,'# 一般',()=>openChannel(room,data),true);
   if(data.role!=='reader'&&!timed){
