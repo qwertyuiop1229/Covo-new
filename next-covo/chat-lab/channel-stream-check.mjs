@@ -56,6 +56,12 @@ try{
   await post({notices:[],bind:{uid,device,client,room,generation:'2026-12-21T12:00:00.000001Z',epoch:4,until:i===1?0:Date.now()+120000}});
   boxes[device]=String(i).padStart(151,'0');
  }
+ const expired=next(sockets[1]);
+ await post({notices:[],token:'2026-12-21T12:00:00.000001Z',packet:{
+  room,boxes:{d1:true},revision:1,row:{epoch:4},change:{seen:1,actor:'reader'}
+ }});
+ assert.deepEqual(await expired,{room,resync:true});
+ console.log('Expired channel received only a reauthorization hint');
  for(let seq=1;seq<=54;seq++){
   if(seq===51)delete boxes.d59;
   const start=performance.now();

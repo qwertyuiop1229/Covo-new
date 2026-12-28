@@ -6,10 +6,14 @@ export function current(checked,generation){
  return start&&(generation==='initial'||(change&&change<=start));
 }
 // Never forward the full set of recipient boxes or trust a client supplied recipient.
+export function channelRecipient(a,packet){
+ return a.room===packet.room&&packet.valid===true&&(!a.linked||!!current(a.generation,packet.generation))&&
+  a.epoch===packet.row.epoch&&Object.hasOwn(packet.boxes,a.device);
+}
 export function delivery(a,packet,now){
  const {room,revision,row,boxes}=packet;
  if(a.room!==room)return null;
- if(packet.valid!==true||(a.linked&&(!current(a.generation,packet.generation)))||a.until<=now||a.epoch!==row.epoch||!Object.hasOwn(boxes,a.device))return {room,resync:true};
+ if(!channelRecipient(a,packet)||!(a.until>now))return {room,resync:true};
  return {room,revision,row:{...row,box:boxes[a.device]}};
 }
 

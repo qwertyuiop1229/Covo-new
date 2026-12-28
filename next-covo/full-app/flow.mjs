@@ -1552,14 +1552,19 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
   await g.getByRole('button',{name:'ピン留め一覧',exact:true}).press('Escape');
  }
  const sentForPin=mail.getByRole('log').getByText('サーバーテストA',{exact:true});
+ const authorReceipt=mail.getByRole('log').locator('article').filter({has:mail.getByText('サーバーテストA',{exact:true})}).locator('.covo-read-label');
+ const checkAuthorReceipt=async()=>{await authorReceipt.waitFor({timeout:8000});assert.equal(await authorReceipt.innerText(),'既読 1')};
+ await checkAuthorReceipt();
  await sentForPin.click({button:'right'});
  await mail.getByLabel('メッセージの操作').getByRole('button',{name:'ピン留め',exact:true}).click();
  await pinToggle.click();
  await pinned.getByText(/サーバーテストA/).waitFor();
+ await checkAuthorReceipt();
  await pinned.getByRole('button',{name:/ピン留めを解除.*サーバーテストA/}).click();
  await pinned.getByText('表示できるピン留めはありません。').waitFor();
  await mail.getByRole('log').click({position:{x:3,y:3}});
  await pinned.waitFor({state:'hidden'});
+ await checkAuthorReceipt();
  console.log('server pin popover empty, populated, unpin and outside close passed');
  if(process.env.COVO_SERVER_HOP==='1'){
   const serverTitle=(await mail.locator('.covo-server-title').innerText()).trim();
@@ -1784,6 +1789,7 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
    console.log('startup restore',JSON.stringify(restore));
    assert.deepEqual(restore.calls,['list','list+guild/show+history']);
    await mail.locator('[data-covo-splash]').waitFor({state:'hidden'});
+   await checkAuthorReceipt();
    const watch=await connects;
    const delta=watch.waitForEvent('framereceived',{predicate:frame=>{
     try{return !!JSON.parse(frame.payload)?.row?.box}catch{return false}

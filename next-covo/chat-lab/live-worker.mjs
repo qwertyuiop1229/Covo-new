@@ -14,7 +14,7 @@ import {control,report,pruneDiagnostics,blocked,revoke} from './control.mjs';
 import {channelFiles} from './channel-files.mjs';
 import {inspectStorage} from './storage-inspection.mjs';
 import {storageAction} from './storage-actions.mjs';
-import {delivery,current,generationQueue} from './channel-push.mjs';
+import {delivery,current,generationQueue,channelRecipient} from './channel-push.mjs';
 import {confirmedLinked,confirmedReplacement,session,generation,reviewerIdentity,targetReviewer} from '../admission/gate.ts';
 import {movePrimary,dispatch} from './direct-core.mjs';
 import {Store} from './store.mjs';
@@ -416,6 +416,11 @@ export class DirectSignals{
     if(packet?.change&&a?.push&&a.room===packet.room){
      const d=delivery(a,packet,Date.now());
      if(d?.row)try{ws.send(JSON.stringify({room:a.room,epoch:a.epoch,revision:packet.revision,change:packet.change,ackDevice:bind?.uid===a.uid?bind.device:undefined}))}catch{}
+     // A quiet channel can outlive its four-minute delivery authorization.
+     // Never send receipt details after expiry. Ask the client to reauthorize.
+     else if(packet.change.seen&&channelRecipient(a,packet)){
+      try{ws.send(JSON.stringify({room:a.room,resync:true}))}catch{}
+     }
      if(!targets.has(a.uid))continue;
     }
     for(const [event,skip] of targets.get(a?.uid)??[]){

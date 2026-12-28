@@ -6,7 +6,9 @@ import {changes} from './channel-window.mjs';
 import {sealPost,openPost} from './channel-crypto.mjs';
 export function applyReceipt(lines,c,epoch){
  for(const line of lines){
-  if((!c.snapshot||!line.receiptsConfirmed)&&line.seq<=c.seen&&line.epoch===epoch&&(c.actorUid?line.actor!==c.actorUid:line.name!==c.actor))line.read.add(c.actor);
+  // A later snapshot can advance an already rendered row even if its
+  // original reader list was empty. Never infer across roster epochs.
+  if(line.seq<=c.seen&&line.epoch===epoch&&(c.actorUid?line.actor!==c.actorUid:line.name!==c.actor))line.read.add(c.actor);
  }
 }
 // Missing half-open sequence ranges, newest first. A targeted window can
@@ -24,6 +26,13 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
  function resumeReceipts(){
   const s=state,viewport=s?.log?.viewport?.()??s?.log;
   if(!s?.observer||!viewport?.isConnected||document.hidden||!document.hasFocus())return;
+  // A delayed acknowledgement can fire while the tab is hidden. Its
+  // position is already in s.seen, so re-observing alone will skip it.
+  if(s.refreshOnFocus){
+   s.refreshOnFocus=false;
+   void run(async()=>{if(state===s&&live())await load(s.room)});
+  }
+  if(pending(s))scheduleReceipt(s);
   for(const row of viewport.querySelectorAll('[data-seq]')){
    if(row.closest('[data-mine=true]')||Number(row.dataset.seq)<=Math.max(s.sent,s.seen))continue;
    s.observer.unobserve(row);
@@ -85,9 +94,15 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
  }
  async function push(delta){
   const s=state;
-  if(!live()||s?.room!==delta.room||document.hidden)return;
+  if(!live()||s?.room!==delta.room)return;
   if(delta.change){
    if(delta.epoch===s.epoch&&s.revision===delta.revision){if(delta.ackDevice&&delta.change.seen>s.sent)s.lastAckDevice=delta.ackDevice;notice(s,delta.change);badges(s)}
+   return;
+  }
+  // Briefly hidden tabs keep the socket. Apply authorized receipt changes
+  // above even in that interval, without marking any new message as seen.
+  if(document.hidden){
+   if(delta.resync||delta.row)s.refreshOnFocus=true;
    return;
   }
   if(delta.row&&delta.revision===s.revision&&delta.row.epoch===s.epoch){
@@ -192,6 +207,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
   const seen=initialHistory?initialSeen:(!edit&&!before&&!delta)?pending(s):undefined;
   let result=initialHistory??(delta?{revision:s.revision,epoch:s.epoch,since:s.since,role:s.role,page:[delta.row],last:delta.row.seq}:await call('channel',{room,push:true,seen,cursors:Date.now()>=(s.nextCursors??0),cmd:post?'publish':'history',client,post,...edit,revision:s.revision,epoch:s.epoch,since:s.since,after:before?0:s.after,before,around,floor,scan,forward}));
   if(!live()||state!==s)return;
+  if(!delta&&!before&&!post&&!edit)s.refreshOnFocus=false;
   if(!delta){
    clearTimeout(s.timeoutEnd);
    if(result.remaining>0)s.timeoutEnd=setTimeout(()=>{
@@ -250,7 +266,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
    let body,valid=true;
    try{body=await openPost(room,row,keys,agreement)}
    catch{valid=false;body='この投稿を確認できませんでした。'}
-   return {valid,actor:row.uid,posted:row.posted,batch:fileInfo(body)?.batch,epoch:row.epoch,read:new Set(row.readers),receiptsConfirmed:Array.isArray(row.readers),version:row.likes_version??0,masks:JSON.parse(row.likes||'[]'),likes:new Set(JSON.parse(row.likes||'[]').filter(([,mask])=>mask&2).map(([name])=>name)),reply:row.reply,seq:row.seq,id:row.id,pinned:!!row.pinned,name:row.name,mine:row.uid===keys.uid,body:label(body),payload:fileInfo(body)?body:null};
+   return {valid,actor:row.uid,posted:row.posted,batch:fileInfo(body)?.batch,epoch:row.epoch,read:new Set(row.readers),version:row.likes_version??0,masks:JSON.parse(row.likes||'[]'),likes:new Set(JSON.parse(row.likes||'[]').filter(([,mask])=>mask&2).map(([name])=>name)),reply:row.reply,seq:row.seq,id:row.id,pinned:!!row.pinned,name:row.name,mine:row.uid===keys.uid,body:label(body),payload:fileInfo(body)?body:null};
   }));
   if(!live()||state!==s)return;
   const append=!before&&s.after>0;

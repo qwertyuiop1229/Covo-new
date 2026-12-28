@@ -729,6 +729,81 @@ await isolated(async(store,mf,restart)=>{
   }finally{[globalThis.document,globalThis.IntersectionObserver]=previous}
  }
  console.log('channel paging passed');
+ // A missed push followed by an empty delta must update rows already rendered.
+ {
+  const initialWindow=await api(a,'history');
+  const last=initialWindow.page.at(-1);
+  const notices=[];
+  await dispatch(store,(...args)=>notices.push(args),b.s,{op:'channel',cmd:'history',room,epoch:tail.epoch,since:tail.since,after:last.seq,seen:last.seq});
+  const refreshed=await api(a,'history',{since:initialWindow.since,epoch:tail.epoch,after:last.seq});
+  assert.equal(refreshed.page.length,0);
+  const read=refreshed.cursors.find(c=>c.uid===b.s.uid);
+  assert.equal(read.seq,last.seq);
+  const pinResult=await control(a,'pin',last.id,initialWindow);
+  assert.equal(pinResult.reset,true);
+  assert.deepEqual(pinResult.page.at(-1).readers,[read.name]);
+  assert.equal(notices[0]?.[3]?.change.seen,last.seq);
+  const unpin=await control(a,'pin',last.id,pinResult,false);
+  assert.deepEqual(unpin.page.at(-1).readers,[read.name]);
+  const {applyReceipt}=await import('./channel-ui.mjs');
+  const row={seq:last.seq,epoch:last.epoch,actor:last.uid,read:new Set(last.readers)};
+  assert.equal(row.read.size,0);
+  applyReceipt([row],{snapshot:true,actor:read.name,actorUid:read.uid,seen:read.seq},read.epoch);
+  assert.deepEqual([...row.read],[read.name]);
+  const {channelUI}=await import('./channel-ui.mjs');
+  const node=()=>({style:{},dataset:{},isConnected:true,setAttribute(){},replaceChildren(){},append(){},querySelectorAll(){return []}});
+  const chat=node();
+  let model;
+  chat.parentElement={closest(){},renderThread(_,view){model=view}};
+  const previous=[globalThis.document,globalThis.IntersectionObserver];
+  globalThis.document={hidden:true,createElement:node};
+  globalThis.IntersectionObserver=class{disconnect(){}};
+  try{
+   for(const missed of [false,true]){
+    const ui=channelUI({chat,keys:a.keys,agreement:a.agreement,leave(){},live:()=>true,run:fn=>fn(),call:()=>assert.fail('unexpected network request')});
+    await ui.load(room,{initialHistory:{...initialWindow,more:false,role:'reader'}});
+    assert.deepEqual(model.rows.at(-1).read,[]);
+    if(missed)await ui.load(room,{initialHistory:{...refreshed,role:'reader'}});
+    else await ui.push({...notices[0][3],epoch:tail.epoch});
+    assert.deepEqual(model.rows.at(-1).read,[read.name]);
+    await ui.load(room,{initialHistory:{...unpin,role:'reader'}});
+    assert.deepEqual(model.rows.at(-1).read,[read.name]);
+    ui.close();
+   }
+   // Hide after the observation, before the delayed ack. Returning to a
+   // visible tab retries once unless a sibling already confirmed the read.
+   document.hasFocus=()=>true;
+   for(const sibling of [false,true]){
+    let observe;
+    globalThis.IntersectionObserver=class{constructor(fn){observe=fn} disconnect(){}};
+    const calls=[];
+    const ui=channelUI({chat,keys:b.keys,agreement:b.agreement,leave(){},live:()=>true,run:fn=>fn(),
+     call:async(_,p)=>{calls.push(p.seen);return {ok:true}}});
+    document.hidden=true;
+    await ui.load(room,{initialHistory:{...tail,role:'reader',cursors:[],more:false}});
+    const saved=globalThis.setTimeout;
+    const jobs=[];
+    try{
+     globalThis.setTimeout=fn=>{jobs.push(fn);return fn};
+     const observed=[{isIntersecting:true,intersectionRatio:1,target:{isConnected:true,dataset:{seq:last.seq}}}];
+     observe(observed);
+     assert.equal(jobs.length,0);
+     document.hidden=false;
+     observe(observed);
+     document.hidden=true;
+     jobs.shift()();
+     assert.deepEqual(calls,[]);
+     if(sibling)await ui.push({...notices[0][3],epoch:tail.epoch});
+     document.hidden=false;
+     ui.resumeReceipts();ui.resumeReceipts();
+     assert.equal(jobs.length,sibling?0:1);
+     jobs.shift()?.();
+     assert.deepEqual(calls,sibling?[]:[last.seq]);
+    }finally{globalThis.setTimeout=saved;ui.close()}
+   }
+   console.log('Background receipt retry and sibling deduplication passed');
+  }finally{[globalThis.document,globalThis.IntersectionObserver]=previous}
+ }
  const before=await api(a,'history');
  const replacement=await make('user0',a);
  await registerChannelKey(store,replacement.s);
@@ -738,7 +813,7 @@ await isolated(async(store,mf,restart)=>{
  const newView=await api(a,'history');
  assert.ok(!newView.roster.some(x=>x.device===phone.s.device));
  assert.equal((await api(replacement,'history')).page.length,0);
- const oldPost=before.page.find(row=>row.uid===a.s.uid);
+ const oldPost=before.page.findLast(row=>row.uid===a.s.uid);
  assert.ok(oldPost&&oldPost.epoch<newView.epoch);
  const newPost=await a.seal(newView,'read after a device change');
  const published=await send(a,newPost);
@@ -758,6 +833,15 @@ await isolated(async(store,mf,restart)=>{
   assert.equal(hidden.contextEnd,undefined);
  }
  assert.deepEqual((await api(a,'activity',{epoch:newView.epoch,seq:oldPost.seq})).seen,oldRow.readers);
+ const extraPost=await a.seal(newView,'retract this');
+ const sentExtra=await send(a,extraPost);
+ const removed=await control(a,'remove',extraPost.id,sentExtra);
+ assert.equal(removed.reset,true);
+ assert.deepEqual(removed.page.find(row=>row.id===newPost.id).readers,oldRow.readers);
+ assert.deepEqual(removed.page.find(row=>row.id===oldPost.id).readers,oldRow.readers);
+ const reopened=await api(a,'show',{history:{room,cursors:true}});
+ assert.deepEqual(reopened.history.page.find(row=>row.id===oldPost.id).readers,oldRow.readers);
+ console.log('Receipts survive pin, unpin, retract, empty delta and server restore');
  console.log('Older history keeps confirmed reads after a device change across posting epochs');
  await send(b,await b.seal(newView,'new phone'));
  assert.equal(await replacement.open((await api(replacement,'history')).page.at(-1)),'new phone');

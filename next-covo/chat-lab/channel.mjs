@@ -63,7 +63,10 @@ export async function channel(store,notify,s,p){
   return {value,...(pool?{poolAccepted:true}:{})};
  }
  const version=async()=> (await run('SELECT revision FROM channel_versions WHERE room=?',room))[0]?.revision??0;
- if(['seen','activity','like'].includes(cmd)){
+ // A history request can commit a pending read just like a standalone
+ // acknowledgement. Publish its change even when the page is empty.
+ const historyAck=cmd==='history'&&Number.isSafeInteger(p.seen)&&p.seen>0;
+ if(historyAck||['seen','activity','like'].includes(cmd)){
   if(cmd==='seen'&&(!Number.isSafeInteger(p.seen)||p.seen<1))return denied;
   const r=(await activity(run,me,p))??{ok:true};
   if(!r.error&&(cmd==='like'||me.ack)){
@@ -74,9 +77,9 @@ export async function channel(store,notify,s,p){
     notify(null,room,undefined,{room,change,row:{epoch},boxes:Object.fromEntries(Object.keys(JSON.parse(target.boxes)).map(d=>[d,true])),revision:await version()});
    }
   }
-  return r;
+  if(!historyAck)return r;
  }
- if(p.seen&&['history','publish'].includes(cmd))await activity(run,me,p);
+ if(p.seen&&cmd==='publish')await activity(run,me,p);
  const wipe="reply='',body='',boxes='{}',sig='',pinned=0,posted=0";
  const sweep=async()=>!(await run("SELECT 1 FROM channel_posts INDEXED BY channel_due WHERE room=?1 AND pinned=0 AND body<>'' AND posted<=unixepoch()-604800 AND seq<=(SELECT max(seq)-100 FROM channel_posts WHERE room=?1) LIMIT 1",room)).length?[]:run(`UPDATE channel_posts INDEXED BY channel_due SET ${wipe}
   WHERE room=?1 AND pinned=0 AND body<>'' AND posted<=unixepoch()-604800
@@ -156,7 +159,9 @@ export async function channel(store,notify,s,p){
    WHERE s.room=? AND s.observed>=? AND EXISTS(${access} AND epoch=?)`;
  const cursorArgs=[epoch,'$."'+device+'"',room,since,...self,epoch];
  let rows,positions,rights,guildRevision;
- if(cmd==='history'){
+ // Mutations that replace a window must include the same reader proof as
+ // opening it. An edit advances channel_versions and clears client cursors.
+ if(cmd==='history'||edit||cmd==='publish'&&reset){
   const q=(sql,...args)=>store.db.prepare(sql).bind(...args);
   const [history,receipts,permissions]=await store.readBatch([
    q(historySql,...historyArgs),
