@@ -271,6 +271,11 @@ await isolated(async(store,mf,restart)=>{
   assert.equal(combined.history.page.length,0);
   assert.equal(combined.history.roster,undefined);
   assert.ok(combined.history.cursors.some(cursor=>cursor.uid===phone.s.uid&&cursor.seq===latest));
+  store.reset();
+  const duplicate=await api(phone,'history',{...history,seen:undefined,cursors:false});
+  assert.deepEqual(duplicate.page,[]);
+  assert.equal(store.writes,0);
+  console.log('unnecessary reconnect history D1 rows',store.reads,'writes',store.writes);
   await run('DELETE FROM channel_seen WHERE room=? AND device=?',room,phone.s.device);
  }
  const control=(user,cmd,id,view,on=true)=>api(user,cmd,{id,epoch:view.epoch,revision:view.revision,on});

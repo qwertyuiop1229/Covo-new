@@ -24,6 +24,25 @@ for(const engine of [chromium,webkit]){
  const browser=await engine.launch();
  try{
   const reference=await browser.newPage(),actual=await browser.newPage();
+  async function railMarker(width,mobile){
+   await actual.setViewportSize({width,height:850});
+   await actual.setContent('<div id="host"></div>');
+   return actual.evaluate(({css,mobile})=>{
+    const host=document.querySelector('#host'),root=host.attachShadow({mode:'open'});
+    root.innerHTML='<style></style><div><nav><div class="dc-server-item relative flex h-12 items-center" data-active="true"><span class="dc-pill absolute left-0 w-1 rounded-r-full bg-[var(--dc-text-primary)]" style="height:36px"></span></div></nav></div>';
+    root.querySelector('style').textContent=css;
+    if(mobile)root.querySelector('nav').parentElement.className='covo-mobile-directory';
+    const item=root.querySelector('.dc-server-item'),pill=item.firstElementChild;
+    return ['dark','light'].map(theme=>{
+     host.dataset.theme=theme;
+     const p=pill.getBoundingClientRect(),row=item.getBoundingClientRect(),style=getComputedStyle(pill);
+     return [p.x-row.x,p.y+p.height/2-row.y-row.height/2,p.width,p.height,style.borderTopRightRadius,style.backgroundColor];
+    });
+   },{css:sheets['shell.css'],mobile});
+  }
+  const marker=await railMarker(1280,false);
+  assert.deepEqual(marker.map(style=>style.slice(0,4)),[[0,0,4,36],[0,0,4,36]]);
+  assert.deepEqual(await railMarker(390,true),marker,engine.name()+' mobile rail marker');
   for(const width of [390,768,1280,1600]){
    for(const page of [reference,actual])await page.setViewportSize({width,height:850});
    for(const [name,{file,markup}] of Object.entries(cases)){

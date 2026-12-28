@@ -386,21 +386,31 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
     setServerNickname(savedServerNickname);
   }, [selectedServerId, savedServerNickname]);
 
+  const [pushChanged,setPushChanged]=useState(0);
+  useEffect(()=>{
+    const refresh=()=>setPushChanged(n=>n+1);
+    window.addEventListener('next-push-updated',refresh);
+    return ()=>window.removeEventListener('next-push-updated',refresh);
+  },[]);
   useEffect(() => {
     if (tab !== 'notifications' || !firebaseUser || !isPushSupported()) return;
     if(pushBusy)return;
     const version=++pushVersion.current;
     const saved = savedPush(firebaseUser);
     setPushStatusNote(null);
-    setCheckingPush(!!saved);
+    setCheckingPush(true);
     setPushSubscribed(!!saved);
-    if(!saved)return;
-    setChoices({dm:saved.dm,group:saved.group});
-    void registeredPush(firebaseUser).then(enabled=>{if(version===pushVersion.current)setPushSubscribed(enabled);}).catch(()=>{
+    if(saved)setChoices({dm:saved.dm,group:saved.group});
+    void registeredPush(firebaseUser).then(enabled=>{
+      if(version!==pushVersion.current)return;
+      setPushSubscribed(enabled);
+      const verified=savedPush(firebaseUser);
+      if(verified)setChoices({dm:verified.dm,group:verified.group});
+    }).catch(()=>{
       if(version===pushVersion.current) setPushStatusNote('通知の登録状態を確認できません。接続を確認して設定を開き直してください。');
     }).finally(()=>{if(version===pushVersion.current)setCheckingPush(false);});
     return ()=>{++pushVersion.current;};
-  }, [tab, firebaseUser]);
+  }, [tab, firebaseUser, pushChanged]);
 
   async function changePush(action:'enable'|'disable'|'test'|'update', next=choices) {
     if (!firebaseUser || checkingPush || pushBusy || !isFirebaseMode) return;
@@ -420,7 +430,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
       if(error instanceof Error&&error.message==='push-owned-by-other-account'){
         setPushStatusNote('このブラウザーでは別のアカウントの通知が有効です。そのアカウントの通知設定から解除できます。');return;
       }
-      setPushStatusNote(Notification.permission==='denied'?'ブラウザーのサイト設定から通知を許可してください。':'通知の設定や送信ができませんでした。接続を確認し、少し待ってから再試行してください。');
+      setPushStatusNote(typeof Notification!=='undefined'&&Notification.permission==='denied'?'ブラウザーのサイト設定から通知を許可してください。':'通知の設定や送信ができませんでした。接続を確認し、少し待ってから再試行してください。');
     } finally { setPushBusy(false); }
   }
 

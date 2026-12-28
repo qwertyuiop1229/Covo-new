@@ -41,6 +41,16 @@ try{
   await post({notices,bind:seq===1||seq===52?renew:null,token:seq===53?null:seq===52?'2026-12-21T12:00:00.000002Z':'2026-12-21T12:00:00.000001Z',packet:{room,boxes,revision:seq===54?2:1,row:{epoch:4,seq,body:'a'.repeat(500)}}});
   await all;
  }
+ const {webSocket:unboundSocket}=await mf.dispatchFetch(url,{headers:{Upgrade:'websocket'}});
+ unboundSocket.accept();sockets.push(unboundSocket);
+ const authenticated=next(unboundSocket);
+ unboundSocket.send(JSON.stringify({token:JSON.stringify({uid:'u0',device:'d1',at:101,parent:'main'}),
+  body:JSON.stringify({op:'watch',push:true,client:crypto.randomUUID()})}));
+ assert.equal(await authenticated,null);
+ const unbound=next(unboundSocket);
+ const seq=55;
+ await post({notices,token:'2026-12-21T12:00:00.000001Z',packet:{room,boxes,revision:1,row:{epoch:4,seq}}});
+ assert.deepEqual(await unbound,{room,resync:true,after:seq,epoch:4,revision:1});
  const closed=new Promise((resolve,reject)=>{
   const timer=setTimeout(()=>reject(Error('close timeout')),3000);
   sockets[0].addEventListener('close',e=>{clearTimeout(timer);resolve(e.code)},{once:true});

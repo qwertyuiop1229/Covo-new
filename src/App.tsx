@@ -64,7 +64,7 @@ function ControlUnavailable() {
 const PlatformConsole = lazy(() => import('./components/PlatformConsole')
   .then(({ PlatformConsole }) => ({ default: PlatformConsole }), () => ({ default: ControlUnavailable })));
 
-export default function App({ preview, serverDirectory }: { preview?: boolean; serverDirectory?: boolean } = {}) {
+export default function App({ preview, serverDirectory, pushOffer }: { preview?: boolean; serverDirectory?: boolean; pushOffer?: React.ReactNode } = {}) {
   useEffect(attachTouchMenus, []);
   const {
     state,
@@ -426,6 +426,7 @@ export default function App({ preview, serverDirectory }: { preview?: boolean; s
       data-toast-above-composer={!renderedModal && !showMobileWorkspace && (state.activeNav === 'server' && !!state.activeChannelId || state.activeNav === 'dm' && typeof state.dmSubView === 'object') || undefined}
     >
       {!compact && <TitleBar state={state} dispatch={dispatch} />}
+      {pushOffer}
       {!demoMode && serviceStatus?.notice && <ServiceAnnouncement key={firebaseUser?.uid + ':' + serviceStatus.revision} status={serviceStatus} />}
       {!demoMode && serviceStatus?.maintenance.send && <p role="status" className="px-4 py-2 text-sm">メンテナンスのため送信を停止しています。</p>}
       {!demoMode && (accountRestrictions?.warning || activeLimits.length > 0) && <div role="status"

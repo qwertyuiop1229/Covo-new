@@ -78,6 +78,10 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
    if(delta.row.seq<=s.after)return;
    if(delta.row.seq===s.after+1){arrival(s,Date.now());return load(s.room,{delta})}
   }
+  // An unbound socket can receive a notice while the initial HTTP history
+  // is in flight. Its committed cursor may already be in that history.
+  if(delta.resync&&Number.isSafeInteger(delta.after)&&delta.after>0&&delta.after<=s.after&&
+   delta.epoch===s.epoch&&delta.revision===s.revision)return;
   return load(s.room);
  }
  function pending(s){return s.seen>s.sent?s.seen:undefined}

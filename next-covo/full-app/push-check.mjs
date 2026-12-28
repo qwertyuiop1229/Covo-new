@@ -40,9 +40,13 @@ db.exec("INSERT INTO next_mutes VALUES('u','server:srv/1')");
 await channel();assert.equal(sent.length,0);
 db.exec("DELETE FROM next_mutes;INSERT INTO next_mutes VALUES('u','chn/1')");
 await channel();assert.equal(sent.length,0);
-db.exec(`DELETE FROM next_mutes;INSERT INTO next_profiles VALUES('u',1,'{"status":"dnd"}')`);
+db.exec('DELETE FROM next_mutes');
+for(const device of ['pc','phone']){
+ const endpoint='https://fcm.googleapis.com/fcm/send/1234567890123456'+device;
+ await push.settings('u',device,{op:'update',endpoint,prefs:{...prefs,quiet:true}});
+}
 await channel();await dm();assert.equal(sent.length,0);
-db.exec("DELETE FROM next_profiles");
+await set('pc');await set('phone');
 db.exec("INSERT INTO channel_seen VALUES('chn/1','u','pc',1,4,'user',2)");
 await channel();assert.equal(sent.length,0);
 db.exec('DELETE FROM channel_seen');
@@ -152,7 +156,16 @@ start=operations;
 await push.settings('u','phone',{op:'remove',endpoint});
 assert.equal(operations-start,1);
 assert.ok((await push.settings('u','pc',{op:'status',endpoint})).enabled);
-console.log('push update 3 -> 2 SQL, remove 2 -> 1; device ownership preserved');
+assert.deepEqual(await push.settings('u','pc',{op:'status',endpoint}),{enabled:true,routing:false,choices:{dm:false,group:true}});
+const repaired='https://fcm.googleapis.com/fcm/send/replacementEndpoint';
+await push.settings('u','phone',{op:'save',endpoint:repaired,previous:endpoint,prefs:{...prefs}});
+assert.ok((await push.settings('u','pc',{op:'status',endpoint})).enabled);
+await push.settings('u','phone',{op:'remove',endpoint:repaired});
+await push.settings('u','pc',{op:'save',endpoint:repaired,previous:endpoint,prefs:{...prefs}});
+assert.equal((await push.settings('u','pc',{op:'status',endpoint})).enabled,false);
+assert.ok((await push.settings('u','pc',{op:'status',endpoint:repaired})).enabled);
+await push.settings('u','pc',{op:'save',endpoint,previous:repaired,prefs:{...prefs}});
+console.log('push settings, replacement and status are isolated by account and device');
 
 {
  const pair=await crypto.subtle.generateKey({name:'ECDH',namedCurve:'P-256'},true,['deriveBits']);

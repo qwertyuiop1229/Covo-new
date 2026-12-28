@@ -118,7 +118,11 @@ export class NextPush {
    if(prefs.quiet||!(dm?prefs.dm:prefs.group&&!prefs.muted.includes(room)&&!prefs.muted.includes(match.server)))return {};
    return dm?{kind:'dm',thread:room}:{kind:'channel',channel:room,server:match.server};
   }
-  if(op==='status')return {enabled:!!row,routing:!!row&&!!JSON.parse(row.prefs).keys};
+  if(op==='status'){
+   if(!row)return {enabled:false,routing:false};
+   const {keys,dm,group}=JSON.parse(row.prefs);
+   return {enabled:true,routing:!!keys,choices:{dm,group}};
+  }
   if(op==='test'&&row&&row.last<Date.now()-30000){
    this.sql.exec('UPDATE subscribers SET last=? WHERE endpoint=?',Date.now(),endpoint);
    const keys=JSON.parse(row.prefs).keys;
@@ -126,7 +130,8 @@ export class NextPush {
    return {};
   }
   if(!(op==='save'||op==='update'&&row)||!validPreference(prefs))throw Error('preferences');
-  if(!row&&this.sql.exec('SELECT endpoint FROM subscribers WHERE uid=? LIMIT 8',uid).toArray().length>=8)throw Error('limit');
+  const previous=op==='save'&&typeof data.previous==='string'&&data.previous!==endpoint&&allowed.test(data.previous)?data.previous:'';
+  if(!row&&this.sql.exec('SELECT endpoint FROM subscribers WHERE uid=? AND NOT (device=? AND endpoint=?) LIMIT 8',uid,device,previous).toArray().length>=8)throw Error('limit');
   const old=row?JSON.parse(row.prefs):{};
   const keys=data.keys??old.keys;
   if(keys&&(!/^[\w-]{22}$/.test(keys.auth)||!/^B[\w-]{86}$/.test(keys.p256dh)))throw Error('subscription keys');
@@ -135,6 +140,7 @@ export class NextPush {
   if(row&&row.prefs===JSON.stringify(prefs))return {};
   const changed=this.sql.exec('INSERT INTO subscribers VALUES(?,?,?,?,0,?) ON CONFLICT(endpoint) DO UPDATE SET prefs=excluded.prefs WHERE subscribers.uid=excluded.uid AND subscribers.device=excluded.device RETURNING 1 AS saved',endpoint,uid,device,JSON.stringify(prefs),'').toArray();
   if(!changed.length)throw Error('conflict');
+  if(previous)this.sql.exec('DELETE FROM subscribers WHERE uid=? AND device=? AND endpoint=?',uid,device,previous);
   return {};
  }
  purge(uid:string){this.sql.exec('DELETE FROM subscribers WHERE uid=?',uid)}

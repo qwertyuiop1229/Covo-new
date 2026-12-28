@@ -220,7 +220,9 @@ export class DirectSignals{
     }
     for(const [event,skip] of targets.get(a?.uid)??[]){
      if(a.client!==skip)try{
-      const delta=packet&&!packet.change&&a.push&&event===JSON.stringify(packet.room)&&(delivery(a,packet,Date.now())??{room:packet.room,resync:true});
+      const delta=packet&&!packet.change&&a.push&&event===JSON.stringify(packet.room)&&(delivery(a,packet,Date.now())??{room:packet.room,resync:true,
+       ...(!a.room&&packet.valid&&Object.hasOwn(packet.boxes,a.device)?
+        {after:packet.row.seq,epoch:packet.row.epoch,revision:packet.revision}:{})});
       if(a.ownRead&&data.ack?.uid===a.uid&&event===JSON.stringify(data.ack.room))ws.send(JSON.stringify({ownRead:data.ack.seq,room:data.ack.room}));
       else if(a.push&&data.alert?.room?.startsWith('dm/')&&data.alert.author!==a.uid&&event===JSON.stringify(data.alert.room))
        ws.send(JSON.stringify({room:data.alert.room,dmArrival:data.alert.seq}));

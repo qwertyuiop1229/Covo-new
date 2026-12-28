@@ -921,9 +921,18 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  assert.equal((await liveTest.db.prepare("SELECT icon FROM guilds WHERE title='放課後'").first()).icon,'');
 
  await mail.keyboard.press('Escape');await description.waitFor({state:'hidden'});
+ const selectedMarker='.dc-server-item[data-active="true"]:has(button[aria-label="放課後"]) .dc-pill';
+ const markerStyle=locator=>locator.evaluate(el=>{
+  const {width,maxHeight,left,backgroundColor,borderTopRightRadius}=getComputedStyle(el);
+  return {width:Math.round(parseFloat(width)),maxHeight,left,backgroundColor,borderTopRightRadius,height:el.style.height};
+ });
+ const desktopMarker=await markerStyle(mail.locator(selectedMarker+':visible'));
+ assert.equal(desktopMarker.height,'36px');
+ assert.equal(desktopMarker.width,4);
  await mail.setViewportSize({width:390,height:844});
  const mobileMenu=mail.getByRole('region',{name:'モバイルナビゲーション'});
  await click(mail,'一覧に戻る');
+ assert.deepEqual(await markerStyle(mobileMenu.locator(selectedMarker)),desktopMarker);
  await mobileMenu.locator('.covo-server-title').click();
  await mobileMenu.getByRole('button',{name:'サーバー設定',exact:true}).click();
  await settingsPane.getByRole('button',{name:'サーバーアイコンを変更'}).waitFor();
@@ -1539,7 +1548,7 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
    const result=await measureChatOpen(mail,'server-resume',()=>mail.context().setOffline(false),latest);
    const expected=baseline?['list','guild/show','channel/history']:['list','guild/show+history'];
    assert.deepEqual(result.calls.slice(0,expected.length),expected);
-   assert.ok(result.calls.slice(expected.length).every(op=>op==='channel/history'));
+   if(!baseline)assert.deepEqual(result.calls,expected);
    resumed.push(result);
   }
   for(const [kind,samples] of [['open',opened],['resume',resumed]]){
@@ -2039,21 +2048,67 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  console.log('hidden DM after reload passed');
  await click(mail,'フレンド');await click(mail,'すべて');await click(mail,'dev にメッセージ');
  await see(mail,'返信です');
- await mail.locator('.covo-app-shell').getByLabel('ユーザー設定',{exact:true}).click();
- await mail.evaluate(()=>{
-  let active=null;
+ await mail.addInitScript(()=>{
+  const endpoint='mock-subscription';
+  const browserPermission='mock-push-permission';
+  let grant=false;
+  window.allowPush=()=>{grant=true};
+  const read=()=>{
+   const data=JSON.parse(sessionStorage.getItem(endpoint)||'null');
+   if(!data)return null;
+   return {endpoint:data.url,options:{applicationServerKey:new Uint8Array(data.key)},toJSON:()=>({
+    keys:{auth:'a'.repeat(22),p256dh:'B'+'a'.repeat(86)}
+   }),unsubscribe:async()=>{sessionStorage.removeItem(endpoint);return true}};
+  };
   const reg={active:{scriptURL:location.origin+'/next-push.js'},pushManager:{
-   getSubscription:async()=>active,subscribe:async options=>active={options,endpoint:'https://fcm.googleapis.com/fcm/send/'+crypto.randomUUID(),unsubscribe:async()=>{active=null;return true}}
+   getSubscription:async()=>read(),subscribe:async options=>{
+    sessionStorage.setItem(endpoint,JSON.stringify({url:'https://fcm.googleapis.com/fcm/send/'+crypto.randomUUID(),key:[...options.applicationServerKey]}));
+    return read();
+   }
   }};
-  Object.defineProperty(navigator,'serviceWorker',{value:{getRegistration:async()=>reg,ready:Promise.resolve(reg)},configurable:true});
-  Object.defineProperty(window,'Notification',{value:{permission:'granted',requestPermission:async()=>'granted'},configurable:true});
+  const serviceWorker=new EventTarget();
+  Object.assign(serviceWorker,{getRegistration:async()=>reg,ready:Promise.resolve(reg),register:async()=>reg});
+  Object.defineProperty(navigator,'serviceWorker',{value:serviceWorker,configurable:true});
+  Object.defineProperty(window,'Notification',{value:{
+   get permission(){return sessionStorage.getItem(browserPermission)||'default'},
+   requestPermission:async()=>{if(grant)sessionStorage.setItem(browserPermission,'granted');return grant?'granted':'default'}
+  },configurable:true});
   if(!window.PushManager)Object.defineProperty(window,'PushManager',{value:class{}});
  });
+ const pushCalls=[];
+ const collectPush=request=>{
+  if(request.method()==='POST'&&request.url().endsWith(':8795/direct')){
+   const body=request.postDataJSON();
+   if(body.op==='push')pushCalls.push(body.data.op);
+  }
+ };
+ mail.on('request',collectPush);
+ await mail.reload();
+ const pushOffer=mail.getByRole('region',{name:'この端末の通知設定'});
+ const acceptPush=pushOffer.getByRole('button',{name:'この端末で有効にする'});
+ await acceptPush.click();
+ await pushOffer.getByRole('status').waitFor();
+ assert.deepEqual(pushCalls,[]);
+ await mail.evaluate(()=>window.allowPush());
+ await acceptPush.click();
+ await pushOffer.waitFor({state:'hidden'});
+ assert.deepEqual(pushCalls,['key','save']);
+ await mail.reload();
+ await mail.locator('.covo-app-shell').getByLabel('ユーザー設定',{exact:true}).click();
  await mail.getByRole('button',{name:'通知',exact:true}).last().click();
- await click(mail,'通知を有効にする');
- await click(mail,'この端末の通知を解除');
- await mail.getByText('通知を有効にする',{exact:true}).waitFor();
- console.log('mock browser push registration and removal passed');
+ const removePush=mail.getByRole('button',{name:'この端末の通知を解除'});
+ await removePush.waitFor();
+ assert.equal(await pushOffer.count(),0);
+ assert.equal(await mail.getByRole('button',{name:'通知を有効にする',exact:true}).count(),0);
+ await mail.evaluate(()=>localStorage.removeItem('next-push-v1'));
+ await mail.getByRole('button',{name:'アプリ情報',exact:true}).click();
+ await mail.getByRole('button',{name:'通知',exact:true}).last().click();
+ await mail.waitForFunction(()=>JSON.parse(localStorage.getItem('next-push-v1')||'null')?.endpoint);
+ await removePush.click();
+ await mail.getByRole('button',{name:'通知を有効にする',exact:true}).waitFor();
+ assert.deepEqual(pushCalls,['key','save','status','status','remove']);
+ mail.off('request',collectPush);
+ console.log('push offer, permission before remote save, persistence after reload, and removal passed');
  await mail.getByRole('button',{name:'アプリ情報',exact:true}).click();
  const releaseRoute='**/release.json';
  const {version}=JSON.parse(readFileSync(new URL('../../package.json',import.meta.url),'utf8'));

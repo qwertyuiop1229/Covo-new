@@ -15,6 +15,18 @@
   transform: translateY(1px) scale(0.97);
 }
 
+.covo-push-offer {
+  position: fixed;
+  inset: max(3rem, env(safe-area-inset-top)) auto auto 50%;
+  translate: -50% 0;
+  z-index: 40;
+  width: min(25rem, calc(100% - 2rem));
+  border-radius: 16px;
+  background: var(--dc-bg-elevated);
+  color: var(--dc-text-primary);
+  box-shadow: var(--dc-shadow-lg, 0 12px 32px #0004);
+}
+
 .dc-pill {
   top:50%;
   transform:translateY(-50%);
@@ -566,13 +578,6 @@
   }
   .covo-dm-options:active { color: var(--dc-text-primary); background: var(--covo-selected); }
 
-  .covo-mobile-directory .dc-server-item .dc-pill {
-    left: 2px;
-    width: 2px;
-    max-height: 24px;
-    border-radius: 2px;
-    background: var(--covo-signal);
-  }
   .covo-mobile-profile { padding-inline: var(--covo-gutter); }
   .covo-conversation .covo-chat-header { min-height: 58px; }
 }
