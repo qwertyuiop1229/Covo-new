@@ -115,6 +115,14 @@
   --dc-text-secondary: #4e5058;
   --dc-text-muted: #6d6f78;
   --dc-text-link: #314c69;
+  --covo-role-ink: 55%;
+  --covo-danger-text: #a72238;
+  --covo-warning-text: #785307;
+  --covo-delegate-text: #3c4794;
+  --covo-photo-ink: #273241;
+  --covo-photo-backdrop: rgb(239 242 247 / .96);
+  --covo-photo-control: rgb(37 56 79 / .08);
+  --covo-photo-control-hover: rgb(37 56 79 / .16);
   --dc-border-subtle: rgba(0, 0, 0, 0.07);
   --dc-border-strong: rgba(0, 0, 0, 0.13);
   --dc-scrollbar-thumb: #c4c9ce;

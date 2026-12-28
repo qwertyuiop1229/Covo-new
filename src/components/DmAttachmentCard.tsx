@@ -225,11 +225,10 @@ export function DmAttachmentCard({ attachment, download, cache }: {
     <div className="my-1 max-w-sm rounded-xl border border-[var(--dc-border-subtle)] bg-[var(--dc-bg-elevated)] p-2">
       {inline && !expired && <button ref={tile} type="button" className="covo-inline-image" data-ready={imageReady || undefined}
         data-warm-bytes={attachment.bytes<=2*1024*1024?attachment.bytes:undefined}
-        aria-label={attachment.name + ' をプレビュー'} aria-busy={busy} disabled={busy} onClick={() => void retrieve('preview')}>
+        aria-label={attachment.name + ' をプレビュー'} aria-busy={busy} disabled={busy || !imageReady} onClick={() => void retrieve('preview')}>
         <span className="covo-inline-image-placeholder" aria-hidden="true" />
         {thumbnailUrl && <img src={thumbnailUrl} alt="" draggable={false} onLoad={() => setImageReady(true)}
           onError={() => { setThumbnail(undefined); setImageReady(false); }} />}
-        {!imageReady && !busy && <span className="covo-inline-image-caption">画像を開く</span>}
       </button>}
       <div className="flex min-w-0 items-center gap-2">
         <FileText size={20} className="shrink-0 text-[var(--dc-text-muted)]" aria-hidden="true" />
@@ -242,7 +241,8 @@ export function DmAttachmentCard({ attachment, download, cache }: {
         <button type="button" className="covo-icon shrink-0" onClick={() => void retrieve('save')} disabled={busy}
           aria-label={attachment.name + ' を保存'} title="保存"><Download size={18} /></button>
       </div>
-      {error && <p role="alert" className="mt-1 text-xs">{error}</p>}
+      {error && <p role="alert" className="mt-1 text-xs">{error}{inline && !expired &&
+        <button type="button" className="ml-2 underline" disabled={busy} onClick={() => void retrieve('preview')}>再試行</button>}</p>}
       {preview && format && (
         <dialog ref={dialog} aria-labelledby={title} onClose={() => setPreview(null)}
           onCancel={event => { if (format.kind === 'image') { event.preventDefault(); closePhotoViewer(event.currentTarget); } }}

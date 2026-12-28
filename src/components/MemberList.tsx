@@ -27,15 +27,16 @@ export const MemberList: React.FC<MemberListProps> = ({
   const highestRoles = new Map(server.memberIds.map(id => [id, getMemberTopRole(server, id)]));
   const members = server.memberIds
     .map((id) => state.users[id])
-    .filter((u): u is User => Boolean(u))
-    .sort((a,b)=>serverRoleRank(server,b.id)-serverRoleRank(server,a.id));
+    .filter((u): u is User => Boolean(u));
 
   const hoistedRoles = [...(server.roles ?? [])]
     .filter((r) => r.hoist)
     .sort(compareServerRolePriority);
 
-  const onlineMembers = members.filter((u) => u.status !== 'offline');
-  const offlineMembers = members.filter((u) => u.status === 'offline');
+  const onlineMembers = members.filter((u) => u.status !== 'offline')
+    .sort((a,b)=>serverRoleRank(server,b.id)-serverRoleRank(server,a.id));
+  const offlineMembers = members.filter((u) => u.status === 'offline')
+    .sort((a,b)=>(b.lastOnlineAt??0)-(a.lastOnlineAt??0));
   const assignedOnlineIds = new Set<string>();
 
   const groups: Array<{
@@ -134,7 +135,9 @@ export const MemberList: React.FC<MemberListProps> = ({
                       <span
                         className="text-[14px] font-medium truncate leading-tight"
                         style={{
-                          color: topRole?.color ?? 'var(--dc-text-primary)',
+                          color: topRole?.color && state.theme === 'light'
+                            ? `color-mix(in srgb, ${topRole.color} var(--covo-role-ink), var(--dc-text-primary))`
+                            : topRole?.color ?? 'var(--dc-text-primary)',
                         }}
                       >
                         {displayName}

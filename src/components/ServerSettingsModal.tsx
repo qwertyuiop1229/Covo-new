@@ -1,4 +1,4 @@
-import { RoleColorPalette } from './RoleColorPalette';
+import { ColorPaletteButton } from './RoleColorPalette';
 import { MemberRoleEditor } from './MemberRoleEditor';
 import { AvatarEditor } from './AvatarEditor';
 import { ServerExpressionsSettings } from './ServerExpressions';
@@ -428,7 +428,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
               <button
                 type="button"
                 onClick={() => setDeleteServerConfirm(true)}
-                className="w-full px-2.5 py-2 rounded-lg text-[13px] font-medium flex items-center justify-between text-[#F23F42] hover:bg-[#F23F42]/15 transition-colors cursor-pointer"
+                className="w-full px-2.5 py-2 rounded-lg text-[13px] font-medium flex items-center justify-between text-[var(--covo-danger-text,#F23F42)] hover:bg-[#F23F42]/15 transition-colors cursor-pointer"
               >
                 <span>サーバーを削除</span>
                 <Trash2 className="w-4 h-4" />
@@ -471,7 +471,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
 
               <fieldset disabled={overviewSaving} className="min-w-0 space-y-5">
               {!canManageServer && (
-                <div className="p-3.5 rounded-xl border border-[#F0B232]/40 bg-[#F0B232]/10 text-xs text-[#F0B232] flex items-center gap-2.5">
+                <div className="p-3.5 rounded-xl border border-[#F0B232]/40 bg-[#F0B232]/10 text-xs text-[var(--covo-warning-text,#F0B232)] flex items-center gap-2.5">
                   <Lock className="w-4 h-4 shrink-0" />
                   <span>
                     「サーバーの管理」権限がないため、現在は閲覧専用モードです。
@@ -601,7 +601,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
               {isOwner && (
                 <div className="rounded-xl border border-[#F23F42]/35 bg-[#F23F42]/5 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div>
-                    <h3 className="text-sm font-bold text-[#F23F42]">サーバーを削除</h3>
+                    <h3 className="text-sm font-bold text-[var(--covo-danger-text,#F23F42)]">サーバーを削除</h3>
                     <p className="text-xs text-[var(--dc-text-muted)] mt-0.5">
                       サーバー・チャンネル・ロール・メッセージが完全に削除され、元に戻せません。
                     </p>
@@ -643,7 +643,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
               </div>
 
               {!canManageRoles && (
-                <div className="p-3.5 rounded-xl border border-[#F0B232]/40 bg-[#F0B232]/10 text-xs text-[#F0B232] flex items-center gap-2.5">
+                <div className="p-3.5 rounded-xl border border-[#F0B232]/40 bg-[#F0B232]/10 text-xs text-[var(--covo-warning-text,#F0B232)] flex items-center gap-2.5">
                   <Lock className="w-4 h-4 shrink-0" />
                   <span>
                     オーナーから委任されると、下位のロールを管理できます。
@@ -732,7 +732,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
                             {draftRole.name || 'ロール編集'}
                           </h3>
                           {draftRole.permissions.administrator && (
-                            <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#F0B232]/20 text-[#F0B232]">
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#F0B232]/20 text-[var(--covo-warning-text,#F0B232)]">
                               管理者
                             </span>
                           )}
@@ -741,7 +741,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
                           <button
                             type="button"
                             onClick={() => setDeleteRoleConfirm(draftRole)}
-                            className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[#F23F42] hover:bg-[#F23F42]/15 flex items-center gap-1 transition-colors cursor-pointer"
+                            className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[var(--covo-danger-text,#F23F42)] hover:bg-[#F23F42]/15 flex items-center gap-1 transition-colors cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                             <span>削除</span>
@@ -750,7 +750,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
                       </div>
 
                       {isRoleLockedForMe && (
-                        <div className="p-3 rounded-lg border border-[#F0B232]/40 bg-[#F0B232]/10 text-xs text-[#F0B232] flex items-center gap-2">
+                        <div className="p-3 rounded-lg border border-[#F0B232]/40 bg-[#F0B232]/10 text-xs text-[var(--covo-warning-text,#F0B232)] flex items-center gap-2">
                           <Lock className="w-4 h-4 shrink-0" />
                           <span>
                             このロールは所属ロールの順位または持っている権限の範囲外です。
@@ -808,16 +808,17 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
                                 style={{ backgroundColor: c }}
                               />
                             ))}
+                            <ColorPaletteButton
+                              key={draftRole.id}
+                              label="カスタムロールカラー"
+                              disabled={!canManageRoles || isRoleLockedForMe}
+                              color={draftRole.color}
+                              onChange={color => {
+                                setDraftRole({ ...draftRole, color });
+                                setRoleDirty(true);
+                              }}
+                            />
                           </div>
-                          <RoleColorPalette
-                            key={draftRole.id}
-                            disabled={!canManageRoles || isRoleLockedForMe}
-                            color={draftRole.color}
-                            onChange={color => {
-                              setDraftRole({ ...draftRole, color });
-                              setRoleDirty(true);
-                            }}
-                          />
                         </div>
                       </div>
 
@@ -873,7 +874,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
                                       {perm.label}
                                     </span>
                                     {perm.dangerous && (
-                                      <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[#F23F42]/15 text-[#F23F42]">
+                                      <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[#F23F42]/15 text-[var(--covo-danger-text,#F23F42)]">
                                         重要権限
                                       </span>
                                     )}
@@ -1085,7 +1086,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
                                 {member.serverNicknames?.[server.id] || member.displayName}
                               </span>
                               {isTargetOwner && (
-                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#F0B232]/20 text-[#F0B232]">
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#F0B232]/20 text-[var(--covo-warning-text,#F0B232)]">
                                   <Crown className="w-3 h-3" />
                                   オーナー
                                 </span>
@@ -1094,7 +1095,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
                                 <span className="rounded bg-[var(--dc-bg-modifier-active)] px-1.5 py-0.5 text-[10px] font-semibold">管理者</span>
                               )}
                               {isSelf && (
-                                <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[var(--dc-brand)]/20 text-[#949CF7]">
+                                <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[var(--dc-brand)]/20 text-[var(--covo-delegate-text,#949CF7)]">
                                   自分
                                 </span>
                               )}
@@ -1109,7 +1110,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
                           <button
                             type="button"
                             onClick={() => setKickConfirmMember(member)}
-                            className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[#F23F42] border border-[#F23F42]/35 hover:bg-[#F23F42] hover:text-white flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+                            className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[var(--covo-danger-text,#F23F42)] border border-[#F23F42]/35 hover:bg-[#F23F42] hover:text-white flex items-center gap-1 transition-colors cursor-pointer shrink-0"
                           >
                             <UserMinus className="w-3.5 h-3.5" />
                             <span>キック</span>
@@ -1174,7 +1175,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
                 } covo-server-confirm dc-floating-surface rounded-xl border p-5 space-y-4`}
               >
                 <div className="flex items-start gap-3">
-                  <div className="w-9 h-9 rounded-full bg-[#F23F42]/15 text-[#F23F42] flex items-center justify-center shrink-0">
+                  <div className="w-9 h-9 rounded-full bg-[#F23F42]/15 text-[var(--covo-danger-text,#F23F42)] flex items-center justify-center shrink-0">
                     <AlertTriangle className="w-5 h-5" />
                   </div>
                   <div>
@@ -1236,7 +1237,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
                 } covo-server-confirm dc-floating-surface rounded-xl border p-5 space-y-4`}
               >
                 <div className="flex items-start gap-3">
-                  <div className="w-9 h-9 rounded-full bg-[#F23F42]/15 text-[#F23F42] flex items-center justify-center shrink-0">
+                  <div className="w-9 h-9 rounded-full bg-[#F23F42]/15 text-[var(--covo-danger-text,#F23F42)] flex items-center justify-center shrink-0">
                     <UserMinus className="w-5 h-5" />
                   </div>
                   <div>
@@ -1296,7 +1297,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
               } covo-server-confirm dc-floating-surface rounded-xl border p-5 space-y-4`}
             >
               <div className="flex items-start gap-3">
-                <div className="w-9 h-9 rounded-full bg-[#F23F42]/15 text-[#F23F42] flex items-center justify-center shrink-0">
+                <div className="w-9 h-9 rounded-full bg-[#F23F42]/15 text-[var(--covo-danger-text,#F23F42)] flex items-center justify-center shrink-0">
                   <AlertTriangle className="w-5 h-5" />
                 </div>
                 <div>

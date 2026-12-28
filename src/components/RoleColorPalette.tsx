@@ -1,4 +1,78 @@
-import { useMemo, useState, type PointerEvent } from 'react';
+import { Palette } from 'lucide-react';
+import { useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
+
+type PaletteProps = { color: string; disabled?: boolean; onChange(color: string): void };
+
+export function ColorPaletteButton({ color, disabled, onChange, label }: PaletteProps & { label: string }) {
+  const id = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+
+  useLayoutEffect(() => {
+    const anchor = trigger.current, popover = panel.current;
+    if (!open || !anchor || !popover) return;
+    if (disabled) { popover.hidePopover(); return; }
+    const viewport = window.visualViewport;
+    const root = anchor.getRootNode();
+    function place() {
+      if (!anchor || !popover || !popover.matches(':popover-open')) return;
+      const gap = 8, bounds = anchor.getBoundingClientRect();
+      const left = viewport?.offsetLeft ?? 0, top = viewport?.offsetTop ?? 0;
+      const right = left + (viewport?.width ?? document.documentElement.clientWidth);
+      const bottom = top + (viewport?.height ?? document.documentElement.clientHeight);
+      if (bounds.bottom <= top || bounds.top >= bottom) { popover.hidePopover(); return; }
+      popover.style.maxWidth = Math.max(0,right-left-2*gap)+'px';
+      popover.style.maxHeight = 'none';
+      const size = popover.getBoundingClientRect();
+      const above = bounds.top-top-2*gap, below = bottom-bounds.bottom-2*gap;
+      const useAbove = above >= size.height || above > below;
+      const height=Math.max(0,Math.min(size.height,useAbove?above:below));
+      popover.style.maxHeight=height+'px';
+      popover.style.left=Math.max(left+gap,Math.min(bounds.left,right-size.width-gap))+'px';
+      popover.style.top=(useAbove?bounds.top-gap-height:bounds.bottom+gap)+'px';
+    }
+    place();
+    popover.querySelector('button')?.focus({ preventScroll: true });
+    root.addEventListener('scroll', place, true);
+    window.addEventListener('resize', place);
+    viewport?.addEventListener('resize', place);
+    viewport?.addEventListener('scroll', place);
+    return () => {
+      root.removeEventListener('scroll', place, true);
+      window.removeEventListener('resize', place);
+      viewport?.removeEventListener('resize', place);
+      viewport?.removeEventListener('scroll', place);
+    };
+  }, [open,disabled]);
+
+  return <>
+    <button ref={trigger} type="button" className="covo-color-palette-trigger" disabled={disabled}
+      popoverTarget={id} aria-controls={id} aria-expanded={open} aria-haspopup="dialog" aria-label={label} title={label}>
+      <Palette size={16} aria-hidden="true" />
+      <span className="covo-role-dot" style={{ backgroundColor: color }} aria-hidden="true" />
+    </button>
+    <div ref={panel} id={id} popover="auto" role="dialog" aria-label={label}
+      className="covo-color-palette-popover" onToggle={event=>setOpen(event.newState==='open')}
+      onKeyDown={event=>{
+        if(event.key!=='Escape')return;
+        event.preventDefault();event.stopPropagation();
+        event.currentTarget.hidePopover();
+        trigger.current?.focus({preventScroll:true});
+      }}>
+      <RoleColorPalette color={color} disabled={disabled} onChange={onChange}/>
+    </div>
+  </>;
+}
+
+export function ColorPaletteField({ name, defaultValue, label, disabled }: {
+  name: string; defaultValue: string; label: string; disabled?: boolean;
+}) {
+  const [color,setColor]=useState(defaultValue);
+  return <><input type="hidden" name={name} value={color} />
+    <ColorPaletteButton label={label} color={color} onChange={setColor} disabled={disabled}/>
+  </>;
+}
 
 const hues = ['#d55e69', '#df8748', '#d8ad43', '#58a564', '#39ad91', '#35a7be',
   '#488ddb', '#6776e4', '#9764d3', '#d067a9', '#d55e69'];
@@ -48,11 +122,7 @@ function pointFor(color: string): Point | undefined {
 
 const gradient = `linear-gradient(in srgb, #dde0ed00, ${tint}), linear-gradient(90deg in srgb, ${hues.join(',')})`;
 
-export function RoleColorPalette({ color, disabled, onChange }: {
-  color: string;
-  disabled?: boolean;
-  onChange(color: string): void;
-}) {
+function RoleColorPalette({ color, disabled, onChange }: PaletteProps) {
   const [selected, setSelected] = useState<Point>();
   const point = useMemo(() => selected && colorAt(selected) === color.toLowerCase() ? selected : pointFor(color), [color, selected]);
 

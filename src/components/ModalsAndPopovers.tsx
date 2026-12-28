@@ -391,7 +391,7 @@ export const CreateServerModal: React.FC<{
             {joinError && (
               <div
                 role="alert"
-                className="p-2.5 rounded-lg bg-[#F23F42]/15 border border-[#F23F42]/40 text-xs text-[#F23F42]"
+                className="p-2.5 rounded-lg bg-[#F23F42]/15 border border-[#F23F42]/40 text-xs text-[var(--covo-danger-text,#F23F42)]"
               >
                 {joinError}
               </div>
@@ -634,7 +634,7 @@ export const InviteModal: React.FC<{
           {!inviteCode && <button type="button" className="covo-primary w-full" disabled={loading || !server}
             onClick={() => void generateInvite()}>{loading ? '作成中…' : '招待リンクを作成'}</button>}
           {inviteError ? (
-            <div className="p-3 rounded-lg border border-[#F23F42]/40 bg-[#F23F42]/10 text-xs text-[#F23F42]">
+            <div className="p-3 rounded-lg border border-[#F23F42]/40 bg-[#F23F42]/10 text-xs text-[var(--covo-danger-text,#F23F42)]">
               {inviteError}
             </div>
           ) : inviteCode ? (
@@ -903,7 +903,7 @@ export const InvitePreviewModal: React.FC<{
               </h2>
             </div>
             {errorMsg && (
-              <div className="text-xs text-[#F23F42]">{errorMsg}</div>
+              <div className="text-xs text-[var(--covo-danger-text,#F23F42)]">{errorMsg}</div>
             )}
             <div className="flex flex-col gap-2">
               <button
@@ -925,7 +925,7 @@ export const InvitePreviewModal: React.FC<{
           </>
         ) : (
           <div className="space-y-4">
-            <p className="text-xs text-[#F23F42]">{errorMsg ?? '招待が見つかりません'}</p>
+            <p className="text-xs text-[var(--covo-danger-text,#F23F42)]">{errorMsg ?? '招待が見つかりません'}</p>
             <button
               type="button"
               onClick={() => dispatch({ type: 'SET_MODAL', modal: null })}
@@ -1044,7 +1044,7 @@ export const EditChannelModal: React.FC<{
                 type="button"
                 disabled={!canDeleteChannel}
                 onClick={() => setConfirmDelete(true)}
-                className="px-3 py-1.5 rounded-md text-xs font-semibold text-[#F23F42] hover:bg-[#F23F42]/15 disabled:opacity-45 transition-colors cursor-pointer flex items-center gap-1.5"
+                className="px-3 py-1.5 rounded-md text-xs font-semibold text-[var(--covo-danger-text,#F23F42)] hover:bg-[#F23F42]/15 disabled:opacity-45 transition-colors cursor-pointer flex items-center gap-1.5"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>チャンネルを削除</span>
@@ -1057,7 +1057,7 @@ export const EditChannelModal: React.FC<{
             </div>
           ) : (
             <div className="p-3 rounded-lg border border-[#F23F42]/40 bg-[#F23F42]/10 flex items-center justify-between gap-2">
-              <span className="text-xs text-[#F23F42] font-semibold">
+              <span className="text-xs text-[var(--covo-danger-text,#F23F42)] font-semibold">
                 {server.channels.some((item) => item.parentId === channel.id) ? 'このチャンネルと配下のスレッドを削除しますか？' : '本当に削除しますか？'}
               </span>
               <div className="flex items-center gap-2">
@@ -1452,7 +1452,7 @@ export const ServerEventsModal: React.FC<{
                             })
                           }
                           aria-label="イベントを削除"
-                          className="p-1.5 rounded text-[var(--dc-text-muted)] hover:text-[#F23F42] cursor-pointer shrink-0"
+                          className="p-1.5 rounded text-[var(--dc-text-muted)] hover:text-[var(--covo-danger-text,#F23F42)] cursor-pointer shrink-0"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -1503,7 +1503,7 @@ export const BadgePill: React.FC<{
 }> = ({ badge }) => {
   const cfg =
     badge === 'early'
-      ? { label: '初期メンバー', icon: <Sparkles className="w-3.5 h-3.5 text-[#F0B232]" /> }
+      ? { label: '初期メンバー', icon: <Sparkles className="w-3.5 h-3.5 text-[var(--covo-warning-text,#F0B232)]" /> }
       : badge === 'creator'
         ? { label: 'クリエイター', icon: <Palette className="w-3.5 h-3.5 text-[#EB459E]" /> }
         : badge === 'dev'
@@ -1578,6 +1578,7 @@ export const UserProfilePopout: React.FC<{
   const displayName =
     activeServer ? user.serverNicknames?.[activeServer.id] || user.displayName : user.displayName;
   const serverRoles = getMemberServerRoles(activeServer, user.id);
+  const roleColor = serverRoles[0]?.color;
 
   return (
     <div className="fixed inset-0 z-40" onPointerDown={onClose}>
@@ -1588,12 +1589,12 @@ export const UserProfilePopout: React.FC<{
         onPointerDown={(e) => e.stopPropagation()}
         className={`${
           isExiting ? 'animate-dc-pop-out' : 'animate-dc-pop'
-        } fixed w-[316px] max-w-[calc(100vw-24px)] max-h-[calc(100dvh-24px)] rounded-2xl p-[3px] overflow-auto`}
+        } covo-profile-popout fixed w-[316px] max-w-[calc(100vw-24px)] max-h-[calc(100dvh-24px)] rounded-2xl overflow-auto`}
         style={{
           left: `${pos.left}px`,
           top: `${pos.top}px`,
           background: themeColors
-            ? `linear-gradient(160deg, ${themeColors[0]} 0%, ${themeColors[1]} 100%)`
+            ? `linear-gradient(160deg, color-mix(in srgb, ${themeColors[0]} var(--covo-profile-tint,100%), var(--dc-bg-floating)), color-mix(in srgb, ${themeColors[1]} var(--covo-profile-tint,100%), var(--dc-bg-floating)))`
             : 'var(--dc-border-strong)',
           boxShadow: 'var(--dc-shadow-floating)',
         }}
@@ -1662,7 +1663,8 @@ export const UserProfilePopout: React.FC<{
 
             <div className="mb-3">
               <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-base font-bold text-[var(--dc-text-primary)]" style={{ color: serverRoles[0]?.color }}>
+                <span className="text-base font-bold text-[var(--dc-text-primary)]" style={{ color: roleColor && state.theme === 'light'
+                  ? `color-mix(in srgb, ${roleColor} var(--covo-role-ink), var(--dc-text-primary))` : roleColor }}>
                   {displayName}
                 </span>
                 {user.pronouns && (
@@ -1797,7 +1799,7 @@ export const UserProfilePopout: React.FC<{
                         onClick={() =>
                           dispatch({ type: 'REMOVE_FRIEND_RELATION', userId: user.id })
                         }
-                        className="px-2.5 py-1 rounded-md text-[11px] font-semibold bg-[var(--dc-bg-elevated)] hover:text-[#F23F42] text-[var(--dc-text-secondary)] cursor-pointer"
+                        className="px-2.5 py-1 rounded-md text-[11px] font-semibold bg-[var(--dc-bg-elevated)] hover:text-[var(--covo-danger-text,#F23F42)] text-[var(--dc-text-secondary)] cursor-pointer"
                       >
                         申請中（取消）
                       </button>
@@ -1808,7 +1810,7 @@ export const UserProfilePopout: React.FC<{
                         onClick={() =>
                           dispatch({ type: 'REMOVE_FRIEND_RELATION', userId: user.id })
                         }
-                        className="px-2.5 py-1 rounded-md text-[11px] font-semibold bg-[var(--dc-bg-elevated)] hover:text-[#F23F42] text-[var(--dc-text-secondary)] flex items-center gap-1 cursor-pointer"
+                        className="px-2.5 py-1 rounded-md text-[11px] font-semibold bg-[var(--dc-bg-elevated)] hover:text-[var(--covo-danger-text,#F23F42)] text-[var(--dc-text-secondary)] flex items-center gap-1 cursor-pointer"
                       >
                         <UserMinus className="w-3 h-3" />
                         <span>フレンド解除</span>
@@ -1826,7 +1828,7 @@ export const UserProfilePopout: React.FC<{
                       <button
                         type="button"
                         onClick={() => dispatch({ type: 'BLOCK_USER', userId: user.id })}
-                        className="px-2.5 py-1 rounded-md text-[11px] font-semibold text-[#F23F42] hover:bg-[#F23F42]/15 flex items-center gap-1 cursor-pointer"
+                        className="px-2.5 py-1 rounded-md text-[11px] font-semibold text-[var(--covo-danger-text,#F23F42)] hover:bg-[#F23F42]/15 flex items-center gap-1 cursor-pointer"
                       >
                         <Ban className="w-3 h-3" />
                         <span>ブロック</span>
@@ -1959,7 +1961,7 @@ export const ContextMenu: React.FC<{
   const itemClass =
     'w-full px-2.5 py-1.5 rounded-[7px] text-left text-[var(--dc-text-secondary)] hover:bg-[var(--dc-brand)] hover:text-white flex items-center justify-between gap-3 transition-colors cursor-pointer';
   const dangerClass =
-    'w-full px-2.5 py-1.5 rounded-[7px] text-left text-[#F23F42] hover:bg-[#F23F42] hover:text-white flex items-center justify-between gap-3 transition-colors cursor-pointer';
+    'w-full px-2.5 py-1.5 rounded-[7px] text-left text-[var(--covo-danger-text,#F23F42)] hover:bg-[#F23F42] hover:text-white flex items-center justify-between gap-3 transition-colors cursor-pointer';
   const divider = <div className="h-px bg-[var(--dc-border-subtle)] my-1 mx-1" />;
 
   return (

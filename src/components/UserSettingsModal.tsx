@@ -40,6 +40,7 @@ import type { User as FirebaseUser } from 'firebase/auth';
 import { AvatarWithStatus } from './AvatarWithStatus';
 import { getStatusLabelJa } from '../utils/covoLogic';
 import { AnimatedPresence, useAnimatedValue } from './AnimatedPresence';
+import { ColorPaletteButton } from './RoleColorPalette';
 import { BadgePill } from './ModalsAndPopovers';
 import { DeviceLifecyclePanel } from './DeviceLifecyclePanel';
 import { lifecycleConfigured } from '../services/deviceLifecycleClient';
@@ -1066,13 +1067,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                               style={{ backgroundColor: c }}
                             />
                           ))}
-                          <input
-                            type="color"
-                            value={bannerColor}
-                            onChange={(e) => setBannerColor(e.target.value)}
-                            aria-label="カスタムバナーカラー"
-                            className="w-8 h-8 rounded-lg cursor-pointer bg-transparent border-0"
-                          />
+                          <ColorPaletteButton color={bannerColor} onChange={setBannerColor} label="カスタムバナーカラー" />
                         </div>
                       </div>
 
@@ -1114,28 +1109,16 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                           })}
                         </div>
                         <div className="flex items-center gap-3 pt-1">
-                          <label className="flex items-center gap-1.5 text-xs text-[var(--dc-text-muted)]">
+                          <div className="flex items-center gap-1.5 text-xs text-[var(--dc-text-muted)]">
                             <span>プライマリ</span>
-                            <input
-                              type="color"
-                              value={profileThemeColors[0]}
-                              onChange={(e) =>
-                                setProfileThemeColors([e.target.value, profileThemeColors[1]])
-                              }
-                              className="w-7 h-7 rounded cursor-pointer bg-transparent"
-                            />
-                          </label>
-                          <label className="flex items-center gap-1.5 text-xs text-[var(--dc-text-muted)]">
+                            <ColorPaletteButton color={profileThemeColors[0]} label="プロフィールテーマのプライマリ色"
+                              onChange={color => setProfileThemeColors([color, profileThemeColors[1]])}/>
+                          </div>
+                          <div className="flex items-center gap-1.5 text-xs text-[var(--dc-text-muted)]">
                             <span>アクセント</span>
-                            <input
-                              type="color"
-                              value={profileThemeColors[1]}
-                              onChange={(e) =>
-                                setProfileThemeColors([profileThemeColors[0], e.target.value])
-                              }
-                              className="w-7 h-7 rounded cursor-pointer bg-transparent"
-                            />
-                          </label>
+                            <ColorPaletteButton color={profileThemeColors[1]} label="プロフィールテーマのアクセント色"
+                              onChange={color => setProfileThemeColors([profileThemeColors[0], color])}/>
+                          </div>
                         </div>
                       </div>
 

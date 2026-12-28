@@ -5,7 +5,7 @@ import {chromium,webkit} from "playwright";
 import {adapted} from "../full-app/original-view.mjs";
 const fixture=await build({
  plugins:[{name:"production-thread",setup(b){b.onLoad({filter:/thread\.tsx$/},()=>({contents:adapted(),resolveDir:import.meta.dirname,loader:"tsx"}))}}],
- stdin:{resolveDir:import.meta.dirname,loader:"tsx",contents:"import {renderThread} from \"./thread\";\nimport {load} from \"./display\";\nwindow.setFont=(fontSize,bottomSpacing=0,bubbleMessageMode)=>{const prefs=load(\"qa\");localStorage.setItem(\"next-display/qa\",JSON.stringify({...prefs,fontSize,appSettings:{...prefs.appSettings,bottomSpacing,bubbleMessageMode:bubbleMessageMode??prefs.appSettings.bubbleMessageMode}}));window.dispatchEvent(new Event(\"next-display\"))};\nimport {bindNext} from \"../full-app/actions\";\nbindNext(async(op,data)=>{if(op===\"diagnostic\"){if(window.failReport){window.failReport=false;throw Error(\"offline\")}window.sent=data;}return {ok:true,expires:Date.now()+3600000}});\nwindow.draw=(direct,failed)=>renderThread(document.querySelector(\"#log\"),{direct,title:\"会話\",uid:\"qa\",me:\"qa\",room:String(direct),peer:{uid:'fixture-peer',name:'peer',profile:{displayName:'相手の表示名',avatarColor:'#324961',avatarUrl:window.fixtureAvatar}},waiting:false,locked:false,profiles:{qa:{avatarUrl:window.fixtureAvatar}},rows:[{id:\"row\",name:\"qa\",mine:true,body:\"hello\",seq:1,read:direct?['fixture-peer']:[],likes:[],react:async()=>new Promise(resolve=>window.finishReaction=resolve),remove:async()=>new Promise(resolve=>window.finishRecall=resolve)},...(direct?[{id:'incoming',name:'peer',mine:false,body:'peer body',posted:1766801100,seq:2,read:[],likes:[]}]:[]),...(window.includeReply?[{id:'reference',name:'qa',mine:true,body:'quote target',seq:3,read:[],likes:[],pinned:true},{id:'answer',name:'peer',mine:false,body:'answer body',reply:'reference',seq:4,read:[],likes:[]}]:[])],observer:new IntersectionObserver(()=>{}),send:async(text,files,reply,id,progress)=>{if(window.pauseAttachment&&files.length){progress(files.length,files.length);await new Promise(resolve=>window.finishUpload=resolve)}window.message=text;window.attachments=await Promise.all(files.map(async f=>({name:f.name,type:f.type,size:f.size,sha:Array.from(new Uint8Array(await crypto.subtle.digest(\"SHA-256\",await f.arrayBuffer()))).join(\",\")})));window.files=files;if(window.failSend){await new Promise(resolve=>window.releaseSend=resolve);return false}return true},backup:direct?()=>{window.backup=true}:undefined,decryptFailed:failed});"},
+ stdin:{resolveDir:import.meta.dirname,loader:"tsx",contents:"import {renderThread} from \"./thread\";\nimport {load} from \"./display\";\nwindow.setFont=(fontSize,bottomSpacing=0,bubbleMessageMode)=>{const prefs=load(\"qa\");localStorage.setItem(\"next-display/qa\",JSON.stringify({...prefs,fontSize,appSettings:{...prefs.appSettings,bottomSpacing,bubbleMessageMode:bubbleMessageMode??prefs.appSettings.bubbleMessageMode}}));window.dispatchEvent(new Event(\"next-display\"))};\nwindow.setTheme=theme=>{const prefs=load(\"qa\");localStorage.setItem(\"next-display/qa\",JSON.stringify({...prefs,theme}));window.dispatchEvent(new Event(\"next-display\"))};\nimport {bindNext} from \"../full-app/actions\";\nbindNext(async(op,data)=>{if(op===\"diagnostic\"){if(window.failReport){window.failReport=false;throw Error(\"offline\")}window.sent=data;}return {ok:true,expires:Date.now()+3600000}});\nwindow.draw=(direct,failed)=>renderThread(document.querySelector(\"#log\"),{direct,title:\"会話\",uid:\"qa\",me:\"qa\",room:String(direct),peer:{uid:'fixture-peer',name:'peer',profile:{displayName:'相手の表示名',avatarColor:'#324961',avatarUrl:window.fixtureAvatar}},waiting:false,locked:false,profiles:{qa:{avatarUrl:window.fixtureAvatar}},rows:[{id:\"row\",name:\"qa\",mine:true,body:\"hello\",seq:1,read:direct?['fixture-peer']:[],likes:[],react:async()=>new Promise(resolve=>window.finishReaction=resolve),remove:async()=>new Promise(resolve=>window.finishRecall=resolve)},...(direct?[{id:'incoming',name:'peer',mine:false,body:'peer body',posted:1766801100,seq:2,read:[],likes:[]}]:[]),...(window.includeReply?[{id:'reference',name:'qa',mine:true,body:'quote target',seq:3,read:[],likes:[],pinned:true},{id:'answer',name:'peer',mine:false,body:'answer body',reply:'reference',seq:4,read:[],likes:[]}]:[])],observer:new IntersectionObserver(()=>{}),send:async(text,files,reply,id,progress)=>{if(window.pauseAttachment&&files.length){progress(files.length,files.length);await new Promise(resolve=>window.finishUpload=resolve)}window.message=text;window.attachments=await Promise.all(files.map(async f=>({name:f.name,type:f.type,size:f.size,sha:Array.from(new Uint8Array(await crypto.subtle.digest(\"SHA-256\",await f.arrayBuffer()))).join(\",\")})));window.files=files;if(window.failSend){await new Promise(resolve=>window.releaseSend=resolve);return false}return true},backup:direct?()=>{window.backup=true}:undefined,decryptFailed:failed});"},
  format:"iife",jsx:"automatic",bundle:true,write:false
 });
 let videoSource;
@@ -291,6 +291,7 @@ for(const engine of [chromium,webkit]){
    const imageFallback=page.getByRole('button',{name:'プレビュー fallback.png'});
    await imageFallback.waitFor();
    await imageFallback.scrollIntoViewIfNeeded();
+   assert.equal(await imageFallback.textContent(),'');
    await page.waitForFunction(()=>typeof window.releaseThumbnail==='function');
    await page.locator('.covo-inline-image[aria-busy=true]').waitFor();
    assert.equal(await imageFallback.textContent(),'');
@@ -343,9 +344,59 @@ for(const engine of [chromium,webkit]){
    if(width===1280)await zoomArea.tap({position:blank});
    else await zoomArea.click({position:blank});
    await imageDialog.waitFor({state:'hidden'});
+   await page.evaluate(()=>window.setTheme('light'));
+   await page.locator('.covo-thread-surface[data-theme=light]').waitFor();
    await imageFallback.click();
+   assert.equal(await imageDialog.evaluate(el=>getComputedStyle(el).color),'rgb(39, 50, 65)');
+   assert.equal(await imageDialog.evaluate(el=>getComputedStyle(el,'::backdrop').backgroundColor),'rgba(239, 242, 247, 0.96)');
    await closeImage.click();
    await imageDialog.waitFor({state:'hidden'});
+   await page.evaluate(()=>window.setTheme('ash'));
+   await page.evaluate(()=>{
+    const host=document.querySelector('#log');
+    const canvas=document.createElement('canvas');canvas.width=canvas.height=24;
+    window.revisitFetches=0;
+    const rows=Array.from({length:105},(_,index)=>({
+     id:'revisit-'+index,name:'qa',mine:true,body:'履歴 '+index,seq:index+1,read:[],likes:[],
+    }));
+    Object.assign(rows.at(-1),{body:'revisit.png',open:async()=>{
+     window.revisitFetches++;
+     return new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+    }});
+    host.renderThread({room:'image-revisit',direct:false,title:'一般',uid:'qa',me:'qa',rows,
+     observer:new IntersectionObserver(()=>{}),waiting:false,locked:false});
+   });
+   const revisit=page.getByRole('button',{name:'プレビュー revisit.png'});
+   await revisit.locator('img').waitFor();
+   const awayStart=await page.evaluate(()=>performance.now());
+   await page.getByRole('log').evaluate(el=>{el.scrollTop=0});
+   await revisit.waitFor({state:'detached'});
+   await page.getByRole('button',{name:'最新のメッセージへ'}).click();
+   await revisit.locator('img').waitFor();
+   const revisitMetrics=await page.evaluate(start=>({requests:window.revisitFetches,ms:Math.round(performance.now()-start)}),awayStart);
+   assert.equal(revisitMetrics.requests,1);
+   console.log('image revisit',engine.name(),width,revisitMetrics);
+   await page.evaluate(()=>{
+    const host=document.querySelector('#log');
+    const canvas=document.createElement('canvas');canvas.width=canvas.height=24;
+    window.retryImageFetches=0;
+    const open=async()=>{
+     if(++window.retryImageFetches===1)throw Error('offline');
+     return new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+    };
+    host.renderThread({room:'image-retry',direct:true,title:'相手',uid:'qa',me:'qa',observer:new IntersectionObserver(()=>{}),
+     waiting:false,locked:false,rows:[{id:'revisit-104',name:'qa',mine:true,body:'revisit.png',seq:1,read:[],likes:[],open}]});
+   });
+   const retryImage=page.getByRole('button',{name:'再試行',exact:true});
+   await retryImage.waitFor();
+   assert.equal(await revisit.isDisabled(),true);
+   assert.equal(await revisit.textContent(),'');
+   await retryImage.click();
+   const retryViewer=page.getByRole('dialog',{name:'revisit.png'});
+   await retryViewer.getByRole('img',{name:'revisit.png'}).waitFor();
+   assert.equal(await page.evaluate(()=>window.retryImageFetches),2);
+   await retryViewer.getByRole('button',{name:'プレビューを閉じる'}).click();
+   await retryViewer.waitFor({state:'hidden'});
    await page.evaluate(()=>{
     const host=document.querySelector('#log');
     const rows=Array.from({length:62},(_,i)=>({id:'resume-'+i,actor:'peer',name:'相手',mine:false,body:'復帰 '+i,seq:i+1,posted:1766801100+i,read:[],likes:[]}));

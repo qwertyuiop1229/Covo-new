@@ -1142,13 +1142,21 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await g.keyboard.press('Escape');
  console.log('owner admin toggle and delegated role settings passed');
  if(process.env.COVO_ROLE_COLOR_TEST==='1'){
+  await mail.locator('.covo-app-shell').getByLabel('ユーザー設定',{exact:true}).first().click();
+  const appearance=mail.getByRole('dialog',{name:'ユーザー設定'});
+  await appearance.getByRole('button',{name:'外観',exact:true}).click();
+  await appearance.getByText('ライト',{exact:true}).click();
+  await appearance.getByLabel('設定を閉じる',{exact:true}).click();
   const rolesTab=mail.getByRole('button',{name:/^ロール・権限(?:\s*\d+)?$/});
   await mail.locator('.covo-server-title').click();await click(mail,'サーバー設定');
   await rolesTab.click();await click(mail,'ロールを作成');
   await mail.locator('input[value="新しいロール"]').fill('先輩');
+  await mail.getByRole('button',{name:'カスタムロールカラー'}).click();
   const palette=mail.getByRole('button',{name:'カスタムカラーをパレットで選ぶ'});
   await palette.click({position:{x:85,y:24}});
   await palette.locator('.covo-role-color-point').waitFor();
+  await palette.press('Escape');
+  await palette.waitFor({state:'hidden'});
   await click(mail,'ロールを保存');
   const discard=mail.getByRole('button',{name:'変更を破棄'});
   await discard.waitFor({state:'hidden'});
@@ -1182,15 +1190,29 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
   const member=mail.locator('.covo-member-list').getByText('dev',{exact:true});
   const profile=mail.getByRole('dialog',{name:'devのプロフィール'});
   async function verifyRoleDisplay(color,first,second){
+   const expected=el=>el.evaluate((node,color)=>{
+    const token=getComputedStyle(node).getPropertyValue('--covo-role-ink').trim();
+    if(!token)return color;
+    const swatch=document.createElement('span');
+    swatch.style.color=`color-mix(in srgb, ${color} ${token}, var(--dc-text-primary))`;
+    node.append(swatch);
+    const adjusted=getComputedStyle(swatch).color;
+    swatch.remove();
+    return adjusted;
+   },color);
+   const expectedAuthor=await expected(author);
    await author.evaluate(async(el,color)=>{
     const until=Date.now()+5000;
     while(getComputedStyle(el).color!==color&&Date.now()<until)await new Promise(resolve=>setTimeout(resolve,50));
-   },color);
-   assert.equal(await author.evaluate(el=>getComputedStyle(el).color),color);
-   assert.equal(await member.evaluate(el=>getComputedStyle(el).color),color);
+   },expectedAuthor);
+   assert.equal(await author.evaluate(el=>getComputedStyle(el).color),expectedAuthor);
+   assert.equal(await member.evaluate(el=>getComputedStyle(el).color),await expected(member));
    await author.click();
    const name=profile.getByText('dev',{exact:true});
-   assert.equal(await name.evaluate(el=>getComputedStyle(el).color),color);
+   assert.equal(await name.evaluate(el=>getComputedStyle(el).color),await expected(name));
+   const frame=await profile.evaluate(el=>({padding:parseFloat(getComputedStyle(el).paddingTop),border:parseFloat(getComputedStyle(el).borderTopWidth)}));
+   assert.equal(frame.padding,1);
+   assert.ok(frame.border>.75&&frame.border<1.25,JSON.stringify(frame));
    assert.equal(await profile.evaluate((el,[first,second])=>{
     const labels=[...el.querySelectorAll('span')];
     const higher=labels.find(node=>node.textContent===first);
@@ -1448,6 +1470,14 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
   const alternatePost=mail.getByRole('log').getByText('別サーバーの投稿',{exact:true});
   await alternatePost.waitFor();
   await click(mail,serverTitle);await marker.waitFor();
+  await mail.locator('.covo-server-title').click();await click(mail,'サーバー設定');
+  const returnToChannel=mail.getByRole('button',{name:'チャンネルに戻る'});
+  await returnToChannel.waitFor();
+  await click(mail,alternate);await alternatePost.waitFor();
+  await returnToChannel.waitFor({state:'hidden'});
+  await click(mail,serverTitle);await marker.waitFor();
+  assert.equal(await returnToChannel.count(),0);
+  console.log('switching servers closes settings and leaves them closed on return');
   const baseline=process.env.COVO_SERVER_HOP_BASELINE==='1';
   const samples=[];
   for(let i=0;i<7;i++){

@@ -58,7 +58,7 @@ export function ChatArea({onOpenMobileMenu,state,dispatch,onSelectProfilePopout}
   o.observe(p.container,{subtree:true,attributes:true,childList:true,attributeFilter:['data-next-loading','data-timeline-pending']});
   return ()=>o.disconnect();
  },[p?.room,p?.container]),()=>!!p?.container.querySelector('[data-next-loading],[data-timeline-pending]'));
- if(p?.room&&target&&settings){
+ if(p&&target&&settings&&p.room===target.id){
   const onReturn=()=>{
    dispatch({type:'SET_MODAL',modal:null});
    if(!p.data.guilds.some(g=>g.room===target.id&&g.selected))dispatch({type:'SELECT_CHANNEL',serverId:target.id,channelId:target.id});
@@ -219,7 +219,10 @@ export function useCovoSession(){
  },[container,state.appSettings,state.theme,state.density]);
  useLayoutEffect(()=>{
   if(room)explore(false);
-  if(room&&ui.activeModal?.type==='create_server')raw({type:'SET_MODAL',modal:null});
+  const modal=ui.activeModal;
+  if((room&&modal?.type==='create_server')||(modal?.type==='server_settings'&&modal.serverId!==room)){
+   raw({type:'SET_MODAL',modal:null});
+  }
  },[room]);
  useLayoutEffect(()=>{
   const failed=(event:Event)=>{

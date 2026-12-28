@@ -1,4 +1,5 @@
 import {LoadingRows} from './LoadingSkeleton';
+import { ColorPaletteField } from './RoleColorPalette';
 import { LoadingStatus } from './LoadingStatus';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { User } from 'firebase/auth';
@@ -239,9 +240,10 @@ export function PlatformServerEditor({ user, id, state, mode, onClose, onRefresh
         <label className="grid gap-1 text-sm">サーバーの説明
           <textarea className="covo-field w-full" name="description" defaultValue={state.description} maxLength={240} rows={3} />
         </label>
-        <label className="flex min-h-11 items-center gap-3 text-sm">アクセント色
-          <input className="h-10 w-16" type="color" name="accent" defaultValue={state.accentColor} />
-        </label>
+        <div className="flex min-h-11 items-center gap-3 text-sm">アクセント色
+          <ColorPaletteField key={id+state.accentColor} name="accent" defaultValue={state.accentColor}
+            label="サーバーのアクセント色" disabled={busy || changed} />
+        </div>
       </>}
       <label className="grid gap-1 text-sm">変更理由
         <input className="covo-field w-full" name="reason" maxLength={200} required />

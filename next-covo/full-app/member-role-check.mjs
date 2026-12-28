@@ -8,7 +8,7 @@ const { outputFiles: [fixture] } = await build({
     import { useState } from 'react';
     import { createRoot } from 'react-dom/client';
     import { MemberRoleEditor } from '../../src/components/MemberRoleEditor';
-    import { RoleColorPalette } from '../../src/components/RoleColorPalette';
+    import { ColorPaletteButton, ColorPaletteField } from '../../src/components/RoleColorPalette';
     import { MemberList } from '../../src/components/MemberList';
     import { LastOnline } from '../../src/components/LastOnline';
     const roles = [{id:'blue',name:'部員',color:'#3388cc'},{id:'pink',name:'先輩',color:'#cc3399'}];
@@ -19,12 +19,19 @@ const { outputFiles: [fixture] } = await build({
       const seen=Math.floor(Date.now()/1000)-7*60;
       const users={
         long:{id:'long',displayName:'長い表示名'.repeat(12),status:'offline',lastOnlineAt:seen,customStatus:'ステータスメッセージ'},
-        short:{id:'short',displayName:'短い名前',status:'offline',lastOnlineAt:seen},
+        short:{id:'short',displayName:'短い名前',status:'offline',lastOnlineAt:seen+120},
+        higher:{id:'higher',displayName:'オンライン上位',status:'online'},
+        lower:{id:'lower',displayName:'オンライン下位',status:'online'},
         unknown:{id:'unknown',displayName:'記録なし',status:'offline'},
       };
-      const state={users,activeServerId:'server',servers:[{id:'server',ownerId:'long',memberIds:Object.keys(users)}]};
+      const state={users,theme:'light',activeServerId:'server',servers:[{id:'server',ownerId:'long',
+        memberIds:['long','short','unknown','lower','higher'],roles:[{id:'rank-1',position:1},{id:'rank-2',position:2}],
+        memberRoles:{lower:['rank-1'],higher:['rank-2']}}]};
       return <><div id="member-fixture"><MemberList state={state} width={200} onSelectUser={()=>{}} />
-        <div id="friend-time"><LastOnline seconds={seen}/></div></div><RoleColorPalette key={picker} color={color} onChange={setColor}/><button onClick={()=>setPicker(picker+1)}>選択を開き直す</button><MemberRoleEditor roles={roles} assigned={assigned} canEdit={()=>true}
+        <div id="friend-time"><LastOnline seconds={seen}/></div></div><ColorPaletteButton key={picker} label="カスタムロールカラー" color={color} onChange={setColor}/><form>
+        <ColorPaletteField name="color" defaultValue="#949CF7" label="フォームの色"/>
+        <button type="button" onClick={event=>window.formColor=new FormData(event.currentTarget.form).get('color')}>フォーム値を確認</button>
+      </form><button onClick={()=>setPicker(picker+1)}>選択を開き直す</button><MemberRoleEditor roles={roles} assigned={assigned} canEdit={()=>true}
         save={(ids, done)=>{window.saves.push(ids);setAssigned(ids);done(true)}}/>
         <button onClick={()=>setAssigned(['pink'])}>外部から更新</button></>;
     }
@@ -38,16 +45,20 @@ const css = readFileSync(new URL('../../src/workspace.css', import.meta.url), 'u
 for (const engine of [chromium, webkit]) {
   const browser = await engine.launch();
   try {
-    const page = await browser.newPage({ viewport: { width: 375, height: 680 } });
+    const page = await browser.newPage({ viewport: { width: 375, height: 680 }, hasTouch: true });
     await page.setContent('<main style="--dc-border-subtle:#42454b;--dc-bg-sidebar:#292b30;--dc-text-primary:#f2f3f5"></main>');
     await page.addStyleTag({ content: readFileSync(new URL('../site/shell.css', import.meta.url), 'utf8') });
     await page.addStyleTag({ content: css + '\n#member-fixture aside {display:block;position:static;height:auto}' });
     await page.addScriptTag({ content: fixture.text });
+    const trigger=page.getByRole('button',{name:'カスタムロールカラー'});
     const palette = page.getByRole('button', { name: 'カスタムカラーをパレットで選ぶ' });
+    await trigger.click();
     await palette.waitFor();
+    const triggerBounds=await trigger.boundingBox(),popoverBounds=await page.getByRole('dialog',{name:'カスタムロールカラー'}).boundingBox();
+    assert.ok(popoverBounds.y+popoverBounds.height<=triggerBounds.y);
     assert.notEqual(await palette.evaluate(el=>getComputedStyle(el).backgroundImage),'none');
     await palette.click({position:{x:7,y:5}});
-    const sampled = () => page.locator('.covo-role-color-sample .covo-role-dot').evaluate(el=>getComputedStyle(el).backgroundColor);
+    const sampled = () => page.getByRole('dialog',{name:'カスタムロールカラー'}).locator('.covo-role-color-sample .covo-role-dot').evaluate(el=>getComputedStyle(el).backgroundColor);
     const firstColor = await sampled();
     const red=firstColor.match(/\d+/g).map(Number);
     assert.ok(red[0]>205 && red[1]>=85 && red[2]>=85,firstColor);
@@ -59,15 +70,31 @@ for (const engine of [chromium, webkit]) {
     await palette.press('ArrowDown');
     assert.notEqual(await sampled(),blueColor);
     const savedColor=await sampled();
+    await palette.press('Escape');
+    await palette.waitFor({state:'hidden'});
+    assert.equal(await trigger.evaluate(el=>document.activeElement===el),true);
     await page.getByRole('button',{name:'選択を開き直す'}).click();
+    await trigger.click();
     await palette.locator('.covo-role-color-point').waitFor();
     assert.equal(await sampled(),savedColor);
+    await page.mouse.click(360,12);
+    await palette.waitFor({state:'hidden'});
+    await page.getByRole('button',{name:'フォームの色'}).tap();
+    await palette.tap({position:{x:85,y:28}});
+    await palette.press('Escape');
+    await page.getByRole('button',{name:'フォーム値を確認'}).click();
+    assert.match(await page.evaluate(()=>window.formColor),/^#[0-9a-f]{6}$/);
+    assert.notEqual(await page.evaluate(()=>window.formColor),'#949CF7');
     assert.equal(await page.locator('input[type=color],input[type=number]').count(),0);
     const members=page.getByRole('complementary',{name:'メンバーリスト'});
     const long=members.getByRole('button',{name:/長い表示名/});
     const short=members.getByRole('button',{name:/短い名前/});
     assert.equal(await page.locator('#friend-time time').textContent(),'7分前にオンライン');
     assert.equal(await long.locator('time').textContent(),'7分前');
+    const memberRows=await members.getByRole('button').allTextContents();
+    for(const [index,name] of ['オンライン上位','オンライン下位','短い名前','長い表示名','記録なし'].entries()){
+      assert.ok(memberRows[index]?.includes(name),memberRows.join(' / '));
+    }
     assert.equal(await members.getByRole('button',{name:/記録なし/}).locator('time').count(),0);
     assert.equal(await long.getByText('ステータスメッセージ').count(),1);
     assert.ok(await long.locator('.truncate').first().evaluate(el=>el.scrollWidth>el.clientWidth && getComputedStyle(el).textOverflow==='ellipsis'));

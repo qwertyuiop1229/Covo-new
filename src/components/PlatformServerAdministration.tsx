@@ -1,3 +1,4 @@
+import { ColorPaletteField } from './RoleColorPalette';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { User } from 'firebase/auth';
 import type { ServerRole } from '../types/covo';
@@ -156,7 +157,8 @@ export function PlatformServerAdministration({ user, server, onClose }: { user: 
             {(op === 'createChannel' || op === 'updateChannel') &&
               <label className={label}>説明<input name="topic" className={field} maxLength={200} defaultValue={channel?.topic} /></label>}
             {op === 'saveRole' && <>
-              <label className={label}>色<input name="color" type="color" defaultValue={role?.color ?? '#949CF7'} /></label>
+              <div className={label}>色<ColorPaletteField name="color" defaultValue={role?.color ?? '#949CF7'}
+                label="管理するロールの色" disabled={busy} /></div>
               <label className={label}>階層の位置<input name="position" type="number" className={field} min={0} max={1000} defaultValue={role?.position ?? 0} required /></label>
               <label className="flex gap-2 text-sm"><input name="hoist" type="checkbox" defaultChecked={role?.hoist} />メンバー一覧で分けて表示</label>
               <div className="grid gap-2 sm:grid-cols-2">{ALL_SERVER_PERMISSIONS.map(({ key, label }) =>

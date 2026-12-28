@@ -54,6 +54,42 @@ function createAutomaticPreviews(){
   return ()=>{pending.delete(load)};
  };
 }
+const imageCacheLimit=24*1024*1024;
+const imageCacheLifetime=3*60_000;
+function createImagePreviewCache(){
+ const entries=new Map<string,{id:string,blob:Blob,expires:number}>();
+ let bytes=0;
+ function remove(key:string){
+  const entry=entries.get(key);
+  if(entry)bytes-=entry.blob.size;
+  entries.delete(key);
+ }
+ const key=(id:string,small:boolean)=>JSON.stringify([id,small]);
+ return {
+  get(id:string,small:boolean){
+   const slot=key(id,small),entry=entries.get(slot);
+   if(!entry)return;
+   if(entry.expires<=Date.now()){remove(slot);return}
+   entries.delete(slot);entries.set(slot,entry);
+   return entry.blob;
+  },
+  put(row:Row,small:boolean,blob:Blob){
+   if(document.hidden||!blob.size||blob.size>imageCacheLimit)return;
+   const now=Date.now();
+   // The attachment service expires uploads after 3 days. Do not cache old posts
+   // in the last hour, since an upload can begin before its post is published.
+   const expires=Math.min(now+imageCacheLifetime,row.posted?(row.posted+71*3600)*1000:Infinity);
+   if(expires<=now)return;
+   const slot=key(row.id,small);
+   remove(slot);
+   while(entries.size&&(entries.size>=32||bytes+blob.size>imageCacheLimit))remove(entries.keys().next().value!);
+   entries.set(slot,{id:row.id,blob,expires});bytes+=blob.size;
+  },
+  remove:(id:string,small:boolean)=>remove(key(id,small)),
+  prune(ids:Set<string>){for(const [slot,entry] of entries)if(!ids.has(entry.id)||entry.expires<=Date.now())remove(slot)},
+  clear(){entries.clear();bytes=0},
+ };
+}
 function MessageContent({row,observer,image,children}:{row:Row,observer:IntersectionObserver,image:boolean,children:React.ReactNode}){
  const subscribe=useCallback((element:HTMLDivElement|null)=>{
   if(!element||row.mine||!row.seq)return;
@@ -62,7 +98,7 @@ function MessageContent({row,observer,image,children}:{row:Row,observer:Intersec
  },[observer,row.mine,row.seq]);
  return <div ref={subscribe} data-seq={row.seq} data-id={row.id} data-image-preview={image||undefined}>{children}</div>;
 }
-function Media({row,queuePreview}:{row:Row,queuePreview:ReturnType<typeof createAutomaticPreviews>}){
+function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<typeof createAutomaticPreviews>,imageCache:ReturnType<typeof createImagePreviewCache>}){
  const [url,set]=useState(''),[busy,lock]=useState(false),[broken,fail]=useState(false);
  const [thumbnailUrl,setThumbnail]=useState('');
  const [opened,show]=useState(false),[ready,setReady]=useState(false);
@@ -74,11 +110,21 @@ function Media({row,queuePreview}:{row:Row,queuePreview:ReturnType<typeof create
  const inlineZoom=useImageZoom(button,inlineImage,image?thumbnailUrl||url:undefined,true);
  const address=useRef(''),smallAddress=useRef('');
  const thumbnailRetryAt=useRef(0);
+ const failed=useRef(false);
+ function showBlob(blob:Blob,small:boolean){
+  if(small){
+   smallAddress.current=URL.createObjectURL(blob);
+   setThumbnail(smallAddress.current);
+  }else{
+   address.current=URL.createObjectURL(blob.slice(0,blob.size,format&&format.kind!=='text'?format.mime:'application/octet-stream'));
+   set(address.current);
+  }
+ }
  async function load(automatic=false){
   if(request.current||address.current||!row.open)return;
   const controller=new AbortController();
   const current=request.current={controller,automatic};
-  lock(true);fail(false);
+  lock(true);failed.current=false;fail(false);
   try{
    if(automatic&&row.thumbnail&&Date.now()>=thumbnailRetryAt.current){
     const thumb=await row.thumbnail(controller.signal).catch(reason=>{
@@ -94,6 +140,7 @@ function Media({row,queuePreview}:{row:Row,queuePreview:ReturnType<typeof create
      preview.src=thumbUrl;
      const decoded=await preview.decode().then(()=>true,()=>false);
      if(decoded&&!controller.signal.aborted&&button.current?.isConnected){
+      imageCache.put(row,true,thumb);
       smallAddress.current=thumbUrl;
       setThumbnail(thumbUrl);
       return;
@@ -103,15 +150,25 @@ function Media({row,queuePreview}:{row:Row,queuePreview:ReturnType<typeof create
     }
     // A stale or missing preview should never make the original unavailable.
    }
-   const blob=await row.open(controller.signal);
+   const cached=image?imageCache.get(row.id,false):undefined;
+   const blob=cached??await row.open(controller.signal);
    if(controller.signal.aborted||!button.current?.isConnected)return;
-   address.current=URL.createObjectURL(blob.slice(0,blob.size,format&&format.kind!=='text'?format.mime:'application/octet-stream'));
-   set(address.current);
+   if(image&&!cached)imageCache.put(row,false,blob);
+   showBlob(blob,false);
    if(image&&!automatic)show(true);
-  }catch{if(!controller.signal.aborted)fail(true)}finally{
+  }catch{if(!controller.signal.aborted){failed.current=true;fail(true)}}finally{
    if(request.current===current){request.current=null;lock(false)}
   }
  }
+ useLayoutEffect(()=>{
+  if(!image||document.hidden)return;
+  const original=imageCache.get(row.id,false);
+  if(original)showBlob(original,false);
+  else{
+   const small=imageCache.get(row.id,true);
+   if(small)showBlob(small,true);
+  }
+ },[]);
  useEffect(()=>{
   let timer:number|undefined;
   let cancelQueued:(()=>void)|undefined;
@@ -130,8 +187,8 @@ function Media({row,queuePreview}:{row:Row,queuePreview:ReturnType<typeof create
   }
   const io=new IntersectionObserver(entries=>{
    cancelScheduled();
-   if(document.hidden||!entries.some(e=>e.isIntersecting)){cancelAutomatic();return}
-   if(!address.current&&!smallAddress.current&&!request.current)timer=window.setTimeout(()=>{
+   if(document.hidden||!entries.some(e=>e.isIntersecting))return;
+   if(!address.current&&!smallAddress.current&&!request.current&&!failed.current)timer=window.setTimeout(()=>{
     if(!document.hidden)cancelQueued=queuePreview(async()=>{if(!document.hidden)await load(true)});
    },450);
   });
@@ -140,23 +197,28 @@ function Media({row,queuePreview}:{row:Row,queuePreview:ReturnType<typeof create
    cancelAutomatic();
    if(!document.hidden&&image&&button.current&&!address.current&&!smallAddress.current)io.observe(button.current);
   };
-  start();document.addEventListener('visibilitychange',start);window.addEventListener('online',start);
+  start();document.addEventListener('visibilitychange',start);window.addEventListener('online',start);window.addEventListener('pagehide',cancelAutomatic);
   return ()=>{
-   cancelScheduled();document.removeEventListener('visibilitychange',start);window.removeEventListener('online',start);io.disconnect();
+   cancelScheduled();document.removeEventListener('visibilitychange',start);window.removeEventListener('online',start);window.removeEventListener('pagehide',cancelAutomatic);io.disconnect();
    request.current?.controller.abort();request.current=null;
    if(address.current)URL.revokeObjectURL(address.current);
    if(smallAddress.current)URL.revokeObjectURL(smallAddress.current);
   };
  },[]);
  return <div className="min-w-0">
-  <button ref={button} type="button" className={image?'covo-inline-image':'covo-secondary'} aria-label={'プレビュー '+row.body} aria-busy={busy} data-ready={ready||undefined} disabled={busy}
+  <button ref={button} type="button" className={image?'covo-inline-image':'covo-secondary'} aria-label={'プレビュー '+row.body} aria-busy={busy} data-ready={ready||undefined} disabled={busy||image&&!ready}
    onClick={()=>{if(!url)void load();else if(image)show(true)}}>
    {image?<><span aria-hidden="true" className={"covo-inline-image-placeholder"+(busy?" covo-chat-loading-rows":"")}/>{thumbnailUrl||url?<img ref={inlineImage} style={inlineZoom.style} data-wheel-zoom={inlineZoom.animate||undefined} src={thumbnailUrl||url} onLoad={()=>setReady(true)} alt={row.body} onError={()=>{
-    if(!thumbnailUrl){fail(true);return}
-    URL.revokeObjectURL(smallAddress.current);smallAddress.current='';setThumbnail('');setReady(false);
+    imageCache.remove(row.id,!!thumbnailUrl);
+    setReady(false);
+    if(!thumbnailUrl){
+     URL.revokeObjectURL(address.current);address.current='';set('');show(false);failed.current=true;fail(true);
+     return;
+    }
+    URL.revokeObjectURL(smallAddress.current);smallAddress.current='';setThumbnail('');
     thumbnailRetryAt.current=Infinity;
-    void load(true);
-   }}/>:!busy&&<span className="covo-inline-image-caption">画像を開く</span>}</>:'プレビュー'}
+    if(!address.current)void load(true);
+   }}/>:null}</>:'プレビュー'}
   </button>
   {!image&&<div className="flex items-center gap-2"><span className="truncate">{row.body}</span>{url&&<a href={url} download={row.body} aria-label="保存する"><Download size={16}/></a>}</div>}
   {broken&&<p role="status">開けませんでした。{!url&&<button type="button" onClick={()=>void load()}>再試行</button>}</p>}
@@ -212,6 +274,17 @@ function DecryptionNotice({direct}:{direct:boolean}){
 }
 function Thread({m,painted}:{m:Model,painted:()=>void}){
  const [queuePreview]=useState(createAutomaticPreviews);
+ const [imageCache]=useState(createImagePreviewCache);
+ useLayoutEffect(()=>imageCache.prune(new Set(m.rows.filter(row=>row.open).map(row=>row.id))),[imageCache,m.rows]);
+ useEffect(()=>{
+  const clear=()=>imageCache.clear();
+  const visibility=()=>{if(document.hidden)clear()};
+  document.addEventListener('visibilitychange',visibility);
+  window.addEventListener('pagehide',clear);
+  return ()=>{
+   clear();document.removeEventListener('visibilitychange',visibility);window.removeEventListener('pagehide',clear);
+  };
+ },[imageCache]);
  useLayoutEffect(painted,[painted]);
  useEffect(attachTouchMenus,[]);
  const scope=useMemo<ExpressionScope|undefined>(()=>m.art?{server:m.room,uid:m.uid,images:new Map(),call:m.art}:undefined,[m.room,m.uid,m.epoch,m.manage]);
@@ -221,6 +294,8 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
  useEffect(()=>{if(kind&&editor.current&&!editor.current.open)editor.current.showModal()},[kind]);
  
  const prefs=useDisplay(m.uid),scroll=useRef<HTMLDivElement>(null),timeline=useRef<TimelineHandle>(null),input=useRef<HTMLTextAreaElement>(null);
+ const displayRoleColor=(color?:string)=>color&&prefs.theme==='light'
+  ?`color-mix(in srgb, ${color} var(--covo-role-ink), var(--dc-text-primary))`:color;
  const [typing,setTyping]=useState('');
  useEffect(()=>{
   const people=new Map<string,{name:string,timer:number}>();
@@ -405,14 +480,15 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
     const expression=parent&&parseExpressionToken(parent.body);
     const stamp=expression&&expressionKind(expression.slot)==='sticker';
     const quote=r.reply&&<SecureReplyLink author={parentAuthor?.displayName}
-     authorColor={!m.direct&&parentAuthor?m.nameColors?.[parentAuthor.id]:undefined} removing={retracted.has(r.reply)}
+     authorColor={!m.direct&&parentAuthor?displayRoleColor(m.nameColors?.[parentAuthor.id]):undefined} removing={retracted.has(r.reply)}
      preview={parent?.open?'添付ファイル':stamp?'スタンプ':parent?.body.replace(/\s+/g,' ').slice(0,180)}
      icon={stamp?<Sticker size={13} aria-hidden="true"/>:undefined}
      avatar={parentAuthor&&<AvatarWithStatus user={parentAuthor} size={16} showStatus={false}/>}
      jump={parent?()=>jump(parent.id):undefined}/>;
     const author=authorFor(r);
     const authorId=r.mine?m.uid:r.actor??(m.direct?m.peer?.uid:undefined);
-    const nameColor=authorId&&!m.direct?m.nameColors?.[authorId]:undefined;
+    const roleColor=authorId&&!m.direct?m.nameColors?.[authorId]:undefined;
+    const nameColor=displayRoleColor(roleColor);
     const displayName=r.name;
     const image=!!r.open&&attachmentPreviewType(r.body)?.kind==='image';
     const showProfile=(event:React.MouseEvent<HTMLButtonElement>)=>{
@@ -440,7 +516,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
       </header>}
       <div className="covo-receipted-content" data-image-preview={image||undefined}>
        <MessageContent row={r} observer={m.observer} image={image}>
-        {r.open?<Media row={r} queuePreview={queuePreview}/>:<p className="covo-message-body whitespace-pre-wrap break-words">{scope?<ServerExpressionText scope={scope} text={r.body}/>:<ChatEmojiText text={r.body}/>}</p>}
+        {r.open?<Media key={r.id} row={r} queuePreview={queuePreview} imageCache={imageCache}/>:<p className="covo-message-body whitespace-pre-wrap break-words">{scope?<ServerExpressionText scope={scope} text={r.body}/>:<ChatEmojiText text={r.body}/>}</p>}
        </MessageContent>
        <div className="covo-thread-meta">
         {!r.pending&&r.mine&&<ReadReceipt readers={r.read} profiles={profiles} group={!m.direct}/>}
@@ -547,7 +623,7 @@ export function renderThread(log:HTMLElement,m:Model){
  existing.viewport=()=>shadow.querySelector('[role="log"]');
  existing.renderThread=model=>{
   latest=model;
-  if(styled)root.render(<Thread key={JSON.stringify([model.room,model.epoch])} m={{...model,nav}} painted={painted}/>);
+  if(styled)root.render(<Thread key={JSON.stringify([model.uid,model.room,model.epoch])} m={{...model,nav}} painted={painted}/>);
  };
  existing.renderThread(m);
 }

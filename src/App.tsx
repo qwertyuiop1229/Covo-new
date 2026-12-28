@@ -418,6 +418,7 @@ export default function App({ preview, serverDirectory }: { preview?: boolean; s
   return (
     <div
       ref={workspace}
+      data-theme={state.theme}
       className="covo-app-shell flex flex-col overflow-hidden"
       data-bubbles={state.appSettings.bubbleMessageMode || undefined}
       data-compact-messages={state.appSettings.compactMessageMode || undefined}
