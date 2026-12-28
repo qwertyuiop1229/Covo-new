@@ -32,7 +32,7 @@ export class DirectSignals{
    const s=ws.deserializeAttachment();
    if(s?.presenceUntil&&s.presenceUntil<=now){
     ws.serializeAttachment({...s,presenceStatus:'offline',presenceUntil:0,foreground:false});
-    this.presence(ws,true,false,this.lastOnlineAt(s,s.presenceUntil));ws.close(1000,'presence expired');
+    this.presence(ws,{closing:true,lastOnline:this.lastOnlineAt(s,s.presenceUntil)});ws.close(1000,'presence expired');
    }
   }
   await this.inbox.remind();
@@ -86,9 +86,9 @@ export class DirectSignals{
   if(delivered.size>presenceDeliveryLimit)delivered.delete(delivered.keys().next().value);
   this.sentPresence.set(ws,delivered);
  }
- presence(ws,closing=false,snapshotOnly=false,lastOnline){
+ presence(ws,{closing=false,snapshotOnly=false,lastOnline,snapshot=!closing}={}){
   const a=ws.deserializeAttachment();
-  if(!a?.friends)return;
+  if(!a?.friends||snapshotOnly&&a.waitingForPresenceRoster)return;
   const now=Date.now();
   const peers=this.state.getWebSockets().filter(w=>w!==ws&&w.readyState===1);
   const presence=new Map(),devices=[];
@@ -102,7 +102,7 @@ export class DirectSignals{
     remaining:Math.max(previous?.remaining??0,remaining)});
    if(!snapshotOnly&&b.uid===a.uid)devices.push({audience:new Set(b.friends),status,remaining});
   }
-  if(!closing)try{
+  if(snapshot&&!a.waitingForPresenceRoster)try{
    const seen=a.friends.filter(uid=>presence.has(uid));
    let lastSeen;
    if(a.presenceHistory&&!snapshotOnly)try{
@@ -160,7 +160,7 @@ export class DirectSignals{
     for(const w of this.state.getWebSockets()){
      const a=w.deserializeAttachment();
      if(a?.uid!==uid||!!a.hidden===hidden)continue;
-     if(hidden)this.presence(w,true);
+     if(hidden)this.presence(w,{closing:true});
      w.serializeAttachment({...a,hidden});
      if(!hidden)this.presence(w);
     }
@@ -190,12 +190,13 @@ export class DirectSignals{
      if(a?.uid===uid&&a.client===client&&a.friends){
       const members=new Set(friends);
       const removed=new Set(a.friends.filter(peer=>!members.has(peer)));
-      const changed=removed.size>0||a.friends.length!==members.size||a.hidden!==data.roster.hidden;
-      w.serializeAttachment({...a,friends,hidden:data.roster.hidden});
-      this.presence(w,false,!changed);
+      const first=a.waitingForPresenceRoster||!a.presenceSnapshotAt;
+      const changed=first||removed.size>0||a.friends.length!==members.size||a.hidden!==data.roster.hidden;
+      w.serializeAttachment({...a,friends,hidden:data.roster.hidden,waitingForPresenceRoster:false});
+      this.presence(w,{snapshotOnly:!changed});
       if(removed.size){
        for(const peer of this.state.getWebSockets()){
-        if(removed.has(peer.deserializeAttachment()?.uid))this.presence(peer,false,true);
+        if(removed.has(peer.deserializeAttachment()?.uid))this.presence(peer,{snapshotOnly:true});
        }
       }
      }
@@ -210,7 +211,7 @@ export class DirectSignals{
     for(const ws of this.state.getWebSockets()){
      const a=ws.deserializeAttachment();
      if((a?.uid===data.disconnect||a?.pending===data.disconnect)&&(!data.cutoff||!(a.at>data.cutoff))){
-      this.presence(ws,true);
+      this.presence(ws,{closing:true});
       ws.serializeAttachment({ended:true});
       ws.close(data.cutoff?4004:4003,'access');
      }
@@ -282,8 +283,11 @@ export class DirectSignals{
     const now=Date.now(),presenceStatus=pulse[1],presenceAt=now-Math.min(3600,Number(pulse[2]??0))*1000;
     const presenceUntil=presenceStatus==='offline'?0:now+presenceLease;
     ws.serializeAttachment({...a,presenceStatus,presenceUntil,presenceAt,...(presenceStatus==='offline'?{foreground:false}:{})});
-    if(a.presenceStatus!==presenceStatus)this.presence(ws,false,false,presenceStatus==='offline'?this.lastOnlineAt(a,now):undefined);
-    else if(presenceUntil&&now-(a.presenceSnapshotAt??0)>=presenceSnapshotInterval)this.presence(ws,false,true);
+    const snapshotDue=now-(a.presenceSnapshotAt??0)>=presenceSnapshotInterval;
+    // Peers need the status transition immediately. The sending device
+    // receives its own list on roster changes or the usual catch-up pulse.
+    if(a.presenceStatus!==presenceStatus)this.presence(ws,{snapshot:snapshotDue,lastOnline:presenceStatus==='offline'?this.lastOnlineAt(a,now):undefined});
+    else if(presenceUntil&&snapshotDue)this.presence(ws,{snapshotOnly:true});
     if(presenceUntil&&!a.presenceUntil)await this.armPresence(presenceUntil);
     return;
    }
@@ -311,13 +315,13 @@ export class DirectSignals{
    ws.serializeAttachment({pending:s.uid,device:s.device,at:s.at});
    if(await blocked(this.env.DIRECT,s.uid,s.at))return ws.close(4004,"access");
    if(ws.deserializeAttachment()?.pending!==s.uid)return;
-   ws.serializeAttachment({uid:s.uid,at:s.at,presenceAt:Date.now(),...(social?{friends:[]}:{}),device:s.device,client,presenceHistory:presenceHistory===true,presenceLease:clientLease===true,ownRead:ownRead===true,push:push===true,linked:s.parent!==s.device});
+   ws.serializeAttachment({uid:s.uid,at:s.at,presenceAt:Date.now(),...(social?{friends:[],waitingForPresenceRoster:true}:{}),device:s.device,client,presenceHistory:presenceHistory===true,presenceLease:clientLease===true,ownRead:ownRead===true,push:push===true,linked:s.parent!==s.device});
    ws.send('null');
   }catch{ws.close(4003,'access')}
  }
  webSocketClose(ws){
   const a=ws.deserializeAttachment();
-  this.presence(ws,true,false,this.lastOnlineAt(a,Math.min(Date.now(),a?.presenceUntil||Infinity)));
+  this.presence(ws,{closing:true,lastOnline:this.lastOnlineAt(a,Math.min(Date.now(),a?.presenceUntil||Infinity))});
   ws.close(1000);
  }
 }

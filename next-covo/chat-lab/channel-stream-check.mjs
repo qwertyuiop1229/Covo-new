@@ -64,7 +64,7 @@ try{
  times.sort((a,b)=>a-b);
  console.log('local DO 60 sockets deliveries',times.length,'p95 ms',times[Math.floor(times.length*.95)],'max',times.at(-1));
 
- async function presenceSocket(uid,device,friends){
+ async function presenceSocket(uid,device,friends,pulseFirst=false){
   const client=crypto.randomUUID();
   const {webSocket:ws}=await mf.dispatchFetch(url,{headers:{Upgrade:'websocket'}});
   ws.accept();sockets.push(ws);
@@ -73,12 +73,14 @@ try{
    body:JSON.stringify({op:'watch',client,social:true,presenceLease:true,presenceHistory:true})}));
   assert.equal(await ready,null);
   const snapshot=next(ws);
+  if(pulseFirst)ws.send('presence:online');
   await post({roster:{uid,client,friends,hidden:false}});
-  assert.ok(Array.isArray((await snapshot).presence));
+  const initial=await snapshot;
+  assert.ok(Array.isArray(initial.presence));
+  assert.ok(Array.isArray(initial.lastSeen));
   return ws;
  }
  const desktop=await presenceSocket('multi','desktop',['observer']);
- const phone=await presenceSocket('multi','phone',['observer']);
  const observer=await presenceSocket('observer','browser',['multi']);
  const observerStates=[];
  observer.addEventListener('message',event=>{
@@ -88,9 +90,7 @@ try{
  const edge=next(observer);
  desktop.send('presence:online');
  assert.equal((await edge).status,'online');
- const phoneSnapshot=next(phone);
- phone.send('presence:online');
- await phoneSnapshot;
+ const phone=await presenceSocket('multi','phone',['observer'],true);
  const phoneClosed=new Promise(resolve=>phone.addEventListener('close',resolve,{once:true}));
  phone.close(1000);
  await phoneClosed;

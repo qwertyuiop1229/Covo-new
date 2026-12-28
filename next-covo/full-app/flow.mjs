@@ -339,7 +339,24 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
     await g.evaluate(()=>{delete document.hasFocus;delete document.hidden;window.dispatchEvent(new Event('focus'))});
     await visibility(false);
     await mail.locator('body[data-friend-status=online]').waitFor();
-    console.log('Closing a second live browser tab preserved presence; the last active tab produced one offline update');
+    await visibility(true);
+    await mail.locator('body[data-friend-status=offline][data-offline-events="2"]').waitFor();
+    const peer=await liveTest.db.prepare("SELECT uid FROM handles WHERE name='dev'").first('uid');
+    const newSocket=mail.waitForEvent('websocket',{predicate:ws=>ws.url().endsWith('/watch')});
+    const initialList=newSocket.then(ws=>ws.waitForEvent('framereceived',{predicate:frame=>{
+     const packet=JSON.parse(frame.payload);
+     return Array.isArray(packet?.presence)&&!packet.uid;
+    }}));
+    await mail.context().setOffline(true);
+    await mail.evaluate(()=>window.dispatchEvent(new Event('offline')));
+    await mail.context().setOffline(false);
+    const snapshot=JSON.parse((await initialList).payload);
+    assert.ok(!snapshot.presence.includes(peer));
+    assert.ok(snapshot.lastSeen.some(([uid,seen])=>uid===peer&&Number.isSafeInteger(seen)&&seen>0));
+    await g.bringToFront();
+    await visibility(false);
+    await mail.locator('body[data-friend-status=online]').waitFor();
+    console.log('Browser reconnection restored last online on the first list and then received the live online update');
    }finally{
     if(!sibling.isClosed())await sibling.close();
     await g.evaluate(()=>{delete document.hasFocus;delete document.hidden});

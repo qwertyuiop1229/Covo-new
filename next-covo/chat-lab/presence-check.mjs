@@ -197,3 +197,66 @@ console.log('Silent disconnect, 1-hour cap, multiple devices, and a snapshot onl
  }finally{Date.now=now}
  console.log('Simultaneous close events publish one offline update');
 }
+
+{
+ const now=Date.now;
+ Date.now=()=>clock;
+ try{
+  const live=socket({uid:'awake',friends:['returning'],presenceLease:true,presenceStatus:'online',
+   presenceAt:clock,presenceUntil:clock+60000});
+  const gone=socket({uid:'gone',friends:['returning'],presenceLease:true,presenceStatus:'offline'});
+  const earlier=Math.floor(clock/1000)-900;
+  sql.exec('INSERT OR REPLACE INTO last_online(uid,seen) VALUES (?,?)','gone',earlier);
+  const restored=[];
+  let reads=0;
+  const store={exec(query,...args){
+   if(query.startsWith('SELECT uid,seen FROM last_online'))reads++;
+   return sql.exec(query,...args);
+  }};
+  const group=new DirectSignals({...signals.state,getWebSockets:()=>[live,gone,...restored],
+   storage:{...signals.state.storage,sql:store}},{});
+  for(const pulseFirst of [true,false,true,false,true,false]){
+   const client='resume-'+restored.length;
+   const observer=socket({uid:'returning',client,friends:[],presenceLease:true,presenceHistory:true,
+    waitingForPresenceRoster:true});
+   restored.push(observer);
+   const roster=()=>group.fetch(new Request('https://signals.internal/',{method:'POST',
+    body:JSON.stringify({roster:{uid:'returning',client,friends:['awake','gone'],hidden:false}})}));
+   const pulse=()=>group.webSocketMessage(observer,'presence:online');
+   if(pulseFirst){await pulse();await roster()}
+   else {await roster();await pulse()}
+   const final=observer.messages.filter(frame=>!frame.uid).at(-1);
+   assert.deepEqual(final.presence,['awake']);
+   assert.deepEqual(final.lastSeen,[['gone',earlier]]);
+  }
+  const groups=restored.map(ws=>ws.messages.filter(frame=>!frame.uid));
+  const frames=groups.flat();
+  assert.deepEqual(groups.map(group=>group.length),[1,1,1,1,1,1]);
+  assert.equal(reads,6);
+  console.log('six reconnecting sockets with online and last-online data',JSON.stringify({
+   counts:groups.map(group=>group.length),frames:frames.length,historyReads:reads,
+   bytes:frames.reduce((sum,frame)=>sum+Buffer.byteLength(JSON.stringify(frame)),0)
+  }));
+ }finally{Date.now=now}
+}
+
+{
+ const observer=socket({uid:'new',client:'pending',friends:[],presenceHistory:true,presenceLease:true,
+  waitingForPresenceRoster:true});
+ const peer=socket({uid:'gone',friends:['new'],presenceLease:true,presenceStatus:'offline'});
+ const state={...signals.state,getWebSockets:()=>[observer,peer]};
+ const update=(group,friends)=>group.fetch(new Request('https://signals.internal/',{method:'POST',
+  body:JSON.stringify({roster:{uid:'new',client:'pending',friends,hidden:false}})}));
+ // The roster arrives after the object has been recreated. Its pending
+ // state stays with the socket, and the first authorized list can be empty.
+ await new DirectSignals(state,{}).webSocketMessage(observer,'presence:online');
+ assert.deepEqual(observer.messages,[]);
+ const resumed=new DirectSignals(state,{});
+ await update(resumed,[]);
+ assert.deepEqual(observer.messages,[{presence:[],away:[],ttl:[],lastSeen:[]}]);
+ await update(resumed,['gone']);
+ assert.deepEqual(observer.messages.at(-1).lastSeen,[['gone',Math.floor(clock/1000)-900]]);
+ await update(resumed,[]);
+ assert.deepEqual(observer.messages.at(-1).lastSeen,[]);
+ console.log('Empty first roster, object restart, and last-online access grant/removal verified');
+}
