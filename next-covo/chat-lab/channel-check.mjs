@@ -142,7 +142,7 @@ async function make(uid,parent){
  return {s,keys,sign,agreement:dh.privateKey,seal:(view,msg)=>sealPost(room,view.epoch,view.roster,keys,sign,msg),open:e=>openPost(room,e,keys,dh.privateKey)};
 }
 await isolated(async(store,mf,restart)=>{
- const sql=src('direct').slice(src('direct').indexOf('CREATE TABLE handles'))+'\n'+src('guild')+'\n'+src('channel')+'\n'+src('channel-retention')+'\n'+src('channel-replies')+'\n'+src('channel-activity')+'\n'+src('reaction-mask')+'\n'+src('channel-receipt-version')+'\n'+src('channel-receipt-dedup');
+ const sql=src('direct').slice(src('direct').indexOf('CREATE TABLE handles'))+'\n'+src('guild')+'\n'+src('channel')+'\n'+src('channel-retention')+'\n'+src('channel-replies')+'\n'+src('channel-activity')+'\n'+src('reaction-mask')+'\n'+src('channel-receipt-version')+'\n'+src('channel-receipt-dedup')+'\n'+src('channel-receipt-delta');
  for(const stmt of sql.split(/;\s*(?=ALTER |CREATE |$)/).filter(x=>x.trim()))await store.run(stmt);
  const run=(...a)=>store.run(...a);
  const api=(a,cmd,fields={})=>dispatch(store,()=>{},a.s,{op:['art','activity','like','history','pins','publish','pin','remove'].includes(cmd)?'channel':'guild',cmd,room,...fields});
@@ -1068,6 +1068,66 @@ await isolated(async(store,mf,restart)=>{
   const roleReset=await api(a,'history',{...caughtUp,epoch:full.epoch-1,emptyDelta:true,receiptVersion:versions[0]});
   assert.equal(roleReset.reset,true);
   assert.deepEqual(roleReset.cursors,current.cursors);
+  // Measure the same changed receipt state with and without the delta request.
+  const readers=[...new Map(peers.map(peer=>[peer.s.uid,peer])).values()]
+   .filter(peer=>![a.s.uid,extra.s.uid,users[4].s.uid].includes(peer.s.uid));
+  const mark=(peer,seen)=>dispatch(store,()=>{},peer.s,{op:'channel',cmd:'seen',room,epoch:full.epoch,seen});
+  for(const peer of readers)assert.ok((await mark(peer,beforeBurst.last+1)).ok);
+  const snapshot=await api(a,'history',{...caughtUp,emptyDelta:true,receiptVersion:null,receiptDelta:true});
+  assert.ok(snapshot.cursors.length>=readers.length);
+  const query={...caughtUp,emptyDelta:true,receiptVersion:snapshot.receiptVersion};
+  const [firstReader,secondReader]=readers;
+  store.reset();
+  await mark(firstReader,beforeBurst.last+2);
+  await mark(secondReader,full.last);
+  await mark(firstReader,full.last);
+  assert.equal(store.writes,6);
+  const changedReaders=new Set([firstReader.s.uid,secondReader.s.uid]), samples=[], responses=[];
+  for(const receiptDelta of [false,true]){
+   store.reset();
+   const start=performance.now();
+   const views=await Promise.all(peers.map(peer=>api(peer,'history',{...query,receiptDelta})));
+   assert.ok(views.every(view=>view.page.length===0&&(view.receiptDelta===true)===receiptDelta));
+   samples.push({receiptDelta,reads:store.reads,writes:store.writes,bytes:bytes(views),ms:Math.round(performance.now()-start)});
+   responses.push(views);
+  }
+  const byUid=entries=>entries.toSorted((left,right)=>left.uid.localeCompare(right.uid));
+  for(const [index,view] of responses[1].entries()){
+   const baseline=responses[0][index];
+   assert.equal(view.receiptVersion,baseline.receiptVersion);
+   assert.deepEqual(byUid(view.cursors),byUid(baseline.cursors.filter(cursor=>cursor.epoch===full.epoch&&changedReaders.has(cursor.uid))));
+   assert.equal(view.cursors.length,2);
+  }
+  assert.ok(samples[1].reads<samples[0].reads&&samples[1].bytes<samples[0].bytes);
+  assert.ok(samples.every(sample=>sample.writes===0));
+  console.log('60-device receipt-only catch-up, 2 changed readers',JSON.stringify(samples));
+  const deltaQuery={...query,receiptDelta:true};
+  assert.ok((await api(phone,'history',deltaQuery)).error);
+  assert.equal((await api(a,'history',{...deltaQuery,epoch:full.epoch-1})).reset,true);
+  await run('INSERT INTO team_timeout VALUES(?,?,unixepoch()+120)',room,restricted.s.uid);
+  try{
+   const limited=await api(restricted,'history',deltaQuery);
+   assert.equal(limited.role,'reader');
+   assert.equal(limited.receiptDelta,true);
+   assert.equal(limited.cursors.length,2);
+  }finally{await run('DELETE FROM team_timeout WHERE server=? AND uid=?',room,restricted.s.uid)}
+  const freshQuery={...deltaQuery,receiptVersion:responses[1][0].receiptVersion};
+  const replay=await api(a,'history',freshQuery);
+  assert.equal(replay.cursors,undefined);
+  const tooOld=await api(a,'history',{...freshQuery,receiptVersion:freshQuery.receiptVersion-17});
+  assert.equal(tooOld.receiptDelta,undefined);
+  assert.ok(tooOld.cursors.length>2);
+  const handle=(await run('SELECT name FROM handles WHERE uid=?',firstReader.s.uid))[0].name;
+  await run('UPDATE handles SET name=? WHERE uid=?','receipt-test',firstReader.s.uid);
+  const renamed=await api(a,'history',freshQuery);
+  assert.equal(renamed.receiptDelta,undefined);
+  assert.ok(renamed.cursors.some(cursor=>cursor.uid===firstReader.s.uid&&cursor.name==='receipt-test'));
+  await run('UPDATE handles SET name=? WHERE uid=?',handle,firstReader.s.uid);
+  const beforeDelete=await api(a,'history',{...query,receiptVersion:null});
+  await run('DELETE FROM channel_seen WHERE room=? AND uid=?',room,secondReader.s.uid);
+  const deleted=await api(a,'history',{...deltaQuery,receiptVersion:beforeDelete.receiptVersion});
+  assert.equal(deleted.receiptDelta,undefined);
+  assert.ok(!deleted.cursors.some(cursor=>cursor.uid===secondReader.s.uid));
   const stale=await api(a,'show',{rolesRevision:known.rev-1});
   assert.deepEqual(stale.roles,known.roles);
   const retired=await api(phone,'show',{rolesRevision:known.rev,history:{room,after:beforeBurst.last,compactKeys:true}});

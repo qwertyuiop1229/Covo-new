@@ -1772,7 +1772,14 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
     });
     void secondPost.catch(()=>{});
     await post(g,'再認可の新着 2');
-    assert.equal((await (await secondPost).json()).page.length,1);
+    const secondCommit=await (await secondPost).json();
+    assert.equal(secondCommit.page.length,1);
+    const advancePeer=(seq,epoch)=>liveTest.db.prepare(`INSERT INTO channel_seen
+     SELECT m.room,m.uid,h.device,m.since,?,h.name,? FROM members m JOIN handles h ON h.uid=m.uid
+     WHERE m.room=? AND m.uid=? AND m.role NOT IN ('out','ban')
+     ON CONFLICT(room,uid,device) DO UPDATE SET seq=excluded.seq,since=excluded.since,observed=excluded.observed
+     WHERE excluded.seq>channel_seen.seq RETURNING seq,observed`).bind(seq,epoch,target,peer).first();
+    await advancePeer(secondCommit.page[0].seq-1,secondCommit.page[0].epoch);
     // Observe live delivery without generating a new local read marker.
     await mail.evaluate(()=>{document.hasFocus=()=>false});
     resumeHistory.resolve();
@@ -1787,6 +1794,16 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
     await mail.getByRole('log').getByText('再認可の新着 2',{exact:true}).waitFor();
     await checkAuthorReceipt();
     console.log('Expired channel caught two live posts, then skipped unchanged history and receipt snapshots');
+    // Advance one already authorized reader while the receiver reconnects.
+    const latest=first.page.at(-1);
+    const ack=await advancePeer(latest.seq,latest.epoch);
+    assert.deepEqual(ack,{seq:latest.seq,observed:latest.epoch});
+    const advanced=await reconnectWithoutNewPosts(history=>history.receiptDelta===true&&history.receiptVersion===repeated.receiptVersion);
+    assert.deepEqual(advanced.history.page,[]);
+    assert.equal(advanced.history.receiptDelta,true);
+    assert.deepEqual(advanced.history.cursors,[{uid:peer,name:'dev',seq:latest.seq,epoch:latest.epoch}]);
+    await checkAuthorReceipt();
+    console.log('Browser reused authorized receipt snapshot and applied one changed reader on reconnect');
    }finally{
     resumeHistory.resolve();
     await mail.unroute(endpoint,holdCatchUp);

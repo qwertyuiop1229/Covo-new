@@ -209,7 +209,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
   finally{delete chat.dataset.nextLoading}
  }
  function catchUpFields(s){
-  return s?.after?{compactKeys:true,emptyDelta:true,receiptVersion:s.receiptVersion??null}:{};
+  return s?.after?{compactKeys:true,emptyDelta:true,receiptDelta:true,receiptVersion:s.receiptVersion??null}:{};
  }
  function historyRequest(room){
   const s=state?.room===room?state:undefined;

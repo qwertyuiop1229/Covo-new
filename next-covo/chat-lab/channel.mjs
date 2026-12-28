@@ -23,11 +23,12 @@ export async function registerChannelKey(store,s){
 function expiryCandidate(room){
  return "SELECT 1 FROM channel_posts INDEXED BY channel_due WHERE room="+room+" AND pinned=0 AND body<>'' AND posted<=unixepoch()-604800 AND seq<=(SELECT max(seq)-100 FROM channel_posts WHERE room="+room+")";
 }
-const receiptSources=`FROM channel_seen s JOIN members m ON m.room=s.room AND m.uid=s.uid AND m.since=s.since AND m.role NOT IN ('out','ban')
+const receiptSources=`channel_seen s JOIN members m ON m.room=s.room AND m.uid=s.uid AND m.since=s.since AND m.role NOT IN ('out','ban')
    JOIN handles h ON h.uid=s.uid JOIN users u ON u.uid=s.uid AND u.disabled=0`;
 function receiptVisible(epoch,devicePath){
  return `(s.observed=${epoch} OR EXISTS(SELECT 1 FROM channel_posts t WHERE t.room=s.room AND t.seq=s.seq AND t.body<>'' AND json_extract(t.boxes,${devicePath}) IS NOT NULL))`;
 }
+const receiptProjection=visible=>`SELECT json_group_array(json_object('uid',s.uid,'name',h.name,'seq',s.seq,'epoch',s.observed,'visible',${visible}))`;
 function historyCursors(positions){
  if(!positions)return;
  const latest=new Map();
@@ -51,9 +52,11 @@ export async function channel(store,notify,s,p){
   Number.isSafeInteger(p.epoch)&&Number.isSafeInteger(p.since);
  // A single SQLite snapshot proves device access and that the history
  // cursor is current. Only then project the still-live read positions.
- const receiptVersionSql=!useReceiptVersion?'NULL':`CASE WHEN caughtUp THEN
-    coalesce((SELECT version FROM channel_receipt_version WHERE room=candidate.room),0)
-   END`;
+ // A hole in the retained versions means a rename, removal, or an older snapshot.
+ // In those cases keep using the complete authorized cursor projection.
+ const tryReceiptDelta=useReceiptVersion&&p.receiptDelta===true&&Number.isSafeInteger(p.receiptVersion)&&p.receiptVersion>=0;
+ // The receipt parameters follow the four identity and four timeline parameters.
+ const knownVersion='?9',devicePath='?10';
  const [me]=resumeProbe?await run(`WITH actor AS MATERIALIZED (${access}),
   state AS MATERIALIZED (
    SELECT actor.*,coalesce((SELECT revision FROM channel_versions WHERE room=actor.room),0) revision
@@ -64,19 +67,41 @@ export async function channel(store,notify,s,p){
     AND NOT EXISTS(${expiryCandidate('state.room')}) AS caughtUp
    FROM state
   ), receiptState AS MATERIALIZED (
-   SELECT candidate.*,${receiptVersionSql} receiptVersion
+   SELECT candidate.*,${useReceiptVersion?`CASE WHEN caughtUp THEN
+    coalesce((SELECT version FROM channel_receipt_version WHERE room=candidate.room),0) END`:'NULL'} receiptVersion
    FROM candidate
-  )
-  SELECT receiptState.*,CASE WHEN caughtUp AND (receiptVersion IS NULL OR receiptVersion IS NOT ?) THEN (
-   SELECT json_group_array(json_object('uid',s.uid,'name',h.name,'seq',s.seq,'epoch',s.observed,'visible',${receiptVisible('receiptState.epoch','?')}))
-   ${receiptSources} WHERE s.room=receiptState.room AND s.observed>=receiptState.since
-  ) END AS positions,
-  CASE WHEN caughtUp THEN (SELECT rights FROM art_rights WHERE uid=receiptState.uid AND room=coalesce((SELECT server FROM team_channels WHERE id=receiptState.room),receiptState.room)) END AS rights
-  FROM receiptState`,...self,p.epoch,p.since,p.revision,p.after,Number.isSafeInteger(p.receiptVersion)?p.receiptVersion:null,'$."'+device+'"'):await run(access,...self);
+  )${tryReceiptDelta?`, changedReceipts AS MATERIALIZED (
+   SELECT json_extract(entry.value,'$[1]') uid
+   FROM receiptState r CROSS JOIN json_each(
+    CASE WHEN r.caughtUp AND r.receiptVersion-${knownVersion} BETWEEN 1 AND 16 THEN
+     (SELECT recent FROM channel_receipt_version WHERE room=r.room)
+    END
+   ) entry
+   WHERE json_extract(entry.value,'$[0]') BETWEEN ${knownVersion}+1 AND r.receiptVersion
+    AND json_extract(entry.value,'$[2]')=r.epoch
+  ), receiptResult AS MATERIALIZED (
+   SELECT r.*,r.receiptVersion-${knownVersion} BETWEEN 1 AND 16 AND
+    r.receiptVersion-${knownVersion}=(SELECT count(*) FROM changedReceipts) receiptDelta
+   FROM receiptState r
+  )`:''}
+  SELECT r.*,CASE WHEN caughtUp AND (receiptVersion IS NULL OR receiptVersion IS NOT ${knownVersion}) THEN
+   ${tryReceiptDelta?`CASE WHEN r.receiptDelta THEN (
+    ${receiptProjection('1')}
+    FROM (SELECT DISTINCT uid FROM changedReceipts) changes
+    CROSS JOIN ${receiptSources}
+    WHERE s.room=r.room AND s.uid=changes.uid AND s.observed=r.epoch AND s.observed>=r.since
+   ) ELSE`:''} (
+    ${receiptProjection(receiptVisible('r.epoch',devicePath))}
+    FROM ${receiptSources} WHERE s.room=r.room AND s.observed>=r.since
+   ) ${tryReceiptDelta?'END':''}
+  END AS positions,
+  CASE WHEN caughtUp THEN (SELECT rights FROM art_rights WHERE uid=r.uid AND room=coalesce((SELECT server FROM team_channels WHERE id=r.room),r.room)) END AS rights
+  FROM ${tryReceiptDelta?'receiptResult':'receiptState'} r`,
+  ...self,p.epoch,p.since,p.revision,p.after,Number.isSafeInteger(p.receiptVersion)?p.receiptVersion:null,'$."'+device+'"'):await run(access,...self);
  if(!me)return denied;
  const {epoch,since,role}=me;
  if(me.caughtUp)return {scanKeys:undefined,contextEnd:undefined,rights:me.rights??0,guildRevision:undefined,
-  ...(useReceiptVersion?{receiptVersion:me.receiptVersion}:{}),
+  ...(useReceiptVersion?{receiptVersion:me.receiptVersion}:{}),...(me.receiptDelta?{receiptDelta:true}:{}),
   cursors:me.positions===null?undefined:historyCursors(JSON.parse(me.positions)),epoch,since,role,remaining:me.remaining,revision:me.revision,
   reset:false,roster:undefined,poolJoin:undefined,page:[],first:undefined,last:undefined,more:false};
  if(cmd==='art')return artwork(run,p,me);
@@ -216,7 +241,7 @@ export async function channel(store,notify,s,p){
  const pageOnly=cmd==='history'&&!!before&&p.cursors==='page';
  const cursorVisibility=pageOnly?'':', '+receiptVisible('?','?')+' visible';
  const cursorSql=`SELECT s.uid,h.name,s.seq,s.observed epoch,s.device,s.since${cursorVisibility}
-   ${receiptSources}
+   FROM ${receiptSources}
    WHERE s.room=? AND s.observed>=? AND EXISTS(${access} AND epoch=?)`;
  const cursorArgs=[...(pageOnly?[]:[epoch,'$."'+device+'"']),room,since,...self,epoch];
  let rows,positions,rights,guildRevision,receiptVersion;
