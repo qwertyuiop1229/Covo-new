@@ -4,8 +4,9 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 const buffer = 20;
 const estimate = 68;
 type Line = { id: string; seq?: number; confirmedAt?: number };
-type WindowState = { start: number; end: number; before: number; after: number };
-type Position = { id: string; top: number };
+type WindowState = { start: number; end: number; before: number; after: number; head?: string; first?: string };
+type Position = { id: string; top: number; scrollTop: number };
+export type PreviousPage = { cursor: number; load(): Promise<boolean> };
 export type TimelineHandle = { jump(id: string): void; latest(): void };
 
 function lastRead(key: string, lines: readonly Line[]) {
@@ -20,8 +21,9 @@ function lastRead(key: string, lines: readonly Line[]) {
 }
 
 // Only ids are persisted. Row heights, decrypted content and search stay in memory.
-export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, onVisible, onReadReceipts, roomKey, handle, render, scroll, prefix }: {
+export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, onVisible, onReadReceipts, roomKey, handle, render, scroll, prefix, older }: {
   initialReadThrough?: number;
+  older?: PreviousPage;
   onVisible?:(lines:T[])=>void;
   onReadReceipts?:(lines:T[])=>void;
   lines: readonly T[]; own(line: T): boolean; roomKey: string; prefix: string;
@@ -48,12 +50,35 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
   const previous = useRef(lines);
   const anchor = useRef<Position | undefined>(undefined);
   const target = useRef<{ id?: string; focus?: boolean; measured?: boolean } | null>({ id: lines[initial.first]?.id });
-  const [range, setRange] = useState<WindowState>(() => {
+  const paging = useRef<{ movingUp: boolean; top: number; done?: number; pending: boolean }>({ movingUp: false, top: 0, pending: false });
+  const [failed, setFailed] = useState<number>();
+  const [windowRange, setRange] = useState<WindowState>(() => {
     const index = initial.first < 0 ? lines.length : initial.first;
     const start = Math.max(0, index - buffer - 10);
     const end = Math.min(lines.length, index + buffer + 12);
-    return { start, end, before: start * estimate, after: (lines.length - end) * estimate };
+    return { start, end, before: start * estimate, after: (lines.length - end) * estimate, head: lines[0]?.id, first: lines[start]?.id };
   });
+  // Keep the existing visible rows mounted on the commit that prepends a page.
+  const rebased = windowRange.head !== lines[0]?.id && windowRange.first
+    ? lines.findIndex(line => line.id === windowRange.first) : -1;
+  const shift = rebased < 0 ? 0 : rebased - windowRange.start;
+  const start = shift ? Math.max(0, rebased - Math.max(0, Math.min(shift, buffer))) : windowRange.start;
+  const end = shift ? Math.min(lines.length, windowRange.end + shift) : windowRange.end;
+  const range = shift ? { start, end, before: Math.max(0, windowRange.before + (start - windowRange.start) * estimate), after: windowRange.after } : windowRange;
+  async function loadOlder(force = false) {
+    const request = paging.current;
+    if (!older || request.pending || document.hidden || !navigator.onLine || !force && (request.done === older.cursor || failed === older.cursor)) return;
+    request.pending = true;
+    request.done = older.cursor;
+    if (force) setFailed(undefined);
+    let ok = false;
+    try { ok = await older.load(); }
+    catch { /* The cursor stays available for a retry. */ }
+    finally { request.pending = false; }
+    if (!ok) setFailed(older.cursor);
+    // A committed page can arrive before the promise resolves.
+    scroll.current?.dispatchEvent(new Event('covo-history-ready'));
+  }
   useLayoutEffect(() => {
     const list = root.current;
     const viewport = scroll.current ?? list?.closest<HTMLElement>('.covo-history');
@@ -83,15 +108,25 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
     }
     const rows = Array.from(list.querySelectorAll<HTMLElement>(':scope > [data-chat-row]'));
     const top = () => viewport.getBoundingClientRect().top;
+    const scale = () => viewport.currentCSSZoom || viewport.getBoundingClientRect().height / Math.max(1, viewport.offsetHeight) || 1;
+    function keepAnchor(accountForScroll = false) {
+      const saved = anchor.current;
+      const row = rows.find(item => item.dataset.chatRow === saved?.id);
+      if (!saved || !row) return;
+      const moved = accountForScroll ? viewport!.scrollTop - saved.scrollTop : 0;
+      const correction = (row.getBoundingClientRect().top - top() - saved.top) / scale() + moved;
+      if (Math.abs(correction) >= .5) viewport!.scrollTop += correction;
+    }
     const height = (idx: number) => heights.current.get(lines[idx]?.id) ?? estimate;
     const offsets = [0];
     function measure() {
-      for (const row of rows) heights.current.set(row.dataset.chatRow!, row.getBoundingClientRect().height);
+      const zoom = scale();
+      for (const row of rows) heights.current.set(row.dataset.chatRow!, row.getBoundingClientRect().height / zoom);
       for (let i = 0; i < lines.length; i++) offsets[i + 1] = offsets[i] + height(i);
     }
     function move(start: number, end: number, force = false) {
-      const next = { start, end, before: offsets[start], after: offsets[lines.length] - offsets[end] };
-      if (force || start !== range.start || end !== range.end || next.before !== range.before || next.after !== range.after) setRange(next);
+      const next = { start, end, before: offsets[start], after: offsets[lines.length] - offsets[end], head: lines[0]?.id, first: lines[start]?.id };
+      if (force || windowRange.head !== next.head || start !== range.start || end !== range.end || next.before !== range.before || next.after !== range.after) setRange(next);
     }
     function center(index: number, force = false) {
       move(Math.max(0, index - buffer - 8), Math.min(lines.length, index + buffer + 12), force);
@@ -134,7 +169,8 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
       cancelWarm();
       if (target.current || !viewport!.clientHeight || document.hidden) return;
       const boxTop = top();
-      const bottom = boxTop + viewport!.clientHeight;
+      const zoom = scale();
+      const bottom = boxTop + viewport!.clientHeight * zoom;
       const gap = viewport!.scrollHeight - viewport!.scrollTop - viewport!.clientHeight;
       follow.current = gap < 36;
       setAway(gap > 70);
@@ -143,14 +179,15 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
       const now=Date.now();
       const unobstructed=!document.hidden && document.hasFocus()
         && !document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]');
-      let first = -1, last = -1, read = -1;
+      let first = -1, last = -1, read = -1, visiblePixels = 0;
       for (const row of rows) {
         const rect = row.getBoundingClientRect();
         if (rect.bottom <= boxTop || rect.top >= bottom) continue;
+        visiblePixels += rect.height / zoom;
         const index = Number(row.dataset.index);
         if (first < 0) {
           first = index;
-          anchor.current = { id: row.dataset.chatRow!, top: rect.top - boxTop };
+          anchor.current = { id: row.dataset.chatRow!, top: rect.top - boxTop, scrollTop: viewport!.scrollTop };
         }
         last = index;
         if (unobstructed && rect.bottom <= bottom + 1 &&
@@ -166,6 +203,9 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
           }
         }
       }
+      const height = viewport!.clientHeight;
+      const lookAhead = Math.min(height * 1.75, Math.max(height * .65, visiblePixels * 1.25));
+      if (older && (paging.current.movingUp || viewport!.scrollTop < 2) && viewport!.scrollTop <= lookAhead) void loadOlder();
       if(visible.length)onVisible?.(visible);
       if(unobstructed)onReadReceipts?.(receiptRows);
       if(read>=0){
@@ -175,7 +215,7 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
       }
       if (first < 0) {
         // Dragging the scrollbar can land directly in an unmounted portion.
-        const y = boxTop - list!.getBoundingClientRect().top;
+        const y = (boxTop - list!.getBoundingClientRect().top) / zoom;
         if (y >= offsets[lines.length] || y + viewport!.clientHeight < 0) return;
         anchor.current = undefined;
         const index = offsets.findIndex((value) => value > y);
@@ -183,7 +223,7 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
       } else {
         warmNearby(first,last);
         const start = Math.max(0, first - buffer), end = Math.min(lines.length, last + buffer + 1);
-        if (Math.abs(start - range.start) >= 4 || Math.abs(end - range.end) >= 4 || end > range.end || start < range.start) move(start, end);
+        if (windowRange.head !== lines[0]?.id || Math.abs(start - range.start) >= 4 || Math.abs(end - range.end) >= 4 || end > range.end || start < range.start) move(start, end);
       }
     }
     measure();
@@ -210,7 +250,7 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
       }
       target.current = null;
       if (row) {
-        viewport.scrollTop += row.getBoundingClientRect().top - top() - (destination.focus ? viewport.clientHeight * .28 : 10);
+        viewport.scrollTop += (row.getBoundingClientRect().top - top()) / scale() - (destination.focus ? viewport.clientHeight * .28 : 10);
         if (destination.focus) {
           row.querySelector<HTMLElement>('article.covo-message, [data-chat-message], [tabindex="-1"]')?.focus({ preventScroll: true });
           const reduced = !!list.closest('[data-reduce-motion="true"]') || matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -238,23 +278,40 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
             { duration: 175, easing: 'cubic-bezier(.2,.7,.3,1)' });
         }
       }
-    } else if (anchor.current) {
-      const row = rows.find((item) => item.dataset.chatRow === anchor.current?.id);
-      if (row) viewport.scrollTop += row.getBoundingClientRect().top - top() - anchor.current.top;
-    }
+    } else keepAnchor(shift > 0);
+    paging.current.top = viewport.scrollTop;
     update();
     let frame = 0;
     function schedule() {
       if (!frame) frame = requestAnimationFrame(() => { frame = 0; update(); });
     }
+    function scrolled() {
+      if (viewport!.scrollTop !== paging.current.top) {
+        paging.current.movingUp = viewport!.scrollTop < paging.current.top;
+        paging.current.top = viewport!.scrollTop;
+      }
+      schedule();
+    }
+    function wheel(event: WheelEvent) {
+      if (event.deltaY < 0) { paging.current.movingUp = true; schedule(); }
+    }
     const observer = new ResizeObserver(() => {
       measure();
-      if (follow.current && !target.current) viewport.scrollTop = viewport.scrollHeight;
+      if (!target.current && Math.abs(viewport.scrollTop - paging.current.top) < 1) {
+        if (follow.current) viewport.scrollTop = viewport.scrollHeight;
+        else keepAnchor();
+        paging.current.top = viewport.scrollTop;
+      }
       schedule();
     });
     observer.observe(viewport);
     observer.observe(list);
-    viewport.addEventListener('scroll', schedule, { passive: true });
+    viewport.addEventListener('scroll', scrolled, { passive: true });
+    if (older) {
+      viewport.addEventListener('wheel', wheel, { passive: true });
+      viewport.addEventListener('covo-history-ready', schedule);
+      window.addEventListener('online', schedule);
+    }
     document.addEventListener('visibilitychange', schedule);
     window.addEventListener('focus',schedule);
     document.addEventListener('close',schedule,true);
@@ -262,14 +319,18 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
       observer.disconnect();
       cancelWarm();
       cancelAnimationFrame(frame);
-      viewport.removeEventListener('scroll', schedule);
+      viewport.removeEventListener('scroll', scrolled);
+      viewport.removeEventListener('wheel', wheel);
+      viewport.removeEventListener('covo-history-ready', schedule);
+      window.removeEventListener('online', schedule);
       document.removeEventListener('visibilitychange', schedule);
       window.removeEventListener('focus',schedule);
       document.removeEventListener('close',schedule,true);
       handle.current = null;
     };
-  }, [lines, range, marker, roomKey, key, scroll, handle, own, onVisible, onReadReceipts]);
+  }, [lines, windowRange, marker, roomKey, key, scroll, handle, own, onVisible, onReadReceipts, older, failed]);
   return <>
+    {older && failed === older.cursor && <button type="button" className="covo-load-older" onClick={() => void loadOlder(true)}>過去のメッセージの読み込みを再試行</button>}
     <div ref={root} id={prefix + 'timeline'} className="covo-timeline" style={{ paddingTop: range.before, paddingBottom: range.after }}>
       {lines.slice(range.start, range.end).map((line, i) => (
         <div data-chat-row={line.id} data-index={range.start + i} key={line.id}>

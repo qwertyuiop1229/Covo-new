@@ -299,7 +299,8 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
    s.repaint=()=>{
     if(!valid())return;
     const me=panel.closest('[data-handle]')?.dataset.handle;
-    panel.renderThread(s.log,{uid:keys.uid,me,selfName:me,profiles:profiles?.(),nameColors:nameColors(),room,title:chat.dataset.channelName,direct:false,readThrough:s.hasOwnCursor?s.sent:undefined,older:s.older?act(()=>load(room,{before:s.first})):undefined,manage:!!s.rights,rights:s.rights,epoch,art:async data=>{if(!valid()||epoch!==s.epoch)throw Error("changed");const r=await call("channel",{...data,room,epoch,cmd:"art",client});if(!valid()||epoch!==s.epoch||r.error)throw Error("changed");return r},observer:s.observer,locked:false,
+    const edge=s.first;
+    panel.renderThread(s.log,{uid:keys.uid,me,selfName:me,profiles:profiles?.(),nameColors:nameColors(),room,title:chat.dataset.channelName,direct:false,readThrough:s.hasOwnCursor?s.sent:undefined,older:s.older&&edge?{cursor:edge,load:act(()=>s.first===edge?load(room,{before:edge}):true)}:undefined,manage:!!s.rights,rights:s.rights,epoch,art:async data=>{if(!valid()||epoch!==s.epoch)throw Error("changed");const r=await call("channel",{...data,room,epoch,cmd:"art",client});if(!valid()||epoch!==s.epoch||r.error)throw Error("changed");return r},observer:s.observer,locked:false,
      loadPins:async before=>{
       let result;
       // Share the operation queue with pin/unpin so the list never reads ahead of a local edit.

@@ -16,7 +16,7 @@ import {attachTouchMenus} from './touchMenus';
 import {useLayoutEffect,useRef,useState,useEffect} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Send,X,Download} from 'lucide-react';
-import {ChatTimeline,type TimelineHandle} from './ChatTimeline';
+import {ChatTimeline,type PreviousPage,type TimelineHandle} from './ChatTimeline';
 import {AvatarWithStatus} from '../../src/components/AvatarWithStatus';
 import {AttachmentBatchDraft,AttachmentBatchPicker} from '../../src/components/DmAttachmentDraft';
 import {AttachmentZoomImage,closePhotoViewer} from '../../src/components/AttachmentZoomImage';
@@ -34,7 +34,7 @@ import {attributes,load,useDisplay} from './display';
 
 type Row={actor?:string,id:string,seq:number,mine:boolean,name:string,body:string,reply?:string,read:string[],likes:string[],pinned?:boolean,
  posted?:number,pending?:boolean,open?:(signal?:AbortSignal)=>Promise<Blob>,thumbnail?:(signal?:AbortSignal)=>Promise<Blob>,remove?:()=>Promise<boolean>,pin?:()=>void,batch?:string,album?:Row[],masks?:[string,number][],react?:(bit:number,on:boolean)=>Promise<boolean>};
-type Model={older?:()=>Promise<boolean>,nameColors?:Record<string,string|undefined>,profiles?:Record<string,Partial<User>|undefined>,loadPins?:PinPageSource,archive?:LegacyHistorySource,backup?:()=>void,retry?:()=>void,decryptFailed?:boolean,recoveryNote?:string,rights?:number,manage?:boolean,epoch?:number,art?:ExpressionScope["call"],title?:string,nav?:(name:string)=>void,uid:string,room:string,direct:boolean,me:string,selfName?:string,peer?:{uid:string;name:string;profile?:Partial<User>},readThrough?:number,rows:Row[],locked:boolean,observer:IntersectionObserver,
+type Model={older?:PreviousPage,nameColors?:Record<string,string|undefined>,profiles?:Record<string,Partial<User>|undefined>,loadPins?:PinPageSource,archive?:LegacyHistorySource,backup?:()=>void,retry?:()=>void,decryptFailed?:boolean,recoveryNote?:string,rights?:number,manage?:boolean,epoch?:number,art?:ExpressionScope["call"],title?:string,nav?:(name:string)=>void,uid:string,room:string,direct:boolean,me:string,selfName?:string,peer?:{uid:string;name:string;profile?:Partial<User>},readThrough?:number,rows:Row[],locked:boolean,observer:IntersectionObserver,
  send?:(body:string,files:File[],reply?:string,id?:string,attachmentStatus?:true | ((position:number,total:number)=>void))=>Promise<boolean|'pending'|'attachments-sent'>,waiting:boolean};
 function createAutomaticPreviews(){
  const pending=new Set<()=>Promise<void>>();
@@ -211,7 +211,6 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
  
  const prefs=useDisplay(m.uid),scroll=useRef<HTMLDivElement>(null),timeline=useRef<TimelineHandle>(null),input=useRef<HTMLTextAreaElement>(null);
  const [typing,setTyping]=useState('');
- const [loadingOlder,setLoadingOlder]=useState(false),[olderFailed,setOlderFailed]=useState(false);
  useEffect(()=>{
   const people=new Map<string,{name:string,timer:number}>();
   const refresh=()=>setTyping(people.size?[...people.values()].map(x=>x.name).slice(0,2).join('、')+(people.size>2?' ほか'+(people.size-2)+'人':'')+' が入力中…':'');
@@ -471,12 +470,8 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
     load={m.loadPins} canJump={id=>byId.has(id)} jump={jump}/>}
   </header>
   <div className="relative min-h-0 flex-1"><div ref={scroll} {...swipe} tabIndex={-1} role="log" className={m.direct?"covo-history covo-message-list flex h-full w-full flex-col overflow-y-auto p-4":"covo-history h-full overflow-y-auto px-4 py-5 sm:px-7"}>
-   {m.older&&<button type="button" className="covo-load-older" disabled={loadingOlder} onClick={async()=>{
-    setLoadingOlder(true);setOlderFailed(false);
-    try{setOlderFailed(!await m.older?.())}finally{setLoadingOlder(false)}
-   }}>{loadingOlder?'過去のメッセージを読み込み中…':olderFailed?'読み込みを再試行':'過去のメッセージを読み込む'}</button>}
    <List {...(m.direct?{}:{className:"covo-message-list flex flex-col"})}>
-   {!!rows.length&&<ChatTimeline lines={display} scroll={scroll} handle={timeline} prefix="next-" initialReadThrough={openingRead.current} roomKey={JSON.stringify([m.uid,m.room])} own={r=>r.mine} render={(r,index)=>{
+   {(rows.length>0||m.older)&&<ChatTimeline lines={display} older={m.older} scroll={scroll} handle={timeline} prefix="next-" initialReadThrough={openingRead.current} roomKey={JSON.stringify([m.uid,m.room])} own={r=>r.mine} render={(r,index)=>{
     const before=display[index-1],after=display[index+1];
     const day=messageDay(r.posted);
     const same=(other:Row|undefined)=>!!other&&!!r.posted&&messageDay(other.posted)===day&&other.mine===r.mine&&(m.direct||(other.actor??other.name)===(r.actor??r.name))&&!other.album&&!r.album&&messageTime(other.posted)===messageTime(r.posted);

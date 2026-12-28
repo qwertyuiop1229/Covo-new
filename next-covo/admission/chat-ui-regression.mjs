@@ -300,7 +300,7 @@ for(const engine of [chromium,webkit]){
     const host=document.querySelector('#log');
     const rows=Array.from({length:62},(_,i)=>({id:'resume-'+i,actor:'peer',name:'相手',mine:false,body:'復帰 '+i,seq:i+1,posted:1766801100+i,read:[],likes:[]}));
     const model={direct:false,title:'一般',uid:'qa',me:'qa',room:'resume-latest',readThrough:3,waiting:false,locked:false,rows,
-     observer:new IntersectionObserver(()=>{}),older:async()=>true};
+     observer:new IntersectionObserver(()=>{})};
     localStorage.setItem('covo.read.v1.'+JSON.stringify(['qa',model.room]),JSON.stringify([rows.at(-1).id]));
     window.openUnread=()=>host.renderThread({...model,room:'resume-unread',readThrough:46});
     host.renderThread(model);
@@ -311,10 +311,47 @@ for(const engine of [chromium,webkit]){
     const log=document.querySelector('[data-timeline]').shadowRoot.querySelector('[role=log]');
     return log.scrollTop>0&&log.scrollHeight-log.clientHeight-log.scrollTop<4;
    });
-   await log.getByRole('button',{name:'過去のメッセージを読み込む'}).waitFor();
+   assert.equal(await log.getByRole('button',{name:/過去のメッセージ/}).count(),0);
    assert.equal(await log.getByRole('separator',{name:'新規メッセージ'}).count(),0);
    await page.evaluate(()=>window.openUnread());
    await log.getByRole('separator',{name:'新規メッセージ'}).waitFor();
+   await page.evaluate(()=>{
+    const host=document.querySelector('#log');
+    const batch=(from,n)=>Array.from({length:n},(_,i)=>({id:'page-'+(from+i),actor:'peer',name:'相手',mine:false,body:'履歴 '+(from+i),seq:from+i,posted:1766801100+(from+i)*62,read:[],likes:[]}));
+    const first=batch(31,30),earlier=batch(1,30);
+    const model={direct:false,title:'一般',uid:'qa',me:'qa',room:'automatic-history',readThrough:60,waiting:false,locked:false,observer:new IntersectionObserver(()=>{})};
+    window.historyLoads=0;
+    const older={cursor:31,load:()=>{
+     window.historyLoads++;
+     return new Promise(resolve=>{window.finishOlder=()=>{host.renderThread({...model,rows:[...earlier,...first]});resolve(true)}});
+    }};
+    host.renderThread({...model,older,rows:first});
+   });
+   await log.getByText('履歴 60',{exact:true}).waitFor();
+   assert.equal(await page.evaluate(()=>window.historyLoads),0);
+   await log.evaluate(el=>{el.scrollTop=Math.round(el.clientHeight*.45)});
+   await page.waitForFunction(()=>window.historyLoads===1);
+   const anchored=await log.evaluate(el=>{
+    const top=el.getBoundingClientRect().top;
+    const row=Array.from(el.querySelectorAll('[data-chat-row]')).find(row=>row.getBoundingClientRect().bottom>top);
+    return {id:row.dataset.chatRow,top:row.getBoundingClientRect().top-top,scrollTop:el.scrollTop};
+   });
+   assert.ok(anchored.scrollTop>0);
+   await page.setViewportSize({width,height:720});
+   assert.equal(await page.evaluate(()=>window.historyLoads),1);
+   await log.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+   const resizedTop=await log.evaluate((el,id)=>el.querySelector('[data-chat-row="'+id+'"]').getBoundingClientRect().top-el.getBoundingClientRect().top,anchored.id);
+   await page.evaluate(()=>window.finishOlder());
+   await log.locator('[data-chat-row="page-30"]').waitFor();
+   await log.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+   const result=await log.evaluate((el,anchor)=>{
+    const rect=el.querySelector('[data-chat-row="'+anchor.id+'"]').getBoundingClientRect();
+    const viewport=el.getBoundingClientRect();
+    return {delta:rect.top-viewport.top-anchor.top,scroll:el.scrollTop,zoom:el.currentCSSZoom,scale:viewport.height/el.offsetHeight};
+   },{...anchored,top:resizedTop});
+   assert.ok(Math.abs(result.delta)<=4,JSON.stringify({browser:engine.name(),width,before:anchored,resizedTop,result}));
+   assert.equal(await page.evaluate(()=>window.historyLoads),1);
+   await page.setViewportSize({width,height:800});
    await page.evaluate(()=>{
     const host=document.querySelector('#log');
     const model={direct:true,title:'会話',uid:'qa',me:'qa',room:'attachment-abort',waiting:false,locked:false,
