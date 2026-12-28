@@ -28,12 +28,21 @@ export class DirectSignals{
  constructor(state,env){this.state=state;this.env=env;this.afterCommit=generationQueue(generation)}
  async alarm(){
   const now=Date.now();
+  const due=[],latest=new Map();
   for(const ws of this.state.getWebSockets()){
    const s=ws.deserializeAttachment();
-   if(s?.presenceUntil&&s.presenceUntil<=now){
-    ws.serializeAttachment({...s,presenceStatus:'offline',presenceUntil:0,foreground:false});
-    this.presence(ws,{closing:true,lastOnline:this.lastOnlineAt(s,s.presenceUntil)});ws.close(1000,'presence expired');
-   }
+   if(!s?.presenceUntil||s.presenceUntil>now)continue;
+   due.push(ws);
+   const ended=this.lastOnlineAt(s,s.presenceUntil);
+   if(Number.isFinite(ended))latest.set(s.uid,Math.max(latest.get(s.uid)??0,ended));
+  }
+  // Every already-expired device for this account uses the same last activity.
+  // Publish immediately even if several close callbacks have yet to run.
+  for(const ws of due){
+   const s=ws.deserializeAttachment();
+   ws.serializeAttachment({...s,presenceStatus:'offline',presenceUntil:0,foreground:false});
+   this.presence(ws,{closing:true,lastOnline:latest.get(s.uid)});
+   ws.close(1000,'presence expired');
   }
   await this.inbox.remind();
  }
@@ -104,8 +113,22 @@ export class DirectSignals{
  }
  lastOnlineAt(s,now){
   if(s?.hidden||!s?.friends)return;
-  if(s.presenceStatus==='idle')return Math.min(now,s.presenceAt);
-  if(s.presenceStatus==='online'||!s.presenceLease)return now;
+  const ended=s.presenceStatus==='idle'?Math.min(now,s.presenceAt):s.presenceStatus==='online'||!s.presenceLease?now:0;
+  if(ended)return Math.max(ended,s.previousOnlineAt??0);
+ }
+ saveLastOnline(uid,seen){
+  const cache=this.presenceHistoryCache;
+  const saved=cache.get(uid);
+  if(saved>=seen)return saved;
+  cache.delete(uid);
+  try{
+   const changed=[...this.presenceHistory.exec(`INSERT INTO last_online(uid,seen) VALUES (?,?)
+    ON CONFLICT(uid) DO UPDATE SET seen=excluded.seen WHERE excluded.seen>last_online.seen RETURNING seen`,uid,seen)];
+   if(!changed.length)return this.lastOnlineFor([uid])[0]?.[1]??seen;
+   cache.set(uid,seen);
+   if(cache.size>2048)cache.delete(cache.keys().next().value);
+  }catch{}
+  return seen;
  }
  sentPresence=new WeakMap();
  sendPresenceDelta(ws,uid,status,until,lastSeen,now){
@@ -145,7 +168,7 @@ export class DirectSignals{
     const previous=presence.get(uid);
     presence.set(uid,{status:status==='online'||previous?.status==='online'?'online':'idle',
      remaining:Math.max(previous?.remaining??0,remaining)});
-    if(!snapshotOnly&&uid===a.uid)devices.push({audience:new Set(b.friends),status,remaining});
+    if(!snapshotOnly&&uid===a.uid)devices.push({socket:w,session:b,audience:new Set(b.friends),status,remaining});
    }
   }
   if(snapshot&&!a.waitingForPresenceRoster)try{
@@ -165,11 +188,18 @@ export class DirectSignals{
   if(snapshotOnly)return;
   const own=closing?'offline':socketStatus(a,now);
   if(own!=='offline')devices.push({audience,status:own,remaining:presenceRemaining(a,now)});
-  const seen=!devices.length&&Number.isFinite(lastOnline)?Math.floor(lastOnline/1000):undefined;
-  if(seen!==undefined)try{
-   this.presenceHistoryCache.delete(a.uid);
-   this.presenceHistory.exec('INSERT INTO last_online(uid,seen) VALUES (?,?) ON CONFLICT(uid) DO UPDATE SET seen=excluded.seen WHERE excluded.seen>=last_online.seen+60',a.uid,seen);
-  }catch{}
+  let seen;
+  if(Number.isFinite(lastOnline)){
+   if(!devices.length)seen=this.saveLastOnline(a.uid,Math.floor(lastOnline/1000));
+   else{
+    // Pass the best known activity to a surviving device. This also survives
+    // hibernation when only an idle device remains and disconnects later.
+    const survivor=devices.find(device=>device.socket);
+    if(survivor&&lastOnline>(survivor.session.previousOnlineAt??0)){
+     survivor.socket.serializeAttachment({...survivor.session,previousOnlineAt:lastOnline});
+    }
+   }
+  }
   const states=new Map();
   for(const [w,b] of peers){
    let visible=states.get(b.uid);

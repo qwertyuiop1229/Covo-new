@@ -45,7 +45,7 @@ const tablet=socket({uid:'person',device:'tablet',friends:['friend'],presenceLea
 const phone=socket({uid:'person',device:'phone',friends:['friend'],presenceLease:true,presenceStatus:'idle',presenceAt:clock-900000,presenceUntil:clock+60000});
 let alarm=null,reminders=0;
 const db=new DatabaseSync(':memory:');
-const sql={exec(query,...args){if( /^SELECT /.test(query))return db.prepare(query).all(...args);db.prepare(query).run(...args);return []}};
+const sql={exec(query,...args){if(/^SELECT /.test(query)||query.includes('RETURNING seen'))return db.prepare(query).all(...args);db.prepare(query).run(...args);return []}};
 const signals=new DirectSignals({
  getWebSockets:()=>[recipient,stranger,tablet,phone],
  storage:{sql,getAlarm:async()=>alarm,setAlarm:async value=>{alarm=value}}
@@ -56,9 +56,9 @@ assert.equal(tablet.readyState,3);
 assert.equal(recipient.messages.at(-1).status,'idle');
 assert.equal(stranger.messages.length,0);
 assert.equal(reminders,1);
-await signals.webSocketMessage(phone,'presence:offline');
+await new DirectSignals(signals.state,{}).webSocketMessage(phone,'presence:offline');
 assert.equal(recipient.messages.at(-1).status,'offline');
-const lastOnline=Math.floor((clock-900000)/1000);
+const lastOnline=Math.floor((clock-1)/1000);
 assert.equal(recipient.messages.at(-1).lastSeen,lastOnline);
 const reopened=new DirectSignals(signals.state,{});
 reopened.presence(recipient);
@@ -186,6 +186,7 @@ console.log('Silent disconnect, 1-hour cap, multiple devices, and a snapshot onl
  const now=Date.now;
  Date.now=()=>clock;
  try{
+  sql.exec("DELETE FROM last_online WHERE uid='member'");
   const viewer=socket({uid:'viewer',friends:['member'],presenceHistory:true});
   const devices=['one','two'].map(device=>socket({uid:'member',device,friends:['viewer'],presenceLease:true}));
   const group=new DirectSignals({...signals.state,getWebSockets:()=>[viewer,...devices]},{});
@@ -356,4 +357,65 @@ console.log('Silent disconnect, 1-hour cap, multiple devices, and a snapshot onl
   assert.equal(group.presenceSockets.has('recent-peer'),false);
  }finally{Date.now=now}
  console.log('SQLite retry, missing timestamp invalidation, per-connection roster revocation, and erasure verified');
+}
+
+{
+ const now=Date.now;
+ const time=clock+60000;
+ Date.now=()=>time;
+ try{
+  const viewers=Array.from({length:5},(_,i)=>socket({uid:'expiry-viewer-'+i,friends:['expiry-wave'],presenceHistory:true}));
+  const friends=viewers.map(w=>w.session.uid);
+  const devices=Array.from({length:6},(_,i)=>socket({
+   uid:'expiry-wave',device:'expiry-'+i,friends,presenceLease:true,presenceStatus:'online',
+   presenceAt:time-300000,presenceUntil:time-12000+i*2000
+  }));
+  let writes=0;
+  const storage={...signals.state.storage,sql:{exec(query,...args){
+   if(query.startsWith('INSERT INTO last_online'))writes++;
+   return sql.exec(query,...args);
+  }}};
+  const wave=new DirectSignals({...signals.state,storage,getWebSockets:()=>[...viewers,...devices]},{});
+  wave._inbox={remind:async()=>{}};
+  await wave.alarm();
+  for(const device of devices)wave.webSocketClose(device);
+  const frames=viewers.flatMap(w=>w.messages);
+  const seen=sql.exec('SELECT seen FROM last_online WHERE uid=?','expiry-wave')[0].seen;
+  const expected=Math.floor((time-2000)/1000);
+  assert.equal(writes,1);
+  assert.equal(frames.length,5);
+  assert.ok(frames.every(frame=>frame.status==='offline'&&frame.lastSeen===expected));
+  assert.equal(seen,expected);
+  console.log('six expirations in a single alarm',JSON.stringify({writes,frames:frames.length,
+   bytes:frames.reduce((n,f)=>n+Buffer.byteLength(JSON.stringify(f)),0),saved:seen,expected}));
+ }finally{Date.now=now}
+}
+
+{
+ const now=Date.now;
+ let time=clock;
+ Date.now=()=>time;
+ try{
+  const viewer=socket({uid:'recent-viewer',friends:['short-session'],presenceHistory:true});
+  const source=socket({uid:'short-session',friends:['recent-viewer'],presenceLease:true});
+  const state={...signals.state,getWebSockets:()=>[viewer,source]};
+  const group=new DirectSignals(state,{});
+  const pulse=(worker,status)=>worker.webSocketMessage(source,'presence:'+status);
+  await pulse(group,'online');
+  time+=2000;
+  await pulse(group,'offline');
+  const first=Math.floor(time/1000);
+  assert.equal(viewer.messages.at(-1).lastSeen,first);
+  time+=1000;
+  await pulse(group,'online');
+  time+=1000;
+  await pulse(group,'offline');
+  const second=Math.floor(time/1000);
+  assert.equal(viewer.messages.at(-1).lastSeen,second);
+  const reopened=new DirectSignals(state,{});
+  reopened.presence(viewer);
+  assert.deepEqual(viewer.messages.at(-1).lastSeen,[['short-session',second]]);
+  assert.equal(new DirectSignals(state,{}).saveLastOnline('short-session',first),second);
+ }finally{Date.now=now}
+ console.log('Rapid offline-online-offline, restart, and an older event retain the newest stored timestamp');
 }
