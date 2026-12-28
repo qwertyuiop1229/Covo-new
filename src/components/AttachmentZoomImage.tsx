@@ -1,9 +1,11 @@
 import { Minus, Plus, RotateCcw } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 
 type Point = { x: number; y: number };
+type Transform = Point & { scale: number };
 const origin = { scale: 1, x: 0, y: 0 };
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
+const midpoint = (a: Point, b: Point) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
 
 export function closePhotoViewer(dialog: HTMLDialogElement | null) {
   if (!dialog?.open || dialog.hasAttribute('data-closing')) return;
@@ -16,108 +18,163 @@ export function closePhotoViewer(dialog: HTMLDialogElement | null) {
   }).catch(() => undefined);
 }
 
-export function AttachmentZoomImage({ source, name, onError }: { source: string; name: string; onError: () => void }) {
-  const area = useRef<HTMLDivElement>(null);
-  const image = useRef<HTMLImageElement>(null);
-  const pointers = useRef(new Map<number, Point>());
-  const tap = useRef<{ time: number; point: Point } | undefined>(undefined);
-  const start = useRef<Point | undefined>(undefined);
-  const moved = useRef(false);
-  const lastTouch = useRef(-Infinity);
-  const [transform, update] = useState(origin);
-  const [animate, setAnimate] = useState(false);
+export function useImageZoom(
+  area: RefObject<HTMLElement | null>,
+  image: RefObject<HTMLImageElement | null>,
+  source?: string,
+  inline = false,
+) {
+  const current = useRef<Transform>(origin);
+  const frame = useRef(0);
+  const [display, setDisplay] = useState({ transform: origin, animate: false });
 
-  function zoom(factor: number, anchor?: Point) {
-    update(current => {
-      const scale = Math.max(1, Math.min(5, current.scale * factor));
-      if (scale === 1) return origin;
-      const ratio = scale / current.scale;
-      const box = area.current?.getBoundingClientRect();
-      const x = anchor && box ? anchor.x - box.left - box.width / 2 : 0;
-      const y = anchor && box ? anchor.y - box.top - box.height / 2 : 0;
-      return bounded({ scale, x: current.x * ratio + x * (1 - ratio), y: current.y * ratio + y * (1 - ratio) });
-    });
-  }
-
-  function bounded(value: typeof origin) {
+  function commit(value: Transform, animate = false) {
     const viewport = area.current;
     const media = image.current;
-    if (!viewport || !media) return value;
-    const maxX = Math.max(0, (media.clientWidth * value.scale - viewport.clientWidth) / 2);
-    const maxY = Math.max(0, (media.clientHeight * value.scale - viewport.clientHeight) / 2);
-    return { scale: value.scale, x: Math.max(-maxX, Math.min(maxX, value.x)), y: Math.max(-maxY, Math.min(maxY, value.y)) };
+    if (!viewport || !media || !media.naturalWidth) return;
+    // The visible pixels can occupy only part of the image element with object-fit: contain.
+    const fit = Math.min(media.clientWidth / media.naturalWidth, media.clientHeight / media.naturalHeight);
+    const maxX = Math.max(0, (media.naturalWidth * fit * value.scale - viewport.clientWidth) / 2);
+    const maxY = Math.max(0, (media.naturalHeight * fit * value.scale - viewport.clientHeight) / 2);
+    current.current = value.scale <= 1 ? origin : {
+      scale: value.scale,
+      x: Math.max(-maxX, Math.min(maxX, value.x)),
+      y: Math.max(-maxY, Math.min(maxY, value.y)),
+    };
+    cancelAnimationFrame(frame.current);
+    frame.current = requestAnimationFrame(() => setDisplay({ transform: current.current, animate }));
   }
 
-  function toggle(point: Point) {
-    setAnimate(true);
-    if (transform.scale > 1) update(origin);
-    else zoom(2, point);
+  function relative(point: Point) {
+    const viewport = area.current;
+    if (!viewport) return origin;
+    const box = viewport.getBoundingClientRect();
+    return {
+      x: (point.x - box.left) * viewport.clientWidth / (box.width || 1) - viewport.clientWidth / 2,
+      y: (point.y - box.top) * viewport.clientHeight / (box.height || 1) - viewport.clientHeight / 2,
+    };
+  }
+
+  function zoom(factor: number, from?: Point, to = from, animate = false) {
+    const before = current.current;
+    const scale = Math.max(1, Math.min(5, before.scale * factor));
+    const ratio = scale / before.scale;
+    const initial = from ? relative(from) : origin;
+    const next = to ? relative(to) : initial;
+    commit({ scale, x: next.x + (before.x - initial.x) * ratio,
+      y: next.y + (before.y - initial.y) * ratio }, animate);
   }
 
   useEffect(() => {
     const viewport = area.current;
-    if (!viewport) return;
+    const media = image.current;
+    if (!source || !viewport || !media) return;
+    current.current = origin;
+    setDisplay({ transform: origin, animate: false });
     const wheel = (event: WheelEvent) => {
+      if (!media.naturalWidth || (inline && current.current.scale === 1 && event.deltaY >= 0)) return;
       event.preventDefault();
-      setAnimate(true);
-      zoom(Math.exp(-Math.max(-150, Math.min(150, event.deltaY)) / 330), { x: event.clientX, y: event.clientY });
+      event.stopPropagation();
+      const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1);
+      zoom(Math.exp(-Math.max(-150, Math.min(150, delta)) / 280), { x: event.clientX, y: event.clientY },
+        undefined, true);
     };
+    const fit = new ResizeObserver(() => {
+      if (current.current.scale > 1) commit(current.current);
+    });
+    fit.observe(viewport);
+    fit.observe(media);
     viewport.addEventListener('wheel', wheel, { passive: false });
-    const fit = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
-      setAnimate(false);
-      update(current => current.scale === 1 ? current : bounded(current));
-    }) : undefined;
-    fit?.observe(viewport);
-    return () => { viewport.removeEventListener('wheel', wheel); fit?.disconnect(); };
-  }, []);
+    return () => {
+      cancelAnimationFrame(frame.current);
+      viewport.removeEventListener('wheel', wheel);
+      fit.disconnect();
+    };
+  }, [source, inline]);
+
+  return {
+    scale: display.transform.scale,
+    animate: display.animate,
+    style: { transform: `translate(${display.transform.x}px,${display.transform.y}px) scale(${display.transform.scale})` },
+    zoom,
+    reset: () => commit(origin, true),
+    toggle(point: Point) {
+      if (current.current.scale > 1) commit(origin, true);
+      else zoom(2.25, point, point, true);
+    },
+  };
+}
+
+export function AttachmentZoomImage({ source, name, onError }: { source: string; name: string; onError: () => void }) {
+  const area = useRef<HTMLDivElement>(null);
+  const image = useRef<HTMLImageElement>(null);
+  const active = useRef(new Map<number, Point>());
+  const tap = useRef<{ time: number; point: Point } | undefined>(undefined);
+  const start = useRef<{ time: number; point: Point } | undefined>(undefined);
+  const moved = useRef(false);
+  const lastTouch = useRef(-Infinity);
+  const zoom = useImageZoom(area, image, source);
+  const cancel = (id: number) => {
+    if (!active.current.delete(id)) return;
+    moved.current = true;
+    tap.current = undefined;
+  };
 
   return <>
-    <div ref={area} className="covo-image-zoom" data-zoomed={transform.scale > 1 || undefined} data-animate={animate || undefined}
-      onDoubleClick={event => { if (performance.now() - lastTouch.current < 500) return;
-        toggle({ x: event.clientX, y: event.clientY }); }}
+    <div ref={area} className="covo-image-zoom" data-zoomed={zoom.scale > 1 || undefined} data-animate={zoom.animate || undefined}
+      onDoubleClick={event => {
+        if (performance.now() - lastTouch.current >= 500) zoom.toggle({ x: event.clientX, y: event.clientY });
+      }}
       onPointerDown={event => {
-        if (event.button !== 0) return;
+        if (event.button !== 0 || active.current.size >= 2) return;
         const point = { x: event.clientX, y: event.clientY };
         event.currentTarget.setPointerCapture(event.pointerId);
-        if (!pointers.current.size) { start.current = point; moved.current = false; }
-        else { moved.current = true; tap.current = undefined; }
-        pointers.current.set(event.pointerId, point);
+        if (event.pointerType === 'touch') lastTouch.current = performance.now();
+        if (!active.current.size) {
+          start.current = { time: performance.now(), point };
+          moved.current = false;
+        } else {
+          moved.current = true;
+          tap.current = undefined;
+        }
+        active.current.set(event.pointerId, point);
       }}
       onPointerMove={event => {
-        const previous = pointers.current.get(event.pointerId);
+        const previous = active.current.get(event.pointerId);
         if (!previous) return;
         const next = { x: event.clientX, y: event.clientY };
-        if (start.current && distance(start.current, next) > 8) moved.current = true;
-        pointers.current.set(event.pointerId, next);
-        const other = [...pointers.current.entries()].find(([id]) => id !== event.pointerId)?.[1];
+        if (start.current && distance(start.current.point, next) > 7) moved.current = true;
+        active.current.set(event.pointerId, next);
+        const other = [...active.current.entries()].find(([id]) => id !== event.pointerId)?.[1];
         if (other) {
-          setAnimate(false);
           const before = distance(previous, other);
-          if (before > 0) zoom(distance(next, other) / before, { x: (next.x + other.x) / 2, y: (next.y + other.y) / 2 });
-        } else if (transform.scale > 1) {
-          setAnimate(false);
-          update(current => bounded({ ...current, x: current.x + next.x - previous.x, y: current.y + next.y - previous.y }));
-        }
+          if (before > 0) zoom.zoom(distance(next, other) / before, midpoint(previous, other), midpoint(next, other));
+        } else if (moved.current) zoom.zoom(1, previous, next);
       }}
       onPointerUp={event => {
-        pointers.current.delete(event.pointerId);
-        if (event.pointerType === 'touch') lastTouch.current = performance.now();
-        if (event.pointerType !== 'touch' || moved.current || pointers.current.size) return;
+        if (!active.current.delete(event.pointerId)) return;
+        if (event.pointerType !== 'touch') return;
+        const now = performance.now();
+        lastTouch.current = now;
+        if (moved.current || active.current.size || !start.current || now - start.current.time > 300) {
+          tap.current = undefined;
+          return;
+        }
         const point = { x: event.clientX, y: event.clientY };
         const last = tap.current;
-        if (last && performance.now() - last.time < 325 && distance(last.point, point) < 30) {
+        if (last && now - last.time < 325 && distance(last.point, point) < 30) {
           tap.current = undefined;
-          toggle(point);
-        } else tap.current = { time: performance.now(), point };
+          zoom.toggle(point);
+        } else tap.current = { time: now, point };
       }}
-      onPointerCancel={event => { pointers.current.delete(event.pointerId); tap.current = undefined; }}>
-      <img ref={image} src={source} alt={name} draggable={false} onError={onError}
-        style={{ transform: `translate(${transform.x}px,${transform.y}px) scale(${transform.scale})` }} />
+      onPointerCancel={event => cancel(event.pointerId)}
+      onLostPointerCapture={event => cancel(event.pointerId)}>
+      <img ref={image} src={source} alt={name} draggable={false} onError={onError} style={zoom.style} />
     </div>
     <div className="covo-image-zoom-controls" aria-label="拡大率">
-      <button type="button" className="covo-icon" aria-label="縮小" disabled={transform.scale <= 1} onClick={() => { setAnimate(true); zoom(1 / 1.35); }}><Minus size={17} /></button>
-      <button type="button" className="covo-icon" aria-label="拡大率をリセット" onClick={() => { setAnimate(true); update(origin); }}><RotateCcw size={14} />{Math.round(transform.scale * 100)}%</button>
-      <button type="button" className="covo-icon" aria-label="拡大" disabled={transform.scale >= 5} onClick={() => { setAnimate(true); zoom(1.35); }}><Plus size={17} /></button>
+      <button type="button" className="covo-icon" aria-label="縮小" disabled={zoom.scale <= 1} onClick={() => zoom.zoom(1 / 1.35, undefined, undefined, true)}><Minus size={17} /></button>
+      <button type="button" className="covo-icon" aria-label="拡大率をリセット" onClick={zoom.reset}><RotateCcw size={14} />{Math.round(zoom.scale * 100)}%</button>
+      <button type="button" className="covo-icon" aria-label="拡大" disabled={zoom.scale >= 5} onClick={() => zoom.zoom(1.35, undefined, undefined, true)}><Plus size={17} /></button>
     </div>
   </>;
 }

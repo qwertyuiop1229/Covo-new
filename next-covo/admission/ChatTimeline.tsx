@@ -1,29 +1,80 @@
 import { ArrowDown } from 'lucide-react';
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Component, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
 const buffer = 20;
 const estimate = 68;
 type Line = { id: string; seq?: number; confirmedAt?: number };
 type WindowState = { start: number; end: number; before: number; after: number; head?: string; first?: string };
 type Position = { id: string; top: number; scrollTop: number };
+type ViewportAnchorProps = {
+  head?: string;
+  windowStart: number;
+  following: boolean;
+  scroll: React.RefObject<HTMLDivElement | null>;
+  list: React.RefObject<HTMLDivElement | null>;
+  restored(position: Position): void;
+  children: ReactNode;
+};
+
+class ViewportAnchor extends Component<ViewportAnchorProps> {
+  private correctionFrame = 0;
+  private position?: Position;
+
+  getSnapshotBeforeUpdate(previous: ViewportAnchorProps) {
+    const { head, windowStart, following, scroll, list } = this.props;
+    if (following || !scroll.current || !list.current || (previous.head === head && previous.windowStart === windowStart)) return null;
+    if (this.position && Math.abs(scroll.current.scrollTop - this.position.scrollTop) < 1) return this.position;
+    const bounds = scroll.current.getBoundingClientRect();
+    for (const row of list.current.querySelectorAll<HTMLElement>(':scope > [data-chat-row]')) {
+      const rect = row.getBoundingClientRect();
+      if (rect.bottom > bounds.top && rect.top < bounds.bottom) return { id: row.dataset.chatRow!, top: rect.top - bounds.top };
+    }
+    return null;
+  }
+
+  componentDidUpdate(_previous: ViewportAnchorProps, _state: unknown, snapshot: Pick<Position, 'id' | 'top'> | null) {
+    const viewport = this.props.scroll.current;
+    if (!snapshot || !viewport) return;
+    cancelAnimationFrame(this.correctionFrame);
+    const restore = () => {
+      const rows = this.props.list.current?.querySelectorAll<HTMLElement>(':scope > [data-chat-row]');
+      const row = Array.from(rows ?? []).find(element => element.dataset.chatRow === snapshot.id);
+      if (!row) return;
+      const top = viewport.getBoundingClientRect().top;
+      viewport.scrollTop += (row.getBoundingClientRect().top - top - snapshot.top) / (viewport.currentCSSZoom || 1);
+      this.position = { ...snapshot, scrollTop: viewport.scrollTop };
+      this.props.restored(this.position);
+    };
+    restore();
+    this.correctionFrame = requestAnimationFrame(() => {
+      if (!this.props.following && this.position && Math.abs(viewport.scrollTop - this.position.scrollTop) < 1) restore();
+      this.position = undefined;
+    });
+  }
+
+  componentWillUnmount() { cancelAnimationFrame(this.correctionFrame); }
+
+  render() { return this.props.children; }
+}
 export type PreviousPage = { cursor: number; load(): Promise<boolean> };
 export type TimelineHandle = { jump(id: string): void; latest(): void };
 
 function lastRead(key: string, lines: readonly Line[]) {
   try {
-    const saved: unknown = JSON.parse(localStorage.getItem(key) ?? 'null');
-    if (Array.isArray(saved)) for (const id of saved) {
-      const index = lines.findIndex((line) => line.id === id);
-      if (index >= 0) return index;
-    }
+    const saved = JSON.parse(localStorage.getItem(key) ?? 'null') as { ids?: string[]; seq?: number } | string[] | null;
+    const ids = Array.isArray(saved) ? saved : saved?.ids;
+    const seq = !Array.isArray(saved) && Number.isSafeInteger(saved?.seq) ? saved!.seq! : 0;
+    return lines.findLastIndex(line => ((line.seq ?? 0) > 0 && (line.seq ?? 0) <= seq)
+      || (Array.isArray(ids) && ids.includes(line.id)));
   } catch { /* Storage can be disabled in private browsing. */ }
   return -1;
 }
 
-// Only ids are persisted. Row heights, decrypted content and search stay in memory.
-export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, onVisible, onReadReceipts, roomKey, handle, render, scroll, prefix, older }: {
+// Only read positions are persisted. Row heights and decrypted content stay in memory.
+export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, onVisible, onReadReceipts, roomKey, handle, render, scroll, prefix, older, historyComplete }: {
   initialReadThrough?: number;
   older?: PreviousPage;
+  historyComplete?: boolean;
   onVisible?:(lines:T[])=>void;
   onReadReceipts?:(lines:T[])=>void;
   lines: readonly T[]; own(line: T): boolean; roomKey: string; prefix: string;
@@ -62,7 +113,7 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
   const rebased = windowRange.head !== lines[0]?.id && windowRange.first
     ? lines.findIndex(line => line.id === windowRange.first) : -1;
   const shift = rebased < 0 ? 0 : rebased - windowRange.start;
-  const start = shift ? Math.max(0, rebased - Math.max(0, Math.min(shift, buffer))) : windowRange.start;
+  const start = shift ? rebased : windowRange.start;
   const end = shift ? Math.min(lines.length, windowRange.end + shift) : windowRange.end;
   const range = shift ? { start, end, before: Math.max(0, windowRange.before + (start - windowRange.start) * estimate), after: windowRange.after } : windowRange;
   async function loadOlder(force = false) {
@@ -109,11 +160,11 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
     const rows = Array.from(list.querySelectorAll<HTMLElement>(':scope > [data-chat-row]'));
     const top = () => viewport.getBoundingClientRect().top;
     const scale = () => viewport.currentCSSZoom || viewport.getBoundingClientRect().height / Math.max(1, viewport.offsetHeight) || 1;
-    function keepAnchor(accountForScroll = false) {
+    function keepAnchor() {
       const saved = anchor.current;
       const row = rows.find(item => item.dataset.chatRow === saved?.id);
       if (!saved || !row) return;
-      const moved = accountForScroll ? viewport!.scrollTop - saved.scrollTop : 0;
+      const moved = paging.current.top - saved.scrollTop;
       const correction = (row.getBoundingClientRect().top - top() - saved.top) / scale() + moved;
       if (Math.abs(correction) >= .5) viewport!.scrollTop += correction;
     }
@@ -137,7 +188,8 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
       seenId.current = lines[index].id;
       try {
         // A short chain keeps the position usable after a retraction.
-        localStorage.setItem(key, JSON.stringify(lines.slice(Math.max(0, index - 4), index + 1).reverse().map((l) => l.id)));
+        const recent = lines.slice(Math.max(0, index - 4), index + 1).reverse();
+        localStorage.setItem(key, JSON.stringify({ ids: recent.map(line => line.id), seq: recent.find(line => (line.seq??0)>0)?.seq }));
       } catch { /* Session-only position. */ }
     }
     let warmTimer:number|undefined;
@@ -172,8 +224,7 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
       const zoom = scale();
       const bottom = boxTop + viewport!.clientHeight * zoom;
       const gap = viewport!.scrollHeight - viewport!.scrollTop - viewport!.clientHeight;
-      follow.current = gap < 36;
-      setAway(gap > 70);
+      setAway(!follow.current && gap > 70);
       const visible:T[]=[];
       const receiptRows:T[]=[];
       const now=Date.now();
@@ -223,7 +274,7 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
         center(Math.max(0, index < 0 ? lines.length - 1 : index - 1));
       } else {
         warmNearby(first,last);
-        const start = Math.max(0, first - buffer), end = Math.min(lines.length, last + buffer + 1);
+        const start = Math.max(0, first - buffer), end = follow.current ? lines.length : Math.min(lines.length, last + buffer + 1);
         if (windowRange.head !== lines[0]?.id || Math.abs(start - range.start) >= 4 || Math.abs(end - range.end) >= 4 || end > range.end || start < range.start) move(start, end);
       }
     }
@@ -250,6 +301,7 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
         return;
       }
       target.current = null;
+      follow.current = !row;
       if (row) {
         viewport.scrollTop += (row.getBoundingClientRect().top - top()) / scale() - (destination.focus ? viewport.clientHeight * .28 : 10);
         if (destination.focus) {
@@ -279,17 +331,20 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
             { duration: 175, easing: 'cubic-bezier(.2,.7,.3,1)' });
         }
       }
-    } else keepAnchor(shift > 0);
+    } else if (follow.current && range.end === lines.length) viewport.scrollTop = viewport.scrollHeight;
+    else keepAnchor();
     paging.current.top = viewport.scrollTop;
-    update();
     let frame = 0;
     function schedule() {
       if (!frame) frame = requestAnimationFrame(() => { frame = 0; update(); });
     }
+    if (shift > 0) schedule();
+    else update();
     function scrolled() {
       if (viewport!.scrollTop !== paging.current.top) {
         paging.current.movingUp = viewport!.scrollTop < paging.current.top;
         paging.current.top = viewport!.scrollTop;
+        follow.current = viewport!.scrollHeight - viewport!.clientHeight - viewport!.scrollTop < 4;
       }
       schedule();
     }
@@ -330,7 +385,9 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
       handle.current = null;
     };
   }, [lines, windowRange, marker, roomKey, key, scroll, handle, own, onVisible, onReadReceipts, older, failed]);
-  return <>
+  return <ViewportAnchor head={lines[0]?.id} windowStart={range.start} following={follow.current || !!target.current}
+    scroll={scroll} list={root} restored={position=>{anchor.current=position;paging.current.top=position.scrollTop}}>
+    {historyComplete && !older && <p className="covo-history-start">これより前のメッセージはありません</p>}
     {older && failed === older.cursor && <button type="button" className="covo-load-older" onClick={() => void loadOlder(true)}>過去のメッセージの読み込みを再試行</button>}
     <div ref={root} id={prefix + 'timeline'} className="covo-timeline" style={{ paddingTop: range.before, paddingBottom: range.after }}>
       {lines.slice(range.start, range.end).map((line, i) => (
@@ -344,5 +401,5 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
       aria-controls={prefix + 'timeline'} onClick={() => { scroll.current?.focus({preventScroll:true}); handle.current?.latest(); }}>
       <ArrowDown size={21} strokeWidth={2.4} aria-hidden="true" />
     </button>
-  </>;
+  </ViewportAnchor>;
 }

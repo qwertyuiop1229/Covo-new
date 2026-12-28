@@ -3,6 +3,8 @@ import {chromium} from 'playwright';
 import assert from 'node:assert/strict';
 const read=f=>readFileSync(new URL('../'+f,import.meta.url));
 const headers=Object.fromEntries(JSON.parse(read('firebase.json')).hosting.headers[0].headers.map(({key,value})=>[key,value]));
+const scripts=headers['Content-Security-Policy'].split(';').find(value=>value.trimStart().startsWith('script-src '));
+assert.ok(scripts&&!/unsafe-inline|unsafe-eval/.test(scripts),'Hosting disallows inline script and eval');
 const origin='https://covo-talk.web.app';
 const hosting=process.env.COVO_HOSTING_PREVIEW??origin;
 assert.ok(hosting===origin||/^https:\/\/covo-talk--[a-z0-9-]+\.web\.app$/.test(hosting),'Expected a Covo Hosting URL');

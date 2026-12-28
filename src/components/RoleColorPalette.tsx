@@ -1,0 +1,73 @@
+import { useState, type PointerEvent } from 'react';
+
+const hues = ['#c46e7e', '#c3896c', '#b7a06b', '#8fa773', '#69a68f', '#66a5ad',
+  '#709bc4', '#838cc6', '#a182c7', '#b87db0', '#c46e7e'];
+const tint = '#dde0ed';
+type Point = { x: number; y: number };
+const middle: Point = { x: .65, y: .4 };
+const clamp = (value: number) => Math.min(1, Math.max(0, value));
+const rgb = (hex: string) => [1, 3, 5].map(index => parseInt(hex.slice(index, index + 2), 16));
+const colors = hues.map(rgb);
+const mist = rgb(tint);
+
+function colorAt({ x, y }: Point) {
+  const across = x * (colors.length - 1);
+  const left = Math.min(colors.length - 2, Math.floor(across));
+  const mix = across - left;
+  return '#' + colors[left].map((channel, index) => {
+    const hue = channel + (colors[left + 1][index] - channel) * mix;
+    return Math.round(hue + (mist[index] - hue) * y).toString(16).padStart(2, '0');
+  }).join('');
+}
+
+const gradient = `linear-gradient(in srgb, #dde0ed00, ${tint}), linear-gradient(90deg in srgb, ${hues.join(',')})`;
+
+export function RoleColorPalette({ color, disabled, onChange }: {
+  color: string;
+  disabled?: boolean;
+  onChange(color: string): void;
+}) {
+  const [selected, setSelected] = useState<Point>();
+  const point = selected && colorAt(selected) === color.toLowerCase() ? selected : undefined;
+
+  function select(next: Point) {
+    setSelected(next);
+    onChange(colorAt(next));
+  }
+
+  function selectPointer(event: PointerEvent<HTMLButtonElement>) {
+    const bounds = event.currentTarget.getBoundingClientRect();
+    select({ x: clamp((event.clientX - bounds.left) / bounds.width), y: clamp((event.clientY - bounds.top) / bounds.height) });
+  }
+
+  return <div className="covo-role-palette">
+    <button
+      type="button"
+      className="covo-role-color-plane"
+      aria-label="カスタムカラーをパレットで選ぶ"
+      title="タップまたは矢印キーで色を選ぶ"
+      disabled={disabled}
+      style={{ backgroundImage: gradient }}
+      onPointerDown={event => {
+        if (!event.isPrimary || event.button !== 0) return;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        selectPointer(event);
+      }}
+      onPointerMove={event => {
+        if (event.currentTarget.hasPointerCapture(event.pointerId)) selectPointer(event);
+      }}
+      onClick={event => { if (event.detail === 0 && !point) select(middle); }}
+      onKeyDown={event => {
+        const delta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+        if (!delta) return;
+        event.preventDefault();
+        const from = point ?? middle;
+        const step = event.shiftKey ? .1 : .02;
+        select({ x: clamp(from.x + delta[0] * step), y: clamp(from.y + delta[1] * step) });
+      }}
+    >
+      {point && <span className="covo-role-color-point" aria-hidden="true" style={{ left: `${point.x * 100}%`, top: `${point.y * 100}%` }} />}
+    </button>
+    <div className="covo-role-color-sample"><span className="covo-role-dot" style={{ backgroundColor: color }} aria-hidden="true" />選択中の色</div>
+  </div>;
+}

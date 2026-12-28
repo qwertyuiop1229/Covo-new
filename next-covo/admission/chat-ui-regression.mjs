@@ -292,16 +292,37 @@ for(const engine of [chromium,webkit]){
    assert.deepEqual(await page.evaluate(()=>window.previewRequests),['thumbnail','original']);
    assert.equal(await page.getByText('fallback.png',{exact:true}).count(),0);
    assert.equal(await page.getByRole('log').locator('time').count(),3);
+   assert.ok(await imageFallback.evaluate(image=>{
+    const time=image.closest('article').querySelector('time');
+    const a=image.getBoundingClientRect(),b=time.getBoundingClientRect();
+    return b.left>=a.right-1&&b.left-a.right<12&&Math.abs(a.bottom-b.bottom)<6;
+   }));
+   if(width===1280){
+    await imageFallback.hover();
+    await page.mouse.wheel(0,-120);
+    await page.waitForFunction(()=>{
+     const img=document.querySelector('[data-timeline]').shadowRoot.querySelector('img[alt="fallback.png"]');
+     return new DOMMatrix(getComputedStyle(img).transform).a>1.05;
+    });
+   }
    await imageFallback.click();
    const imageDialog=page.getByRole('dialog',{name:'fallback.png'});
    await imageDialog.getByRole('heading',{name:'fallback.png'}).waitFor();
+   await imageDialog.locator('.covo-image-zoom').evaluate(el=>{
+    const bounds=el.getBoundingClientRect();
+    el.setPointerCapture=()=>{};
+    for(const [type,offset] of [['pointerdown',0],['pointermove',80],['pointerup',80]])el.dispatchEvent(new PointerEvent(type,{
+     bubbles:true,pointerId:34,button:0,isPrimary:true,pointerType:'touch',clientX:bounds.left+bounds.width/2+offset,clientY:bounds.top+50
+    }));
+   });
+   assert.equal(await page.getByRole('button',{name:'返信を取り消す'}).count(),0);
    await imageDialog.getByRole('button',{name:'プレビューを閉じる'}).click();
    await page.evaluate(()=>{
     const host=document.querySelector('#log');
     const rows=Array.from({length:62},(_,i)=>({id:'resume-'+i,actor:'peer',name:'相手',mine:false,body:'復帰 '+i,seq:i+1,posted:1766801100+i,read:[],likes:[]}));
     const model={direct:false,title:'一般',uid:'qa',me:'qa',room:'resume-latest',readThrough:3,waiting:false,locked:false,rows,
      observer:new IntersectionObserver(()=>{})};
-    localStorage.setItem('covo.read.v1.'+JSON.stringify(['qa',model.room]),JSON.stringify([rows.at(-1).id]));
+    localStorage.setItem('covo.read.v1.'+JSON.stringify(['qa',model.room]),JSON.stringify({ids:['withdrawn'],seq:62}));
     window.openUnread=()=>host.renderThread({...model,room:'resume-unread',readThrough:46});
     host.renderThread(model);
    });
@@ -312,7 +333,19 @@ for(const engine of [chromium,webkit]){
     return log.scrollTop>0&&log.scrollHeight-log.clientHeight-log.scrollTop<4;
    });
    assert.equal(await log.getByRole('button',{name:/過去のメッセージ/}).count(),0);
+   await log.evaluate(el=>{el.scrollTop-=30});
+   await page.waitForFunction(()=>document.querySelector('[data-timeline]').shadowRoot.querySelector('[role=log]').hasAttribute('data-scrollbar-active'));
+   const scrollBox=await log.boundingBox();
+   await page.mouse.move(scrollBox.x+scrollBox.width-3,scrollBox.y+50);
+   await log.evaluate(el=>el.scrollTop=el.scrollHeight);
+   await page.mouse.move(scrollBox.x+30,scrollBox.y+50);
+   await page.waitForFunction(()=>!document.querySelector('[data-timeline]').shadowRoot.querySelector('[role=log]').hasAttribute('data-scrollbar-active'));
    assert.equal(await log.getByRole('separator',{name:'新規メッセージ'}).count(),0);
+   await log.getByText('復帰 61',{exact:true}).evaluate(el=>{el.style.minHeight='300px'});
+   await page.waitForFunction(()=>{
+    const log=document.querySelector('[data-timeline]').shadowRoot.querySelector('[role=log]');
+    return log.scrollHeight-log.clientHeight-log.scrollTop<4;
+   });
    await page.evaluate(()=>window.openUnread());
    await log.getByRole('separator',{name:'新規メッセージ'}).waitFor();
    await page.evaluate(()=>{
@@ -351,7 +384,24 @@ for(const engine of [chromium,webkit]){
    },{...anchored,top:resizedTop});
    assert.ok(Math.abs(result.delta)<=4,JSON.stringify({browser:engine.name(),width,before:anchored,resizedTop,result}));
    assert.equal(await page.evaluate(()=>window.historyLoads),1);
+   await log.getByText('これより前のメッセージはありません',{exact:true}).waitFor();
    await page.setViewportSize({width,height:800});
+   const literal='<strong data-covo-literal>タグ付きの文字</strong> <script type="text/plain">文字として扱う</script>';
+   await page.evaluate(text=>{
+    const host=document.querySelector('#log');
+    const model={direct:false,title:'一般',uid:'qa',me:'qa',room:'literal-html',waiting:false,locked:false,observer:new IntersectionObserver(()=>{}),send:async()=>true};
+    host.renderThread({...model,rows:[
+      {id:'html-source',actor:'peer',name:'相手',mine:false,body:text,seq:1,posted:1766801100,read:[],likes:[]},
+      {id:'html-reply',actor:'qa',name:'自分',mine:true,body:'返信',reply:'html-source',seq:2,posted:1766801102,read:[],likes:[]},
+      {id:'current-send',name:'自分',mine:true,body:'送信前',pending:true,seq:0,read:[],likes:[]}
+    ]});
+   },literal);
+   await log.locator('#next-html-source').getByText(literal,{exact:true}).waitFor();
+   assert.ok((await log.locator('.covo-reply-reference').textContent()).includes('<strong data-covo-literal>'));
+   assert.equal(await log.locator('[data-covo-literal],script').count(),0);
+   const sending=log.locator('#next-current-send .covo-thread-meta').getByText('送信中',{exact:true});
+   await sending.waitFor();
+   assert.equal(await sending.evaluate(el=>getComputedStyle(el).fontSize),await log.locator('#next-html-reply time').evaluate(el=>getComputedStyle(el).fontSize));
    await page.evaluate(()=>{
     const host=document.querySelector('#log');
     const model={direct:true,title:'会話',uid:'qa',me:'qa',room:'attachment-abort',waiting:false,locked:false,

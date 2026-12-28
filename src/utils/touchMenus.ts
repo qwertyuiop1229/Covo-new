@@ -18,7 +18,7 @@ function listenForHolds() {
   const controller = new AbortController();
   const options = { capture: true, signal: controller.signal };
   const selector = '[data-hold-menu],article.covo-message';
-  const skip = 'input,textarea,select,a,[contenteditable=true],audio,video,canvas,[role=menu],.covo-secure-actions';
+  const skip = 'input,textarea,select,a,[contenteditable=true],audio,video,canvas,dialog,[role=menu],.covo-secure-actions';
   let timer: number | undefined;
   let hold: Hold | undefined;
   const stopTimer = () => { window.clearTimeout(timer); timer = undefined; };

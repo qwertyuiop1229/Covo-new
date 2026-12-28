@@ -1146,10 +1146,15 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
   await mail.locator('.covo-server-title').click();await click(mail,'サーバー設定');
   await rolesTab.click();await click(mail,'ロールを作成');
   await mail.locator('input[value="新しいロール"]').fill('先輩');
-  await mail.getByLabel('カスタムカラー').fill('#3376be');
+  const palette=mail.getByRole('button',{name:'カスタムカラーをパレットで選ぶ'});
+  await palette.click({position:{x:85,y:24}});
+  await palette.locator('.covo-role-color-point').waitFor();
   await click(mail,'ロールを保存');
   const discard=mail.getByRole('button',{name:'変更を破棄'});
   await discard.waitFor({state:'hidden'});
+  const roleColor=await liveTest.db.prepare("SELECT color FROM team_roles WHERE name='先輩'").first('color');
+  assert.ok(roleColor&&roleColor.toLowerCase()!=='#949cf7');
+  const chosenColor='rgb('+[1,3,5].map(i=>parseInt(roleColor.slice(i,i+2),16)).join(', ')+')';
   await members.click();
   await mail.getByPlaceholder('メンバーを検索...').fill('dev');
   const higher=mail.getByRole('button',{name:/先輩/});
@@ -1194,7 +1199,7 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
    },[first,second]),true);
    await mail.keyboard.press('Escape');await profile.waitFor({state:'hidden'});
   }
-  await verifyRoleDisplay('rgb(51, 118, 190)','先輩','部員');
+  await verifyRoleDisplay(chosenColor,'先輩','部員');
   await mail.locator('.covo-server-title').click();await click(mail,'サーバー設定');
   await rolesTab.click();
   await mail.getByRole('button',{name:'先輩',exact:true}).click();
@@ -1202,7 +1207,7 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
   await click(mail,'ロールを保存');await discard.waitFor({state:'hidden'});
   await mail.keyboard.press('Escape');await description.waitFor({state:'hidden'});
   await click(mail,'一般');
-  await verifyRoleDisplay('rgb(51, 118, 190)','先輩','部員');
+  await verifyRoleDisplay(chosenColor,'先輩','部員');
   const remoteMember=g.locator('.covo-member-list').getByText('dev',{exact:true});
   await remoteMember.click();
   const remoteProfile=g.getByRole('dialog',{name:'devのプロフィール'});

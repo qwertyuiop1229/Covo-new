@@ -8,6 +8,7 @@ import { savedPush, updatePush } from './services/pushService';
 import './internal.css';
 import './workspace.css';
 import { attachTouchMenus } from './utils/touchMenus';
+import { attachQuietScrollbars } from './utils/quietScrollbars';
 import { useRestrictionTime } from './hooks/useRestrictionTime';
 import { ServiceAnnouncement, ServiceStatusPanel } from './components/ServiceStatus';
 import { isFeatureReleased } from './types/serviceOperations';
@@ -165,6 +166,10 @@ export default function App({ preview, serverDirectory }: { preview?: boolean; s
   const orderLocked = Boolean(state.serverOrderEdit);
   const showMobileWorkspace = compact && (orderLocked || mobileSection !== null && !serverDirectory);
   const workspace = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const root = workspace.current?.getRootNode();
+    if (root instanceof Document || root instanceof ShadowRoot) return attachQuietScrollbars(root);
+  }, [authReady, waitingForDevice, demoMode]);
   useLayoutEffect(() => {
     const root = workspace.current;
     if (!orderLocked || !root) return;

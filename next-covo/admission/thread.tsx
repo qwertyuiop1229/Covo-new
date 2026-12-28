@@ -7,19 +7,20 @@ import {showMentions} from '../full-app/mentions';
 import {ServerExpressionsSettings,ServerExpressionText} from './ServerExpressions';
 import {parseExpressionToken,expressionKind,type ExpressionScope} from './artClient';
 import {SmilePlus,Settings2} from 'lucide-react';
-import {Fragment,useMemo} from 'react';
+import {Fragment,useCallback,useMemo} from 'react';
 import {Archive,ArrowLeft,AtSign,Hash,TriangleAlert,Users} from 'lucide-react';
 import {createDiagnosticReport} from '../../src/security/diagnostics';
 import {submitNextReport} from '../full-app/actions';
 import {SecureMessageSearch} from './SecureMessageSearch';
 import {attachTouchMenus} from './touchMenus';
+import {attachQuietScrollbars} from '../../src/utils/quietScrollbars';
 import {useLayoutEffect,useRef,useState,useEffect} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Send,X,Download} from 'lucide-react';
 import {ChatTimeline,type PreviousPage,type TimelineHandle} from './ChatTimeline';
 import {AvatarWithStatus} from '../../src/components/AvatarWithStatus';
 import {AttachmentBatchDraft,AttachmentBatchPicker} from '../../src/components/DmAttachmentDraft';
-import {AttachmentZoomImage,closePhotoViewer} from '../../src/components/AttachmentZoomImage';
+import {AttachmentZoomImage,closePhotoViewer,useImageZoom} from '../../src/components/AttachmentZoomImage';
 import {attachmentPreviewType} from '../../src/utils/attachmentPreview';
 import {useAttachmentSelection} from '../../src/hooks/useAttachmentSelection';
 import {attachmentMediaKind,attachmentOriginalNotice,prepareAttachmentMedia} from '../../src/utils/attachmentMedia';
@@ -53,6 +54,14 @@ function createAutomaticPreviews(){
   return ()=>{pending.delete(load)};
  };
 }
+function MessageContent({row,observer,image,children}:{row:Row,observer:IntersectionObserver,image:boolean,children:React.ReactNode}){
+ const subscribe=useCallback((element:HTMLDivElement|null)=>{
+  if(!element||row.mine||!row.seq)return;
+  observer.observe(element);
+  return ()=>observer.unobserve(element);
+ },[observer,row.mine,row.seq]);
+ return <div ref={subscribe} data-seq={row.seq} data-id={row.id} data-image-preview={image||undefined}>{children}</div>;
+}
 function Media({row,queuePreview}:{row:Row,queuePreview:ReturnType<typeof createAutomaticPreviews>}){
  const [url,set]=useState(''),[busy,lock]=useState(false),[broken,fail]=useState(false);
  const [thumbnailUrl,setThumbnail]=useState('');
@@ -61,6 +70,8 @@ function Media({row,queuePreview}:{row:Row,queuePreview:ReturnType<typeof create
  const dialog=useRef<HTMLDialogElement>(null),button=useRef<HTMLButtonElement>(null);
  const request=useRef<{controller:AbortController;automatic:boolean}|null>(null);
  const format=attachmentPreviewType(row.body),image=format?.kind==='image';
+ const inlineImage=useRef<HTMLImageElement>(null);
+ const inlineZoom=useImageZoom(button,inlineImage,image?thumbnailUrl||url:undefined,true);
  const address=useRef(''),smallAddress=useRef('');
  const thumbnailRetryAt=useRef(0);
  async function load(automatic=false){
@@ -140,7 +151,7 @@ function Media({row,queuePreview}:{row:Row,queuePreview:ReturnType<typeof create
  return <div className="min-w-0">
   <button ref={button} type="button" className={image?'covo-inline-image':'covo-secondary'} aria-label={'プレビュー '+row.body} aria-busy={busy} data-ready={ready||undefined} disabled={busy}
    onClick={()=>{if(!url)void load();else if(image)show(true)}}>
-   {image?<><span aria-hidden="true" className={"covo-inline-image-placeholder"+(busy?" covo-chat-loading-rows":"")}/>{thumbnailUrl||url?<img src={thumbnailUrl||url} onLoad={()=>setReady(true)} alt={row.body} onError={()=>{
+   {image?<><span aria-hidden="true" className={"covo-inline-image-placeholder"+(busy?" covo-chat-loading-rows":"")}/>{thumbnailUrl||url?<img ref={inlineImage} style={inlineZoom.style} data-wheel-zoom={inlineZoom.animate||undefined} src={thumbnailUrl||url} onLoad={()=>setReady(true)} alt={row.body} onError={()=>{
     if(!thumbnailUrl){fail(true);return}
     URL.revokeObjectURL(smallAddress.current);smallAddress.current='';setThumbnail('');setReady(false);
     thumbnailRetryAt.current=Infinity;
@@ -403,6 +414,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
     const authorId=r.mine?m.uid:r.actor??(m.direct?m.peer?.uid:undefined);
     const nameColor=authorId&&!m.direct?m.nameColors?.[authorId]:undefined;
     const displayName=r.name;
+    const image=!!r.open&&attachmentPreviewType(r.body)?.kind==='image';
     const showProfile=(event:React.MouseEvent<HTMLButtonElement>)=>{
      event.currentTarget.dispatchEvent(new CustomEvent('covo-thread-profile',{bubbles:true,composed:true,
       detail:{uid:authorId,rect:event.currentTarget.getBoundingClientRect()}}));
@@ -426,19 +438,18 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
        {authorId?<button type="button" className="covo-message-author covo-thread-author-trigger text-sm font-semibold" style={{color:nameColor}} onClick={showProfile}><ChatEmojiText text={displayName} inline/></button>
         :<span className="covo-message-author text-sm font-semibold"><ChatEmojiText text={displayName} inline/></span>}
       </header>}
-      <div className="covo-receipted-content">
-       <div ref={el=>{if(el&&!r.mine&&r.seq)m.observer.observe(el);return ()=>{if(el)m.observer.unobserve(el)}}} data-seq={r.seq} data-id={r.id}>
+      <div className="covo-receipted-content" data-image-preview={image||undefined}>
+       <MessageContent row={r} observer={m.observer} image={image}>
         {r.open?<Media row={r} queuePreview={queuePreview}/>:<p className="covo-message-body whitespace-pre-wrap break-words">{scope?<ServerExpressionText scope={scope} text={r.body}/>:<ChatEmojiText text={r.body}/>}</p>}
-       </div>
+       </MessageContent>
        <div className="covo-thread-meta">
-        {r.mine&&<ReadReceipt readers={r.read} profiles={profiles} group={!m.direct}/>}
-        {!!r.posted&&<time>{messageTime(r.posted)}</time>}
+        {!r.pending&&r.mine&&<ReadReceipt readers={r.read} profiles={profiles} group={!m.direct}/>}
+        {r.pending?<span role="status">送信中</span>:!!r.posted&&<time>{messageTime(r.posted)}</time>}
        </div>
       </div>
       <SecureReactions reactions={reacts} uid={m.me} busy={!r.react||disabled} toggle={react}/>
      </div>
      <span className="covo-swipe-reply" aria-hidden="true"><CornerUpLeft size={21}/></span>
-     {r.pending&&<span className="covo-pending-send" role="status">送信中</span>}
      {!r.pending&&(m.send||r.remove)&&<SecureMessageControls busy={disabled} direct={m.direct} readOnly={!m.send} pinned={!!r.pinned} onPin={r.pin}
       attachmentRemoval={r.open?'storage':undefined} onRetract={r.remove?()=>void retract(r):undefined}
       onReply={()=>{answer(r.id);focusChatComposer(input.current)}} onReact={react}/>}
@@ -471,7 +482,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
   </header>
   <div className="relative min-h-0 flex-1"><div ref={scroll} {...swipe} tabIndex={-1} role="log" className={m.direct?"covo-history covo-message-list flex h-full w-full flex-col overflow-y-auto p-4":"covo-history h-full overflow-y-auto px-4 py-5 sm:px-7"}>
    <List {...(m.direct?{}:{className:"covo-message-list flex flex-col"})}>
-   {(rows.length>0||m.older)&&<ChatTimeline lines={display} older={m.older} scroll={scroll} handle={timeline} prefix="next-" initialReadThrough={openingRead.current} roomKey={JSON.stringify([m.uid,m.room])} own={r=>r.mine} render={(r,index)=>{
+   {(rows.length>0||m.older||!m.waiting&&!m.decryptFailed)&&<ChatTimeline lines={display} older={m.older} historyComplete={!m.waiting&&!m.decryptFailed&&!m.retry} scroll={scroll} handle={timeline} prefix="next-" initialReadThrough={openingRead.current} roomKey={JSON.stringify([m.uid,m.room])} own={r=>r.mine} render={(r,index)=>{
     const before=display[index-1],after=display[index+1];
     const day=messageDay(r.posted);
     const same=(other:Row|undefined)=>!!other&&!!r.posted&&messageDay(other.posted)===day&&other.mine===r.mine&&(m.direct||(other.actor??other.name)===(r.actor??r.name))&&!other.album&&!r.album&&messageTime(other.posted)===messageTime(r.posted);
@@ -529,7 +540,8 @@ export function renderThread(log:HTMLElement,m:Model){
  host.dataset.timeline='true';
  const nav=(name:string)=>name==='フレンドに戻る'&&!panel.dispatchEvent(new Event('covo-back',{bubbles:true,cancelable:true}))?undefined:Array.from(list.querySelectorAll('button')).find(b=>b.textContent===name)?.click();
  const root=createRoot(el);
- const cleanup=new MutationObserver(()=>{if(!host.isConnected){cleanup.disconnect();root.unmount();placeholder.unmount();delete existing.viewport;delete existing.renderThread}});
+ const detachScrollbars=attachQuietScrollbars(shadow);
+ const cleanup=new MutationObserver(()=>{if(!host.isConnected){cleanup.disconnect();detachScrollbars();root.unmount();placeholder.unmount();delete existing.viewport;delete existing.renderThread}});
  cleanup.observe(document.body,{subtree:true,childList:true});
  existing.viewport=()=>shadow.querySelector('[role="log"]');
  existing.renderThread=model=>{

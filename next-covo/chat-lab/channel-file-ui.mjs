@@ -5,7 +5,7 @@ const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('
 const imageType=name=>({__proto__:null,png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp'})[name.split('.').pop().toLowerCase()];
 function preview(root,blob,name){
  const type=imageType(name);
- const url=URL.createObjectURL(type?blob.slice(0,blob.size,type):blob);
+ const url=URL.createObjectURL(blob.slice(0,blob.size,type??'application/octet-stream'));
  if(type){
   const image=document.createElement('img');
   image.style.cssText='display:block;max-width:100%;max-height:32dvh;object-fit:contain;border-radius:12px';

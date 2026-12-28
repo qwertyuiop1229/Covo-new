@@ -1,3 +1,4 @@
+import { RoleColorPalette } from './RoleColorPalette';
 import { MemberRoleEditor } from './MemberRoleEditor';
 import { AvatarEditor } from './AvatarEditor';
 import { ServerExpressionsSettings } from './ServerExpressions';
@@ -807,18 +808,16 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
                                 style={{ backgroundColor: c }}
                               />
                             ))}
-                            <input
-                              type="color"
-                              aria-label="カスタムカラー"
-                              disabled={!canManageRoles || isRoleLockedForMe}
-                              value={isValidHexColor(draftRole.color) ? draftRole.color : '#949CF7'}
-                              onChange={(e) => {
-                                setDraftRole({ ...draftRole, color: e.target.value.toUpperCase() });
-                                setRoleDirty(true);
-                              }}
-                              className="w-7 h-7 rounded cursor-pointer bg-transparent border-0"
-                            />
                           </div>
+                          <RoleColorPalette
+                            key={draftRole.id}
+                            disabled={!canManageRoles || isRoleLockedForMe}
+                            color={draftRole.color}
+                            onChange={color => {
+                              setDraftRole({ ...draftRole, color });
+                              setRoleDirty(true);
+                            }}
+                          />
                         </div>
                       </div>
 

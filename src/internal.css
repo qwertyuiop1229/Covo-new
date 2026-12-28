@@ -202,6 +202,7 @@
   border-radius: .65rem; background: var(--dc-bg-input);
 }
 .covo-inline-image img { width: 100%; height: 100%; object-fit: contain; opacity: 0; }
+.covo-inline-image img[data-wheel-zoom] { transition:transform 105ms ease-out; }
 .covo-inline-image[data-ready] img { opacity: 1; animation: covo-photo-resolve 200ms ease-out both; }
 .covo-inline-image-placeholder {
   position: absolute; inset: 0;
@@ -243,14 +244,14 @@
 .covo-image-zoom[data-zoomed] { cursor: grab; }
 .covo-image-zoom[data-zoomed]:active { cursor: grabbing; }
 .covo-image-zoom img {
-  position: absolute; inset: 0; margin: auto; display: block; width: auto; height: auto;
-  max-width: calc(100% - 1rem); max-height: calc(100% - 1rem); object-fit: contain; transform-origin: center;
+  position: absolute; inset: .5rem; display:block; width:calc(100% - 1rem); height:calc(100% - 1rem);
+  object-fit: contain; transform-origin: center; touch-action:none;
 }
 .covo-image-zoom[data-animate] img { transition: transform 175ms cubic-bezier(.2,.65,.25,1); }
 .covo-image-zoom-controls { display: flex; align-items: center; justify-content: center; gap: .25rem; padding: .35rem .2rem .1rem; }
 @media (prefers-reduced-motion: reduce) {
   .covo-photo-viewer[open], .covo-inline-image img, .covo-inline-image-placeholder { animation: none !important; }
-  .covo-image-zoom[data-animate] img, .covo-inline-image-placeholder { transition: none; }
+  .covo-image-zoom[data-animate] img, .covo-inline-image img[data-wheel-zoom], .covo-inline-image-placeholder { transition: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .covo-attachment-preview { animation: none; }

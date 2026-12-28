@@ -97,7 +97,7 @@ type Swipe={id:number;row:HTMLElement;x:number;y:number;accepted:boolean;distanc
 export function useSwipeReply(reply:(id:string)=>void,enabled:boolean){
  const gesture=useRef<Swipe|null>(null);
  const mouseRow=useRef<HTMLElement|null>(null);
- const replyRow=(target:EventTarget|null)=>target instanceof Element&&!target.closest('button,a,input,textarea,video,audio,[role="button"]')
+ const replyRow=(target:EventTarget|null)=>target instanceof Element&&!target.closest('button,a,input,textarea,video,audio,dialog,[role="button"]')
   ?target.closest<HTMLElement>('[data-reply-id]'):null;
  const release=(event:PointerEvent<HTMLDivElement>,commit:boolean)=>{
   const g=gesture.current;

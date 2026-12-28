@@ -8,10 +8,12 @@ const { outputFiles: [fixture] } = await build({
     import { useState } from 'react';
     import { createRoot } from 'react-dom/client';
     import { MemberRoleEditor } from '../../src/components/MemberRoleEditor';
+    import { RoleColorPalette } from '../../src/components/RoleColorPalette';
     const roles = [{id:'blue',name:'部員',color:'#3388cc'},{id:'pink',name:'先輩',color:'#cc3399'}];
     function Panel() {
       const [assigned, setAssigned] = useState(['blue']);
-      return <><MemberRoleEditor roles={roles} assigned={assigned} canEdit={()=>true}
+      const [color,setColor] = useState('#949cf7');
+      return <><RoleColorPalette color={color} onChange={setColor}/><MemberRoleEditor roles={roles} assigned={assigned} canEdit={()=>true}
         save={(ids, done)=>{window.saves.push(ids);setAssigned(ids);done(true)}}/>
         <button onClick={()=>setAssigned(['pink'])}>外部から更新</button></>;
     }
@@ -29,6 +31,16 @@ for (const engine of [chromium, webkit]) {
     await page.setContent('<main style="--dc-border-subtle:#42454b;--dc-bg-sidebar:#292b30;--dc-text-primary:#f2f3f5"></main>');
     await page.addStyleTag({ content: css });
     await page.addScriptTag({ content: fixture.text });
+    const palette = page.getByRole('button', { name: 'カスタムカラーをパレットで選ぶ' });
+    await palette.waitFor();
+    assert.notEqual(await palette.evaluate(el=>getComputedStyle(el).backgroundImage),'none');
+    await palette.click({position:{x:2,y:2}});
+    const sampled = () => page.locator('.covo-role-color-sample .covo-role-dot').evaluate(el=>getComputedStyle(el).backgroundColor);
+    const firstColor = await sampled();
+    assert.notEqual(firstColor,'rgb(255, 0, 0)');
+    await palette.press('ArrowDown');
+    assert.notEqual(await sampled(),firstColor);
+    assert.equal(await page.locator('input[type=color],input[type=number]').count(),0);
     const blue = page.getByRole('button', { name: '部員' });
     const pink = page.getByRole('button', { name: '先輩' });
     const save = page.getByRole('button', { name: '割り当てを保存' });
