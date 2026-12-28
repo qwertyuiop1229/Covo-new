@@ -576,16 +576,18 @@ const one=await measureAlarmRenewals(1), sixty=await measureAlarmRenewals(60);
 assert.deepEqual(one,{empty:0,writes:20,reads:1,reminderReads:1});
 assert.ok(sixty.empty===0&&sixty.writes<=35);
 const afterHibernation=await measureAlarmRenewals(1,10000);
-assert.deepEqual(afterHibernation,{empty:0,writes:20,reads:40,reminderReads:19});
+assert.deepEqual(afterHibernation,{empty:0,writes:20,reads:20,reminderReads:19});
+const twoAfterHibernation=await measureAlarmRenewals(2,10000);
+assert.deepEqual(twoAfterHibernation,{empty:0,writes:27,reads:53,reminderReads:26});
 const irregular=await measureAlarmRenewals(60,10000,true);
 assert.ok(irregular.empty<29);
-console.log('empty alarms over one hour',JSON.stringify({one,sixty,afterHibernation,irregular}));
+console.log('empty alarms over one hour',JSON.stringify({one,sixty,afterHibernation,twoAfterHibernation,irregular}));
 
 {
  const realNow=Date.now;
  const fixtureDb=new DatabaseSync(':memory:');
  const start=clock+2_000_000;
- let time=start,scheduled=null;
+ let time=start,scheduled=null,reads=0;
  Date.now=()=>time;
  try{
   const viewer=socket({uid:'scheduled-viewer',friends:['scheduled-person'],presenceHistory:true});
@@ -600,7 +602,7 @@ console.log('empty alarms over one hour',JSON.stringify({one,sixty,afterHibernat
      const rows=query.startsWith('SELECT')||query.includes('RETURNING ')?statement.all(...args):(statement.run(...args),[]);
      return Object.assign(rows,{toArray:()=>rows});
     }},
-    getAlarm:async()=>scheduled,
+    getAlarm:async()=>{reads++;return scheduled},
     setAlarm:async deadline=>{scheduled=deadline},
     deleteAlarm:async()=>{scheduled=null}
    }
@@ -631,19 +633,51 @@ console.log('empty alarms over one hour',JSON.stringify({one,sixty,afterHibernat
   await reminder('first',initial-10_000);
   await reminder('dropped',initial-11_000);
   assert.equal(scheduled,initial-11_000);
+  group=newInstance();
   await reminder('dropped',0);
   assert.equal(scheduled,initial-10_000);
+  const earlier=start+100_000;
+  await reminder('rescheduled',earlier+10_000);
+  group=newInstance();
+  await reminder('rescheduled',earlier);
+
+  time=start+presencePulse;
+  assert.equal(first.session.presenceAlarmHint,initial);
+  group=newInstance();
+  const beforeWake=reads;
+  await pulse(first);
+  assert.equal(reads,beforeWake,'an early renewal can reuse its hint on wake');
+  assert.equal(scheduled,earlier,'the hint cannot replace the earlier updated reminder');
+  let entered,unblock;
+  const deliveryEntered=new Promise(resolve=>{entered=resolve});
+  const deliveryWait=new Promise(resolve=>{unblock=resolve});
+  const send=group.inbox.send;
+  group.inbox.send=async(...args)=>{entered();await deliveryWait;return send(...args)};
+  const delivery=fire();
+  try{
+   await Promise.race([deliveryEntered,delivery.then(()=>assert.fail('expected the reminder to be sent'))]);
+   const readsWhileSending=reads;
+   await pulse(first);
+   assert.equal(reads,readsWhileSending+1,'a running reminder cannot make a renewal skip restoring the alarm');
+   assert.equal(scheduled,initial);
+  }finally{unblock();await delivery}
+  assert.deepEqual(received.map(item=>item.time),[earlier]);
+  assert.equal(scheduled,initial-10_000);
+
   time=start+2*presencePulse;
+  group=newInstance();
+  const beforeNearWake=reads;
   await pulse(first);
   await pulse(second);
+  assert.equal(reads,beforeNearWake+1,'a near-term hint still requires the real schedule');
   assert.equal(scheduled,initial-10_000,'renewals cannot postpone an earlier reminder');
   group=newInstance();
   await fire();
-  assert.deepEqual(received.map(item=>item.time),[initial-10_000]);
+  assert.deepEqual(received.map(item=>item.time),[earlier,initial-10_000]);
   assert.equal(scheduled,initial+10_000);
   assert.equal(viewer.messages.at(-1).status,'online');
   await fire();
-  assert.deepEqual(received.map(item=>item.time),[initial-10_000,initial+10_000]);
+  assert.deepEqual(received.map(item=>item.time),[earlier,initial-10_000,initial+10_000]);
   const firstExpiry=first.session.presenceUntil;
   assert.equal(scheduled,firstExpiry);
   time=firstExpiry-30_000;
@@ -656,15 +690,15 @@ console.log('empty alarms over one hour',JSON.stringify({one,sixty,afterHibernat
   const lastExpiry=second.session.presenceUntil;
   await reminder('together',lastExpiry);
   group=newInstance();
-  await fire(600);
+  await fire(1400);
   const last=viewer.messages.filter(message=>message.status==='offline');
   assert.equal(last.length,1);
   assert.equal(last[0].lastSeen,Math.floor(lastExpiry/1000));
   assert.equal(second.readyState,3);
-  assert.deepEqual(received.map(item=>item.time),[initial-10_000,initial+10_000,lastExpiry+600]);
+  assert.deepEqual(received.map(item=>item.time),[earlier,initial-10_000,initial+10_000,lastExpiry+1400]);
   assert.equal(scheduled,null);
   await group.alarm();
-  assert.equal(received.length,3,'a retried alarm must not re-send an already completed reminder');
+  assert.equal(received.length,4,'a retried alarm must not re-send an already completed reminder');
  }finally{fixtureDb.close();Date.now=realNow}
- console.log('alarms preserve earlier and canceled reminders, sibling and final expiry, restart, and retry');
+ console.log('alarms preserve rescheduled and canceled reminders, sibling and final expiry, restart, and retry');
 }

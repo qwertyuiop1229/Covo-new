@@ -27,7 +27,7 @@ const reject=(status=403)=>new Response(null,{status,headers});
 export class DirectSignals{
  constructor(state,env){this.state=state;this.env=env;this.afterCommit=generationQueue(generation)}
  async alarm(){
-  this.alarmAt=undefined;
+  this.alarmAt=null;
   const now=Date.now();
   const due=[],latest=new Map();
   for(const [ws,deadline] of this.presenceDeadlines){
@@ -75,12 +75,15 @@ export class DirectSignals{
    if(Number.isFinite(deadline))await this.state.storage.setAlarm(deadline);
    else await this.state.storage.deleteAlarm();
   }catch(error){
-   if(this.alarmAt===deadline)this.alarmAt=undefined;
+   if(this.alarmAt===deadline)this.alarmAt=null;
    throw error;
   }
  }
- async armPresence(deadline,renewal,now){
-  if(this.alarmAt===undefined){
+ async armPresence(deadline,renewal,now,hint){
+  if(this.alarmAt==null){
+   // Use the hint only on a cold start. During an alarm or after a storage
+   // failure a renewal may need to restore the schedule immediately.
+   if(this.alarmAt===undefined&&hint>now+presencePulse/2&&hint<=deadline)return;
    const stored=await this.state.storage.getAlarm();
    this.alarmAt??=stored??Infinity;
   }
@@ -411,7 +414,18 @@ export class DirectSignals{
   // receives its own list on roster changes or the usual catch-up pulse.
   if(a.presenceStatus!==presenceStatus)this.presence(ws,{snapshot:snapshotDue,lastOnline:presenceStatus==='offline'?this.lastOnlineAt(a,now):undefined});
   else if(presenceUntil&&snapshotDue)this.presence(ws,{snapshotOnly:true});
-  if(presenceUntil)await this.armPresence(presenceUntil,!!a.presenceUntil,now);
+  if(!presenceUntil)return;
+  const knownAlarm=this.alarmAt;
+  const hint=a.presenceUntil>now&&a.presenceUntil<=presenceUntil?a.presenceAlarmHint:undefined;
+  await this.armPresence(presenceUntil,!!a.presenceUntil,now,hint);
+  const observed=this.alarmAt;
+  if(observed===knownAlarm||observed===hint||!(observed>now+presencePulse/2&&observed<=presenceUntil))return;
+  // Hibernation keeps the attachment. Only checkpoint a newly read or
+  // rescheduled alarm, and keep any concurrent updates to this socket.
+  const current=ws.deserializeAttachment();
+  if(ws.readyState===1&&current?.presenceUntil===presenceUntil&&current.presenceStatus===presenceStatus){
+   try{ws.serializeAttachment({...current,presenceAlarmHint:observed})}catch{}
+  }
  }
  async webSocketMessage(ws,data){
   try{

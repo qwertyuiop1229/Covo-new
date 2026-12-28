@@ -20,7 +20,17 @@ export class DirectSignals`+cls+
  `
 const fetchSignals=DirectSignals.prototype.fetch;
 DirectSignals.prototype.fetch=function(req){
- if(new URL(req.url).pathname==='/test-alarm')return this.state.storage.getAlarm().then(value=>Response.json(value));
+ const path=new URL(req.url).pathname;
+ if(path==='/test-alarm')return this.state.storage.getAlarm().then(value=>Response.json(value));
+ if(path==='/test-alarm-memory'){
+  if(req.method==='POST'){
+   this.alarmAt=undefined;
+   this._inbox=undefined;
+   this._presenceDeadlines=undefined;
+   this._presenceSockets=undefined;
+  }
+  return Response.json(this.alarmAt??null);
+ }
  return fetchSignals.call(this,req);
 };
 export default {fetch(req,env){return env.SIGNALS.get(env.SIGNALS.idFromName("lab")).fetch(req)}}`;
@@ -157,6 +167,13 @@ try{
  const standalone=await presenceSocket('standalone','sole',[],true);
  const initialAlarm=await readAlarm();
  assert.ok(Number.isFinite(initialAlarm));
+ const memoryUrl=url+'test-alarm-memory';
+ await mf.dispatchFetch(memoryUrl,{method:'POST'});
+ standalone.send('presence:online');
+ // Allow the early WebSocket renewal to reach the Worker.
+ await new Promise(resolve=>setTimeout(resolve,200));
+ assert.equal(await (await mf.dispatchFetch(memoryUrl)).json(),null,'an early renewal leaves the cold alarm cache untouched');
+ assert.equal(await readAlarm(),initialAlarm);
  await new Promise(resolve=>setTimeout(resolve,Math.max(0,initialAlarm-Date.now()-testPulse/2+150)));
  standalone.send('presence:online');
  let retimed=initialAlarm;
