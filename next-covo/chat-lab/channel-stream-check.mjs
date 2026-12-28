@@ -68,6 +68,81 @@ try{
  assert.deepEqual(await expired,{room,resync:true});
  console.log('Expired channel received only a reauthorization hint');
  {
+  const burstRoom='srv/'+crypto.randomUUID(), uid='reauth-user';
+  const token='2026-12-21T12:00:00.000001Z', devices=[];
+  const frames=async(counts)=>{
+   const deadline=Date.now()+1000;
+   while(devices.some(({received},i)=>received.length<counts[i])&&Date.now()<deadline)
+    await new Promise(resolve=>setTimeout(resolve,5));
+   assert.deepEqual(devices.map(({received})=>received.length),counts);
+  };
+  for(const coalesceReauth of [false,true]){
+   const device=coalesceReauth?'current':'legacy',client=crypto.randomUUID();
+   const {webSocket:ws}=await mf.dispatchFetch(url,{headers:{Upgrade:'websocket'}});
+   ws.accept();sockets.push(ws);
+   const ready=next(ws);
+   ws.send(JSON.stringify({token:JSON.stringify({uid,device,at:100,parent:device}),
+    body:JSON.stringify({op:'watch',push:true,coalesceReauth,client,receiptBatch:true})}));
+   assert.equal(await ready,null);
+   const bind={room:burstRoom,uid,device,client,generation:token,epoch:4,until:0};
+   await post({notices:[],bind});
+   const received=[],listener=event=>received.push(JSON.parse(event.data));
+   ws.addEventListener('message',listener);
+   devices.push({ws,received,listener,bind});
+  }
+  const publish=(seq,epoch=4,boxes={legacy:'encrypted1',current:'encrypted2'})=>post({
+   notices:[[uid,burstRoom]],token,packet:{room:burstRoom,boxes,revision:1,row:{epoch,seq}}
+  });
+  const receipt=seen=>post({notices:[[null,burstRoom]],token,packet:{
+   room:burstRoom,boxes:{legacy:true,current:true},revision:1,row:{epoch:4},
+   change:{seen,epoch:4,actor:'reader',actorUid:'reader-uid'}
+  }});
+  const hint={room:burstRoom,resync:true},until=Date.now()+120000;
+  await receipt(1);
+  await frames([1,1]); // First hint does not wait for the other events.
+  for(let seq=2;seq<=8;seq++)await (seq%2?receipt(seq):publish(seq));
+  await frames([8,1]);
+  for(const {received} of devices)for(const frame of received)assert.deepEqual(frame,hint);
+  // A bind for a different device cannot authorize delivery to this socket.
+  await post({notices:[],bind:{...devices[1].bind,device:'another-device',until}});
+  await frames([8,1]);
+  for(const {bind} of devices)await post({notices:[],bind:{...bind,until}});
+  await frames([8,2]);
+  assert.deepEqual(devices[1].received[1],hint);
+  const sizes=devices.map(({received})=>received.reduce((bytes,frame)=>bytes+Buffer.byteLength(JSON.stringify(frame)),0));
+  console.log('Expired mixed burst, 8 events per device: reauthorization hints 8 -> 2; JSON bytes',sizes.join(' -> '));
+  // Fresh history binding restores immediate positions and per-device envelopes.
+  await publish(9);
+  await receipt(9);
+  await frames([10,4]);
+  for(const {received,bind} of devices){
+   const envelope=bind.device==='current'?'encrypted2':'encrypted1';
+   assert.equal(received.at(-2).row.box,envelope);
+   assert.equal(received.at(-1).change.seen,9);
+  }
+  // A permission signal goes through even with a pending expiry hint.
+  await post({notices:[],bind:{...devices[1].bind,until:0}});
+  await publish(10);
+  await frames([11,5]);
+  await publish(11,4,{legacy:'encrypted1'});
+  await frames([12,6]);
+  assert.deepEqual(devices[1].received.slice(-2),[hint,hint]);
+  await publish(12,3);
+  await frames([13,7]);
+  assert.deepEqual(devices[1].received.at(-1),hint);
+  // By the next event after the retry window, a missed bind cannot suppress recovery.
+  await new Promise(resolve=>setTimeout(resolve,1050));
+  await receipt(13);
+  await frames([14,8]);
+  assert.deepEqual(devices[1].received.at(-1),hint);
+  await post({notices:[],bind:{...devices[1].bind,until}});
+  await receipt(14);
+  await frames([15,9]);
+  assert.equal(devices[1].received.at(-1).change.seen,14);
+  for(const {ws,listener} of devices){ws.removeEventListener('message',listener);ws.close()}
+  sockets.splice(-devices.length);
+ }
+ {
   const metrics=()=>mf.dispatchFetch(url+'test-receipt-metrics').then(response=>response.json());
   const updates=Array.from({length:8},(_,index)=>({
    room,boxes:Object.fromEntries(Object.keys(boxes).filter(device=>device!=='d59').map(device=>[device,true])),

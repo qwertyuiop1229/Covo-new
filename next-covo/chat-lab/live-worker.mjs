@@ -303,6 +303,23 @@ export class DirectSignals{
  receiptRoom(room){
   return this.env.DIRECT.prepare('SELECT r.epoch,coalesce(v.revision,0) revision,(SELECT config FROM next_ops WHERE id=1) serviceConfig FROM rooms r JOIN servers sr ON sr.id=r.id AND sr.closed=0 LEFT JOIN channel_versions v ON v.room=r.id WHERE r.id=?').bind(room).first();
  }
+ // Send the first expired-lease hint immediately. Remember missed
+ // changes until authenticated history binds again. A short retry window
+ // lets a future event recover if the first history request failed.
+ expiredChannelHint(ws,a,now){
+  if(!a.coalesceReauth)return {room:a.room,resync:true};
+  if(a.reauth?.room===a.room&&a.reauth.until>now){
+   if(!a.reauth.dirty){
+    a.reauth.dirty=true;
+    ws.serializeAttachment(a);
+   }
+   return null;
+  }
+  const dirty=a.reauth?.room===a.room&&a.reauth.dirty===true;
+  a.reauth={room:a.room,until:now+1000,dirty};
+  ws.serializeAttachment(a);
+  return {room:a.room,resync:true};
+ }
  queueReceipt(data){
   return new Promise(resolve=>{
    let batch=this.receiptBatch;
@@ -362,12 +379,13 @@ export class DirectSignals{
       ackDevice:bind?.uid===a.uid?bind.device:undefined});
     }
     if(renew)ws.serializeAttachment(a);
-    if(resync)messages.push({room:a.room,resync:true});
+    const hint=resync?this.expiredChannelHint(ws,a,now):null;
+    if(hint)messages.push(hint);
     try{
      if(a.receiptBatch&&messages.length>1){
       const {room,epoch,revision}=messages[0];
       const changes=messages.filter(message=>message.change).map(({change,ackDevice})=>({change,ackDevice}));
-      ws.send(JSON.stringify({receiptBatch:{room,epoch,revision,changes,resync:resync||undefined}}));
+      ws.send(JSON.stringify({receiptBatch:{room,epoch,revision,changes,resync:!!hint||undefined}}));
      }else for(const message of messages)ws.send(JSON.stringify(message));
     }catch{}
    }
@@ -485,7 +503,14 @@ export class DirectSignals{
     if(bind&&a?.uid===bind.uid&&a.device===bind.device&&a.client===bind.client&&a.push){
      // Publishing or advancing a receipt already verifies this device. Never switch rooms or cross
      // a generation change while renewing an existing subscription.
-     if(!bind.renew){Object.assign(a,bind);ws.serializeAttachment(a)}
+     if(!bind.renew){
+      const catchUp=a.reauth?.room===bind.room&&a.reauth.dirty;
+      delete a.reauth;
+      Object.assign(a,bind);ws.serializeAttachment(a);
+      // Events missed while history was in flight can be newer than its
+      // snapshot. Request one more authenticated catch-up after rebinding.
+      if(catchUp)try{ws.send(JSON.stringify({room:a.room,resync:true}))}catch{}
+     }
      else if(packet?.valid&&a.room===bind.room&&a.epoch===bind.epoch&&(!a.linked||(current(a.generation,packet.generation)))){
       a.until=bind.until;ws.serializeAttachment(a);
      }
@@ -497,7 +522,8 @@ export class DirectSignals{
      // A quiet channel can outlive its four-minute delivery authorization.
      // Never send receipt details after expiry. Ask the client to reauthorize.
      else if(packet.change.seen&&channelRecipient(a,packet)){
-      try{ws.send(JSON.stringify({room:a.room,resync:true}))}catch{}
+      const hint=this.expiredChannelHint(ws,a,Date.now());
+      if(hint)try{ws.send(JSON.stringify(hint))}catch{}
      }
      if(!targets.has(a.uid))continue;
     }
@@ -506,6 +532,11 @@ export class DirectSignals{
       const delta=packet&&!packet.change&&a.push&&event===JSON.stringify(packet.room)&&(delivery(a,packet,Date.now())??{room:packet.room,resync:true,
        ...(!a.room&&packet.valid&&Object.hasOwn(packet.boxes,a.device)?
         {after:packet.row.seq,epoch:packet.row.epoch,revision:packet.revision}:{})});
+      if(delta?.resync&&packet.valid&&!(a.until>Date.now())&&channelRecipient(a,packet)){
+       const hint=this.expiredChannelHint(ws,a,Date.now());
+       if(hint)ws.send(JSON.stringify(hint));
+       continue;
+      }
       if(a.ownRead&&data.ack?.uid===a.uid&&event===JSON.stringify(data.ack.room))ws.send(JSON.stringify({ownRead:data.ack.seq,room:data.ack.room}));
       else if(a.push&&data.alert?.room?.startsWith('dm/')&&data.alert.author!==a.uid&&event===JSON.stringify(data.alert.room))
        ws.send(JSON.stringify({room:data.alert.room,dmArrival:data.alert.seq}));
@@ -569,10 +600,10 @@ export class DirectSignals{
    if(a.uid&&(data==='foreground'||data==='background')){
     ws.serializeAttachment({...a,foreground:data==='foreground'});return;
    }
-   if(a.uid&&data==='leave'){ws.serializeAttachment({...a,room:null});return}
+   if(a.uid&&data==='leave'){delete a.reauth;ws.serializeAttachment({...a,room:null});return}
    if(a.ended||a.pending||a.uid||a.started<Date.now()-30000||typeof data!=='string'||data.length>12000)throw Error();
    const {token,proof,body}=JSON.parse(data);
-   const {op,client,push,social,ownRead,presenceHistory,receiptBatch,presenceLease:clientLease}=JSON.parse(body);
+   const {op,client,push,social,ownRead,presenceHistory,receiptBatch,coalesceReauth,presenceLease:clientLease}=JSON.parse(body);
    if(op!=='watch'||!/^[-a-f0-9]{36}$/.test(client))throw Error();
    ws.serializeAttachment({pending:true});
    const s=await session(token,proof,policy(this.env),fetch,body);
@@ -581,7 +612,7 @@ export class DirectSignals{
    ws.serializeAttachment({pending:s.uid,device:s.device,at:s.at});
    if(await blocked(this.env.DIRECT,s.uid,s.at))return ws.close(4004,"access");
    if(ws.deserializeAttachment()?.pending!==s.uid)return;
-   ws.serializeAttachment({uid:s.uid,at:s.at,presenceAt:Date.now(),...(social?{friends:[],waitingForPresenceRoster:true}:{}),device:s.device,client,presenceHistory:presenceHistory===true,presenceLease:clientLease===true,ownRead:ownRead===true,receiptBatch:receiptBatch===true,push:push===true,linked:s.parent!==s.device});
+   ws.serializeAttachment({uid:s.uid,at:s.at,presenceAt:Date.now(),...(social?{friends:[],waitingForPresenceRoster:true}:{}),device:s.device,client,presenceHistory:presenceHistory===true,presenceLease:clientLease===true,ownRead:ownRead===true,receiptBatch:receiptBatch===true,coalesceReauth:coalesceReauth===true,push:push===true,linked:s.parent!==s.device});
    if(this._presenceIndexes)this.indexPresenceSocket(this._presenceIndexes.byUid,s.uid,ws);
    ws.send('null');
   }catch{ws.close(4003,'access')}

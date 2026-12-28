@@ -1179,7 +1179,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    if(peer&&rooms.has(current))await showPeer(peer);
   });
   try{
-   const r=await call('watch',{client,push:true,ownRead:true,receiptBatch:true,presenceLease:true,presenceHistory:true,social:!!home},c.signal);
+   const r=await call('watch',{client,push:true,ownRead:true,receiptBatch:true,coalesceReauth:true,presenceLease:true,presenceHistory:true,social:!!home},c.signal);
    let carry='';const decoder=new TextDecoder();
    for(;;){
     const {done,value}=await r.read();if(done)break;

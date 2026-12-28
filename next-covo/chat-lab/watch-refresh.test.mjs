@@ -29,3 +29,25 @@ test('a new hint during a fetch schedules another refresh',async()=>{
  await jobs.shift()();
  assert.deepEqual(updates,[['dm/a','dm/b'],['dm/a']]);
 });
+
+test('an expired lease burst queues one refresh and preserves a later hint during history',async()=>{
+ const jobs=[],requests=[];
+ const fetching=Promise.withResolvers();
+ const room='srv/a',hint={room,resync:true};
+ const notify=queueWatchRefresh(job=>jobs.push(job),async rooms=>{
+  requests.push([...rooms]);
+  if(requests.length===1)await fetching.promise;
+ });
+ for(let i=0;i<8;i++)notify(new Set([{...hint}]));
+ assert.equal(jobs.length,1);
+ const reading=jobs.shift()();
+ for(let i=0;i<8;i++)notify(new Set([{...hint}]));
+ const delta={room,resync:true,after:12,epoch:4,revision:1};
+ notify(new Set([delta]));
+ notify(new Set([hint]));
+ assert.equal(jobs.length,3);
+ fetching.resolve();
+ await reading;
+ for(const job of jobs)await job();
+ assert.deepEqual(requests,[[hint],[hint],[delta],[hint]]);
+});
