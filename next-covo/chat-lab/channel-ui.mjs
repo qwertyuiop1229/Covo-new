@@ -199,7 +199,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
  function historyRequest(room){
   const s=state?.room===room?state:undefined;
   return {room,push:true,epoch:s?.epoch,since:s?.since,revision:s?.revision,after:s?.after??0,
-   seen:s?pending(s):undefined,compactKeys:Boolean(s?.after)||undefined,cursors:Date.now()>=(s?.nextCursors??0)};
+   seen:s?pending(s):undefined,compactKeys:Boolean(s?.after)||undefined,emptyDelta:Boolean(s?.after)||undefined,cursors:Date.now()>=(s?.nextCursors??0)};
  }
  async function loadThread(room,{post,before,around,floor,scan,forward,edit,delta,initialHistory,initialSeen}={}){
   if(state?.room!==room){close();state={room,local,lines:[],readCursors:new Map(),after:0,seen:0,sent:0}}

@@ -20,15 +20,56 @@ export async function registerChannelKey(store,s){
   q('INSERT INTO policy SELECT 1,0 WHERE NOT EXISTS(SELECT 1 FROM channel_keys WHERE device=? AND uid=? AND pub=? AND retired=0 AND agreement=? AND slot=?)',device,uid,pub,agreement,slot));
  await store.db.batch(ops);
 }
+function expiryCandidate(room){
+ return "SELECT 1 FROM channel_posts INDEXED BY channel_due WHERE room="+room+" AND pinned=0 AND body<>'' AND posted<=unixepoch()-604800 AND seq<=(SELECT max(seq)-100 FROM channel_posts WHERE room="+room+")";
+}
+const receiptSources=`FROM channel_seen s JOIN members m ON m.room=s.room AND m.uid=s.uid AND m.since=s.since AND m.role NOT IN ('out','ban')
+   JOIN handles h ON h.uid=s.uid JOIN users u ON u.uid=s.uid AND u.disabled=0`;
+function receiptVisible(epoch,devicePath){
+ return `(s.observed=${epoch} OR EXISTS(SELECT 1 FROM channel_posts t WHERE t.room=s.room AND t.seq=s.seq AND t.body<>'' AND json_extract(t.boxes,${devicePath}) IS NOT NULL))`;
+}
+function historyCursors(positions){
+ if(!positions)return;
+ const latest=new Map();
+ for(const {uid,name,seq,epoch,visible} of positions){
+  if(!visible)continue;
+  const key=uid+':'+epoch;
+  if((latest.get(key)?.seq??-1)<seq)latest.set(key,{uid,name,seq,epoch});
+ }
+ return [...latest.values()];
+}
 export async function channel(store,notify,s,p){
  const {room,cmd,post}=p,{uid,device,pub}=s;
  if(!/^(?:srv|chn)\/[a-f0-9-]{36}$/.test(room))return denied;
  const run=(...args)=>store.run(...args);
  const self=[room,uid,device,pub];
  const access='SELECT * FROM channel_roster WHERE room=? AND uid=? AND device=? AND pub=? AND NOT EXISTS(SELECT 1 FROM guild_channel_types WHERE id=channel_roster.room)';
- const [me]=await run(access,...self);
+ const resumeProbe=cmd==='history'&&p.emptyDelta===true&&!p.seen&&!p.overview&&p.cursors!=='page'&&
+  Number.isSafeInteger(p.after)&&p.after>0&&Number.isSafeInteger(p.revision)&&
+  Number.isSafeInteger(p.epoch)&&Number.isSafeInteger(p.since);
+ // A single SQLite snapshot proves device access and that the history
+ // cursor is current. Only then project the still-live read positions.
+ const [me]=resumeProbe?await run(`WITH actor AS MATERIALIZED (${access}),
+  state AS MATERIALIZED (
+   SELECT actor.*,coalesce((SELECT revision FROM channel_versions WHERE room=actor.room),0) revision
+   FROM actor
+  ), candidate AS MATERIALIZED (
+   SELECT state.*,epoch=? AND since=? AND revision=?
+    AND NOT EXISTS(SELECT 1 FROM channel_posts WHERE room=state.room AND seq>?)
+    AND NOT EXISTS(${expiryCandidate('state.room')}) AS caughtUp
+   FROM state
+  )
+  SELECT candidate.*,CASE WHEN caughtUp THEN (
+   SELECT json_group_array(json_object('uid',s.uid,'name',h.name,'seq',s.seq,'epoch',s.observed,'visible',${receiptVisible('candidate.epoch','?')}))
+   ${receiptSources} WHERE s.room=candidate.room AND s.observed>=candidate.since
+  ) END AS positions,
+  CASE WHEN caughtUp THEN (SELECT rights FROM art_rights WHERE uid=candidate.uid AND room=coalesce((SELECT server FROM team_channels WHERE id=candidate.room),candidate.room)) END AS rights
+  FROM candidate`,...self,p.epoch,p.since,p.revision,p.after,'$."'+device+'"'):await run(access,...self);
  if(!me)return denied;
  const {epoch,since,role}=me;
+ if(me.caughtUp)return {scanKeys:undefined,contextEnd:undefined,rights:me.rights??0,guildRevision:undefined,
+  cursors:historyCursors(JSON.parse(me.positions)),epoch,since,role,remaining:me.remaining,revision:me.revision,
+  reset:false,roster:undefined,poolJoin:undefined,page:[],first:undefined,last:undefined,more:false};
  if(cmd==='art')return artwork(run,p,me);
  if(cmd==='keys'){
   if(p.epoch!==epoch)return changed;
@@ -81,8 +122,8 @@ export async function channel(store,notify,s,p){
  }
  if(p.seen&&cmd==='publish')await activity(run,me,p);
  const wipe="reply='',body='',boxes='{}',sig='',pinned=0,posted=0";
- const sweepCandidate="SELECT 1 FROM channel_posts INDEXED BY channel_due WHERE room=?1 AND pinned=0 AND body<>'' AND posted<=unixepoch()-604800 AND seq<=(SELECT max(seq)-100 FROM channel_posts WHERE room=?1)";
- const sweep=async(due)=>!(due??(await run(sweepCandidate+' LIMIT 1',room)).length)?[]:run(`UPDATE channel_posts INDEXED BY channel_due SET ${wipe}
+ const sweepCandidate=expiryCandidate('?1');
+ const sweep=async()=>!(await run(sweepCandidate+' LIMIT 1',room)).length?[]:run(`UPDATE channel_posts INDEXED BY channel_due SET ${wipe}
   WHERE room=?1 AND pinned=0 AND body<>'' AND posted<=unixepoch()-604800
   AND seq<(SELECT seq FROM channel_posts WHERE room=?1 AND body<>'' ORDER BY seq DESC LIMIT 1 OFFSET 99)
   AND NOT EXISTS(SELECT 1 FROM channel_posts c INDEXED BY channel_children WHERE c.room=?1 AND c.reply<>'' AND c.body<>'' AND c.reply=channel_posts.id)
@@ -141,7 +182,7 @@ export async function channel(store,notify,s,p){
  let revision;
  if(cmd==='history'){
   const [snapshot]=await run('SELECT EXISTS('+sweepCandidate+') due,coalesce((SELECT revision FROM channel_versions WHERE room=?1),0) revision',room);
-  if(snapshot.due){if((await sweep(true)).length)await announce()}
+  if(snapshot.due){if((await sweep()).length)await announce()}
   else revision=snapshot.revision;
  }else if(!edit&&(await sweep()).length)await announce();
  revision??=await version();
@@ -164,10 +205,9 @@ export async function channel(store,notify,s,p){
  // do not need the room-wide cursor snapshot again. A reset ignores the
  // older boundary and returns a full snapshot for the new timeline.
  const pageOnly=cmd==='history'&&!!before&&p.cursors==='page';
- const cursorVisibility=pageOnly?'':", (s.observed=? OR EXISTS(SELECT 1 FROM channel_posts t WHERE t.room=s.room AND t.seq=s.seq AND t.body<>'' AND json_extract(t.boxes,?) IS NOT NULL)) visible";
+ const cursorVisibility=pageOnly?'':', '+receiptVisible('?','?')+' visible';
  const cursorSql=`SELECT s.uid,h.name,s.seq,s.observed epoch,s.device,s.since${cursorVisibility}
-   FROM channel_seen s JOIN members m ON m.room=s.room AND m.uid=s.uid AND m.since=s.since AND m.role NOT IN ('out','ban')
-   JOIN handles h ON h.uid=s.uid JOIN users u ON u.uid=s.uid AND u.disabled=0
+   ${receiptSources}
    WHERE s.room=? AND s.observed>=? AND EXISTS(${access} AND epoch=?)`;
  const cursorArgs=[...(pageOnly?[]:[epoch,'$."'+device+'"']),room,since,...self,epoch];
  let rows,positions,rights,guildRevision;
@@ -195,13 +235,6 @@ export async function channel(store,notify,s,p){
   const [empty]=await run("SELECT coalesce(max(seq),0) AS cursor FROM channel_posts WHERE room=? HAVING NOT EXISTS(SELECT 1 FROM channel_posts WHERE room=? AND body<>'' AND epoch>=?)",room,room,since);
   last=empty?.cursor;
  }
- // At most 30 x 6 rows. Preserve separate permission epochs without a D1 temp sort.
- const latest=new Map();
- for(const {uid:reader,name,seq,epoch:observed,visible} of positions??[]){
-  if(!visible)continue;
-  const k=reader+':'+observed;
-  if((latest.get(k)?.seq??-1)<seq)latest.set(k,{uid:reader,name,seq,epoch:observed});
- }
  const readable=page.filter(row=>row.box).map(({receiptBoxes,...row})=>{
   if(!receiptBoxes||!positions)return row;
   const boxes=JSON.parse(receiptBoxes);
@@ -224,7 +257,7 @@ export async function channel(store,notify,s,p){
    for(const row of readable)delete row.pub;
   }
  }
- const cursors=positions&&!pageOnly?[...latest.values()]:undefined;
+ const cursors=pageOnly?undefined:historyCursors(positions);
  const target=seek&&readable.find(row=>row.id===p.around);
  const contextEnd=target?Math.min(before,target.seq+16):undefined;
  return {scanKeys,contextEnd,rights,guildRevision,cursors,epoch,since,role,remaining:me.remaining,revision,reset,roster:epoch===p.epoch?undefined:roster,poolJoin:cmd==='history'&&epoch!==p.epoch?true:undefined,page:readable,first:page[0]?.seq,last,more:rows.length>limit};

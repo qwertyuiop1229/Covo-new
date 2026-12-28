@@ -1707,6 +1707,22 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
    const peer=await liveTest.db.prepare("SELECT uid FROM handles WHERE name='dev'").first('uid');
    const owner=await liveTest.db.prepare("SELECT uid FROM handles WHERE name='sora'").first('uid');
    assert.ok(peer&&owner);
+   // Reconnect without any intervening publish, while retaining the active
+   // timeline and the existing reader badges.
+   await mail.context().setOffline(true);
+   await mail.evaluate(()=>window.dispatchEvent(new Event('offline')));
+   const emptyResume=mail.waitForResponse(response=>{
+    const request=response.request();
+    return request.method()==='POST'&&request.url()===endpoint&&request.postDataJSON().activeGuild?.history?.emptyDelta===true;
+   });
+   await mail.context().setOffline(false);
+   const {guildView:emptyView}=await (await emptyResume).json();
+   assert.deepEqual(emptyView.history.page,[]);
+   assert.equal(emptyView.history.reset,false);
+   assert.ok(emptyView.history.cursors.length>0);
+   await checkAuthorReceipt();
+   await mail.getByRole('log').getByText('回線復帰の計測 4',{exact:true}).waitFor();
+   console.log('Empty reconnect retained history and read receipts');
    const setRole=role=>liveTest.db.batch([
     liveTest.db.prepare('UPDATE members SET role=? WHERE room=? AND uid=?').bind(role,target,owner),
     liveTest.db.prepare('UPDATE guilds SET rev=rev+1 WHERE id=?').bind(target)

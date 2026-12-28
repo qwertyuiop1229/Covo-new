@@ -965,6 +965,38 @@ await isolated(async(store,mf,restart)=>{
   assert.ok(metrics[3].reads<metrics[1].reads);
   assert.ok(metrics[3].bytes<metrics[1].bytes);
   console.log('reconnect overview and delta',JSON.stringify(metrics));
+  // Repeat with all devices caught up, then verify a receipt-only change
+  // on the same cursor and confirm an epoch mismatch still resets history.
+  const caughtUp={room,after:full.last,epoch:full.epoch,revision:full.revision,since:1,cursors:true};
+  assert.ok((await dispatch(store,()=>{},extra.s,{op:'channel',cmd:'seen',room,epoch:full.epoch,seen:full.last})).ok);
+  const emptyMetrics=[],emptyViews=[];
+  const readBatch=store.readBatch,runStatement=store.run;
+  let statements=0;
+  store.run=function(...args){statements++;return runStatement.apply(this,args)};
+  store.readBatch=function(queries){statements+=queries.length;return readBatch.call(this,queries)};
+  try{
+   for(const emptyDelta of [false,true]){
+    store.reset();
+    statements=0;
+    const start=performance.now();
+    const views=await Promise.all(peers.map(peer=>api(peer,'history',{...caughtUp,emptyDelta})));
+    assert.ok(views.every(view=>view.page.length===0&&view.cursors.some(cursor=>cursor.uid===extra.s.uid&&cursor.seq===full.last)));
+    emptyViews.push(views);
+    emptyMetrics.push({requests:views.length,statements,reads:store.reads,writes:store.writes,bytes:bytes(views),ms:Math.round(performance.now()-start)});
+   }
+  }finally{store.readBatch=readBatch;store.run=runStatement}
+  assert.deepEqual(emptyViews[0],emptyViews[1]);
+  assert.equal(emptyMetrics[0].statements-emptyMetrics[1].statements,240);
+  console.log('empty reconnect',JSON.stringify(emptyMetrics));
+  assert.ok((await api(phone,'history',{...caughtUp,emptyDelta:true})).error);
+  const fresh=await api(a,'history',{...caughtUp,epoch:full.epoch-1,emptyDelta:true});
+  assert.equal(fresh.reset,true);
+  assert.ok(fresh.page.length>0);
+  const populated=await api(a,'history',{...caughtUp,after:beforeBurst.last,emptyDelta:true});
+  assert.equal(populated.page.length,4);
+  assert.ok(populated.cursors.some(cursor=>cursor.uid===extra.s.uid));
+  const withReceipt=await api(a,'history',{...caughtUp,emptyDelta:true,seen:full.last});
+  assert.ok(withReceipt.cursors.some(cursor=>cursor.uid===a.s.uid&&cursor.seq===full.last));
   const stale=await api(a,'show',{rolesRevision:known.rev-1});
   assert.deepEqual(stale.roles,known.roles);
   const retired=await api(phone,'show',{rolesRevision:known.rev,history:{room,after:beforeBurst.last,compactKeys:true}});
@@ -1021,6 +1053,9 @@ await isolated(async(store,mf,restart)=>{
  INSERT INTO channel_posts(room,seq,id,epoch,device,body,boxes,sig,posted) SELECT ?1,?2+x,lower(hex(randomblob(16))),?3,?4,'data','{}','stub',unixepoch()-604801 FROM series`,room,n,newest.epoch,a.s.device);
  await run('UPDATE channel_posts SET posted=unixepoch()-604801 WHERE seq<=?',n);
  store.reset();const sweepStart=Date.now();
+ const expired=await api(a,'history',{after:n+101,epoch:newest.epoch,since:newest.since,revision:deleted.revision,emptyDelta:true});
+ assert.equal(expired.reset,true);
+ assert.ok(store.writes>0);
  const pins=await api(a,'pins');
  console.log('aged sweep reads,writes,ms',store.reads,store.writes,Date.now()-sweepStart);
  assert.equal(pins.page[0].id,initial.id);
