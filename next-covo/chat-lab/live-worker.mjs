@@ -784,8 +784,8 @@ export default {
    if(activeGuild&&p.client&&typeof activeGuild.room==='string'){
     // Initialize presence from the directory immediately. The overview can take
     // longer, and still runs the same independent access checks as guild/show.
-    const {room,history,profileVersions,iconTag}=activeGuild;
-    result.guildView=await dispatch(store,(...args)=>notices.push(args),s,{op:'guild',cmd:'show',client:p.client,room,history,profileVersions,iconTag});
+    const {room,history,profileVersions,iconTag,rolesRevision}=activeGuild;
+    result.guildView=await dispatch(store,(...args)=>notices.push(args),s,{op:'guild',cmd:'show',client:p.client,room,history,profileVersions,iconTag,rolesRevision});
    }
    const version=s.checked;
    if(env.CHANNEL_MEDIA&&p.op==='channel'&&p.cmd==='remove'&&!result.error){

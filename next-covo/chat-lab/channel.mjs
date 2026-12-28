@@ -71,17 +71,18 @@ export async function channel(store,notify,s,p){
   const r=(await activity(run,me,p))??{ok:true};
   if(!r.error&&(cmd==='like'||me.ack)){
    const seq=cmd==='like'?p.seq:me.ack;
-   const [target]=await run("SELECT t.id,t.boxes,h.name FROM channel_posts t JOIN handles h ON h.uid=? WHERE t.room=? AND t.seq=? AND t.body<>'' AND EXISTS("+access+" AND epoch=?)",uid,room,seq,...self,epoch);
+   const [target]=await run("SELECT t.id,t.boxes,h.name,coalesce((SELECT revision FROM channel_versions WHERE room=t.room),0) revision FROM channel_posts t JOIN handles h ON h.uid=? WHERE t.room=? AND t.seq=? AND t.body<>'' AND EXISTS("+access+" AND epoch=?)",uid,room,seq,...self,epoch);
    if(target){
     const change={seq,id:target.id,actorUid:uid,actor:target.name,seen:me.ack,epoch:me.ackEpoch,...(cmd==='like'?{masks:r.masks,likes:r.likes,version:r.version}:{})};
-    notify(null,room,undefined,{room,change,row:{epoch},boxes:Object.fromEntries(Object.keys(JSON.parse(target.boxes)).map(d=>[d,true])),revision:await version()});
+    notify(null,room,undefined,{room,change,row:{epoch},boxes:Object.fromEntries(Object.keys(JSON.parse(target.boxes)).map(d=>[d,true])),revision:target.revision});
    }
   }
   if(!historyAck)return r;
  }
  if(p.seen&&cmd==='publish')await activity(run,me,p);
  const wipe="reply='',body='',boxes='{}',sig='',pinned=0,posted=0";
- const sweep=async()=>!(await run("SELECT 1 FROM channel_posts INDEXED BY channel_due WHERE room=?1 AND pinned=0 AND body<>'' AND posted<=unixepoch()-604800 AND seq<=(SELECT max(seq)-100 FROM channel_posts WHERE room=?1) LIMIT 1",room)).length?[]:run(`UPDATE channel_posts INDEXED BY channel_due SET ${wipe}
+ const sweepCandidate="SELECT 1 FROM channel_posts INDEXED BY channel_due WHERE room=?1 AND pinned=0 AND body<>'' AND posted<=unixepoch()-604800 AND seq<=(SELECT max(seq)-100 FROM channel_posts WHERE room=?1)";
+ const sweep=async(due)=>!(due??(await run(sweepCandidate+' LIMIT 1',room)).length)?[]:run(`UPDATE channel_posts INDEXED BY channel_due SET ${wipe}
   WHERE room=?1 AND pinned=0 AND body<>'' AND posted<=unixepoch()-604800
   AND seq<(SELECT seq FROM channel_posts WHERE room=?1 AND body<>'' ORDER BY seq DESC LIMIT 1 OFFSET 99)
   AND NOT EXISTS(SELECT 1 FROM channel_posts c INDEXED BY channel_children WHERE c.room=?1 AND c.reply<>'' AND c.body<>'' AND c.reply=channel_posts.id)
@@ -135,8 +136,15 @@ export async function channel(store,notify,s,p){
     for(const id of new Set(roster.map(x=>x.uid))){notify(id,room,id===uid?p.client:undefined,packet);packet=undefined}
    }
  }else if(cmd!=='history'&&cmd!=='pins'&&!edit)return denied;
- if(!edit&&(await sweep()).length)await announce();
- const revision=await version();
+ // A read-only history load can get the expiry check and revision
+ // together. If expiry work is due, re-read after any pruning commits.
+ let revision;
+ if(cmd==='history'){
+  const [snapshot]=await run('SELECT EXISTS('+sweepCandidate+') due,coalesce((SELECT revision FROM channel_versions WHERE room=?1),0) revision',room);
+  if(snapshot.due){if((await sweep(true)).length)await announce()}
+  else revision=snapshot.revision;
+ }else if(!edit&&(await sweep()).length)await announce();
+ revision??=await version();
  const reset=p.revision!==undefined&&(revision!==p.revision||p.epoch!==epoch);
  const after=cmd!=='pins'&&!reset&&p.since===since&&Number.isSafeInteger(p.after)&&p.after>0?p.after:0;
  const before=!reset&&!after&&p.since===since&&Number.isSafeInteger(p.before)&&p.before>0?p.before:0;
@@ -167,12 +175,11 @@ export async function channel(store,notify,s,p){
  // opening it. An edit advances channel_versions and clears client cursors.
  if(cmd==='history'||edit||cmd==='publish'&&reset){
   const q=(sql,...args)=>store.db.prepare(sql).bind(...args);
-  const [history,receipts,permissions]=await store.readBatch([
-   q(historySql,...historyArgs),
-   q(cursorSql,...cursorArgs),
-   p.overview===true&&room.startsWith('srv/')
+  const rightsQuery=p.overview===true&&room.startsWith('srv/')
     ?q('SELECT (SELECT rights FROM art_rights WHERE uid=? AND room=?) rights,rev AS guildRevision FROM guilds WHERE id=?',uid,room,room)
-    :q('SELECT rights FROM art_rights WHERE uid=? AND room=coalesce((SELECT server FROM team_channels WHERE id=?),?)',uid,room,room)
+    :q('SELECT rights FROM art_rights WHERE uid=? AND room=coalesce((SELECT server FROM team_channels WHERE id=?),?)',uid,room,room);
+  const [history,receipts,permissions]=await store.readBatch([
+   q(historySql,...historyArgs),q(cursorSql,...cursorArgs),rightsQuery
   ]);
   rows=history;positions=receipts;rights=permissions[0]?.rights??0;guildRevision=permissions[0]?.guildRevision;
  }else{
@@ -209,7 +216,7 @@ export async function channel(store,notify,s,p){
  });
  // Older clients still receive a public key on every row.
  let scanKeys;
- if(cmd==='history'&&(p.scan===true||pageOnly)&&p.compactKeys===true&&readable.length){
+ if(cmd==='history'&&(p.scan===true||pageOnly||after)&&p.compactKeys===true&&readable.length){
   const keys=Object.fromEntries(readable.map(row=>[row.device,row.pub]));
   const repeatedBytes=readable.reduce((sum,row)=>sum+9+row.pub.length,0);
   if(JSON.stringify(keys).length+12<repeatedBytes){

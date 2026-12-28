@@ -926,7 +926,51 @@ await isolated(async(store,mf,restart)=>{
  await run("INSERT INTO handles VALUES('end','end',?)",last.s.device);
  await run("INSERT INTO members VALUES(?,'end','member',1)",room);
  await registerChannelKey(store,last.s);await registerChannelKey(store,extra.s);
+ // Keep the same real device identities across both reconnect bursts.
+ for(let index=0;index<8;index++){
+  const overview=await api(a,'show');
+  const role=await api(a,'roleSave',{rev:overview.rev,title:'Reconnect '+index,color:'#6355ff',writable:true});
+  assert.ok(role.created);
+ }
+ const beforeBurst=await api(a,'history');
+ for(let index=0;index<4;index++)assert.ok(!(await send(a,await a.seal(beforeBurst,'reconnect '+index))).error);
  const full=await api(a,'history');assert.equal(full.roster.length,60);
+ {
+  const byDevice=new Map([...users,replacement,last,extra].map(peer=>[peer.s.device,peer]));
+  const peers=full.roster.map(({device})=>byDevice.get(device));
+  assert.ok(peers.every(Boolean));
+  const known=await api(a,'show');
+  const metrics=[];
+  const results=[];
+  for(const reduced of [false,true]){
+   for(const withHistory of [false,true]){
+    store.reset();
+    const request={...(reduced?{rolesRevision:known.rev}:{}),
+     ...(withHistory?{history:{room,after:beforeBurst.last,epoch:full.epoch,revision:full.revision,since:1,cursors:true,compactKeys:reduced}}:{})};
+    const views=await Promise.all(peers.map(peer=>api(peer,'show',request)));
+    metrics.push({requests:views.length,withHistory,reduced,reads:store.reads,writes:store.writes,bytes:bytes(views)});
+    if(withHistory)results.push(views);
+    assert.ok(views.every(view=>view.rolesUnchanged===true ? reduced : !reduced&&view.roles.length===8));
+   }
+  }
+  const [oldViews,newViews]=results;
+  for(let index=0;index<peers.length;index++){
+   const {rolesUnchanged,history,...overview}=newViews[index];
+   const {scanKeys,...page}=history;
+   if(scanKeys)page.page=page.page.map(row=>({...row,pub:scanKeys[row.device]}));
+   assert.deepEqual({...overview,roles:known.roles,history:{scanKeys:undefined,...page}},oldViews[index]);
+   assert.equal(history.page.length,4);
+  }
+  assert.equal(new Set(newViews.map(view=>view.history.page[0].box)).size,60);
+  assert.ok(metrics[3].reads<metrics[1].reads);
+  assert.ok(metrics[3].bytes<metrics[1].bytes);
+  console.log('reconnect overview and delta',JSON.stringify(metrics));
+  const stale=await api(a,'show',{rolesRevision:known.rev-1});
+  assert.deepEqual(stale.roles,known.roles);
+  const retired=await api(phone,'show',{rolesRevision:known.rev,history:{room,after:beforeBurst.last,compactKeys:true}});
+  assert.ok(retired.history?.error||retired.error);
+ }
+
  const start=performance.now();
  const packet=await a.seal(full,'あ'.repeat(2000));
  const ms=Math.round(performance.now()-start);

@@ -6,10 +6,10 @@ export function guildUI({secondary,profiles,local,leave,uid,client,call,keys,agr
  let room=null,active=false,draft='',share;
  let displayNames=new Map(),nameColors={},serverProfiles={},renderedRoom,renderedRevision;
  const channel=channelUI({secondary,profiles:()=>Object.fromEntries(Object.entries({...profiles?.(),...serverProfiles}).map(([id,p])=>[id,p.value])),nickname:actor=>displayNames.get(actor),nameColors:()=>nameColors,local,leave,client,call,keys,agreement,sign,live,run,chat,hint,form,action});
- let talking=false,selected=null,overviewGeneration=0;
+ let talking=false,selected=null,overviewGeneration=0,roleCatalog;
  const overviews=new Map();
  function invalidateOverview(){overviews.clear();overviewGeneration++}
- const clear=()=>{talking=false;channel.close()};
+ const clear=()=>{talking=false;roleCatalog=undefined;channel.close()};
  const api=(cmd,fields={})=>call('guild',{cmd,client,room,...fields});
  function text(parent,value,tag='p'){
   const el=document.createElement(tag);el.textContent=value;
@@ -27,12 +27,18 @@ export function guildUI({secondary,profiles,local,leave,uid,client,call,keys,agr
   return el;
  }
  function reconnectRequest(){
-  return active&&room?{room,history:talking?channel.historyRequest(selected??room):undefined}:undefined;
+  return active&&room?{room,rolesRevision:roleCatalog?.room===room&&roleCatalog.roles.length?roleCatalog.rev:undefined,history:talking?channel.historyRequest(selected??room):undefined}:undefined;
  }
  function reconnected(me,request,view){
   const now=reconnectRequest();
   const reply=now&&request&&view&&request.room===now.room&&request.history?.room===now.history?.room?
    {view,historyRequest:request.history}:undefined;
+  if(reply?.view.rolesUnchanged){
+   const catalog=roleCatalog;
+   if(!catalog||catalog.room!==room||catalog.rev!==reply.view.rev||catalog.rev!==request.rolesRevision)return show(me);
+   const {rolesUnchanged:_,...view}=reply.view;
+   reply.view={...view,roles:catalog.roles};
+  }
   return show(me,undefined,undefined,false,reply);
  }
  async function show(me,updated,initialHistory,profileRefresh=false,bundled){
@@ -52,6 +58,8 @@ export function guildUI({secondary,profiles,local,leave,uid,client,call,keys,agr
    overviews.set(room,{source,data});
    if(overviews.size>3)overviews.delete(overviews.keys().next().value);
   }
+  if(room&&Array.isArray(data.roles))
+   roleCatalog={room,rev:data.rev,roles:data.roles};
   const child=data.channels?.find(c=>c.id===selected);
   if(selected&&selected!==room&&!child){clear();selected=null}
   serverProfiles=data.profiles??{};

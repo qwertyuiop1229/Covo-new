@@ -1635,15 +1635,19 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
   const target=(await liveTest.db.prepare('SELECT id FROM guilds WHERE title=?').bind(serverTitle).first()).id;
   await liveTest.db.prepare('UPDATE guilds SET icon=? WHERE id=?').bind(savedIcon,target).run();
   const matchingIcon=mail.locator('.dc-server-icon').and(mail.getByRole('button',{name:serverTitle,exact:true})).locator('img');
-  const iconResponses=[];
+  const iconResponses=[],roleResponses=[];
+  if(!baseline)await liveTest.db.prepare('INSERT INTO team_roles VALUES(?,?,?,?,?)').bind(target,'reconnect-fixture','復帰検証','#6355ff',1).run();
   const collectIcon=response=>{
    const request=response.request();
    if(request.method()!=='POST'||!request.url().endsWith(':8795/direct'))return;
    const body=request.postDataJSON();
    if(body.op==='list'&&body.iconTags?.[target])iconResponses.push(response.json().then(result=>
     result.guilds.find(row=>row.room===target)?.icon));
-   if(body.op==='list'&&body.activeGuild?.room===target&&body.activeGuild.iconTag)
+   if(body.op==='list'&&body.activeGuild?.room===target&&body.activeGuild.iconTag){
     iconResponses.push(response.json().then(result=>result.guildView?.icon));
+    if(Number.isSafeInteger(body.activeGuild.rolesRevision))
+     roleResponses.push(response.json().then(result=>result.guildView));
+   }
    if(body.op==='guild'&&body.cmd==='show'&&body.room===target&&body.iconTag)iconResponses.push(response.json().then(result=>result.icon));
   };
   mail.on('response',collectIcon);
@@ -1687,7 +1691,12 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
   }
   mail.off('response',collectIcon);
   const reused=await Promise.all(iconResponses);
-  if(!baseline)assert.ok(reused.length>=10&&reused.every(icon=>icon===null));
+  if(!baseline){
+   assert.ok(reused.length>=10&&reused.every(icon=>icon===null));
+   const overview=await Promise.all(roleResponses);
+   assert.ok(overview.some(view=>view?.rolesUnchanged===true&&!view.roles));
+   assert.ok(overview.some(view=>view?.roles?.some(role=>role.id==='reconnect-fixture')));
+  }
   for(const [kind,samples] of [['open',opened],['resume',resumed]]){
    const median=field=>samples.map(sample=>sample[field]).sort((a,b)=>a-b)[2];
    console.log('guild history '+kind+' median',JSON.stringify({samples:samples.length,calls:samples.map(sample=>sample.calls.length),
