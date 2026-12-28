@@ -49,6 +49,9 @@ export async function channel(store,notify,s,p){
   Number.isSafeInteger(p.epoch)&&Number.isSafeInteger(p.since);
  // A single SQLite snapshot proves device access and that the history
  // cursor is current. Only then project the still-live read positions.
+ const receiptVersionSql=p.receiptVersion===undefined?'NULL':`CASE WHEN caughtUp THEN
+    coalesce((SELECT version FROM channel_receipt_version WHERE room=candidate.room),0)
+   END`;
  const [me]=resumeProbe?await run(`WITH actor AS MATERIALIZED (${access}),
   state AS MATERIALIZED (
    SELECT actor.*,coalesce((SELECT revision FROM channel_versions WHERE room=actor.room),0) revision
@@ -58,17 +61,21 @@ export async function channel(store,notify,s,p){
     AND NOT EXISTS(SELECT 1 FROM channel_posts WHERE room=state.room AND seq>?)
     AND NOT EXISTS(${expiryCandidate('state.room')}) AS caughtUp
    FROM state
+  ), receiptState AS MATERIALIZED (
+   SELECT candidate.*,${receiptVersionSql} receiptVersion
+   FROM candidate
   )
-  SELECT candidate.*,CASE WHEN caughtUp THEN (
-   SELECT json_group_array(json_object('uid',s.uid,'name',h.name,'seq',s.seq,'epoch',s.observed,'visible',${receiptVisible('candidate.epoch','?')}))
-   ${receiptSources} WHERE s.room=candidate.room AND s.observed>=candidate.since
+  SELECT receiptState.*,CASE WHEN caughtUp AND (receiptVersion IS NULL OR receiptVersion IS NOT ?) THEN (
+   SELECT json_group_array(json_object('uid',s.uid,'name',h.name,'seq',s.seq,'epoch',s.observed,'visible',${receiptVisible('receiptState.epoch','?')}))
+   ${receiptSources} WHERE s.room=receiptState.room AND s.observed>=receiptState.since
   ) END AS positions,
-  CASE WHEN caughtUp THEN (SELECT rights FROM art_rights WHERE uid=candidate.uid AND room=coalesce((SELECT server FROM team_channels WHERE id=candidate.room),candidate.room)) END AS rights
-  FROM candidate`,...self,p.epoch,p.since,p.revision,p.after,'$."'+device+'"'):await run(access,...self);
+  CASE WHEN caughtUp THEN (SELECT rights FROM art_rights WHERE uid=receiptState.uid AND room=coalesce((SELECT server FROM team_channels WHERE id=receiptState.room),receiptState.room)) END AS rights
+  FROM receiptState`,...self,p.epoch,p.since,p.revision,p.after,Number.isSafeInteger(p.receiptVersion)?p.receiptVersion:null,'$."'+device+'"'):await run(access,...self);
  if(!me)return denied;
  const {epoch,since,role}=me;
  if(me.caughtUp)return {scanKeys:undefined,contextEnd:undefined,rights:me.rights??0,guildRevision:undefined,
-  cursors:historyCursors(JSON.parse(me.positions)),epoch,since,role,remaining:me.remaining,revision:me.revision,
+  ...(p.receiptVersion!==undefined?{receiptVersion:me.receiptVersion}:{}),
+  cursors:me.positions===null?undefined:historyCursors(JSON.parse(me.positions)),epoch,since,role,remaining:me.remaining,revision:me.revision,
   reset:false,roster:undefined,poolJoin:undefined,page:[],first:undefined,last:undefined,more:false};
  if(cmd==='art')return artwork(run,p,me);
  if(cmd==='keys'){

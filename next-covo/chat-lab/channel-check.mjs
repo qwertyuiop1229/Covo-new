@@ -142,7 +142,7 @@ async function make(uid,parent){
  return {s,keys,sign,agreement:dh.privateKey,seal:(view,msg)=>sealPost(room,view.epoch,view.roster,keys,sign,msg),open:e=>openPost(room,e,keys,dh.privateKey)};
 }
 await isolated(async(store,mf,restart)=>{
- const sql=src('direct').slice(src('direct').indexOf('CREATE TABLE handles'))+'\n'+src('guild')+'\n'+src('channel')+'\n'+src('channel-retention')+'\n'+src('channel-replies')+'\n'+src('channel-activity')+'\n'+src('reaction-mask');
+ const sql=src('direct').slice(src('direct').indexOf('CREATE TABLE handles'))+'\n'+src('guild')+'\n'+src('channel')+'\n'+src('channel-retention')+'\n'+src('channel-replies')+'\n'+src('channel-activity')+'\n'+src('reaction-mask')+'\n'+src('channel-receipt-version');
  for(const stmt of sql.split(/;\s*(?=ALTER |CREATE |$)/).filter(x=>x.trim()))await store.run(stmt);
  const run=(...a)=>store.run(...a);
  const api=(a,cmd,fields={})=>dispatch(store,()=>{},a.s,{op:['art','activity','like','history','pins','publish','pin','remove'].includes(cmd)?'channel':'guild',cmd,room,...fields});
@@ -997,6 +997,38 @@ await isolated(async(store,mf,restart)=>{
   assert.ok(populated.cursors.some(cursor=>cursor.uid===extra.s.uid));
   const withReceipt=await api(a,'history',{...caughtUp,emptyDelta:true,seen:full.last});
   assert.ok(withReceipt.cursors.some(cursor=>cursor.uid===a.s.uid&&cursor.seq===full.last));
+  // Establish each client's receipt snapshot, then reconnect the same
+  // 60 devices with no intervening writes. Compare real response bytes.
+  const sessions=await Promise.all(peers.map(peer=>api(peer,'history',{...caughtUp,emptyDelta:true,receiptVersion:null})));
+  const versions=sessions.map(view=>view.receiptVersion);
+  assert.ok(versions.every(Number.isSafeInteger));
+  const unchanged=[];
+  for(const reuse of [false,true]){
+   store.reset();
+   const start=performance.now();
+   const views=await Promise.all(peers.map((peer,index)=>api(peer,'history',{...caughtUp,emptyDelta:true,
+    ...(reuse?{receiptVersion:versions[index]}:{})})));
+   assert.ok(views.every(view=>view.page.length===0&&(reuse?view.cursors===undefined:view.cursors.length>0)));
+   unchanged.push({reads:store.reads,writes:store.writes,bytes:bytes(views),ms:Math.round(performance.now()-start)});
+  }
+  assert.ok(unchanged[1].reads<unchanged[0].reads&&unchanged[1].bytes<unchanged[0].bytes);
+  console.log('unchanged receipt reconnect',JSON.stringify(unchanged));
+  store.reset();
+  assert.ok((await dispatch(store,()=>{},last.s,{op:'channel',cmd:'seen',room,epoch:full.epoch,seen:full.last})).ok);
+  assert.equal(store.writes,2);
+  store.reset();
+  assert.ok((await dispatch(store,()=>{},last.s,{op:'channel',cmd:'seen',room,epoch:full.epoch,seen:full.last})).ok);
+  assert.equal(store.writes,0);
+  const changedOnly=await api(a,'history',{...caughtUp,emptyDelta:true,receiptVersion:versions[0]});
+  const current=await api(a,'history',{...caughtUp,emptyDelta:true});
+  assert.equal(changedOnly.page.length,0);
+  assert.notEqual(changedOnly.receiptVersion,versions[0]);
+  assert.deepEqual(changedOnly.cursors,current.cursors);
+  assert.ok(changedOnly.cursors.some(cursor=>cursor.uid===last.s.uid&&cursor.seq===full.last));
+  assert.ok((await api(phone,'history',{...caughtUp,emptyDelta:true,receiptVersion:versions[0]})).error);
+  const roleReset=await api(a,'history',{...caughtUp,epoch:full.epoch-1,emptyDelta:true,receiptVersion:versions[0]});
+  assert.equal(roleReset.reset,true);
+  assert.deepEqual(roleReset.cursors,current.cursors);
   const stale=await api(a,'show',{rolesRevision:known.rev-1});
   assert.deepEqual(stale.roles,known.roles);
   const retired=await api(phone,'show',{rolesRevision:known.rev,history:{room,after:beforeBurst.last,compactKeys:true}});

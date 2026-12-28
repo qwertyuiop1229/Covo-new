@@ -1709,19 +1709,39 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
    assert.ok(peer&&owner);
    // Reconnect without any intervening publish, while retaining the active
    // timeline and the existing reader badges.
-   await mail.context().setOffline(true);
-   await mail.evaluate(()=>window.dispatchEvent(new Event('offline')));
-   const emptyResume=mail.waitForResponse(response=>{
-    const request=response.request();
-    return request.method()==='POST'&&request.url()===endpoint&&request.postDataJSON().activeGuild?.history?.emptyDelta===true;
-   });
-   await mail.context().setOffline(false);
-   const {guildView:emptyView}=await (await emptyResume).json();
-   assert.deepEqual(emptyView.history.page,[]);
-   assert.equal(emptyView.history.reset,false);
-   assert.ok(emptyView.history.cursors.length>0);
-   await checkAuthorReceipt();
-   await mail.getByRole('log').getByText('回線復帰の計測 4',{exact:true}).waitFor();
+   const reconnectWithoutNewPosts=async predicate=>{
+    await mail.context().setOffline(true);
+    await mail.evaluate(()=>window.dispatchEvent(new Event('offline')));
+    const completed=mail.waitForResponse(response=>{
+     const request=response.request();
+     if(request.method()!=='POST'||request.url()!==endpoint)return false;
+     const history=request.postDataJSON().activeGuild?.history;
+     return history?.emptyDelta===true&&predicate(history);
+    });
+    await mail.context().setOffline(false);
+    const response=await completed;
+    const {guildView}=await response.json();
+    // Wait for the client to apply the response before reconnecting again.
+    await checkAuthorReceipt();
+    await mail.getByRole('log').getByText('回線復帰の計測 4',{exact:true}).waitFor();
+    return {history:guildView.history, sent:response.request().postDataJSON().activeGuild.history};
+   };
+   // The first attempt may carry the previous observation. That write
+   // intentionally uses full history before version reuse is available.
+   let empty=await reconnectWithoutNewPosts(()=>true);
+   if(empty.sent.seen){
+    assert.ok(empty.history.cursors.length>0);
+    empty=await reconnectWithoutNewPosts(()=>true);
+   }
+   assert.deepEqual(empty.history.page,[]);
+   assert.equal(empty.history.reset,false);
+   assert.ok(empty.history.cursors.length>0);
+   const version=empty.history.receiptVersion;
+   assert.ok(Number.isSafeInteger(version));
+   const repeat=await reconnectWithoutNewPosts(history=>history.receiptVersion===version);
+   assert.deepEqual(repeat.history.page,[]);
+   assert.equal(repeat.history.cursors,undefined);
+   assert.equal(repeat.history.receiptVersion,version);
    console.log('Empty reconnect retained history and read receipts');
    const setRole=role=>liveTest.db.batch([
     liveTest.db.prepare('UPDATE members SET role=? WHERE room=? AND uid=?').bind(role,target,owner),

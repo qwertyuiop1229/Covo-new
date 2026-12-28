@@ -199,7 +199,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
  function historyRequest(room){
   const s=state?.room===room?state:undefined;
   return {room,push:true,epoch:s?.epoch,since:s?.since,revision:s?.revision,after:s?.after??0,
-   seen:s?pending(s):undefined,compactKeys:Boolean(s?.after)||undefined,emptyDelta:Boolean(s?.after)||undefined,cursors:Date.now()>=(s?.nextCursors??0)};
+   seen:s?pending(s):undefined,compactKeys:Boolean(s?.after)||undefined,emptyDelta:Boolean(s?.after)||undefined,receiptVersion:s?.after?s.receiptVersion??null:undefined,cursors:Date.now()>=(s?.nextCursors??0)};
  }
  async function loadThread(room,{post,before,around,floor,scan,forward,edit,delta,initialHistory,initialSeen}={}){
   if(state?.room!==room){close();state={room,local,lines:[],readCursors:new Map(),after:0,seen:0,sent:0}}
@@ -252,6 +252,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
   s.revision=result.revision;
   if(result.reset)before=undefined;
   if(result.reset||s.since!==result.since){
+   s.receiptVersion=undefined;
    s.lines=[];s.readCursors.clear();s.first=s.after=0;
    if(s.since!==result.since){chat.replaceChildren();s.log=null;}else if(s.log)s.log.replaceChildren();
   }
@@ -290,6 +291,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
   s.after=Math.max(s.after,result.last||0);
   for(const [epoch,readers] of s.readCursors)for(const cursor of readers.values())applyReceipt(lines,cursor,epoch);
   s.lines=before?[...lines,...s.lines].sort((a,b)=>a.seq-b.seq):[...s.lines,...lines];
+  if(result.cursors||result.receiptVersion!==undefined)s.receiptVersion=result.receiptVersion;
   if(result.cursors){s.nextCursors=Date.now()+120000;for(const c of result.cursors)notice(s,{seen:c.seq,actor:c.name,actorUid:c.uid,snapshot:true,epoch:c.epoch})}
   const viewport=s.log?.viewport?s.log.viewport():s.log;
   if(append&&lines.length&&!s.scanning&&s.lines.length>150&&(!s.log||viewport&&viewport.scrollHeight-viewport.clientHeight-viewport.scrollTop<36)){
