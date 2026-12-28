@@ -4,9 +4,11 @@ import {createRequire} from 'node:module';
 import {readFileSync} from 'node:fs';
 import {build} from 'esbuild';
 import assert from 'node:assert/strict';
+import {instrumentLoadWorker,measureMixedLoad} from './mixed-load-check.mjs';
 const {Miniflare,convertV4MiniflareOptions}=createRequire(new URL('../../cloudflare-worker/package.json',import.meta.url))('miniflare');
 const source=file=>readFileSync(new URL(file,import.meta.url),'utf8');
-const endpoint='http://127.0.0.1:8795';
+const port=Number(process.env.COVO_TEST_LOAD_PORT??8795);
+const endpoint='http://127.0.0.1:'+port;
 const remote='https://covo-next-chat.astro-fray-server.workers.dev';
 export const plugin={name:'local',setup(b){
  b.onLoad({filter:/login-entry\.ts$/},()=>({contents:source('../admission/login-entry.ts')+`
@@ -23,6 +25,7 @@ export async function testLive(origin,pin,protectedUi){
  const revoke=privateRevoke(appAdmin);
  let attempts=0,stopAttempts=0,admissionOffline=false,pendingGuild;
  assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
+ const loadSecret=process.env.COVO_MIXED_LOAD_TEST==='1'?'load-'+crypto.randomUUID():null;
  const worker=source('live-worker.mjs').replaceAll('\r\n','\n').replace('https://covo-talk.web.app',origin)
  .replace('   const targets=new Map();',`   if(new URL(req.url).pathname==='/test-expire-channel'){
     const {uid,room}=await req.json();
@@ -67,13 +70,13 @@ export async function testLive(origin,pin,protectedUi){
    return {contents:old,loader:'js',resolveDir:dir};
   });
  }}]})).outputFiles[0].text:null;
- const script=(await build({stdin:{contents:worker,resolveDir:dir},bundle:true,format:'esm',write:false,plugins:[{name:'local',setup(b){
+ const script=(await build({stdin:{contents:loadSecret?instrumentLoadWorker(worker,loadSecret):worker,resolveDir:dir},bundle:true,format:'esm',write:false,plugins:[{name:'local',setup(b){
   b.onLoad({filter:/gate\.ts$/},()=>({contents:gate,loader:'ts',resolveDir:process.cwd()}));
   b.onLoad({filter:/private\.generated\.txt$/},()=>({contents:code,loader:'text'}));
   b.onLoad({filter:/ui\.generated\.json$/},()=>({contents:JSON.stringify(protectedUi??{}),loader:'json'}));
   b.onResolve({filter:/ui\.generated\.json$/},a=>({path:dir+'/ui.generated.json'}));
  }}]})).outputFiles[0].text;
- const mf=new Miniflare(convertV4MiniflareOptions({host:'127.0.0.1',port:8795,cf:false,modules:true,script,compatibilityDate:'2026-01-01',
+ const mf=new Miniflare(convertV4MiniflareOptions({host:'127.0.0.1',port,cf:false,modules:true,script,compatibilityDate:'2026-01-01',
   serviceBindings:{TEST_GUILD_READY:async()=>{
    const hold=pendingGuild;
    if(hold){pendingGuild=undefined;hold.entered.resolve();await hold.done.promise}
@@ -87,7 +90,24 @@ export async function testLive(origin,pin,protectedUi){
  const db=await mf.getD1Database('DIRECT');
  const schema=(source('direct.sql')+'\n'+source('direct-freeze.sql')+'\n'+source('direct-history.sql')+'\n'+source('direct-archive.sql')+'\n'+source('guild.sql')+'\n'+source('channel.sql')+'\n'+source('channel-retention.sql')+'\n'+source('channel-replies.sql')+'\n'+source('channel-activity.sql')+'\n'+source('reaction-mask.sql')+'\n'+source('channel-receipt-version.sql')+'\n'+source('channel-receipt-dedup.sql')+'\n'+source('channel-receipt-delta.sql')+'\n'+source('channel-files.sql')+'\n'+source('channel-mls.sql')+'\n'+source('dm-retention.sql')).replace(/^--.*$/gm,'');
  await db.batch(schema.split(/;\s*(?=ALTER |CREATE |DROP |INSERT INTO policy|$)/).filter(q=>q.trim()).map(q=>db.prepare(q)));
- return {previous,expireChannel:async (uid,room)=>{
+ return {previous,mixedLoad:loadSecret?browser=>measureMixedLoad({db,secret:loadSecret,metrics:async()=>{
+   const response=await mf.dispatchFetch(endpoint+'/test-load-metrics',{headers:{Origin:origin}});
+   return response.json();
+  },send:async(token,body)=>{
+   const response=await mf.dispatchFetch(endpoint+'/direct',{method:'POST',headers:{Origin:origin,Authorization:'Bearer '+token,'X-Device':'fixture'},body:JSON.stringify(body)});
+   return response.ok?response.json():{error:'access',status:response.status};
+  },watch:async(token,client,record)=>{
+   const {webSocket:ws}=await mf.dispatchFetch(endpoint+'/watch',{headers:{Origin:origin,Upgrade:'websocket'}});
+   const ready=Promise.withResolvers();
+   ws.accept();
+   ws.addEventListener('message',event=>{const value=JSON.parse(event.data);if(value===null)ready.resolve();else record(value)});
+   ws.addEventListener('close',event=>ready.reject(Error('Fixture watch closed '+event.code)),{once:true});
+   ws.send(JSON.stringify({token,proof:'fixture',body:JSON.stringify({op:'watch',client,push:true,social:true,receiptBatch:true,coalesceReauth:true,presenceLease:true,presenceHistory:true})}));
+   const timer=setTimeout(()=>ready.reject(Error('Fixture watch did not become ready')),6000);
+   try{await ready.promise}catch(error){ws.close();throw error}finally{clearTimeout(timer)}
+   ws.send('presence:online');
+   return ws;
+  }},browser):undefined,expireChannel:async (uid,room)=>{
   const response=await mf.dispatchFetch(endpoint+'/test-expire-channel',{method:'POST',headers:{Origin:origin},body:JSON.stringify({uid,room})});
   assert.equal(response.status,200);
   assert.ok(await response.json()>0,'No active channel subscription to expire');

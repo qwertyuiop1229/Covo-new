@@ -1853,6 +1853,32 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
     await mail.getByLabel('グループメッセージ',{exact:true}).waitFor({state:'detached'});
    }finally{await setRole('owner')}
    console.log('Presence arrived before the delayed overview, and a concurrent permission change removed the composer');
+   if(liveTest.mixedLoad){
+    let round=0;
+    await g.reload();
+    await g.getByRole('log').getByText('回線復帰の計測 4',{exact:true}).waitFor();
+    await mail.reload();
+    await mail.getByLabel('グループメッセージ',{exact:true}).waitFor();
+    await liveTest.mixedLoad(async mixed=>{
+     const text='混在負荷の投稿 '+(++round);
+     if(mixed){
+      await mail.context().setOffline(true);
+      await mail.evaluate(()=>window.dispatchEvent(new Event('offline')));
+     }
+     const sent=performance.now();
+     await post(g,text);
+     const reconnectAt=performance.now();
+     if(mixed)await mail.context().setOffline(false);
+     await mail.getByRole('log').getByText(text,{exact:true}).waitFor();
+     const visible=performance.now();
+     await mail.bringToFront();
+     const receipt=g.getByRole('log').locator('article').filter({has:g.getByText(text,{exact:true})}).locator('.covo-read-label');
+     await receipt.filter({hasText:/^既読 1$/}).waitFor({timeout:12000});
+     const receiptMs=Math.round(performance.now()-visible);
+     await checkAuthorReceipt();
+     return {visibleMs:Math.round(visible-sent),resumeMs:mixed?Math.round(visible-reconnectAt):null,receiptMs};
+    });
+   }
    const omitView=async route=>{
     const request=route.request(),body=request.method()==='POST'?request.postDataJSON():null;
     if(body?.op!=='list'||!body.activeGuild)return route.fallback();
@@ -2170,7 +2196,7 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await g.getByRole('log').waitFor({state:'detached'});
  assert.equal(await g.getByText('サーバーテストA',{exact:true}).count(),0);
  const posts=(await liveTest.db.prepare("SELECT * FROM channel_posts WHERE room LIKE 'srv/%'").all()).results;
- assert.equal(posts.length,(process.env.COVO_SETTINGS_TEST?6:4)+1+(process.env.COVO_ATTACHMENT_CHECK==='1'?7:0)+(process.env.COVO_UPLOAD_RESUME==='1'?3:0)+(process.env.COVO_ROLE_COLOR_TEST==='1'?1:0)+(process.env.COVO_GUILD_HISTORY_TEST==='1'?(process.env.COVO_GUILD_HISTORY_BASELINE==='1'?5:9):0));
+ assert.equal(posts.length,(process.env.COVO_SETTINGS_TEST?6:4)+1+(process.env.COVO_ATTACHMENT_CHECK==='1'?7:0)+(process.env.COVO_UPLOAD_RESUME==='1'?3:0)+(process.env.COVO_ROLE_COLOR_TEST==='1'?1:0)+(process.env.COVO_GUILD_HISTORY_TEST==='1'?(process.env.COVO_GUILD_HISTORY_BASELINE==='1'?5:9):0)+(liveTest.mixedLoad?6:0));
  assert.doesNotMatch(JSON.stringify(posts),/サーバーテスト|参加前の本文|@sora|の未読確認|のEnter送信|ロール色の確認|再認可の新着/);
  await click(mail,'ダイレクトメッセージ');
  await see(mail,'返信です');
