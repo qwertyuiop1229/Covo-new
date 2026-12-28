@@ -62,6 +62,46 @@ export class DirectSignals{
   }
   return this._presenceHistory;
  }
+ presenceHistoryCache=new Map();
+ lastOnlineFor(ids){
+  // Cache raw timestamps only. Callers supply the authorized, offline IDs.
+  // All writes and deletions of these rows invalidate the corresponding entry.
+  const cache=this.presenceHistoryCache;
+  const known=new Map(),missing=[];
+  for(const uid of ids){
+   if(cache.has(uid))known.set(uid,cache.get(uid));
+   else missing.push(uid);
+  }
+  if(missing.length){
+   const rows=new Map([...this.presenceHistory.exec('SELECT uid,seen FROM last_online WHERE uid IN (SELECT value FROM json_each(?))',JSON.stringify(missing))]
+    .map(row=>[row.uid,row.seen]));
+   for(const uid of missing){
+    const seen=rows.get(uid);
+    known.set(uid,seen);
+    cache.set(uid,seen);
+    if(cache.size>2048)cache.delete(cache.keys().next().value);
+   }
+  }
+  return [...known].filter(([,seen])=>seen!==undefined);
+ }
+ indexPresenceSocket(index,uid,ws){
+  if(!uid)return;
+  let sockets=index.get(uid);
+  if(!sockets)index.set(uid,sockets=new Set());
+  sockets.add(ws);
+ }
+ get presenceSockets(){
+  if(!this._presenceSockets){
+   const index=this._presenceSockets=new Map();
+   for(const ws of this.state.getWebSockets())this.indexPresenceSocket(index,ws.deserializeAttachment()?.uid,ws);
+  }
+  return this._presenceSockets;
+ }
+ removePresenceSocket(uid,ws){
+  const sockets=this._presenceSockets?.get(uid);
+  sockets?.delete(ws);
+  if(sockets?.size===0)this._presenceSockets.delete(uid);
+ }
  lastOnlineAt(s,now){
   if(s?.hidden||!s?.friends)return;
   if(s.presenceStatus==='idle')return Math.min(now,s.presenceAt);
@@ -90,24 +130,29 @@ export class DirectSignals{
   const a=ws.deserializeAttachment();
   if(!a?.friends||snapshotOnly&&a.waitingForPresenceRoster)return;
   const now=Date.now();
-  const peers=this.state.getWebSockets().filter(w=>w!==ws&&w.readyState===1);
-  const presence=new Map(),devices=[];
-  for(const w of peers){
-   const b=w.deserializeAttachment(),status=socketStatus(b,now);
-   if(b?.uid!==a.uid&&!b?.friends?.includes(a.uid))continue;
-   if(status==='offline')continue;
-   const remaining=presenceRemaining(b,now);
-   const previous=presence.get(b.uid);
-   presence.set(b.uid,{status:status==='online'||previous?.status==='online'?'online':'idle',
-    remaining:Math.max(previous?.remaining??0,remaining)});
-   if(!snapshotOnly&&b.uid===a.uid)devices.push({audience:new Set(b.friends),status,remaining});
+  const audience=new Set(a.friends),index=this.presenceSockets;
+  const peers=[],presence=new Map(),devices=[];
+  const relevant=snapshotOnly?audience:new Set([...audience,a.uid]);
+  for(const uid of relevant){
+   for(const w of index.get(uid)??[]){
+    if(w===ws||w.readyState!==1)continue;
+    const b=w.deserializeAttachment();
+    if(b?.uid!==uid||uid!==a.uid&&!b.friends?.includes(a.uid))continue;
+    if(uid!==a.uid&&!snapshotOnly)peers.push([w,b]);
+    const status=socketStatus(b,now);
+    if(status==='offline')continue;
+    const remaining=presenceRemaining(b,now);
+    const previous=presence.get(uid);
+    presence.set(uid,{status:status==='online'||previous?.status==='online'?'online':'idle',
+     remaining:Math.max(previous?.remaining??0,remaining)});
+    if(!snapshotOnly&&uid===a.uid)devices.push({audience:new Set(b.friends),status,remaining});
+   }
   }
   if(snapshot&&!a.waitingForPresenceRoster)try{
    const seen=a.friends.filter(uid=>presence.has(uid));
    let lastSeen;
    if(a.presenceHistory&&!snapshotOnly)try{
-    lastSeen=a.friends.length?[...this.presenceHistory.exec('SELECT uid,seen FROM last_online WHERE uid IN (SELECT value FROM json_each(?))',JSON.stringify(a.friends))]
-     .filter(r=>!presence.has(r.uid)).map(r=>[r.uid,r.seen]):[];
+    lastSeen=this.lastOnlineFor(a.friends.filter(uid=>!presence.has(uid)));
    }catch{}
    ws.send(JSON.stringify({presence:seen,away:seen.filter(uid=>presence.get(uid).status==='idle'),
     ttl:seen.map(uid=>Math.ceil(presence.get(uid).remaining/1000)),lastSeen}));
@@ -119,16 +164,14 @@ export class DirectSignals{
   }catch{}
   if(snapshotOnly)return;
   const own=closing?'offline':socketStatus(a,now);
-  const audience=new Set(a.friends);
   if(own!=='offline')devices.push({audience,status:own,remaining:presenceRemaining(a,now)});
   const seen=!devices.length&&Number.isFinite(lastOnline)?Math.floor(lastOnline/1000):undefined;
   if(seen!==undefined)try{
+   this.presenceHistoryCache.delete(a.uid);
    this.presenceHistory.exec('INSERT INTO last_online(uid,seen) VALUES (?,?) ON CONFLICT(uid) DO UPDATE SET seen=excluded.seen WHERE excluded.seen>=last_online.seen+60',a.uid,seen);
   }catch{}
   const states=new Map();
-  for(const w of peers){
-   const b=w.deserializeAttachment();
-   if(!audience.has(b?.uid)||!b?.friends?.includes(a.uid))continue;
+  for(const [w,b] of peers){
    let visible=states.get(b.uid);
    if(!visible){
     // Each contributing device must be visible to this recipient, as in the snapshot.
@@ -185,9 +228,9 @@ export class DirectSignals{
    }
    if(data.roster){
     const {uid,client,friends}=data.roster;
-    for(const w of this.state.getWebSockets()){
+    for(const w of this.presenceSockets.get(uid)??[]){
      const a=w.deserializeAttachment();
-     if(a?.uid===uid&&a.client===client&&a.friends){
+     if(w.readyState===1&&a?.uid===uid&&a.client===client&&a.friends){
       const members=new Set(friends);
       const removed=new Set(a.friends.filter(peer=>!members.has(peer)));
       const first=a.waitingForPresenceRoster||!a.presenceSnapshotAt;
@@ -195,8 +238,8 @@ export class DirectSignals{
       w.serializeAttachment({...a,friends,hidden:data.roster.hidden,waitingForPresenceRoster:false});
       this.presence(w,{snapshotOnly:!changed});
       if(removed.size){
-       for(const peer of this.state.getWebSockets()){
-        if(removed.has(peer.deserializeAttachment()?.uid))this.presence(peer,{snapshotOnly:true});
+       for(const id of removed)for(const peer of this.presenceSockets.get(id)??[]){
+        if(peer.readyState===1)this.presence(peer,{snapshotOnly:true});
        }
       }
      }
@@ -212,11 +255,15 @@ export class DirectSignals{
      const a=ws.deserializeAttachment();
      if((a?.uid===data.disconnect||a?.pending===data.disconnect)&&(!data.cutoff||!(a.at>data.cutoff))){
       this.presence(ws,{closing:true});
+      this.removePresenceSocket(a.uid,ws);
       ws.serializeAttachment({ended:true});
       ws.close(data.cutoff?4004:4003,'access');
      }
     }
-    if(data.erased)this.presenceHistory.exec('DELETE FROM last_online WHERE uid=?',data.disconnect);
+    if(data.erased){
+     this.presenceHistoryCache.delete(data.disconnect);
+     this.presenceHistory.exec('DELETE FROM last_online WHERE uid=?',data.disconnect);
+    }
     return new Response(null,{status:204});
    }
    for(const [uid,room='',skip] of data.notices??data){
@@ -316,11 +363,13 @@ export class DirectSignals{
    if(await blocked(this.env.DIRECT,s.uid,s.at))return ws.close(4004,"access");
    if(ws.deserializeAttachment()?.pending!==s.uid)return;
    ws.serializeAttachment({uid:s.uid,at:s.at,presenceAt:Date.now(),...(social?{friends:[],waitingForPresenceRoster:true}:{}),device:s.device,client,presenceHistory:presenceHistory===true,presenceLease:clientLease===true,ownRead:ownRead===true,push:push===true,linked:s.parent!==s.device});
+   if(this._presenceSockets)this.indexPresenceSocket(this._presenceSockets,s.uid,ws);
    ws.send('null');
   }catch{ws.close(4003,'access')}
  }
  webSocketClose(ws){
   const a=ws.deserializeAttachment();
+  this.removePresenceSocket(a?.uid,ws);
   this.presence(ws,{closing:true,lastOnline:this.lastOnlineAt(a,Math.min(Date.now(),a?.presenceUntil||Infinity))});
   ws.close(1000);
  }

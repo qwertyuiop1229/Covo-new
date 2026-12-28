@@ -220,6 +220,7 @@ console.log('Silent disconnect, 1-hour cap, multiple devices, and a snapshot onl
    const observer=socket({uid:'returning',client,friends:[],presenceLease:true,presenceHistory:true,
     waitingForPresenceRoster:true});
    restored.push(observer);
+   if(group._presenceSockets)group.indexPresenceSocket(group._presenceSockets,observer.session.uid,observer);
    const roster=()=>group.fetch(new Request('https://signals.internal/',{method:'POST',
     body:JSON.stringify({roster:{uid:'returning',client,friends:['awake','gone'],hidden:false}})}));
    const pulse=()=>group.webSocketMessage(observer,'presence:online');
@@ -232,7 +233,7 @@ console.log('Silent disconnect, 1-hour cap, multiple devices, and a snapshot onl
   const groups=restored.map(ws=>ws.messages.filter(frame=>!frame.uid));
   const frames=groups.flat();
   assert.deepEqual(groups.map(group=>group.length),[1,1,1,1,1,1]);
-  assert.equal(reads,6);
+  assert.equal(reads,1);
   console.log('six reconnecting sockets with online and last-online data',JSON.stringify({
    counts:groups.map(group=>group.length),frames:frames.length,historyReads:reads,
    bytes:frames.reduce((sum,frame)=>sum+Buffer.byteLength(JSON.stringify(frame)),0)
@@ -259,4 +260,100 @@ console.log('Silent disconnect, 1-hour cap, multiple devices, and a snapshot onl
  await update(resumed,[]);
  assert.deepEqual(observer.messages.at(-1).lastSeen,[]);
  console.log('Empty first roster, object restart, and last-online access grant/removal verified');
+}
+
+{
+ const now=Date.now;
+ Date.now=()=>clock;
+ try{
+  const watchers=Array.from({length:60},(_,i)=>socket({
+   uid:'wave-'+Math.floor(i/6),client:'wave-'+i,friends:[],presenceLease:true,
+   presenceStatus:'offline',presenceHistory:true,waitingForPresenceRoster:true
+  }));
+  const sources=Array.from({length:30},(_,i)=>socket({
+   uid:'source-'+i,friends:[...new Set(watchers.map(w=>w.session.uid))],
+   presenceStatus:i<10?'online':'offline',presenceLease:true,presenceAt:clock,presenceUntil:clock+60000
+  }));
+  const allowed=sources.map(w=>w.session.uid);
+  const viewers=[...watchers,...sources];
+  const previous=new Map(allowed.slice(10).map((uid,i)=>[uid,Math.floor(clock/1000)-3600-i]));
+  for(const [id,seen] of previous)sql.exec('INSERT OR REPLACE INTO last_online(uid,seen) VALUES (?,?)',id,seen);
+  let scans=0,checks=0,queries=0,keys=0,rows=0;
+  for(const w of sources){
+   const read=w.deserializeAttachment.bind(w);
+   w.deserializeAttachment=()=>{checks++;return read()};
+  }
+  const storage={...signals.state.storage,sql:{exec(query,...args){
+   const found=sql.exec(query,...args);
+   if(query.startsWith('SELECT uid,seen FROM last_online')){
+    queries++;
+    keys+=JSON.parse(args[0]).length;
+    rows+=found.length;
+   }
+   return found;
+  }}};
+  const group=new DirectSignals({...signals.state,storage,getWebSockets:()=>{scans++;return viewers}},{});
+  for(const [i,w] of watchers.entries()){
+   const friends=i%2===0?allowed:allowed.slice(5);
+   await group.fetch(new Request('https://signals.internal/',{method:'POST',body:JSON.stringify({
+    roster:{uid:w.session.uid,client:w.session.client,friends,hidden:false}
+   })}));
+   assert.deepEqual(w.messages[0].presence,friends.filter(id=>!previous.has(id)));
+   assert.deepEqual(new Map(w.messages[0].lastSeen),previous);
+  }
+  assert.equal(scans,1);
+  assert.equal(checks,1680);
+  assert.equal(queries,1);
+  assert.equal(keys,20);
+  assert.equal(rows,20);
+  console.log('60 initial lists with overlapping access, half with five peers excluded',JSON.stringify({
+   scans,sourceAttachmentReads:checks,queries,keys,rows,
+   snapshots:watchers.reduce((n,w)=>n+w.messages.length,0)
+  }));
+ }finally{Date.now=now}
+}
+
+{
+ let time=clock;
+ const now=Date.now;
+ Date.now=()=>time;
+ try{
+  const observer=socket({uid:'history-viewer',client:'watching',friends:[],presenceHistory:true,
+   waitingForPresenceRoster:true});
+  const source=socket({uid:'recent-peer',friends:['history-viewer'],presenceLease:true,presenceStatus:'offline'});
+  const unknown='unknown-peer';
+  let fail=true,reads=0;
+  const storage={...signals.state.storage,sql:{exec(query,...args){
+   if(query.startsWith('SELECT uid,seen FROM last_online')){
+    reads++;
+    if(fail){fail=false;throw Error('temporary SQLite failure')}
+   }
+   return sql.exec(query,...args);
+  }}};
+  const group=new DirectSignals({...signals.state,storage,getWebSockets:()=>[observer,source]},{});
+  group._inbox={purge(){}};
+  const send=data=>group.fetch(new Request('https://signals.internal/',{method:'POST',body:JSON.stringify(data)}));
+  const roster=friends=>send({roster:{uid:'history-viewer',client:'watching',friends,hidden:false}});
+  await roster(['recent-peer']);
+  assert.equal(observer.messages.at(-1).lastSeen,undefined);
+  await roster([unknown,'recent-peer']);
+  assert.equal(reads,2,'a failed read must be retried');
+  assert.deepEqual(observer.messages.at(-1).lastSeen,[]);
+  await group.webSocketMessage(source,'presence:online');
+  assert.equal(observer.messages.at(-1).status,'online');
+  time+=2000;
+  await group.webSocketMessage(source,'presence:offline');
+  assert.equal(observer.messages.at(-1).status,'offline');
+  const recent=Math.floor(time/1000);
+  assert.equal(observer.messages.at(-1).lastSeen,recent);
+  await roster(['recent-peer']);
+  assert.deepEqual(observer.messages.at(-1).lastSeen,[['recent-peer',recent]]);
+  await roster([unknown]);
+  assert.deepEqual(observer.messages.at(-1).lastSeen,[],'a cached timestamp cannot survive revocation on a snapshot');
+  await send({disconnect:'recent-peer',erased:true});
+  await roster([unknown,'recent-peer']);
+  assert.deepEqual(observer.messages.at(-1).lastSeen,[],'deletion invalidates the cached value');
+  assert.equal(group.presenceSockets.has('recent-peer'),false);
+ }finally{Date.now=now}
+ console.log('SQLite retry, missing timestamp invalidation, per-connection roster revocation, and erasure verified');
 }
