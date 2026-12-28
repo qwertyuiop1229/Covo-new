@@ -130,8 +130,8 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   const index=op==='list'&&fields.directory||op==='guild'&&fields.cmd==='index';
   const show=op==='guild'&&fields.cmd==='show';
   const icons=new Map();
-  if(index||show){
-   const eligible=(guilds??[]).filter(item=>!item.ticket&&item.icon&&(!show||item.room===fields.room));
+  if(index||show||activeGuild){
+   const eligible=(guilds??[]).filter(item=>!item.ticket&&item.icon&&(index||item.room===guildRoom));
    const known=eligible.slice(0,64);
    const selected=activeGuild&&eligible.find(item=>item.room===guildRoom);
    if(selected&&!known.includes(selected))known[known.length-1]=selected;
@@ -145,7 +145,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
     icons.set(item.room,icon);
     return cached.tag;
    }));
-   if(tags.length)fields=show?{...fields,iconTag:tags[0]}:{...fields,iconTags:Object.fromEntries(known.map((item,i)=>[item.room,tags[i]]))};
+   if(tags.length&&(index||show))fields=show?{...fields,iconTag:tags[0]}:{...fields,iconTags:Object.fromEntries(known.map((item,i)=>[item.room,tags[i]]))};
    if(selected)fields.activeGuild.iconTag=tags[known.indexOf(selected)];
   }
   const token=await user.getIdToken(),body=JSON.stringify({op,...fields,...(['channel','watch','list','pull','dmAction','send','guild','typing'].includes(op)&&parent?{certificate:{keys:parent.keys,status:parent.status,email:parent.email,provider:parent.provider,signature:parent.signature,created:{seconds:parent.created.seconds,nanoseconds:parent.created.nanoseconds}}}:{})});
@@ -714,7 +714,13 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   try{after=localStorage.getItem(cursorKey)??''}catch{}
   const cached=candidates.filter(id=>!id.startsWith('dm/')).sort().filter(id=>id>after).slice(0,256);
   const before=me?.rows?.filter(x=>x.accepted).map(x=>x.room)??[];
-  const activeGuild=home&&resumeGuild&&!restore&&!sessionStorage.getItem('next-notice')?servers.reconnectRequest():undefined;
+  // Only combine restoration after the initial directory has authorized
+  // the server. The socket subscription still precedes the history snapshot.
+  const resume=home&&(resumeGuild||skipStartupWait)&&!selectedNotice&&resolvedNotice===undefined&&!sessionStorage.getItem('next-notice');
+  const saved=resume&&restore?previous():null;
+  const activeGuild=saved?.kind==='channel'&&typeof saved.channel==='string'&&guilds?.some(g=>!g.ticket&&g.room===saved.server)
+   ?{room:saved.server,history:{room:saved.channel,push:true,cursors:true}}
+   :resume&&!restore?servers.reconnectRequest():undefined;
   const {guildView,...directory}=await call('list',{social:!!home,versions,client,channels:!registeredForChannels,prepareDevices:dirty||!registeredForChannels,directory:!!home&&dirty,
    cached:cached.length?cached:undefined,activeGuild});check(live());
   me=directory;
@@ -814,7 +820,8 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    }
    if(!current&&!servers.active&&target?.kind==='dm'&&!me.hiddenItems?.some(h=>h.room===target.thread&&!h.id)&&me.rows.some(x=>x.accepted&&x.room===target.thread))current=target.thread;
    else if(!notice&&!current&&!servers.active&&target?.kind==='channel'&&guilds?.some(g=>!g.ticket&&g.room===target.server)){
-    const view=await call('guild',{cmd:'show',room:target.server,client,history:{room:target.channel,push:true,cursors:true}});
+    const matching=activeGuild?.room===target.server&&activeGuild.history?.room===target.channel;
+    const view=(matching&&guildView)||await call('guild',{cmd:'show',room:target.server,client,history:{room:target.channel,push:true,cursors:true}});
     if(!view.error&&(target.channel===target.server||view.channels.some(x=>x.id===target.channel)))return servers.open(me,target.server,true,view,target.channel);
     remember(null);
    }

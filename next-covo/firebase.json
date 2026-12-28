@@ -40,6 +40,15 @@
             "value": "private, max-age=604800, immutable"
           }
         ]
+      },
+      {
+        "regex": "^/((admission|welcome|login|account|shell)\\.css|covo-splash-mark\\.png|start\\.js)$",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "private, max-age=604800, immutable"
+          }
+        ]
       }
     ]
   },

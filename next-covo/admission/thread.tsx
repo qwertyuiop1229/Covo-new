@@ -17,7 +17,7 @@ import {attachQuietScrollbars} from '../../src/utils/quietScrollbars';
 import {useLayoutEffect,useRef,useState,useEffect} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Send,X,Download} from 'lucide-react';
-import {ChatTimeline,type PreviousPage,type TimelineHandle} from './ChatTimeline';
+import {ChatTimeline,leaveTimeline,type PreviousPage,type TimelineHandle} from './ChatTimeline';
 import {AvatarWithStatus} from '../../src/components/AvatarWithStatus';
 import {AttachmentBatchDraft,AttachmentBatchPicker} from '../../src/components/DmAttachmentDraft';
 import {AttachmentZoomImage,closePhotoViewer,dismissPhotoBackdrop,useImageZoom} from '../../src/components/AttachmentZoomImage';
@@ -396,15 +396,24 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
  }
  const [arrival,setArrival]=useState<string>();
  const request=useRef(0);
+ const showTimeline=!!(rows.length>0||m.older||!m.waiting&&!m.decryptFailed);
+ const leaving=useRef<Animation|undefined>(undefined);
+ useEffect(()=>{
+  const el=scroll.current;
+  const cancel=()=>{request.current++;leaving.current?.cancel()};
+  el?.addEventListener('covo-latest',cancel);
+  el?.addEventListener('wheel',cancel,{passive:true});
+  el?.addEventListener('pointerdown',cancel);
+  return ()=>{cancel();el?.removeEventListener('covo-latest',cancel);el?.removeEventListener('wheel',cancel);el?.removeEventListener('pointerdown',cancel)};
+ },[showTimeline]);
  const jump=async(id:string)=>{
+  leaving.current?.cancel();
   const ticket=++request.current;
   setArrival(undefined);
   if(byId.has(id)){timeline.current?.jump(albumIds.get(id)??id);return}
   if(!m.history)return;
   const viewport=scroll.current;
-  const reduced=viewport?.closest('[data-reduce-motion="true"]')||matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const list=viewport?.querySelector('.covo-timeline');
-  const travel=!reduced&&list?list.animate([{transform:'translateY(0)'},{transform:'translateY(42px)',opacity:.65}],{duration:140,easing:'ease-out',fill:'forwards'}):undefined;
+  const travel=leaving.current=leaveTimeline(viewport?.querySelector('.covo-timeline')??null,-1);
   const [ok]=await Promise.all([m.history.seek(id).catch(()=>false),travel?.finished.catch(()=>{})]);
   travel?.cancel();
   if(ticket!==request.current||abort.current.signal.aborted)return;
@@ -627,7 +636,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
   </header>
   <div className="relative min-h-0 flex-1"><div ref={scroll} {...swipe} tabIndex={-1} role="log" className={m.direct?"covo-history covo-message-list flex h-full w-full flex-col overflow-y-auto p-4":"covo-history h-full overflow-y-auto px-4 py-5 sm:px-7"}>
    <List {...(m.direct?{}:{className:"covo-message-list flex flex-col"})}>
-   {(rows.length>0||m.older||!m.waiting&&!m.decryptFailed)&&<ChatTimeline lines={display} older={m.older} historyComplete={!m.waiting&&!m.decryptFailed&&!m.retry} scroll={scroll} handle={timeline} prefix="next-" initialReadThrough={openingRead.current} roomKey={JSON.stringify([m.uid,m.room])} own={r=>r.mine} render={(r,index)=>{
+   {showTimeline&&<ChatTimeline lines={display} older={m.older} historyComplete={!m.waiting&&!m.decryptFailed&&!m.retry} scroll={scroll} handle={timeline} prefix="next-" initialReadThrough={openingRead.current} roomKey={JSON.stringify([m.uid,m.room])} own={r=>r.mine} render={(r,index)=>{
     const before=display[index-1],after=display[index+1];
     const day=messageDay(r.posted);
     const same=(other:Row|undefined)=>!!other&&!!r.posted&&messageDay(other.posted)===day&&other.mine===r.mine&&(m.direct||(other.actor??other.name)===(r.actor??r.name))&&!other.album&&!r.album&&messageTime(other.posted)===messageTime(r.posted);

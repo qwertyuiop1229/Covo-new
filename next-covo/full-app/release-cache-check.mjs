@@ -7,16 +7,18 @@ import {updateDestination} from '../../src/utils/appRelease.ts';
 const read=file=>readFileSync(new URL('../site/'+file,import.meta.url),'utf8');
 const manifest=JSON.parse(read('release.json'));
 const previous='0'.repeat(64);
+const rules=JSON.parse(readFileSync(new URL('../firebase.json',import.meta.url),'utf8')).hosting.headers;
 const hits=[];
 let deployed=false;
 const server=createServer((req,res)=>{
  const url=new URL(req.url,'http://localhost');
  const revision=deployed?manifest.revision:previous;
  hits.push(url.pathname+url.search);
- const cache='public, max-age=3600, immutable';
+ const cache=rules.filter(rule=>rule.source==='**'||(rule.regex&&new RegExp(rule.regex).test(url.pathname)))
+  .flatMap(rule=>rule.headers).findLast(h=>h.key==='Cache-Control').value;
  const type={'/admission.html':'text/html','/admission.css':'text/css','/start.js':'text/javascript','/next-push.js':'text/javascript','/release.json':'application/json'}[url.pathname];
  if(!type)return res.writeHead(404).end();
- res.writeHead(200,{'Content-Type':type,'Cache-Control':url.pathname==='/release.json'?'no-store':cache});
+ res.writeHead(200,{'Content-Type':type,'Cache-Control':url.pathname==='/admission.html'?'public, max-age=3600, immutable':cache});
  if(url.pathname==='/admission.html')return res.end(read('admission.html').replaceAll(manifest.revision,revision));
  if(url.pathname==='/release.json')return res.end(JSON.stringify({...manifest,revision}));
  if(url.pathname==='/start.js')return res.end('document.documentElement.dataset.start='+JSON.stringify(revision));
@@ -45,6 +47,14 @@ try{
     await navigator.serviceWorker.ready;
    });
    await page.waitForFunction(()=>Boolean(navigator.serviceWorker.controller));
+   // Measure repeat navigation with the same active Service Worker.
+   await page.goto(initial.replace('view=chat','view=chat&controlled=1'));
+   const warm=hits.length;
+   await page.goto(initial.replace('view=chat','view=chat&warm=1'));
+   assert.deepEqual(await loaded(),{revision:previous,script:previous,style:previous});
+   const repeats=hits.slice(warm).filter(path=>/^\/(start\.js|admission\.css)\?/.test(path));
+   assert.deepEqual(repeats,[]);
+   console.log(engine.name(),'warm start.js + admission.css network requests',repeats.length);
    const count=hits.length;
    deployed=true;
    const release=await page.evaluate(()=>fetch('/release.json',{cache:'no-store'}).then(r=>r.json()));

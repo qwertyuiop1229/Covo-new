@@ -9,16 +9,117 @@ const fixture=await build({
  format:"iife",jsx:"automatic",bundle:true,write:false
 });
 let videoSource;
+async function checkJumps(page,log,width){
+   await page.evaluate(()=>{
+    const host=document.querySelector('#log');
+    const batch=(from,n)=>Array.from({length:n},(_,i)=>({id:'jump-'+(from+i),actor:'peer',name:'相手',mine:false,body:'投稿 '+(from+i),seq:from+i,read:[],likes:[]}));
+    const latest=batch(71,30);
+    latest.at(-1).reply='jump-20';
+    window.lookups=[];
+    const model={direct:false,title:'一般',uid:'qa',me:'qa',room:'navigation',readThrough:100,waiting:false,locked:false,observer:new IntersectionObserver(()=>{}),
+     loadPins:async()=>({entries:[{id:'jump-20',label:'固定された投稿'}]})};
+    const render=(rows,history)=>host.renderThread({...model,rows,history});
+    const history={cursor:'71',searching(){},async seek(id){
+     window.lookups.push(id);
+     render([...batch(6,30),...latest],{...history,cursor:'36'});
+     return true;
+    },async scan(){
+     window.lookups.push('scan');
+     render([...batch(1,70),...latest]);return true;
+    }};
+    render(latest,history);
+   });
+   const atMessage=async id=>page.waitForFunction(id=>{
+    const root=document.querySelector('[data-timeline]').shadowRoot,view=root.querySelector('[role=log]');
+    const target=root.activeElement;
+    if(target?.id!=='next-jump-'+id)return false;
+    const a=view.getBoundingClientRect(),b=target.getBoundingClientRect();
+    return Math.abs(a.top+a.bottom-b.top-b.bottom)<5;
+   },id,{timeout:4000});
+   await log.locator('#next-jump-100 .covo-reply-reference').click();
+   await atMessage(20);
+   await page.getByRole('button',{name:'ピン留め一覧',exact:true}).click();
+   await page.getByRole('button',{name:'固定された投稿'}).click();
+   await atMessage(20);
+   await page.getByRole('button',{name:'復号済みメッセージを検索'}).click();
+   const search=page.getByLabel('メッセージ本文を検索');
+   await search.fill('投稿 45');
+   await page.getByRole('button',{name:/相手.*投稿 45/}).click({timeout:4000});
+   await atMessage(45);
+   assert.deepEqual(await page.evaluate(()=>window.lookups),['jump-20','scan']);
+   const goTo=async n=>{
+    await page.getByRole('button',{name:'復号済みメッセージを検索'}).click();
+    await search.fill('投稿 '+n);
+    await page.getByRole('button',{name:new RegExp('相手.*投稿 '+n+'$')}).click({timeout:4000});
+   };
+   const beforeJump=await log.evaluate(el=>el.scrollTop);
+   await goTo(51);
+   await atMessage(51);
+   assert.ok(await log.evaluate(el=>el.scrollTop)>beforeJump);
+   await goTo(100);
+   await page.waitForFunction(()=>{
+    const root=document.querySelector('[data-timeline]').shadowRoot,view=root.querySelector('[role=log]');
+    return root.activeElement?.id==='next-jump-100'&&view.scrollHeight-view.scrollTop-view.clientHeight<4;
+   },null,{timeout:4000});
+   await goTo(1);
+   await page.waitForFunction(()=>{
+    const root=document.querySelector('[data-timeline]').shadowRoot;
+    return root.activeElement?.id==='next-jump-1'&&root.querySelector('[role=log]').scrollTop<4;
+   },null,{timeout:4000});
+   const latestButton=page.getByRole('button',{name:'最新のメッセージへ'});
+   await latestButton.click();
+   await page.waitForFunction(()=>{
+    const view=document.querySelector('[data-timeline]').shadowRoot.querySelector('[role=log]');
+    return view.scrollHeight-view.clientHeight-view.scrollTop<3;
+   },null,{timeout:4000});
+   await latestButton.waitFor({state:'hidden'});
+   await log.evaluate(el=>{el.scrollTop-=Math.min(el.clientHeight*.7,450)});
+   await latestButton.waitFor();
+   const start=await log.evaluate(el=>{
+    window.framesSeen=[];
+    const record=()=>{window.framesSeen.push(el.scrollTop);if(window.framesSeen.length<60)requestAnimationFrame(record)};
+    record();
+    return el.scrollTop;
+   });
+   if(width===834||width===1194)await latestButton.tap();
+   else await latestButton.click();
+   await page.waitForFunction(()=>{
+    const view=document.querySelector('[data-timeline]').shadowRoot.querySelector('[role=log]');
+    return view.scrollHeight-view.clientHeight-view.scrollTop<3;
+   },null,{timeout:4000});
+   assert.ok(await log.evaluate((el,start)=>window.framesSeen.some(y=>y>start+1&&y<el.scrollTop-1),start));
+   await goTo(50);
+   if(width===834||width===1194)await page.setViewportSize({width:2028-width,height:width});
+   await atMessage(50);
+   await page.setViewportSize({width:1194,height:834});
+   await atMessage(50);
+   await log.locator('#next-jump-50').evaluate(el=>{el.style.minHeight='240px'});
+   await atMessage(50);
+   await page.setViewportSize({width:834,height:1194});
+   await atMessage(50);
+   const error=await log.evaluate(el=>{
+    const a=el.getBoundingClientRect(),b=el.getRootNode().activeElement.getBoundingClientRect();
+    return Math.abs(a.top+a.bottom-b.top-b.bottom)/2;
+   });
+   console.log('jump center',width,error,'CSS px');
+   assert.ok(error<2.5);
+}
 const assets=name=>readFileSync(new URL("../site/"+name,import.meta.url));
 for(const engine of [chromium,webkit]){
  const browser=await engine.launch();
  try{
-  for(const width of [375,1280]){
-   const page=await browser.newPage({viewport:{width,height:800},hasTouch:width===1280});
+  for(const width of [...(process.argv.includes('--tablet')?[]:[375,1280]),...(engine===webkit?[834,1194]:[])]){
+   const tablet=width===834||width===1194;
+   const page=await browser.newPage({viewport:{width,height:tablet?2028-width:800},hasTouch:tablet||width===1280,isMobile:tablet,deviceScaleFactor:tablet?2:1});
+   if(width===1194)await page.addInitScript(()=>{
+    Object.defineProperty(navigator,'standalone',{value:true,configurable:true});
+    const media=window.matchMedia.bind(window);
+    window.matchMedia=q=>q==='(display-mode: standalone)'?media('all'):media(q);
+   });
    let release;const paused=new Promise(resolve=>{release=resolve});
    await page.route(/^https:\/\//,async route=>{
     const file=new URL(route.request().url()).pathname.slice(1);
-    if(!file)return route.fulfill({contentType:"text/html",body:"<!doctype html><body style=\"margin:0\"><article style=\"height:100dvh\"><h2></h2><div></div><div id=\"log\"></div></article>"});
+    if(!file)return route.fulfill({contentType:"text/html",body:"<!doctype html><meta name='viewport' content='width=device-width,initial-scale=1'><body style=\"margin:0\"><article style=\"height:100dvh\"><h2></h2><div></div><div id=\"log\"></div></article>"});
     if(file==="account.css"){await paused;return route.fulfill({contentType:"text/css",body:assets(file)})}
     if(file==="catalog.json")return route.fulfill({contentType:"application/json",body:assets(file)});
     if(file.endsWith(".png"))return route.fulfill({contentType:"image/png",body:assets(file)});
@@ -31,6 +132,11 @@ for(const engine of [chromium,webkit]){
    assert.equal(await page.getByRole("log").isVisible(),false);release();
    const composer=page.locator(".covo-message-input");
    await composer.waitFor();
+   if(tablet){
+    await checkJumps(page,page.getByRole('log'),width);
+    await page.close();
+    continue;
+   }
    assert.equal(await composer.getAttribute('placeholder'),'相手の表示名 にメッセージ');
    const pane=page.locator(".covo-thread-surface > .covo-view");
    await page.evaluate(()=>document.documentElement.style.setProperty("--covo-keyboard-safe-bottom","21px"));
@@ -674,62 +780,7 @@ for(const engine of [chromium,webkit]){
       effect.getTiming().duration,effect.getKeyframes().map(frame=>frame.transform)])),
      [[1000,['translateX(0px)','translateX(-7px)','translateX(6px)','translateX(-4px)','translateX(3px)','translateX(0px)']]]);
    }
-   await page.evaluate(()=>{
-    const host=document.querySelector('#log');
-    const batch=(from,n)=>Array.from({length:n},(_,i)=>({id:'jump-'+(from+i),actor:'peer',name:'相手',mine:false,body:'投稿 '+(from+i),seq:from+i,read:[],likes:[]}));
-    const latest=batch(71,30);
-    latest.at(-1).reply='jump-20';
-    window.lookups=[];
-    const model={direct:false,title:'一般',uid:'qa',me:'qa',room:'navigation',readThrough:100,waiting:false,locked:false,observer:new IntersectionObserver(()=>{}),
-     loadPins:async()=>({entries:[{id:'jump-20',label:'固定された投稿'}]})};
-    const render=(rows,history)=>host.renderThread({...model,rows,history});
-    const history={cursor:'71',searching(){},async seek(id){
-     window.lookups.push(id);
-     render([...batch(6,30),...latest],{...history,cursor:'36'});
-     return true;
-    },async scan(){
-     window.lookups.push('scan');
-     render([...batch(1,70),...latest]);return true;
-    }};
-    render(latest,history);
-   });
-   const atMessage=async id=>page.waitForFunction(id=>{
-    const root=document.querySelector('[data-timeline]').shadowRoot,view=root.querySelector('[role=log]');
-    const target=root.activeElement;
-    if(target?.id!=='next-jump-'+id)return false;
-    const a=view.getBoundingClientRect(),b=target.closest('[data-chat-row]').getBoundingClientRect();
-    return Math.abs(a.top+a.bottom-b.top-b.bottom)<5;
-   },id,{timeout:4000});
-   await log.locator('#next-jump-100 .covo-reply-reference').click();
-   await atMessage(20);
-   await page.getByRole('button',{name:'ピン留め一覧',exact:true}).click();
-   await page.getByRole('button',{name:'固定された投稿'}).click();
-   await atMessage(20);
-   await page.getByRole('button',{name:'復号済みメッセージを検索'}).click();
-   const search=page.getByLabel('メッセージ本文を検索');
-   await search.fill('投稿 45');
-   await page.getByRole('button',{name:/相手.*投稿 45/}).click({timeout:4000});
-   await atMessage(45);
-   assert.deepEqual(await page.evaluate(()=>window.lookups),['jump-20','scan']);
-   const goTo=async n=>{
-    await page.getByRole('button',{name:'復号済みメッセージを検索'}).click();
-    await search.fill('投稿 '+n);
-    await page.getByRole('button',{name:new RegExp('相手.*投稿 '+n+'$')}).click({timeout:4000});
-   };
-   const beforeJump=await log.evaluate(el=>el.scrollTop);
-   await goTo(51);
-   await atMessage(51);
-   assert.ok(await log.evaluate(el=>el.scrollTop)>beforeJump);
-   await goTo(100);
-   await page.waitForFunction(()=>{
-    const root=document.querySelector('[data-timeline]').shadowRoot,view=root.querySelector('[role=log]');
-    return root.activeElement?.id==='next-jump-100'&&view.scrollHeight-view.scrollTop-view.clientHeight<4;
-   },null,{timeout:4000});
-   await goTo(1);
-   await page.waitForFunction(()=>{
-    const root=document.querySelector('[data-timeline]').shadowRoot;
-    return root.activeElement?.id==='next-jump-1'&&root.querySelector('[role=log]').scrollTop<4;
-   },null,{timeout:4000});
+   await checkJumps(page,log,width);
    await page.close();console.log(engine.name(),width,"safe area, timestamps, date overlay, swipe, composer and attachments");
 
   }

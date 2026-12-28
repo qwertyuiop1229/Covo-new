@@ -39,8 +39,12 @@ const revision=candidate?createHash('sha256').update(JSON.stringify(shell)).upda
  .update(candidate.operator.revision).update(version).update(page).update(await readFile('site/account.css'))
  .update(await readFile('site/login.css')).update(await readFile('site/welcome.css')).update(await readFile('full-app/pwa-worker.js')).digest('hex'):null;
 const suffix=revision?'?v='+revision:'';
+// Start only the static imports already needed for the login entry.
+const preloads=complete?[...new Set([...script.matchAll(/(?:from|import)\s*"\.\/(app-[A-Z0-9]{8}\.js)"/g)].map(m=>m[1]))]
+ .map(name=>'<link rel="modulepreload" href="/'+name+'">').join(''):'';
 const html=complete?page.replace('<title>Covo</title>', '<title>Covo</title><meta name="covo-release" content="'+revision+'">'
   +'<meta name="covo-workspace-release" content="'+candidate.workspace.revision+'"><meta name="covo-operator-release" content="'+candidate.operator.revision+'">')
+ .replace('</title>','</title>'+preloads)
  .replace('href="/welcome.css"','href="/welcome.css'+suffix+'"')
  .replace('src="/start.js"','src="/start.js'+suffix+'"').replace(/<a href="https:\/\/covo-talk\.pages\.dev[^]*?<\/a>/,''):page;
 if(complete)assert.ok(html.includes('name="covo-release" content="'+revision+'"')&&html.includes('src="/start.js'+suffix+'"'));

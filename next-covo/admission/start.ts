@@ -27,6 +27,7 @@ import {clearDiagnostics,describeDiagnostic,nameDiagnosticModule,recordDiagnosti
 import {watchReports} from '../../src/security/autoDiagnostics';
 import {withRequestDeadline} from '../../src/services/requestDeadline';
 import {finishUiRecovery,recoverUiAsset,retryUiAsset} from './release-recovery';
+import {releaseAsset} from '../../src/utils/appRelease';
 import {startupLog} from './startup-log';
 
 declare const LOCAL:boolean, TRUSTED_PIN:string, PROTECTED_UI:boolean;
@@ -1013,6 +1014,23 @@ async function chat(u:User,keys:Entry['keys'],key:CryptoKey,agreement:CryptoKey,
   const log=startupLog();
   try{
    const bundled=typeof PROTECTED_UI!=='undefined'&&PROTECTED_UI;
+   // Only public, versioned styles. Keep both stylesheet load gates in
+   // place and never preload authenticated JS, messages or device data.
+   if(bundled){
+    const styles=['/shell.css'];
+    try{
+     const last=JSON.parse(localStorage.getItem('next-last/'+JSON.stringify([u.uid,keys.deviceId]))??'null');
+     if(last?.kind==='dm'||last?.kind==='channel')styles.push('/account.css');
+    }catch{}
+    for(const path of styles){
+     const href=releaseAsset(path);
+     if(document.head.querySelector('link[rel="preload"][href="'+href+'"]'))continue;
+     const link=document.createElement('link');
+     link.rel='preload';link.as='style';link.href=href;
+     link.onerror=()=>link.remove();
+     document.head.append(link);
+    }
+   }
    const body=JSON.stringify({op:'app',...(bundled?{ui:true}:{})});
    let alternate=false;
    const request=async(forceRefresh=false)=>withRequestDeadline(listener.signal,async signal=>{

@@ -21,7 +21,7 @@ async function asset(path){
   const response=await fetch(hosting+'/'+path,{redirect:'error'});
   assert.equal(response.status,200,path);
   assert.equal(response.headers.get('content-security-policy'),headers['Content-Security-Policy'],path);
-  const expectedCache=/^app-[A-Z0-9]{8}\.js$/.test(path)?'private, max-age=604800, immutable':'no-store';
+  const expectedCache=/^(?:app-[A-Z0-9]{8}\.js|(?:admission|welcome|login|account|shell)\.css|covo-splash-mark\.png|start\.js)$/.test(path)?'private, max-age=604800, immutable':'no-store';
   assert.equal(response.headers.get('cache-control'),expectedCache,path);
   cache.set(path,Buffer.from(await response.arrayBuffer()));
  }

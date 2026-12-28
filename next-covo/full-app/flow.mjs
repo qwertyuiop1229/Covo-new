@@ -1775,8 +1775,10 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
     assert.ok(legacyResponse);
    }finally{await mail.unroute(endpoint,omitHistory)}
    const connects=mail.waitForEvent('websocket',{predicate:socket=>socket.url().endsWith('/watch')});
-   const restore=await measureChatOpen(mail,'server',()=>mail.reload(),original);
-   assert.deepEqual(restore.calls,['guild/show+history']);
+   const restore=await measureChatOpen(mail,'server-resume',()=>mail.reload(),original);
+   console.log('startup restore',JSON.stringify(restore));
+   assert.deepEqual(restore.calls,['list','list+guild/show+history']);
+   await mail.locator('[data-covo-splash]').waitFor({state:'hidden'});
    const watch=await connects;
    const delta=watch.waitForEvent('framereceived',{predicate:frame=>{
     try{return !!JSON.parse(frame.payload)?.row?.box}catch{return false}
