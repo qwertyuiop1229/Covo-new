@@ -318,6 +318,7 @@ function HistoryGap({page}:{page:Gap}){
  },[page.cursor,failed]);
  return <div ref={ref} className="covo-history-start">{failed?<button type="button" onClick={()=>setFailed(false)}>履歴を再試行</button>:'前後のメッセージを取得中…'}</div>;
 }
+const searchText=(row:Row)=>row.body;
 function Thread({m,painted}:{m:Model,painted:()=>void}){
  const [queuePreview]=useState(createAutomaticPreviews);
  const [imageCache]=useState(createImagePreviewCache);
@@ -630,7 +631,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
    {!m.direct&&<button type="button" aria-label="メンバーリストを表示または非表示" className="covo-icon" onClick={e=>e.currentTarget.dispatchEvent(new CustomEvent('covo-members',{bubbles:true,composed:true}))}><Users size={20}/></button>}
    {!m.direct&&<button className="covo-icon" aria-label="メンバー管理" onClick={()=>m.nav?.('メンバー管理')}><Settings2 size={18}/></button>}
    {m.manage&&<button className="covo-icon" aria-label="サーバーの絵文字とスタンプ" onClick={()=>edit("emoji")}><SmilePlus size={18}/></button>}
-   <SecureMessageSearch history={m.history} messages={rows.map(r=>({...r,text:r.body}))} author={r=>r.name} jump={jump}/>
+   <SecureMessageSearch history={m.history} messages={rows} messageText={searchText} author={r=>r.name} jump={jump}/>
    {(m.direct||m.loadPins)&&<SecurePins pins={rows.filter(r=>r.pinned).reverse().map(r=>({id:r.id,label:r.name+' · '+r.body}))}
     load={m.loadPins} canJump={id=>byId.has(id)||!!m.history} jump={jump}/>}
   </header>

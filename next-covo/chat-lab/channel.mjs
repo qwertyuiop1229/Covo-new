@@ -203,8 +203,18 @@ export async function channel(store,notify,s,p){
   }
   return {...row,readers:[...readers]};
  });
+ // Older clients still receive a public key on every row.
+ let scanKeys;
+ if(cmd==='history'&&p.scan===true&&p.compactKeys===true&&readable.length){
+  const keys=Object.fromEntries(readable.map(row=>[row.device,row.pub]));
+  const repeatedBytes=readable.reduce((sum,row)=>sum+9+row.pub.length,0);
+  if(JSON.stringify(keys).length+12<repeatedBytes){
+   scanKeys=keys;
+   for(const row of readable)delete row.pub;
+  }
+ }
  const cursors=positions?[...latest.values()]:undefined;
  const target=seek&&readable.find(row=>row.id===p.around);
  const contextEnd=target?Math.min(before,target.seq+16):undefined;
- return {contextEnd,rights,guildRevision,cursors,epoch,since,role,remaining:me.remaining,revision,reset,roster:epoch===p.epoch?undefined:roster,poolJoin:cmd==='history'&&epoch!==p.epoch?true:undefined,page:readable,first:page[0]?.seq,last,more:rows.length>limit};
+ return {scanKeys,contextEnd,rights,guildRevision,cursors,epoch,since,role,remaining:me.remaining,revision,reset,roster:epoch===p.epoch?undefined:roster,poolJoin:cmd==='history'&&epoch!==p.epoch?true:undefined,page:readable,first:page[0]?.seq,last,more:rows.length>limit};
 }

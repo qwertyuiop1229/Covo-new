@@ -13,7 +13,7 @@ import {readFileSync} from 'node:fs';
 import {isolated} from './fixture.mjs';
 import {dispatch} from './direct-core.mjs';
 import {registerChannelKey} from './channel.mjs';
-import {sealPost,openPost} from './channel-crypto.mjs';
+import {sealPost,openPost,postKeyCache} from './channel-crypto.mjs';
 import {encode} from '../../src/crypto/deviceKeys.ts';
 const src=name=>readFileSync(name+'.sql','utf8');
 const room='srv/'+crypto.randomUUID();
@@ -690,6 +690,38 @@ await isolated(async(store,mf,restart)=>{
  assert.equal(forward.more,true);
  assert.equal(await b.open(forward.page[0]),'page 0');
  assert.equal(await b.open(forward.page.at(-1)),'page 29');
+ const plainScan=await api(a,'history',{...history,since:recent.since,scan:true});
+ const compactScan=await api(a,'history',{...history,since:recent.since,scan:true,compactKeys:true});
+ assert.ok(plainScan.page.length>=32);
+ assert.deepEqual(compactScan.page.map(row=>({...row,pub:compactScan.scanKeys[row.device]})),plainScan.page);
+ const bytes=value=>Buffer.byteLength(JSON.stringify(value));
+ assert.ok(bytes(compactScan)<bytes(plainScan));
+ console.log('scan response bytes',bytes(plainScan),bytes(compactScan),'rows',compactScan.page.length);
+ {
+  const subtle=crypto.subtle;
+  const importKey=subtle.importKey, decrypt=subtle.decrypt;
+  let imports=0,decryptions=0;
+  subtle.importKey=function(...args){if(args[0]==='spki')imports++;return importKey.apply(this,args)};
+  subtle.decrypt=function(...args){decryptions++;return decrypt.apply(this,args)};
+  try{
+   const pages=[];
+   for(const cached of [false,true]){
+    imports=decryptions=0;
+    const keys=cached?postKeyCache():undefined;
+    const start=performance.now();
+    const text=[];
+    const width=cached?8:plainScan.page.length;
+    for(let offset=0;offset<plainScan.page.length;offset+=width){
+     text.push(...await Promise.all(plainScan.page.slice(offset,offset+width).map(row=>openPost(room,row,a.keys,a.agreement,keys))));
+    }
+    console.log('search decode',cached,{imports,decryptions,ms:Math.round(performance.now()-start)});
+    pages.push({text,imports,decryptions});
+   }
+   assert.deepEqual(pages[0].text,pages[1].text);
+   assert.equal(pages[0].decryptions,pages[1].decryptions);
+   assert.ok(pages[0].imports>pages[1].imports);
+  }finally{subtle.importKey=importKey;subtle.decrypt=decrypt}
+ }
  const {coverHistory}=await import('./channel-ui.mjs');
  const gaps=coverHistory([[0,900]],120,150);
  assert.deepEqual(gaps,[[150,900],[0,120]]);
@@ -720,9 +752,14 @@ await isolated(async(store,mf,restart)=>{
    assert.equal(requests.length,1);
    assert.equal(ui.historyRequest(room).after,tail.last);
    const {scan}=model.history;
+   const cancelled=new AbortController();
+   cancelled.abort();
+   assert.equal(await scan(cancelled.signal),true);
+   assert.equal(requests.length,1);
    assert.equal(await scan(),true);
    assert.equal(await scan(),true);
    assert.equal(requests.length,2);
+   assert.equal(requests.at(-1).compactKeys,true);
    assert.equal(model.history,undefined);
    assert.deepEqual(model.rows.map(r=>r.body),Array.from({length:32},(_,i)=>'page '+i));
    ui.close();

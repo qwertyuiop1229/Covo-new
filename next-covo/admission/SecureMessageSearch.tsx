@@ -1,17 +1,17 @@
 import { Search, X } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useMemo, useId, useRef, useState } from 'react';
 import { ChatEmojiText, stickerEmoji } from './ChatEmojiPicker';
-import { searchDecryptedMessages } from '../../src/utils/messageSearch';
+import { searchMessagePage } from '../../src/utils/messageSearch';
 
 interface Message {
   id: string;
-  text: string;
+  text?: string;
 }
 
 export type HistorySource = {
   cursor: string;
   seek(id:string): Promise<boolean>;
-  scan(): Promise<boolean>;
+  scan(signal?:AbortSignal): Promise<boolean>;
   searching(active:boolean):void;
 };
 
@@ -19,10 +19,13 @@ interface Props<T extends Message> {
   history?: HistorySource;
   messages: readonly T[];
   author: (message: T) => string;
+  messageText?: (message:T)=>string;
   jump: (id: string) => void;
 }
 
-export function SecureMessageSearch<T extends Message>({ messages, author, jump, history }: Props<T>) {
+const defaultText=(message:Message)=>message.text??'';
+
+export function SecureMessageSearch<T extends Message>({ messages, author, jump, history, messageText=defaultText }: Props<T>) {
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
@@ -33,10 +36,10 @@ export function SecureMessageSearch<T extends Message>({ messages, author, jump,
   const [settled, setSettled] = useState('');
   const [composing,setComposing] = useState(false);
   const hasQuery = Boolean(query.normalize('NFKC').trim());
-  const matches = hasQuery ? searchDecryptedMessages(messages.map((message) => {
-    const emoji = stickerEmoji(message.text);
-    return emoji ? { ...message, text: emoji } : message;
-  }), query) : [];
+  const {count,matches}=useMemo(()=>searchMessagePage(messages,query,limit,message=>{
+    const text=messageText(message);
+    return stickerEmoji(text)||text;
+  }),[messages,query,limit,messageText]);
 
   useEffect(() => {
     setFailed(false);
@@ -46,7 +49,7 @@ export function SecureMessageSearch<T extends Message>({ messages, author, jump,
   }, [open,query,composing,hasQuery]);
   // Look only as far as needed for the visible result page. The room queue
   // rechecks the cursor if scrolling or another lookup already filled it.
-  const more = !!history && hasQuery && matches.length < limit;
+  const more = !!history && hasQuery && count < limit;
   useEffect(() => {
     if (!open || !hasQuery || !history) return;
     history.searching(true);
@@ -54,9 +57,11 @@ export function SecureMessageSearch<T extends Message>({ messages, author, jump,
   }, [open,hasQuery,!!history]);
   useEffect(() => {
     if (!open || !history || !more || failed || settled!==query || composing) return;
-    let active=true;
-    history.scan().catch(()=>false).then(ok=>{if(active&&!ok)setFailed(true)});
-    return ()=>{active=false};
+    const request=new AbortController();
+    history.scan(request.signal).catch(()=>false).then(ok=>{
+      if(!request.signal.aborted&&!ok)setFailed(true);
+    });
+    return ()=>request.abort();
   },[open,history?.cursor,more,failed,settled,query,composing]);
 
   useEffect(() => {
@@ -100,22 +105,22 @@ export function SecureMessageSearch<T extends Message>({ messages, author, jump,
           <p className="text-xs text-[var(--dc-text-muted)]">検索語は送信せず、この端末で検索</p>
           {hasQuery && (
             <>
-              <p role="status" className="text-xs text-[var(--dc-text-secondary)]">{matches.length}件{more&&!failed?' · 過去の履歴を検索中…':''}</p>
+              <p role="status" className="text-xs text-[var(--dc-text-secondary)]">{count}件{more&&!failed?' · 過去の履歴を検索中…':''}</p>
               {failed&&more&&<button type="button" className="covo-secondary" onClick={()=>setFailed(false)}>検索を再試行</button>}
               <ul key={query} className="min-h-0 max-h-[min(42dvh,24rem)] space-y-1 overflow-y-auto overscroll-contain" onScroll={(event) => {
                 const el = event.currentTarget;
-                if ((limit < matches.length || history && !more) && el.scrollHeight - el.scrollTop - el.clientHeight < 160) setLimit(limit + 20);
+                if ((limit < count || history && !more) && el.scrollHeight - el.scrollTop - el.clientHeight < 160) setLimit(limit + 20);
               }}>
-                {matches.slice(0, limit).map((message) => (
+                {matches.map((message) => (
                   <li key={message.id}>
                     <button type="button" onClick={() => { close(); jump(message.id); }}
                       className="block w-full min-w-0 rounded-lg px-3 py-2 text-left hover:bg-[var(--dc-bg-modifier-hover)]">
                       <span className="block truncate text-xs font-semibold"><ChatEmojiText text={author(message)} inline /></span>
-                      <span className="line-clamp-3 break-words text-sm"><ChatEmojiText text={message.text} inline /></span>
+                      <span className="line-clamp-3 break-words text-sm"><ChatEmojiText text={messageText(message)} inline /></span>
                     </button>
                   </li>
                 ))}
-                {(limit < matches.length || history && !more) && <li><button type="button" className="covo-secondary min-h-11 w-full"
+                {(limit < count || history && !more) && <li><button type="button" className="covo-secondary min-h-11 w-full"
                   onClick={() => setLimit(limit + 20)}>さらに表示</button></li>}
               </ul>
             </>

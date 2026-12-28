@@ -30,12 +30,24 @@ export async function sealPost(room,epoch,roster,keys,sign,message,reply='',id=c
  post.sig=await sign(bytes([...context,post.body]));
  return post;
 }
-export async function openPost(room,e,keys,agreement){
+const verificationKey=spki=>crypto.subtle.importKey('spki',decode(spki),{name:'ECDSA',namedCurve:'P-256'},false,['verify']);
+export function postKeyCache(){
+ const senders=new Map();
+ let recipient;
+ return {
+  sender(spki){
+   if(!senders.has(spki))senders.set(spki,verificationKey(spki));
+   return senders.get(spki);
+  },
+  recipient(spki){return recipient??=publicKey(spki)}
+ };
+}
+export async function openPost(room,e,keys,agreement,cache){
  const context=metadata(room,e);
- const pub=await crypto.subtle.importKey('spki',decode(e.pub),{name:'ECDSA',namedCurve:'P-256'},false,['verify']);
+ const pub=await (cache?cache.sender(e.pub):verificationKey(e.pub));
  if(!await crypto.subtle.verify(alg,pub,decode(e.sig),bytes([...context,e.body])))throw Error('signature');
  const box=decode(e.box);
- const recipientKey={privateKey:agreement,publicKey:await publicKey(keys.agreementPublicKey)};
+ const recipientKey={privateKey:agreement,publicKey:await (cache?cache.recipient(keys.agreementPublicKey):publicKey(keys.agreementPublicKey))};
  const receiver=await suite.createRecipientContext({recipientKey,enc:box.slice(0,65),info});
  const raw=await receiver.open(box.slice(65),bytes([...context,keys.uid,keys.deviceId]));
  const content=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['decrypt']);

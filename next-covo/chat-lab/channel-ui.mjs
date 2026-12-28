@@ -3,7 +3,7 @@ import {prepareChannel} from './channel-auto.mjs';
 import {sender,downloadFor,attachmentPicker,attachmentView,upload} from './channel-file-ui.mjs';
 import {fileInfo,label} from './media-file.mjs';
 import {changes} from './channel-window.mjs';
-import {sealPost,openPost} from './channel-crypto.mjs';
+import {sealPost,openPost,postKeyCache} from './channel-crypto.mjs';
 export function applyReceipt(lines,c,epoch){
  for(const line of lines){
   // A later snapshot can advance an already rendered row even if its
@@ -205,7 +205,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
   if(state?.room!==room){close();state={room,local,lines:[],readCursors:new Map(),after:0,seen:0,sent:0}}
   const s=state;
   const seen=initialHistory?initialSeen:(!edit&&!before&&!delta)?pending(s):undefined;
-  let result=initialHistory??(delta?{revision:s.revision,epoch:s.epoch,since:s.since,role:s.role,page:[delta.row],last:delta.row.seq}:await call('channel',{room,push:true,seen,cursors:Date.now()>=(s.nextCursors??0),cmd:post?'publish':'history',client,post,...edit,revision:s.revision,epoch:s.epoch,since:s.since,after:before?0:s.after,before,around,floor,scan,forward}));
+  let result=initialHistory??(delta?{revision:s.revision,epoch:s.epoch,since:s.since,role:s.role,page:[delta.row],last:delta.row.seq}:await call('channel',{room,push:true,seen,cursors:Date.now()>=(s.nextCursors??0),cmd:post?'publish':'history',client,post,...edit,revision:s.revision,epoch:s.epoch,since:s.since,after:before?0:s.after,before,around,floor,scan,compactKeys:scan===true||undefined,forward}));
   if(!live()||state!==s)return;
   if(!delta&&!before&&!post&&!edit)s.refreshOnFocus=false;
   if(!delta){
@@ -262,12 +262,20 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
    else queue.reset();
   }
   const known=before?new Set(s.lines.map(line=>line.id)):null;
-  const lines=await Promise.all(result.page.filter(row=>!known?.has(row.id)).map(async row=>{
-   let body,valid=true;
-   try{body=await openPost(room,row,keys,agreement)}
-   catch{valid=false;body='この投稿を確認できませんでした。'}
-   return {valid,actor:row.uid,posted:row.posted,batch:fileInfo(body)?.batch,epoch:row.epoch,read:new Set(row.readers),version:row.likes_version??0,masks:JSON.parse(row.likes||'[]'),likes:new Set(JSON.parse(row.likes||'[]').filter(([,mask])=>mask&2).map(([name])=>name)),reply:row.reply,seq:row.seq,id:row.id,pinned:!!row.pinned,name:row.name,mine:row.uid===keys.uid,body:label(body),payload:fileInfo(body)?body:null};
-  }));
+  const pendingRows=result.page.filter(row=>!known?.has(row.id));
+  const lines=[];
+  const keyCache=postKeyCache();
+  // Bound simultaneous ciphertext and decompression buffers per page.
+  for(let start=0;start<pendingRows.length;start+=8){
+   if(!live()||state!==s)return;
+   const batch=await Promise.all(pendingRows.slice(start,start+8).map(async row=>{
+    let body,valid=true;
+    try{body=await openPost(room,result.scanKeys?{...row,pub:result.scanKeys[row.device]}:row,keys,agreement,keyCache)}
+    catch{valid=false;body='この投稿を確認できませんでした。'}
+    return {valid,actor:row.uid,posted:row.posted,batch:fileInfo(body)?.batch,epoch:row.epoch,read:new Set(row.readers),version:row.likes_version??0,masks:JSON.parse(row.likes||'[]'),likes:new Set(JSON.parse(row.likes||'[]').filter(([,mask])=>mask&2).map(([name])=>name)),reply:row.reply,seq:row.seq,id:row.id,pinned:!!row.pinned,name:row.name,mine:row.uid===keys.uid,body:label(body),payload:fileInfo(body)?body:null};
+   }));
+   lines.push(...batch);
+  }
   if(!live()||state!==s)return;
   const append=!before&&s.after>0;
   if(!append){
@@ -370,7 +378,8 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
     const me=panel.closest('[data-handle]')?.dataset.handle;
     const edge=s.first;
     const revision=s.revision;
-    const page=([floor,before],scan=false,forward=false)=>act(()=>{
+    const page=([floor,before],scan=false,forward=false,signal)=>act(()=>{
+     if(signal?.aborted)return true;
      if(s.revision!==revision||s.epoch!==epoch)return false;
      if(!s.gaps.some(([lo,hi])=>lo===floor&&hi===before))return true;
      return load(room,{before,floor,scan,forward});
@@ -380,8 +389,9 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
      const next=s.lines.find(line=>line.seq>=gap[1]);
      if(next)gaps.set(next.id,{cursor:gap.join("/"),load:page(gap),forward:page(gap,false,true)});
     }
-    const history=s.gaps.length?{
-     cursor:s.gaps[0].join('/'),scan:page(s.gaps[0],true),
+    const searchGap=s.gaps[0];
+    const history=searchGap?{
+     cursor:searchGap.join('/'),scan:signal=>page(searchGap,true,false,signal)(),
      seek:id=>act(async()=>{
       if(s.revision!==revision||s.epoch!==epoch)return false;
       if(!s.lines.some(line=>line.id===id)&&s.gaps.length)
