@@ -813,3 +813,26 @@ for(const total of [60,300]){
   console.log('cold permission revoke with 12 refreshed views',JSON.stringify({total,...revoked}));
  }finally{Date.now=realNow}
 }
+
+{
+ const time=Date.now();
+ const viewers=Array.from({length:60},(_,i)=>socket({uid:'fanout-'+i,friends:i===59?[]:['fanout-source'],presenceHistory:i<30}));
+ const source=socket({uid:'fanout-source',friends:viewers.map(w=>w.session.uid),presenceLease:true,
+  presenceStatus:'online',presenceAt:time-presenceLease,presenceUntil:time});
+ const instance=new DirectSignals({...signals.state,getWebSockets:()=>[source,...viewers]},{});
+ instance._inbox={remind:async()=>{}};
+ const stringify=JSON.stringify;
+ let encoded=0;
+ JSON.stringify=function(value,...args){
+  if(value?.uid==='fanout-source'&&value.status==='offline')encoded++;
+  return stringify(value,...args);
+ };
+ try{await instance.alarm()}finally{JSON.stringify=stringify}
+ const delivered=viewers.flatMap(w=>w.messages);
+ assert.equal(delivered.length,59);
+ assert.equal(encoded,2);
+ assert.ok(viewers.slice(0,30).every(ws=>ws.messages[0].lastSeen===Math.floor(time/1000)));
+ assert.ok(viewers.slice(30,59).every(ws=>!Object.hasOwn(ws.messages[0],'lastSeen')));
+ assert.deepEqual(viewers[59].messages,[]);
+ console.log('cold offline fanout encodes 2 payloads for 59 authorized recipients; state and privacy retained');
+}

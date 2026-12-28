@@ -193,7 +193,7 @@ export class DirectSignals{
   return seen;
  }
  sentPresence=new WeakMap();
- sendPresenceDelta(ws,uid,status,until,lastSeen,now){
+ sendPresenceDelta(ws,uid,status,until,lastSeen,now,payloads){
   const delivered=this.sentPresence.get(ws)??new Map();
   const previous=delivered.get(uid);
   // TTL travels in seconds. Compare against the last sent deadline so that
@@ -201,8 +201,14 @@ export class DirectSignals{
   if(previous?.status===status&&(status==='offline'?
    (lastSeen??-1)<=(previous.lastSeen??-1):previous.until>now+1000&&Math.abs(previous.until-until)<1000))return;
   try{
-   ws.send(JSON.stringify({presence:[],uid,status,connected:status!=='offline',
-    ttl:Math.ceil(Math.max(0,until-now)/1000),lastSeen}));
+   const ttl=Math.ceil(Math.max(0,until-now)/1000);
+   const key=status+':'+ttl+':'+(lastSeen??'');
+   let payload=payloads?.get(key);
+   if(payload===undefined){
+    payload=JSON.stringify({presence:[],uid,status,connected:status!=='offline',ttl,lastSeen});
+    payloads?.set(key,payload);
+   }
+   ws.send(payload);
   }catch{return}
   // Keep the last delivered state on this socket. A new or hibernated
   // connection can safely receive an extra event.
@@ -263,7 +269,7 @@ export class DirectSignals{
     }
    }
   }
-  const states=new Map();
+  const states=new Map(),payloads=new Map();
   for(const [w,b] of peers){
    let visible=states.get(b.uid);
    if(!visible){
@@ -277,7 +283,7 @@ export class DirectSignals{
     visible={status,until:remaining?now+remaining:0};
     states.set(b.uid,visible);
    }
-   this.sendPresenceDelta(w,a.uid,visible.status,visible.until,b.presenceHistory?seen:undefined,now);
+   this.sendPresenceDelta(w,a.uid,visible.status,visible.until,b.presenceHistory?seen:undefined,now,payloads);
   }
  }
  async fetch(req){

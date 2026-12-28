@@ -6,7 +6,7 @@ import {changes} from './channel-window.mjs';
 import {sealPost,openPost} from './channel-crypto.mjs';
 export function applyReceipt(lines,c,epoch){
  for(const line of lines){
-  if(line.seq<=c.seen&&line.epoch===epoch&&(c.actorUid?line.actor!==c.actorUid:line.name!==c.actor))line.read.add(c.actor);
+  if((!c.snapshot||!line.receiptsConfirmed)&&line.seq<=c.seen&&line.epoch===epoch&&(c.actorUid?line.actor!==c.actorUid:line.name!==c.actor))line.read.add(c.actor);
  }
 }
 export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=()=>({}),local,leave,call:request,client,keys,agreement,sign,live,run,chat,hint,form,action}){
@@ -241,7 +241,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
    let body,valid=true;
    try{body=await openPost(room,row,keys,agreement)}
    catch{valid=false;body='この投稿を確認できませんでした。'}
-   return {valid,actor:row.uid,posted:row.posted,batch:fileInfo(body)?.batch,epoch:row.epoch,read:new Set(),version:row.likes_version??0,masks:JSON.parse(row.likes||'[]'),likes:new Set(JSON.parse(row.likes||'[]').filter(([,mask])=>mask&2).map(([name])=>name)),reply:row.reply,seq:row.seq,id:row.id,pinned:!!row.pinned,name:row.name,mine:row.uid===keys.uid,body:label(body),payload:fileInfo(body)?body:null};
+   return {valid,actor:row.uid,posted:row.posted,batch:fileInfo(body)?.batch,epoch:row.epoch,read:new Set(row.readers),receiptsConfirmed:Array.isArray(row.readers),version:row.likes_version??0,masks:JSON.parse(row.likes||'[]'),likes:new Set(JSON.parse(row.likes||'[]').filter(([,mask])=>mask&2).map(([name])=>name)),reply:row.reply,seq:row.seq,id:row.id,pinned:!!row.pinned,name:row.name,mine:row.uid===keys.uid,body:label(body),payload:fileInfo(body)?body:null};
   }));
   if(!live()||state!==s)return;
   const append=!before&&s.after>0;

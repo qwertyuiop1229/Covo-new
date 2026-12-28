@@ -137,15 +137,17 @@ export async function channel(store,notify,s,p){
  const reset=p.revision!==undefined&&(revision!==p.revision||p.epoch!==epoch);
  const after=cmd!=='pins'&&!reset&&p.since===since&&Number.isSafeInteger(p.after)&&p.after>0?p.after:0;
  const before=!reset&&!after&&p.since===since&&Number.isSafeInteger(p.before)&&p.before>0?p.before:0;
- const historySql=`SELECT (SELECT json_group_array(json_array(lh.name,l.mask)) FROM channel_likes l JOIN handles lh ON lh.uid=l.uid WHERE l.room=t.room AND l.seq=t.seq) likes,t.posted,t.likes_version,t.seq,t.reply,t.pinned,t.id,t.device,t.body,t.epoch,t.sig,k.pub,k.uid,h.name,json_extract(t.boxes,?) box
+ const historySql=`SELECT (SELECT json_group_array(json_array(lh.name,l.mask)) FROM channel_likes l JOIN handles lh ON lh.uid=l.uid WHERE l.room=t.room AND l.seq=t.seq) likes,t.posted,t.likes_version,t.seq,t.reply,t.pinned,t.id,t.device,t.body,t.epoch,t.sig,k.pub,k.uid,h.name,json_extract(t.boxes,?) box${cmd==='pins'?'':",CASE WHEN k.uid=? THEN t.boxes END receiptBoxes"}
   FROM channel_posts t JOIN channel_keys k ON k.device=t.device JOIN handles h ON h.uid=k.uid
   WHERE t.room=? ${cmd==='pins'?"AND t.pinned=1 AND json_extract(t.boxes,?1) IS NOT NULL":''} AND t.body<>'' AND t.epoch>=? AND t.seq${after?'>':'<'}? AND EXISTS(${access} AND epoch=? AND since=?)
   ORDER BY t.seq ${after?'ASC':'DESC'} LIMIT ${after?81:31}`;
- const historyArgs=['$."'+device+'"',room,since,after||before||Number.MAX_SAFE_INTEGER,...self,epoch,since];
- const cursorSql=`SELECT uid,name,seq,observed epoch FROM channel_seen s
-   WHERE s.room=? AND observed>=? AND (observed=? OR EXISTS(SELECT 1 FROM channel_posts t WHERE t.room=s.room AND t.seq=s.seq AND t.body<>'' AND json_extract(t.boxes,?) IS NOT NULL))
-   AND EXISTS(${access} AND epoch=?)`;
- const cursorArgs=[room,since,epoch,'$."'+device+'"',...self,epoch];
+ const historyArgs=['$."'+device+'"',...(cmd==='pins'?[]:[uid]),room,since,after||before||Number.MAX_SAFE_INTEGER,...self,epoch,since];
+ const cursorSql=`SELECT s.uid,h.name,s.seq,s.observed epoch,s.device,s.since,
+   (s.observed=? OR EXISTS(SELECT 1 FROM channel_posts t WHERE t.room=s.room AND t.seq=s.seq AND t.body<>'' AND json_extract(t.boxes,?) IS NOT NULL)) visible
+   FROM channel_seen s JOIN members m ON m.room=s.room AND m.uid=s.uid AND m.since=s.since AND m.role NOT IN ('out','ban')
+   JOIN handles h ON h.uid=s.uid JOIN users u ON u.uid=s.uid AND u.disabled=0
+   WHERE s.room=? AND s.observed>=? AND EXISTS(${access} AND epoch=?)`;
+ const cursorArgs=[epoch,'$."'+device+'"',room,since,...self,epoch];
  let rows,positions,rights,guildRevision;
  if(cmd==='history'){
   const q=(sql,...args)=>store.db.prepare(sql).bind(...args);
@@ -173,10 +175,23 @@ export async function channel(store,notify,s,p){
  }
  // At most 30 x 6 rows. Preserve separate permission epochs without a D1 temp sort.
  const latest=new Map();
- for(const row of positions??[]){
-  const k=row.uid+':'+row.epoch;
-  if((latest.get(k)?.seq??-1)<row.seq)latest.set(k,row);
+ for(const {uid:reader,name,seq,epoch:observed,visible} of positions??[]){
+  if(!visible)continue;
+  const k=reader+':'+observed;
+  if((latest.get(k)?.seq??-1)<seq)latest.set(k,{uid:reader,name,seq,epoch:observed});
  }
+ const readable=page.filter(row=>row.box).map(({receiptBoxes,...row})=>{
+  if(!receiptBoxes||!positions)return row;
+  const boxes=JSON.parse(receiptBoxes);
+  // A later read position covers an older post only if the same reader
+  // device received an envelope for that post during its current membership.
+  const readers=new Set();
+  for(const reader of positions){
+   if(reader.uid!==uid&&reader.seq>=row.seq&&reader.since<=row.epoch&&Object.hasOwn(boxes,reader.device))
+    readers.add(reader.name);
+  }
+  return {...row,readers:[...readers]};
+ });
  const cursors=positions?[...latest.values()]:undefined;
- return {rights,guildRevision,cursors,epoch,since,role,remaining:me.remaining,revision,reset,roster:epoch===p.epoch?undefined:roster,poolJoin:cmd==='history'&&epoch!==p.epoch?true:undefined,page:page.filter(x=>x.box),first:page[0]?.seq,last,more:rows.length>limit};
+ return {rights,guildRevision,cursors,epoch,since,role,remaining:me.remaining,revision,reset,roster:epoch===p.epoch?undefined:roster,poolJoin:cmd==='history'&&epoch!==p.epoch?true:undefined,page:readable,first:page[0]?.seq,last,more:rows.length>limit};
 }
