@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+const APP_ID: &str = "dev.covo.lab.tauri";
+#[path = "../../native/notice.rs"]
 mod notice;
-use serde_json::{json, Value};
+use serde_json::json;
 use std::{sync::Mutex, time::Instant};
 use tauri::{
     menu::{Menu, MenuItem},
@@ -37,31 +39,8 @@ fn lab_ready(
         let app = window.app_handle().clone();
         let mode = mode.clone();
         std::thread::spawn(move || {
-            let check = || -> windows::core::Result<Value> {
-                use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
-                unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
-                let before = notice::history()?;
-                if mode == "restart" {
-                    notice::clear()?;
-                    let after = notice::wait(&[])?;
-                    return Ok(
-                        json!({"before":before,"after":after,"ok":before==["D"] && after.is_empty()}),
-                    );
-                }
-                notice::clear()?;
-                let _a = notice::show("A", true, || {})?;
-                let _b = notice::show("B", true, || {})?;
-                let _d = notice::show("D", true, || {})?;
-                let sent = notice::wait(&["A", "B", "D"])?;
-                notice::remove("B")?;
-                let removed = notice::wait(&["A", "D"])?;
-                notice::remove("A")?;
-                let read = notice::wait(&["D"])?;
-                Ok(
-                    json!({"sent":sent,"removed":removed,"read":read,"ok":sent==["A","B","D"] && removed==["A","D"] && read==["D"]}),
-                )
-            };
-            let snapshot = check().unwrap_or_else(|e| json!({"ok":false,"error":e.to_string()}));
+            let snapshot =
+                notice::probe(&mode).unwrap_or_else(|e| json!({"ok":false,"error":e.to_string()}));
             let ok = snapshot["ok"] == true && events == 50 && tabs == 9;
             let result = json!({"events":events,"tabs":tabs,"rendered_ms":elapsed,"history":snapshot,"ok":ok});
             let path = std::env::temp_dir().join(format!(

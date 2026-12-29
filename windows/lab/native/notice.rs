@@ -6,7 +6,8 @@ use windows::{
     UI::Notifications::{ToastNotification, ToastNotificationManager as Toast},
 };
 
-const ID: &str = "dev.covo.lab.tauri";
+use crate::APP_ID as ID;
+use serde_json::{json, Value};
 const GROUP: &str = "qa54";
 pub fn show(
     tag: &'static str,
@@ -15,7 +16,7 @@ pub fn show(
 ) -> Result<ToastNotification> {
     let xml = XmlDocument::new()?;
     xml.LoadXml(&HSTRING::from(format!(
-        r#"<toast launch="{}"><visual><binding template="ToastGeneric"><text>Covo Tauri Lab</text><text>通知の同期テスト {}</text></binding></visual><audio silent="true"/></toast>"#,
+        r#"<toast launch="{}"><visual><binding template="ToastGeneric"><text>Covo Lab</text><text>通知の同期テスト {}</text></binding></visual><audio silent="true"/></toast>"#,
         tag,tag
     )))?;
     let toast = ToastNotification::CreateToastNotification(&xml)?;
@@ -58,4 +59,27 @@ pub fn wait(tags: &[&str]) -> Result<Vec<String>> {
         sleep(Duration::from_millis(100));
     }
     history()
+}
+
+pub fn probe(mode: &str) -> Result<Value> {
+    use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
+    unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
+    let before = history()?;
+    if mode == "restart" {
+        clear()?;
+        let after = wait(&[])?;
+        return Ok(json!({"before":before,"after":after,"ok":before==["D"] && after.is_empty()}));
+    }
+    clear()?;
+    let _a = show("A", true, || {})?;
+    let _b = show("B", true, || {})?;
+    let _d = show("D", true, || {})?;
+    let sent = wait(&["A", "B", "D"])?;
+    remove("B")?;
+    let removed = wait(&["A", "D"])?;
+    remove("A")?;
+    let read = wait(&["D"])?;
+    Ok(
+        json!({"sent":sent,"removed":removed,"read":read,"ok":sent==["A","B","D"] && removed==["A","D"] && read==["D"]}),
+    )
 }
