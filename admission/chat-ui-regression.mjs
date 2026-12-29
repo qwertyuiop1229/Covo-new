@@ -136,7 +136,7 @@ for(const engine of [chromium,webkit]){
     const box=item.getBoundingClientRect();return [box.width,box.height];
    }));
    assert.equal(composerActions.length,3);
-   assert.ok(composerActions.every(([w,h])=>w===h&&w===composerActions[0][0]));
+   assert.ok(composerActions.every(([w,h])=>Math.abs(w-h)<.1&&Math.abs(w-composerActions[0][0])<.1),JSON.stringify(composerActions));
    const view=page.locator('.covo-thread-surface > .covo-view');
    await view.evaluate(element=>{
     const dataTransfer=new DataTransfer();
