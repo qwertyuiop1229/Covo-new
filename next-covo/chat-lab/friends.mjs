@@ -1263,7 +1263,10 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    }}}
  }
  let background;
- const stop=()=>{updatePresence(true);clearTimeout(presenceTimer);clearTimeout(background);clearTimeout(reconnect);reconnect=undefined;stream?.abort();stream=null;clearPresence()};
+ const stop=event=>{
+  if(event?.type==='offline')servers.pauseReceipts();
+  updatePresence(true);clearTimeout(presenceTimer);clearTimeout(background);clearTimeout(reconnect);reconnect=undefined;stream?.abort();stream=null;clearPresence();
+ };
  const visibility=()=>{
   expirePresence();
   syncFocus();

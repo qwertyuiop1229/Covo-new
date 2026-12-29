@@ -146,8 +146,15 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
   }
   scheduleReceipt(s);
  }
+ // Keep the cursor for the first authorized history request on reconnect.
+ // An old timer must not send a standalone receipt as the network returns.
+ function pauseReceipts(){
+  if(!state)return;
+  clearTimeout(state.flush);state.flush=null;
+  clearTimeout(state.tail);state.tail=null;
+ }
  function scheduleReceipt(s){
-  if(s.flush||!pending(s))return;
+  if(s.flush||!pending(s)||navigator.onLine===false)return;
   const own=s.roster.filter(x=>x.uid===keys.uid);
   const rank=own.findIndex(x=>x.device===keys.deviceId);
   const previous=own.findIndex(x=>x.device===s.lastAckDevice);
@@ -528,6 +535,6 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
    }
   },1250);
   return true;
- },cancelTyping:room=>{if(state?.room===room){clearTimeout(state.typingTimer);state.typingUntil=0}},confirmSibling,resumeReceipts,starting,prepare,push,load,close,historyRequest,changed:queue.changed};
+ },cancelTyping:room=>{if(state?.room===room){clearTimeout(state.typingTimer);state.typingUntil=0}},confirmSibling,pauseReceipts,resumeReceipts,starting,prepare,push,load,close,historyRequest,changed:queue.changed};
 }
 function sameColor(mine){return mine?'color-mix(in srgb,#8692ff 65%,currentColor)':'var(--muted)'}

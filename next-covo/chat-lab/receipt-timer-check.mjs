@@ -12,7 +12,7 @@ const env={state,receiptInterval,receiptOffset,keys:{uid:0,deviceId:0},client:'t
  setTimeout(fn,ms){timers.set(fn,now+ms);return fn},clearTimeout(fn){timers.delete(fn)},
  run:fn=>fn(),live:()=>true,document:doc,navigator:network,Date:{now:()=>now},
  call:async(_,p)=>{calls.push(carry(state,p,now));if(disconnectOnSend){network.onLine=false;throw new TypeError('Failed to fetch')}return {ok:true}}};
-const mark=new Function(...Object.keys(env),code+';return mark')(...Object.values(env));
+const {mark,pauseReceipts,pending,scheduleReceipt}=new Function(...Object.keys(env),code+';return {mark,pauseReceipts,pending,scheduleReceipt}')(...Object.values(env));
 async function advance(end){
  while(timers.size){
   const [fn,at]=[...timers].sort((a,b)=>a[1]-b[1])[0];
@@ -67,3 +67,23 @@ assert.equal(calls.length,3);
 assert.equal(state.sent,3);
 assert.equal(state.seen,5);
 console.log('A connection loss preserves the pending receipt without another offline request');
+
+disconnectOnSend=false;
+network.onLine=true;
+mark(state,6);
+await advance(now+850);
+network.onLine=false;
+pauseReceipts();
+mark(state,7);
+network.onLine=true;
+await advance(now+100);
+assert.equal(calls.length,3);
+assert.equal(pending(state),7);
+scheduleReceipt(state);
+state.sent=7; // The reconnect history acknowledged the saved position.
+await advance(now+1000);
+assert.equal(calls.length,3);
+mark(state,8);
+await advance(now+900);
+assert.equal(calls.at(-1).seen,8);
+console.log('Brief offline interval keeps the cursor for history and avoids an extra receipt');
