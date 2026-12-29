@@ -1,5 +1,19 @@
 # 新環境のソースからのビルド
 
+## ローカルでの通信量の再計測
+
+依存関係とエミュレーターの準備後、このディレクトリで次のコマンドを実行します。環境変数は子プロセスだけに設定します。
+
+```powershell
+pwsh -NoProfile -Command '$env:COVO_FULL="1"; $env:COVO_PROTECTED_TEST="1"; $env:COVO_TRAFFIC_CHECK="1"; $env:COVO_GUILD_HISTORY_TEST="1"; ./admission/try-friends.ps1 -LiveCheck'
+```
+
+「channel traffic」はピン一覧の表示、2人の投稿と既読、ピン留めと解除までの合計です。「visibleMs」は送信操作から相手の画面に表示するまでのミリ秒です。「open traffic」「resume traffic」はサーバーを開き直したときと回線復帰時の計測です。通常の往復だけを測る場合は COVO_GUILD_HISTORY_TEST の指定を省きます。
+
+D1は対象時間内のローカルWorkerとDurable Objectの読み書き行数です。gateGetとgateOtherは認証処理からFirestoreエミュレーターへのGETとその他の要求数です。ブラウザーの購読やルール評価を含む課金対象の文書数は本番の集計で別途確認します。計測用の処理はローカル試験だけで動きます。
+
+## ビルドと配信前の照合
+
 ルートと `cloudflare-worker/`、`next-covo/chat-lab/` の開発依存を用意してから、このディレクトリで `node build-setup.mjs --full` を実行します。Hosting の配信ファイルと絵文字の索引はここで生成されます。`node build-setup.mjs --full --check` で再現性を確認できます。
 
 配信前の照合表、負荷試験の結果、実環境から保存したスキーマはローカル保管です。チャットの試験は `COVO_FULL=1` と `COVO_PROTECTED_TEST=1` を設定し、`admission/try-friends.ps1 -LiveCheck` を使用します。クラウド試験用の `chat-lab/wrangler.direct.json` は、その試験環境の設定をローカルで用意します。

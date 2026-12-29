@@ -1511,12 +1511,23 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await g.getByLabel('グループメッセージ',{exact:true}).waitFor();
  assert.equal(await g.getByText('参加前の本文',{exact:true}).count(),0);
  const calls=new Map();
+ const baselineTraffic=await liveTest?.traffic?.();
+ const deliveryTimes=[],keyRequests=[];
+ const trafficSince=async start=>{
+  const end=await liveTest.traffic();
+  return Object.fromEntries(Object.keys(end).map(k=>[k,end[k]-start[k]]));
+ };
+ let phase='open';
  let bytes=0;
  const collect=r=>{
   if(r.method()!=='POST'||new URL(r.url()).port!=='8795')return;
   bytes+=r.postDataBuffer()?.length??0;
   try{const {op,cmd}=r.postDataJSON();const key=[op,cmd].filter(Boolean).join('/');
    if(/^[a-zA-Z/]+$/.test(key))calls.set(key,(calls.get(key)??0)+1);
+   if(baselineTraffic&&key==='channel/keys'){
+    const {kind,pool}=r.postDataJSON();
+    keyRequests.push({phase,side:both.indexOf(r.frame().page()),kind:['join','pool','recover','commit','welcome'].includes(kind)?kind:'other',pool:!!pool});
+   }
   }catch{}
  };
  for(const p of both)p.on('request',collect);
@@ -1527,8 +1538,13 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await pinned.getByText('表示できるピン留めはありません。').waitFor();
  await pinToggle.press('Escape');
  await pinned.waitFor({state:'hidden'});
- await post(mail,'サーバーテストA');await see(g,'サーバーテストA');
- await post(g,'サーバーテストB');await see(mail,'サーバーテストB');
+ for(const [from,to,label] of [[mail,g,'A'],[g,mail,'B']]){
+  phase=label;
+  const start=performance.now();
+  await post(from,'サーバーテスト'+label);await see(to,'サーバーテスト'+label);
+  deliveryTimes.push(Math.round(performance.now()-start));
+ }
+ phase='receipt';
  await see(g,'既読 1');
  if(process.env.COVO_RESUME==='1'){
   const {room}=await liveTest.db.prepare("SELECT id AS room FROM guilds WHERE title='放課後'").first();
@@ -1567,6 +1583,11 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await pinned.waitFor({state:'hidden'});
  await checkAuthorReceipt();
  console.log('server pin popover empty, populated, unpin and outside close passed');
+ if(baselineTraffic){
+  const delta=await trafficSince(baselineTraffic);
+  assert.ok(delta.statements>0&&delta.rowsRead>0&&delta.rowsWritten>0);
+  console.log('channel traffic',JSON.stringify({...delta,visibleMs:deliveryTimes,keyRequests,bytes,posts:count()-before}));
+ }
  if(process.env.COVO_SERVER_HOP==='1'){
   const serverTitle=(await mail.locator('.covo-server-title').innerText()).trim();
   const alternate='切り替え試験';
@@ -1655,7 +1676,9 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
   for(let i=0;i<5;i++){
    await mail.getByRole('button',{name:'ダイレクトメッセージ',exact:true}).first().click();
    await original.waitFor({state:'hidden'});
+   const openStart=await liveTest.traffic?.();
    const openResult=await measureChatOpen(mail,'server',()=>click(mail,serverTitle),original);
+   if(openStart)console.log('open traffic',JSON.stringify(await trafficSince(openStart)));
    assert.deepEqual(openResult.calls,baseline?['guild/show','channel/history']:['guild/show+history']);
    opened.push(openResult);
    await mail.context().setOffline(true);
@@ -1679,7 +1702,9 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
    assert.ok(!published.error&&published.page.length,'The sender must commit before the offline reader reconnects');
    await g.getByRole('log').getByText(body,{exact:true}).waitFor();
    const latest=mail.getByRole('log').getByText(body,{exact:true});
+   const resumeStart=await liveTest.traffic?.();
    const result=await measureChatOpen(mail,'server-resume',()=>mail.context().setOffline(false),latest);
+   if(resumeStart)console.log('resume traffic',JSON.stringify(await trafficSince(resumeStart)));
    const expected=baseline?['list','guild/show','channel/history']:['list+guild/show+history'];
    assert.deepEqual(result.calls.slice(0,expected.length),expected);
    if(!baseline){

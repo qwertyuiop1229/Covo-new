@@ -44,9 +44,13 @@ export function instrumentLoadWorker(worker,secret){
   ' return {uid,device,parent,pub,parentPub,at:1,checked:loadChecked,link:device===parent?undefined:device};',
   '};'
  ].join('\n');
+ return instrumentCounters(worker.replace('session,generation,reviewerIdentity','session as actualSession,generation as actualGeneration,reviewerIdentity'),fixtureSession);
+}
+
+// Local Miniflare only. Ordinary traffic checks keep the real session functions.
+export function instrumentCounters(worker,initial='const counters=()=>({reads:0,writes:0,statements:0,requests:0,webSocketMessages:0});const workerLoad=counters();'){
  return worker
-  .replace('session,generation,reviewerIdentity','session as actualSession,generation as actualGeneration,reviewerIdentity')
-  .replace('const origin=',meterDatabase.toString()+'\n'+fixtureSession+'\nconst origin=')
+  .replace('const origin=',meterDatabase.toString()+'\n'+initial+'\nconst origin=')
   .replace('constructor(state,env){this.state=state;this.env=env;',
    'constructor(state,env){this.load=counters();this.state=state;this.env={...env,DIRECT:meterDatabase(env.DIRECT,this.load)};')
   .replace(' async fetch(req){',' async fetch(req){\n  if(new URL(req.url).pathname==="/test-load-metrics")return Response.json(this.load);\n  this.load.requests++;')

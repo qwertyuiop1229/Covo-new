@@ -4,7 +4,7 @@ import {createRequire} from 'node:module';
 import {readFileSync} from 'node:fs';
 import {build} from 'esbuild';
 import assert from 'node:assert/strict';
-import {instrumentLoadWorker,measureMixedLoad} from './mixed-load-check.mjs';
+import {instrumentCounters,instrumentLoadWorker,measureMixedLoad} from './mixed-load-check.mjs';
 const {Miniflare,convertV4MiniflareOptions}=createRequire(new URL('../../cloudflare-worker/package.json',import.meta.url))('miniflare');
 const source=file=>readFileSync(new URL(file,import.meta.url),'utf8');
 const port=Number(process.env.COVO_TEST_LOAD_PORT??8795);
@@ -70,8 +70,17 @@ export async function testLive(origin,pin,protectedUi){
    return {contents:old,loader:'js',resolveDir:dir};
   });
  }}]})).outputFiles[0].text:null;
- const script=(await build({stdin:{contents:loadSecret?instrumentLoadWorker(worker,loadSecret):worker,resolveDir:dir},bundle:true,format:'esm',write:false,plugins:[{name:'local',setup(b){
-  b.onLoad({filter:/gate\.ts$/},()=>({contents:gate,loader:'ts',resolveDir:process.cwd()}));
+ const measure=process.env.COVO_TRAFFIC_CHECK==='1'&&!loadSecret;
+ const measuredGate=measure?`
+ globalThis.gateCounts={get:0,other:0};
+ const fetch=(url,options)=>{
+  if(String(url).startsWith('http://127.0.0.1:8793/'))globalThis.gateCounts[(options?.method??'GET')==='GET'?'get':'other']++;
+  return globalThis.fetch(url,options);
+ };
+ `+gate:gate;
+ const localWorker=measure?instrumentCounters(worker).replace('worker:workerLoad,durable:', 'gate:globalThis.gateCounts,worker:workerLoad,durable:'):worker;
+ const script=(await build({stdin:{contents:loadSecret?instrumentLoadWorker(worker,loadSecret):localWorker,resolveDir:dir},bundle:true,format:'esm',write:false,plugins:[{name:'local',setup(b){
+  b.onLoad({filter:/gate\.ts$/},()=>({contents:measuredGate,loader:'ts',resolveDir:process.cwd()}));
   b.onLoad({filter:/private\.generated\.txt$/},()=>({contents:code,loader:'text'}));
   b.onLoad({filter:/ui\.generated\.json$/},()=>({contents:JSON.stringify(protectedUi??{}),loader:'json'}));
   b.onResolve({filter:/ui\.generated\.json$/},a=>({path:dir+'/ui.generated.json'}));
@@ -90,7 +99,14 @@ export async function testLive(origin,pin,protectedUi){
  const db=await mf.getD1Database('DIRECT');
  const schema=(source('direct.sql')+'\n'+source('direct-freeze.sql')+'\n'+source('direct-history.sql')+'\n'+source('direct-archive.sql')+'\n'+source('guild.sql')+'\n'+source('channel.sql')+'\n'+source('channel-retention.sql')+'\n'+source('channel-replies.sql')+'\n'+source('channel-activity.sql')+'\n'+source('reaction-mask.sql')+'\n'+source('channel-receipt-version.sql')+'\n'+source('channel-receipt-dedup.sql')+'\n'+source('channel-receipt-delta.sql')+'\n'+source('channel-files.sql')+'\n'+source('channel-mls.sql')+'\n'+source('dm-retention.sql')).replace(/^--.*$/gm,'');
  await db.batch(schema.split(/;\s*(?=ALTER |CREATE |DROP |INSERT INTO policy|$)/).filter(q=>q.trim()).map(q=>db.prepare(q)));
- return {previous,mixedLoad:loadSecret?browser=>measureMixedLoad({db,secret:loadSecret,metrics:async()=>{
+ const traffic=measure?async()=>{
+  const response=await mf.dispatchFetch(endpoint+'/test-load-metrics',{headers:{Origin:origin}});
+  assert.ok(response.ok);
+  const {worker:w,durable:d,gate}=await response.json();
+  return {rowsRead:w.reads+d.reads,rowsWritten:w.writes+d.writes,statements:w.statements+d.statements,
+   gateGet:gate.get,gateOther:gate.other,ws:d.webSocketMessages};
+ }:undefined;
+ return {previous,traffic,mixedLoad:loadSecret?browser=>measureMixedLoad({db,secret:loadSecret,metrics:async()=>{
    const response=await mf.dispatchFetch(endpoint+'/test-load-metrics',{headers:{Origin:origin}});
    return response.json();
   },send:async(token,body)=>{

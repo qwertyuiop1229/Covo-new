@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import {isolated} from './fixture.mjs';
 import {control,pruneDiagnostics,report} from './control.mjs';
 import {authorize} from './authority.mjs';
-import {parseDiagnosticSubmission} from '../../src/security/diagnosticSchema.ts';
+import {diagnosticTransportReport,parseDiagnosticSubmission,scrubDiagnosticText} from '../../src/security/diagnosticSchema.ts';
 
 await isolated(async ({db})=>{
  const ddl=readFileSync(new URL('./direct.sql',import.meta.url),'utf8');
@@ -15,6 +15,13 @@ await isolated(async ({db})=>{
   environment:{os:'ios-ipados',browser:'safari',display:'browser',network:'online',indexedDbAvailable:true,serviceWorkerControlled:false},errors:[entry],logs:[{level:'error',text:'sample private notes'}]}};
  assert.ok(parseDiagnosticSubmission(submission));
  const privateText='client_secret_value=sample';
+ // Changing local preview text must not change the wire payload or its size.
+ const transport=text=>JSON.stringify(diagnosticTransportReport({
+  ...submission.report,logs:[{level:'error',text}],
+  errors:[{...entry,detail:{...entry.detail,message:text}}]
+ }));
+ assert.equal(transport(privateText),transport(scrubDiagnosticText(privateText)));
+ assert.ok(!transport(privateText).includes(privateText));
  assert.equal(parseDiagnosticSubmission({...submission,report:{...submission.report,
   logs:[{level:'error',text:privateText}]}}),undefined);
  assert.equal(parseDiagnosticSubmission({...submission,report:{...submission.report,
