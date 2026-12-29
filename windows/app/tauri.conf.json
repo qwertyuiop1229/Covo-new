@@ -1,0 +1,36 @@
+{
+  "productName": "Covo",
+  "version": "0.1.0",
+  "identifier": "dev.covo.windows",
+  "build": {
+    "frontendDist": "bootstrap"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "capabilities": [
+        {
+          "identifier": "covo-window",
+          "windows": [
+            "main"
+          ],
+          "local": false,
+          "remote": {
+            "urls": [
+              "https://covo-talk.web.app/*"
+            ]
+          },
+          "permissions": [
+            "allow-covo-window"
+          ]
+        }
+      ]
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": [
+      "../../public/favicon.ico"
+    ]
+  }
+}

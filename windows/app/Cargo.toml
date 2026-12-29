@@ -1,0 +1,17 @@
+[package]
+name = "covo-desktop"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[build-dependencies]
+tauri-build = "=2.7.4"
+
+[dependencies]
+tauri = { version = "=2.12.5", features = ["tray-icon","custom-protocol"] }
+tauri-plugin-single-instance = "=2.5.4"
+serde_json = "1"
+windows = { version = "=0.62.2", features = [
+  "Data_Xml_Dom","Foundation_Collections","UI_Notifications",
+  "Win32_UI_Shell","Win32_UI_WindowsAndMessaging","Win32_System_WinRT"
+] }

@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-covo-window"
+description = "Limited controls for the Covo window only"
+commands.allow = ["desktop_window"]
