@@ -79,7 +79,8 @@ export async function testLive(origin,pin,protectedUi){
  };
  `+gate:gate;
  const localWorker=measure?instrumentCounters(worker).replace('worker:workerLoad,durable:', 'gate:globalThis.gateCounts,worker:workerLoad,durable:'):worker;
- const script=(await build({stdin:{contents:loadSecret?instrumentLoadWorker(worker,loadSecret):localWorker,resolveDir:dir},bundle:true,format:'esm',write:false,plugins:[{name:'local',setup(b){
+ const measured=measure&&process.env.COVO_SQL_TRACE?localWorker.replace('reads:0,writes:0,statements:0','tables:{},reads:0,writes:0,statements:0'):localWorker;
+ const script=(await build({stdin:{contents:loadSecret?instrumentLoadWorker(worker,loadSecret):measured,resolveDir:dir},bundle:true,format:'esm',write:false,plugins:[{name:'local',setup(b){
   b.onLoad({filter:/gate\.ts$/},()=>({contents:measuredGate,loader:'ts',resolveDir:process.cwd()}));
   b.onLoad({filter:/private\.generated\.txt$/},()=>({contents:code,loader:'text'}));
   b.onLoad({filter:/ui\.generated\.json$/},()=>({contents:JSON.stringify(protectedUi??{}),loader:'json'}));
@@ -104,7 +105,8 @@ export async function testLive(origin,pin,protectedUi){
   assert.ok(response.ok);
   const {worker:w,durable:d,gate}=await response.json();
   return {rowsRead:w.reads+d.reads,rowsWritten:w.writes+d.writes,statements:w.statements+d.statements,
-   gateGet:gate.get,gateOther:gate.other,ws:d.webSocketMessages};
+   gateGet:gate.get,gateOther:gate.other,ws:d.webSocketMessages,worker:w.requests,
+   ...(w.tables?{tables:[w.tables,d.tables]}:{})};
  }:undefined;
  return {previous,traffic,mixedLoad:loadSecret?browser=>measureMixedLoad({db,secret:loadSecret,metrics:async()=>{
    const response=await mf.dispatchFetch(endpoint+'/test-load-metrics',{headers:{Origin:origin}});

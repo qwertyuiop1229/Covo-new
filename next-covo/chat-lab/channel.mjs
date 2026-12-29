@@ -140,10 +140,15 @@ export async function channel(store,notify,s,p){
     notify(x.uid,prefix+room);
   };
   const recover=async()=>{
+   // When nobody has started, the guarded update cannot succeed. Check the
+   // deadline first and keep the atomic authorization and timeout checks in relay.
+   const deadline=()=>run(`SELECT 121+max(started,coalesce((SELECT max(created) FROM channel_relay WHERE room=?1 AND epoch=?2),0))-unixepoch() delay FROM channel_leaders WHERE room=?1 AND epoch=?2 AND device<>?`,room,epoch,device);
+   const [due]=await deadline();
+   if(!due||due.delay>1)return {value:null,delay:(due?.delay??0)*1000};
    const value=await relay(store,s,room,epoch,'recover');
    if(value){await signal('edit/');return {value}}
-   const [due]=await run(`SELECT 121+max(started,coalesce((SELECT max(created) FROM channel_relay WHERE room=?1 AND epoch=?2),0))-unixepoch() delay FROM channel_leaders WHERE room=?1 AND epoch=?2 AND device<>?`,room,epoch,device);
-   return {value,delay:(due?.delay??0)*1000};
+   const [latest]=await deadline();
+   return {value,delay:(latest?.delay??0)*1000};
   };
   if(kind==='recover')return recover();
   const value=await relay(store,s,room,epoch,kind,item,()=>signal('starting/'));

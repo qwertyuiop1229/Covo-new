@@ -293,7 +293,8 @@ await isolated(async(store,mf,restart)=>{
   for(const stmt of (src('channel-mls')+'\n'+src('channel-files')).split(';').filter(x=>x.trim()))await run(stmt);
   const objects=new Map();
   let fault=true;
-  const media=await channelFiles(store,{put:async(k,v)=>objects.set(k,v),get:async k=>objects.get(k),delete:async k=>{if(fault)throw Error('offline');objects.delete(k)}},false);
+  let pauseUpload;
+  const media=await channelFiles(store,{put:async(k,v)=>{if(pauseUpload)await pauseUpload();objects.set(k,v)},get:async k=>objects.get(k),delete:async k=>{if(fault)throw Error('offline');objects.delete(k)}},false);
   const change=async(cmd,fields={},who=a)=>api(who,cmd,{rev:(await api(a,'show')).rev,...fields});
   assert.ok((await change('kick',{target:a.s.uid},b)).error);
   assert.ok(!(await edit('kick')).error);
@@ -344,6 +345,16 @@ await isolated(async(store,mf,restart)=>{
   assert.ok((await social(a,'mute',{room,server:true,on:true})).ok);
   const synced=await dispatch(store,()=>{},phone.s,{op:'list',social:true});
   assert.equal(synced.profiles[a.s.uid].value.customStatus,'休憩中');
+  const image='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC';
+  const drafts=[0,1].map(i=>({displayName:'仲間'+i,bio:'更新'+i,customStatus:'状態'+i,pronouns:'呼称'+i,
+   avatarColor:'#123456',bannerColor:'#789abc',profileThemeColors:['#123456','#789abc'],
+   avatarDecoration:i?'frost':'gold',avatarUrl:image,bannerUrl:image}));
+  const versions=await Promise.all([a,phone].map((actor,i)=>social(actor,'profile',{version:1,profile:drafts[i]})));
+  const winner=versions.findIndex(r=>r.version===2);
+  assert.ok(winner>=0);
+  assert.equal(versions[1-winner].error,'changed');
+  const savedProfile=(await dispatch(store,()=>{},phone.s,{op:'list',social:true})).profiles[a.s.uid].value;
+  assert.deepEqual(savedProfile,drafts[winner]);
   assert.deepEqual(synced.muted,['server:'+room]);
   assert.ok((await social(phone,'mute',{room,server:true,on:false})).ok);
   console.log('custom status and server mute synced');
@@ -464,6 +475,28 @@ await isolated(async(store,mf,restart)=>{
   assert.ok((await change('channelDrop',{id:child},b)).error);
   const publicId=(await change('channelAdd',{title:'全員'},b)).created;
   assert.ok(publicId);
+  const publishPublic=async body=>{
+   const v=await api(b,'history',{room:publicId});
+   const post=await sealPost(publicId,v.epoch,v.roster,b.keys,b.sign,body);
+   return api(b,'publish',{room:publicId,post});
+  };
+  await publishPublic('before receipt');
+  const publicUnread=async()=> (await inboxFor(phone)).channels.find(row=>row.room===publicId)?.unreadSeq??0;
+  assert.equal(await publicUnread(),1);
+  // Hold the first tab's response until the other user has posted again.
+  const waitReceipt=Promise.withResolvers(),returnReceipt=Promise.withResolvers();
+  const delayed=social(a,'readServer',{room}).then(async result=>{
+   waitReceipt.resolve(result);await returnReceipt.promise;return result;
+  });
+  const receiptRows=(await waitReceipt.promise).rows;
+  assert.ok(receiptRows.some(row=>row.room===publicId&&row.seq===1));
+  assert.ok(receiptRows.some(row=>row.room===child&&row.seq===3));
+  await publishPublic('after receipt');
+  returnReceipt.resolve();await delayed;
+  assert.equal(await publicUnread(),2);
+  await social(phone,'readServer',{room});
+  assert.equal(await publicUnread(),0);
+  console.log('late read-all response preserves a later post across devices');
   const secondId=(await change('channelAdd',{title:'案内',category:'会話',kind:'announcement'})).created;
   assert.ok((await change('channelArrange',{id:child,category:'会話'},b)).error);
   assert.ok((await change('channelArrange',{id:room,category:'会話'})).error);
@@ -542,7 +575,7 @@ await isolated(async(store,mf,restart)=>{
   await media.put(a.s,child,id,0,0,data);
   assert.equal((await media.get(a.s,child,id,0,0)).byteLength,100);
   await media.put(a.s,child,id,0,1,data);
-  assert.equal((await run("SELECT seq FROM channel_seen WHERE room=? AND device=?",child,a.s.device))[0].seq,2);
+  assert.equal((await run("SELECT seq FROM channel_seen WHERE room=? AND device=?",child,a.s.device))[0].seq,3);
   await run("INSERT INTO channel_likes VALUES(?,1,'user0',1,2)",child);
   await run("INSERT INTO channel_relay VALUES(?,1,'test','device','relay',1)",child);
   await run("INSERT INTO channel_packages VALUES(?,'device','id','pack',1,1)",child);
@@ -557,13 +590,20 @@ await isolated(async(store,mf,restart)=>{
    console.log('delete batch reads/writes',...['rows_read','rows_written'].map(key=>rows.reduce((n,r)=>n+r.meta[key],0)));
    return rows;
   }};
-  await change('channelDrop',{id:child});
+  const entered=Promise.withResolvers(),release=Promise.withResolvers();
+  pauseUpload=()=>{entered.resolve();return release.promise};
+  const inFlight=media.put(a.s,child,id,1,0,data);
+  await Promise.race([entered.promise,inFlight.then(()=>assert.fail('upload did not pause'))]);
+  assert.ok((await change('channelDrop',{id:child},phone)).room);
+  release.resolve();
+  await assert.rejects(inFlight,/offline|denied/);
+  pauseUpload=undefined;
   store.db=previous;
   assert.equal((await api(a,'art',{epoch:(await api(a,'history')).epoch,action:'list'})).items.length,1);
   await assert.rejects(media.get(a.s,child,id,0,0),/denied/);
   await assert.rejects(media.sweep(),/offline/);
-  assert.equal(objects.size,2);fault=false;
-  assert.equal(await media.sweep(),2);assert.equal(await media.sweep(),0);assert.equal(objects.size,0);
+  assert.equal(objects.size,3);fault=false;
+  assert.equal(await media.sweep(),3);assert.equal(await media.sweep(),0);assert.equal(objects.size,0);
   for(const table of ['channel_posts','channel_parts','channel_seen','channel_likes','channel_versions','channel_relay','channel_packages','channel_leaders','members','server_art','guilds','servers','rooms','team_channels']){
    assert.equal((await run('SELECT 1 FROM '+table+' WHERE '+(['guilds','servers','rooms','team_channels'].includes(table)?'id':'room')+'=?',child)).length,0,table);
   }
@@ -582,7 +622,10 @@ await isolated(async(store,mf,restart)=>{
   for(let i=0;i<2;i++)await store.db.batch(migration.split(';').filter(x=>x.trim()).map(sql=>store.db.prepare(sql)));
   assert.equal((await run('SELECT 1 FROM channel_posts WHERE room=?',orphan)).length,0);
   assert.ok((await api(a,'history')).page.length);
+  const priorRev=(await api(a,'show')).rev;
   assert.ok((await change('roleDrop',{id:role})).room);
+  assert.ok((await api(phone,'grant',{rev:priorRev,target:'user1',id:role,on:true})).error);
+  assert.equal((await run('SELECT 1 FROM team_grants WHERE server=? AND role=?',room,role)).length,0);
   assert.equal((await api(a,'index')).rows.length,1);
   const event={id:crypto.randomUUID(),title:'日曜',location:'',description:'例',startAt:new Date().toISOString()};
   assert.ok((await api(b,'eventAdd',event)).error);
@@ -1175,7 +1218,8 @@ await isolated(async(store,mf,restart)=>{
   const denied=await dispatch(store,()=>assert.fail('retired device emitted a receipt'),phone.s,{op:'channel',cmd:'seen',room,epoch:full.epoch,seen:seq});
   assert.ok(denied.error);
  }
- for(const user of [last,extra])assert.ok((await api(user,'like',{...fields,on:true})).mine);
+ const likes=await Promise.all([last,extra].map(user=>api(user,'like',{...fields,on:true})));
+ assert.ok(likes.every(result=>result.mine));
  const info=await api(a,'activity',fields);
  assert.equal(info.version,1);assert.deepEqual(info.seen,['end']);assert.deepEqual(info.likes,['end']);
  const ownHistory=await api(a,'history');
@@ -1275,6 +1319,12 @@ await isolated(async(store,mf,restart)=>{
   const keyRequest=(p,kind,opts={})=>dispatch(store,()=>{},p.s,{op:'channel',cmd:'keys',room,epoch:renewed.epoch,kind,...opts});
   store.reset();
   const originalJoin=await keyRequest(a,'join');
+  const runQuery=store.run;
+  let unnecessaryUpdates=0;
+  store.run=function(sql,...params){
+   if(sql.startsWith('UPDATE rooms SET epoch=epoch+1'))unnecessaryUpdates++;
+   return runQuery.call(this,sql,...params);
+  };
   const originalRecovery=await keyRequest(a,'recover');
   const separate={reads:store.reads,writes:store.writes};
   assert.deepEqual(originalJoin,{value:[]});
@@ -1282,6 +1332,8 @@ await isolated(async(store,mf,restart)=>{
   store.reset();
   assert.deepEqual(await keyRequest(a,'join',{recoverPending:true}),{...originalJoin,recovery:originalRecovery});
   const combined={reads:store.reads,writes:store.writes};
+  store.run=runQuery;
+  assert.equal(unnecessaryUpdates,0,'no recovery update before a leader exists');
   assert.ok(combined.reads<separate.reads);
   assert.equal(combined.writes,separate.writes);
   console.log('pending join D1 rows outside the unchanged join batch',JSON.stringify({separate,combined}));

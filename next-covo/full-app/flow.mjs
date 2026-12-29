@@ -3,15 +3,23 @@ import {readFileSync} from 'node:fs';
 
 async function measureChatOpen(page,kind,open,marker){
  const calls=[];
+ const trace=!!process.env.COVO_SQL_TRACE;
+ const operations=[];
+ const received=response=>{
+  const call=calls.find(item=>item.request===response.request());
+  if(call)call.received=Math.round(performance.now()-started);
+ };
  const collect=request=>{
   if(request.method()!=='POST'||!request.url().endsWith(':8795/direct'))return;
   const data=request.postDataJSON();
+  if(trace)operations.push([data.op,data.cmd,data.kind].filter(Boolean).join('/'));
   const relevant=kind==='dm'?['list','pull'].includes(data.op):
    data.op==='guild'&&data.cmd==='show'||data.op==='channel'&&data.cmd==='history'||kind==='server-resume'&&data.op==='list';
   if(relevant)calls.push({request,op:data.activeGuild?.history?'list+guild/show+history':
    data.op==='guild'&&data.history?'guild/show+history':[data.op,data.cmd].filter(Boolean).join('/')});
  };
  page.on('request',collect);
+ if(trace)page.on('response',received);
  const started=performance.now();
  try{
   await open();
@@ -25,7 +33,7 @@ async function measureChatOpen(page,kind,open,marker){
     page:history?.page?.length,last:history?.last,reset:history?.reset};
   })),await page.evaluate(()=>({online:navigator.onLine,hidden:document.hidden})));
   throw error;
- }finally{page.off('request',collect)}
+ }finally{page.off('request',collect);page.off('response',received)}
  const visibleMs=Math.round(performance.now()-started);
  const responses=await Promise.all(calls.map(({request})=>request.response()));
  const lengths=await Promise.all(responses.map(async response=>(await response.body()).length));
@@ -35,7 +43,8 @@ async function measureChatOpen(page,kind,open,marker){
  });
  const result={kind,calls:calls.map(x=>x.op),requestBytes:calls.reduce((n,x)=>n+x.request.postDataBuffer().length,0),
   responseBytes:lengths.reduce((n,bytes)=>n+bytes,0),visibleMs,
-  ...(kind==='server-resume'?{presence}: {})};
+  ...(kind==='server-resume'?{presence}: {}),
+  ...(trace?{operations,responseMs:calls.at(-1)?.received}:{})};
  console.log('chat open',JSON.stringify(result));
  assert.ok(calls.some(x=>(kind==='dm'?['pull']:['channel/history','guild/show+history','list+guild/show+history']).includes(x.op)));
  return result;
@@ -1538,7 +1547,12 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  const deliveryTimes=[],keyRequests=[];
  const trafficSince=async start=>{
   const end=await liveTest.traffic();
-  return Object.fromEntries(Object.keys(end).map(k=>[k,end[k]-start[k]]));
+  const delta=Object.fromEntries(Object.keys(end).filter(k=>k!=='tables').map(k=>[k,end[k]-start[k]]));
+  if(end.tables)delta.tables=end.tables.map((tables,i)=>Object.fromEntries(Object.entries(tables).flatMap(([name,value])=>{
+   const prior=start.tables[i][name]??{count:0,reads:0};
+   return value.count===prior.count?[]:[[name,[value.count-prior.count,value.reads-prior.reads]]];
+  })));
+  return delta;
  };
  let phase='open';
  let bytes=0;
@@ -1709,6 +1723,17 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
    if(openStart)console.log('open traffic',JSON.stringify(await trafficSince(openStart)));
    assert.deepEqual(openResult.calls,baseline?['guild/show','channel/history']:['guild/show+history']);
    opened.push(openResult);
+   if(process.env.COVO_SETTLED_OPEN==='1'&&!baseline){
+    await mail.getByRole('button',{name:'ダイレクトメッセージ',exact:true}).first().click();
+    await original.waitFor({state:'hidden'});
+    await mail.getByRole('log').getByText('返信です',{exact:true}).first().waitFor();
+    // Comparison only. Let pending DM and inbox requests finish outside the measurement.
+    await mail.waitForTimeout(750);
+    const start=await liveTest.traffic();
+    const quiet=await measureChatOpen(mail,'settled',()=>click(mail,serverTitle),original);
+    assert.deepEqual(quiet.calls,['guild/show+history']);
+    console.log('settled traffic',JSON.stringify(await trafficSince(start)));
+   }
    await mail.context().setOffline(true);
    await mail.evaluate(()=>window.dispatchEvent(new Event('offline')));
    const body='回線復帰の計測 '+i;

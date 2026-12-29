@@ -5,28 +5,35 @@ import {unpackReceiptFrame} from './channel-push.mjs';
 // The disposable Worker still uses the native D1 binding and batches.
 function meterDatabase(db,stats){
  const originals=new WeakMap();
- const count=result=>{
+ const names=new WeakMap();
+ const count=(result,table)=>{
+  if(stats.tables){
+   const entry=stats.tables[table]??={reads:0,count:0};
+   entry.reads+=result.meta.rows_read;
+   entry.count++;
+  }
   stats.reads+=result.meta.rows_read;
   stats.writes+=result.meta.rows_written;
   stats.statements++;
   return result;
  };
- const wrap=prepared=>{
+ const wrap=(prepared,table)=>{
   const wrapper={
-   bind:(...values)=>wrap(prepared.bind(...values)),
-   all:async()=>count(await prepared.all()),
-   run:async()=>count(await prepared.run()),
+   bind:(...values)=>wrap(prepared.bind(...values),table),
+   all:async()=>count(await prepared.all(),table),
+   run:async()=>count(await prepared.run(),table),
    first:async column=>{
-    const {results:[row]}=count(await prepared.all());
+    const {results:[row]}=count(await prepared.all(),table);
     return row?(column===undefined?row:row[column]):null;
    }
   };
   originals.set(wrapper,prepared);
+  names.set(wrapper,table);
   return wrapper;
  };
  return {
-  prepare:sql=>wrap(db.prepare(sql)),
-  batch:async queries=>(await db.batch(queries.map(query=>originals.get(query)))).map(count)
+  prepare:sql=>wrap(db.prepare(sql),sql.match(/\b(?:FROM|INTO|UPDATE)\s+(\w+)/i)?.[1]??'other'),
+  batch:async queries=>(await db.batch(queries.map(query=>originals.get(query)))).map((r,i)=>count(r,names.get(queries[i])))
  };
 }
 

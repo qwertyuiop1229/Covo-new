@@ -103,6 +103,18 @@ for(const engine of [chromium,firefox,webkit]){
    await restore.waitFor({state:'detached'});
    assert.equal(await page.getByText('遅れて確定',{exact:true}).count(),1);
    assert.equal(await page.evaluate(()=>calls.length),4);
+   await page.getByLabel('復号済みメッセージを検索').click();
+   await page.getByLabel('メッセージ本文を検索').fill('遅れて');
+   const results=page.getByRole('region',{name:'メッセージ検索'});
+   const hit=results.locator('li button').first();
+   await hit.waitFor();
+   await hit.focus();
+   await page.evaluate(d=>openRoom('late',d,true),direct);
+   await hit.waitFor({state:'detached'});
+   await page.keyboard.press('Enter');
+   assert.equal(await results.getByRole('status').textContent(),'0件');
+   await page.getByLabel('検索を閉じる').click();
+   assert.equal(await page.evaluate(()=>calls.length),4);
    console.log(engine.name(),direct?'dm':'channel','composition, failed send, switch, reply limits, removed parent and late delivery passed');
   }
   await page.clock.install({time:new Date('2028-02-29T23:59:30+09:00')});
@@ -119,5 +131,34 @@ for(const engine of [chromium,firefox,webkit]){
   await page.waitForTimeout(150);
   assert.match(await divider.textContent(),/2(?:月|\/)29/);
   console.log(engine.name(),'leap day, midnight and restore passed');
+  await page.context().setOffline(true);
+  await page.evaluate(()=>{
+   Storage.prototype.setItem=()=>{throw new DOMException('full','QuotaExceededError')};
+  });
+  const draft=page.locator('.covo-composer textarea');
+  await draft.fill('復帰後も保持');
+  await page.clock.fastForward(36*3600*1000);
+  await page.context().setOffline(false);
+  await page.evaluate(()=>openRoom('calendar',true,true,[{
+   id:'sync',seq:5,read:['friend'],likes:[],body:'既読同期',mine:true,name:'owner'
+  }]));
+  await page.getByText('既読同期',{exact:true}).waitFor();
+  assert.equal(await draft.inputValue(),'復帰後も保持');
+  assert.deepEqual(await page.evaluate(()=>calls),[]);
+  const dst=await browser.newPage({timezoneId:'America/New_York'});
+  await dst.route('**/*',route=>{
+   const path=new URL(route.request().url()).pathname;
+   if(path==='/thread.js')return route.fulfill({contentType:'text/javascript',body:outputFiles[0].text});
+   if(path==='/account.css')return route.fulfill({contentType:'text/css',body:css});
+   return route.fulfill({contentType:'text/html',body:'<article><h2></h2><div></div><div id="log"></div></article><script type="module" src="/thread.js"></script>'});
+  });
+  await dst.clock.install({time:new Date('2028-03-12T00:01:00-05:00')});
+  await dst.goto('http://127.0.0.1:8915/');
+  await dst.evaluate(()=>openRoom('calendar'));
+  const date=dst.locator('.covo-day-divider span').first();
+  await date.waitFor({timeout:5000});
+  await dst.clock.fastForward(23*3600*1000);
+  await dst.waitForFunction(()=>document.querySelector('[data-timeline]').shadowRoot.querySelector('.covo-day-divider span')?.textContent==='昨日',null,{timeout:3000});
+  console.log(engine.name(),'search deletion, offline draft and DST passed');
  }finally{await browser.close()}
 }

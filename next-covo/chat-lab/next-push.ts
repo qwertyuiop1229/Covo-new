@@ -186,7 +186,10 @@ export class NextPush {
    const event=JSON.stringify([room,id,start]);
    if(start>Date.now()-300000&&this.sql.exec('SELECT uid FROM subscribers LIMIT 1').toArray().length){
     const jobs=[];
-    for(const {uid,device} of await this.attendees(room,id,start)){
+    const recipients=await this.attendees(room,id,start);
+    // A cancellation or reschedule can run while D1 is resolving the audience.
+    if(!this.sql.exec('SELECT 1 FROM reminders WHERE room=? AND id=? AND start=?',room,id,start).toArray().length)continue;
+    for(const {uid,device} of recipients){
      for(const row of this.sql.exec('SELECT * FROM subscribers WHERE uid=? AND device=?',uid,device).toArray()){
       const p=JSON.parse(row.prefs);
       if(p.quiet||!p.group||p.muted.includes(room)||row.event===event)continue;

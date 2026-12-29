@@ -108,6 +108,12 @@ await push.plan({room,id,start});
 const real=Date.now;
 try{
  Date.now=()=>start;
+ afterLookup=()=>push.plan({room,id,start:0});
+ await push.remind();
+ assert.equal(sent.length,3,'cancel during attendee lookup must stop delivery');
+ Date.now=real;
+ await push.plan({room,id,start});
+ Date.now=()=>start;
  await push.remind();await push.remind();assert.equal(alarm,0);
  assert.equal(sent.length,4);
  assert.deepEqual(await route(),{kind:'channel',server:room,channel:room});
