@@ -12,5 +12,9 @@ async function runBench(host) {
   await phase('interact');
   await phase('tray');
   await settle();
-  await phase('finish');
+  const begin=performance.now();
+  await phase('wake');
+  await Promise.race([new Promise(resolve => requestAnimationFrame(()=>requestAnimationFrame(resolve))),
+    new Promise(resolve=>setTimeout(resolve,2500))]);
+  await phase('finish',performance.now()-begin);
 }

@@ -30,7 +30,12 @@ exports.step=async (win,{step,value})=>{
       stats.toggled=true;
       break;
     case 'tray': win.hide(); break;
+    case 'wake':
+      win.setIgnoreMouseEvents(true);
+      win.showInactive();
+      break;
     case 'finish':
+      stats.wakeMs=value;
       stats.ok=stats.passive && stats.top && stats.toggled && Number.isFinite(stats.p95FrameMs);
       break;
   }

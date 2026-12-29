@@ -44,10 +44,23 @@ fn lab_ready(
         let app = window.app_handle().clone();
         let mode = mode.clone();
         std::thread::spawn(move || {
+            if mode == "check" {
+                let _ = window.destroy();
+                for _ in 0..100 {
+                    if app.get_webview_window("main").is_none() {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+            }
+            let renderer_closed = app.get_webview_window("main").is_none();
             let snapshot =
                 notice::probe(&mode).unwrap_or_else(|e| json!({"ok":false,"error":e.to_string()}));
-            let ok = snapshot["ok"] == true && events == 50 && tabs == 9;
-            let result = json!({"events":events,"tabs":tabs,"rendered_ms":elapsed,"history":snapshot,"ok":ok});
+            let ok = (mode != "check" || renderer_closed)
+                && snapshot["ok"] == true
+                && events == 50
+                && tabs == 9;
+            let result = json!({"rendererClosed":renderer_closed,"events":events,"tabs":tabs,"rendered_ms":elapsed,"history":snapshot,"ok":ok});
             let path = std::env::temp_dir().join(format!(
                 "covo-tauri-{}-{}.json",
                 mode,
@@ -127,6 +140,16 @@ fn main() {
                 let _ = win.hide();
             }
         })
-        .run(tauri::generate_context!())
-        .expect("lab");
+        .build(tauri::generate_context!())
+        .expect("lab")
+        .run(move |_, event| {
+            if let tauri::RunEvent::ExitRequested {
+                api, code: None, ..
+            } = event
+            {
+                if mode == "check" {
+                    api.prevent_exit()
+                }
+            }
+        });
 }

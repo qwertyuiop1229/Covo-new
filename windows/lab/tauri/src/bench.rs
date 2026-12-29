@@ -63,7 +63,15 @@ fn phase(win: &WebviewWindow, step: &str, value: f64) -> tauri::Result<()> {
             }
         }
         "tray" => win.hide()?,
+        "wake" => {
+            use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
+            win.set_ignore_cursor_events(true)?;
+            unsafe {
+                let _ = ShowWindow(win.hwnd()?, SW_SHOWNOACTIVATE);
+            }
+        }
         "finish" => {
+            STATS.lock().unwrap()["wakeMs"] = json!(value);
             let mut s = STATS.lock().unwrap();
             s["ok"] = json!(
                 s["passive"] == true

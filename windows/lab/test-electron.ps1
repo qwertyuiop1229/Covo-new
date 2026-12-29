@@ -1,5 +1,5 @@
 # Disposable per-user test install. Refuse to overwrite pre-existing files or app registrations.
-param([Parameter(Mandatory)][string]$Binary,[switch]$Bench)
+param([Parameter(Mandatory)][string]$Binary,[switch]$Bench,[ValidateRange(1,5)][int]$Repeats=1)
 . (Join-Path $PSScriptRoot "measure.ps1")
 $ErrorActionPreference='Stop'
 $Binary=(Resolve-Path -LiteralPath $Binary).Path
@@ -24,7 +24,7 @@ try {
   New-Item -Path $registration | Out-Null
   $installed=$true
   New-ItemProperty -LiteralPath $registration -Name 'DisplayName' -Value 'Covo Electron Lab' | Out-Null
-  $stages=if($Bench){'bench'}else{'check','restart'}
+  $stages=if($Bench){@('bench')*$Repeats}else{'check','restart'}
   foreach($stage in $stages){
     $timer=[Diagnostics.Stopwatch]::StartNew()
     $app=Start-Process -FilePath $exe -ArgumentList "--lab-$stage" -WindowStyle Hidden -PassThru
@@ -39,7 +39,7 @@ try {
     $result=Get-Content -LiteralPath $report -Raw -Encoding utf8|ConvertFrom-Json
     $result|Add-Member -NotePropertyName processMs -NotePropertyValue $timer.ElapsedMilliseconds
     $result|ConvertTo-Json -Compress -Depth 5
-    if(!$result.ok -or $app.ExitCode -ne 0){throw "failed $stage"}
+    if(!$result.ok -or $app.ExitCode -ne 0 -or ($Bench -and $result.wakeMs -ge 2500)){throw "failed $stage"}
   }
 }finally{
   if($installed){Remove-Item -LiteralPath $registration}
