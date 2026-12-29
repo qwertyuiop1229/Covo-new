@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const {execFile} = require('node:child_process');
 const {promisify} = require('node:util');
 const id = 'dev.covo.lab.electron';
-const mode = process.argv.includes('--lab-check') ? 'check'
+const mode = process.argv.includes('--lab-bench') ? 'bench' : process.argv.includes('--lab-check') ? 'check'
   : process.argv.includes('--lab-restart') ? 'restart' : 'manual';
 app.setAppUserModelId(id);
 app.setPath('userData',path.join(path.dirname(process.execPath),'profile'));
@@ -34,8 +34,10 @@ app.whenReady().then(async () => {
     current.show();
   });
   ipcMain.handle('lab_read',()=>current?.close());
+  if(mode==='bench') ipcMain.handle('lab_phase',(_,data)=>require('./bench.cjs').step(win,data));
   ipcMain.handleOnce('lab_ready',async (_, {events,tabs}) => {
     const elapsed=Math.round(process.uptime()*1000);
+    if(mode==='bench'){require('./bench.cjs').begin(elapsed); return mode}
     if(mode==='manual'){ restore(); return mode }
     const result={events,tabs,rendered_ms:elapsed,win32History:typeof Notification.getHistory==='function'};
     if(mode==='check'){

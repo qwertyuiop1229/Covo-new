@@ -1,5 +1,6 @@
 # Disposable per-user test install. Refuse to overwrite pre-existing files or app registrations.
-param([Parameter(Mandatory)][string]$Binary)
+param([Parameter(Mandatory)][string]$Binary,[switch]$Bench)
+. (Join-Path $PSScriptRoot "measure.ps1")
 $ErrorActionPreference='Stop'
 $Binary=(Resolve-Path -LiteralPath $Binary).Path
 $folder=Join-Path $env:LOCALAPPDATA 'CovoLab54Electron'
@@ -16,17 +17,19 @@ try {
   Copy-Item -LiteralPath $Binary -Destination $appdir
   Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'common') -Destination $appdir -Recurse
   Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../../public/favicon.ico') -Destination $appdir
-  foreach($f in 'main.cjs','preload.cjs','package.json'){
+  foreach($f in 'main.cjs','bench.cjs','preload.cjs','package.json'){
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot "electron/$f") -Destination $appdir
   }
   Write-Output ((Get-ChildItem -LiteralPath $folder -File -Recurse | Measure-Object Length -Sum).Sum)
   New-Item -Path $registration | Out-Null
   $installed=$true
   New-ItemProperty -LiteralPath $registration -Name 'DisplayName' -Value 'Covo Electron Lab' | Out-Null
-  foreach($stage in 'check','restart'){
+  $stages=if($Bench){'bench'}else{'check','restart'}
+  foreach($stage in $stages){
     $timer=[Diagnostics.Stopwatch]::StartNew()
     $app=Start-Process -FilePath $exe -ArgumentList "--lab-$stage" -WindowStyle Hidden -PassThru
     $report=Join-Path $env:TEMP "covo-electron-$stage-$($app.Id).json"
+    if($Bench){Measure-CovoLabProcess $app $report $timer}
     if(!$app.WaitForExit(30000)){
       $app.Kill()
       $app.WaitForExit()

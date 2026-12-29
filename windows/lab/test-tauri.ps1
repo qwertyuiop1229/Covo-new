@@ -1,5 +1,6 @@
 # Disposable per-user test install. Refuse to overwrite pre-existing files or app registrations.
-param([Parameter(Mandatory)][string]$Binary)
+param([Parameter(Mandatory)][string]$Binary,[switch]$Bench)
+. (Join-Path $PSScriptRoot "measure.ps1")
 $ErrorActionPreference='Stop'
 $Binary=(Resolve-Path -LiteralPath $Binary).Path
 $folder=Join-Path $env:LOCALAPPDATA 'CovoLab54Tauri'
@@ -13,10 +14,12 @@ try {
   New-Item -Path $registration | Out-Null
   $installed=$true
   New-ItemProperty -LiteralPath $registration -Name 'DisplayName' -Value 'Covo Tauri Lab' | Out-Null
-  foreach($stage in 'check','restart'){
+  $stages=if($Bench){'bench'}else{'check','restart'}
+  foreach($stage in $stages){
     $timer=[Diagnostics.Stopwatch]::StartNew()
     $app=Start-Process -FilePath $exe -ArgumentList "--lab-$stage" -WindowStyle Hidden -PassThru
     $report=Join-Path $env:TEMP "covo-tauri-$stage-$($app.Id).json"
+    if($Bench){Measure-CovoLabProcess $app $report $timer}
     if(!$app.WaitForExit(30000)){
       $app.Kill()
       $app.WaitForExit()

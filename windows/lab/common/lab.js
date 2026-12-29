@@ -78,6 +78,7 @@ if (host) {
   }
   tabs.lastChild.click();
   requestAnimationFrame(() => requestAnimationFrame(async () => {
-    await host.invoke('lab_ready',{events:replay(),tabs:switcher.children.length});
+    const mode = await host.invoke('lab_ready',{events:replay(),tabs:switcher.children.length});
+    if(mode==='bench') await runBench(host);
   }));
 }

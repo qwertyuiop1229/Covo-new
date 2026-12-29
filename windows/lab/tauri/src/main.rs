@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 const APP_ID: &str = "dev.covo.lab.tauri";
+mod bench;
 #[path = "../../native/notice.rs"]
 mod notice;
 use serde_json::json;
@@ -33,6 +34,10 @@ fn lab_ready(
 ) -> String {
     let elapsed = state.start.elapsed().as_millis();
     let mode = state.mode.clone();
+    if mode == "bench" {
+        bench::begin(elapsed);
+        return mode;
+    }
     if mode == "manual" {
         restore(&window, 0);
     } else {
@@ -70,6 +75,7 @@ fn lab_read() -> Result<(), String> {
 fn main() {
     let start = Instant::now();
     let mode = match std::env::args().nth(1).as_deref() {
+        Some("--lab-bench") => "bench",
         Some("--lab-check") => "check",
         Some("--lab-restart") => "restart",
         _ => "manual",
@@ -80,7 +86,12 @@ fn main() {
             start,
             active: Mutex::new(Vec::new()),
         })
-        .invoke_handler(tauri::generate_handler![lab_ready, lab_notice, lab_read])
+        .invoke_handler(tauri::generate_handler![
+            lab_ready,
+            lab_notice,
+            lab_read,
+            bench::lab_phase
+        ])
         .setup(|app| {
             let quit = MenuItem::with_id(app, "quit", "テスト終了", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&quit])?;
