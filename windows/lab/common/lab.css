@@ -1,0 +1,12 @@
+*{box-sizing:border-box}
+body{margin:0;background:#101114;color:#eff2fa;font:15px/1.65 "Segoe UI","Yu Gothic UI",sans-serif;color-scheme:dark}
+header{display:flex;align-items:center;gap:18px;background:#20232a;padding:10px 22px}
+main{max-width:760px;margin:auto;padding:24px}
+h1{font-size:24px;margin:0}
+p,header span{color:#adb5c6}
+section{margin:18px 0;padding:18px;background:#181b22;border-radius:14px;overflow-wrap:anywhere}
+article{padding:12px;margin:4px 0;background:#252b37;border-radius:12px;max-width:90%}
+button{font:inherit;color:inherit;cursor:pointer;background:#303540;border:0;border-radius:9px;padding:9px 16px;margin:4px}
+button[aria-pressed=true],#run{background:#3462c2}
+output{display:block;padding:10px}
+section{max-height:35vh;overflow:auto}nav button{font-size:13px;padding:5px 10px}

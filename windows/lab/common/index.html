@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src ipc: http://ipc.localhost">
+<title>Covo • Windows 比較試験</title>
+<link rel="stylesheet" href="lab.css">
+<header><strong>Covo</strong><span>Windows 比較試験</span></header>
+<main>
+  <h1>通知の同期</h1>
+  <p>テスト用の会話だけを使います。</p>
+  <div id="tabs" role="group" aria-label="会話数"></div>
+  <section id="chat" aria-live="polite"></section>
+  <button id="run">全シナリオを再生</button>
+  <output id="result" aria-live="polite"></output>
+</main>
+<script src="scenarios.js"></script>
+<script src="model.js"></script>
+<script src="lab.js"></script>
+</html>
