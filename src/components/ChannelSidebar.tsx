@@ -379,8 +379,9 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        dispatch({ type: 'MARK_SERVER_READ', serverId: activeServer.id });
-                        dispatch({ type: 'SHOW_TOAST', message: 'すべてのチャンネルを既読にしました' });
+                        dispatch({ type: 'MARK_SERVER_READ', serverId: activeServer.id, done: ok => {
+                          if (ok) dispatch({ type: 'SHOW_TOAST', message: 'すべてのチャンネルを既読にしました' });
+                        } });
                         setServerMenuOpen(false);
                       }}
                       className="w-full px-2.5 py-2 rounded-lg text-xs font-medium flex items-center justify-between text-[var(--dc-text-secondary)] hover:bg-[var(--dc-brand)] hover:text-white transition-colors cursor-pointer"

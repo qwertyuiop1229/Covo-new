@@ -403,11 +403,16 @@ export function subscribeReadStateRtdb(
   );
 }
 
-export async function markChannelReadRtdb(uid: string, channelId: string): Promise<void> {
-  if (!rtdb || !uid || !channelId) return;
-  await set(ref(rtdb, `readState/${uid}/channels/${channelId}`), serverTimestamp()).catch(
-    () => undefined,
-  );
+export async function markChannelReadRtdb(uid: string, channelId: string, reportFailure = false): Promise<void> {
+  if (!rtdb || !uid || !channelId) {
+    if (reportFailure) throw new Error('Read state unavailable');
+    return;
+  }
+  try {
+    await set(ref(rtdb, `readState/${uid}/channels/${channelId}`), serverTimestamp());
+  } catch (error) {
+    if (reportFailure) throw error;
+  }
 }
 
 export async function markDmReadRtdb(uid: string, threadId: string): Promise<void> {

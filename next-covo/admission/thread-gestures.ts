@@ -24,10 +24,31 @@ export function messageTime(posted?:number){
 }
 
 export function useThreadDay(scroll:RefObject<HTMLDivElement|null>){
+ const [today,setToday]=useState(()=>new Date().toDateString());
+ useEffect(()=>{
+  let midnight=0;
+  const refresh=()=>{
+   window.clearTimeout(midnight);
+   if(document.hidden)return;
+   const now=new Date(),next=new Date(now);
+   next.setHours(24,0,0,0);
+   setToday(now.toDateString());
+   midnight=window.setTimeout(refresh,next.getTime()-now.getTime());
+  };
+  refresh();
+  document.addEventListener('visibilitychange',refresh);
+  window.addEventListener('pageshow',refresh);
+  return ()=>{
+   window.clearTimeout(midnight);
+   document.removeEventListener('visibilitychange',refresh);
+   window.removeEventListener('pageshow',refresh);
+  };
+ },[]);
  const [label,setLabel]=useState('');
  const [visible,show]=useState(false);
  const chip=useRef<HTMLDivElement>(null);
  useEffect(()=>{
+  show(false);
   const viewport=scroll.current;
   if(!viewport)return;
   let frame=0,timer=0;
@@ -89,7 +110,7 @@ export function useThreadDay(scroll:RefObject<HTMLDivElement|null>){
    cancelAnimationFrame(frame);
    window.clearTimeout(timer);
   };
- },[scroll]);
+ },[scroll,today]);
  return {label,visible,chip};
 }
 

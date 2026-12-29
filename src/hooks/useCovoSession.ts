@@ -1130,6 +1130,7 @@ export function useCovoSession(preview = DEMO_ONLY) {
       const curState = stateRef.current;
       if (curState.appMode !== 'firebase' || !firebaseUser || demoMode) {
         rawDispatch(action);
+        if (action.type === 'MARK_SERVER_READ') action.done?.(true);
         if (action.type === 'REMOVE_FRIEND_RELATION' && curState.friends.some((relation) =>
           relation.type === 'blocked' && relation.userId === action.userId)) {
           rawDispatch({ type: 'SHOW_TOAST', message: 'ブロックを解除しました' });
@@ -1296,13 +1297,17 @@ export function useCovoSession(preview = DEMO_ONLY) {
           const srv = curState.servers.find((s) => s.id === action.serverId);
           const now = Date.now();
           const nextChMap = { ...curState.lastReadByChannel };
-          srv?.channels.forEach((c) => {
+          const writes = srv?.channels.map((c) => {
             nextChMap[c.id] = now;
-            if (isRtdbEnabled) void markChannelReadRtdb(uid, c.id);
+            if (isRtdbEnabled) return markChannelReadRtdb(uid, c.id, true);
           });
           if (!isRtdbEnabled) {
             persistLocalFallbackReadState(uid, { channels: nextChMap });
           }
+          void Promise.all(writes ?? []).then(() => action.done?.(!!srv), () => {
+            action.done?.(false);
+            rawDispatch({ type: 'SHOW_TOAST', message: '既読にできませんでした。' });
+          });
           return;
         }
 

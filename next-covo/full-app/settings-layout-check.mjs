@@ -108,6 +108,13 @@ for(const engine of (process.argv.includes('--webkit')?[webkit]:[chromium,webkit
     await page.waitForFunction(()=>document.activeElement?.textContent.trim()==="外観");
    }
    await page.getByLabel("設定を閉じる").click();
+   if([390,1280].includes(width)){
+    // Resetting the fixture's saved image leaves an unsaved profile change.
+    await page.getByRole("button",{name:"編集に戻る",exact:true}).click();
+    assert.ok(await dialog.isVisible());
+    await page.getByLabel("設定を閉じる").click();
+    await page.getByRole("button",{name:"破棄して閉じる",exact:true}).click();
+   }
    await dialog.waitFor({state:"hidden"});assert.deepEqual(errors,[]);
    console.log(engine.name(),width,"11 sections, four themes, bubble preview, overflow, navigation");
    await page.close();

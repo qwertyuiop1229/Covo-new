@@ -49,6 +49,7 @@ export const InboxPopover: React.FC<InboxPopoverProps> = ({
   const [filterOpen, setFilterOpen] = useState(false);
   const [includeEveryone, setIncludeEveryone] = useState(true);
   const [includePersonal, setIncludePersonal] = useState(true);
+  const [markingRead, setMarkingRead] = useState(false);
 
   const pendingIncoming = state.friends
     .filter((f) => f.type === 'pending_in')
@@ -145,11 +146,19 @@ export const InboxPopover: React.FC<InboxPopoverProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    state.servers.forEach((s) =>
-                      dispatch({ type: 'MARK_SERVER_READ', serverId: s.id }),
-                    );
-                    dispatch({ type: 'SHOW_TOAST', message: '受信ボックスをすべて既読にしました' });
+                    const servers = new Set(unreadItems.map(item => item.server.id));
+                    let pending = servers.size;
+                    let failed = false;
+                    setMarkingRead(true);
+                    const done = (ok: boolean) => {
+                      if (!ok) failed = true;
+                      if (--pending) return;
+                      setMarkingRead(false);
+                      if (!failed) dispatch({ type: 'SHOW_TOAST', message: '受信ボックスをすべて既読にしました' });
+                    };
+                    servers.forEach(serverId => dispatch({ type: 'MARK_SERVER_READ', serverId, done }));
                   }}
+                  disabled={markingRead}
                   aria-label="すべて既読にする"
                   className="p-1.5 rounded-md text-[var(--dc-text-secondary)] hover:bg-[var(--dc-bg-modifier-hover)] hover:text-[var(--dc-text-primary)] transition-colors cursor-pointer"
                 >

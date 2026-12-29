@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {tmpdir} from 'node:os';
 const read=name=>readFileSync(new URL('../site/'+name,import.meta.url));
-const entry=await build({entryPoints:['admission/splash.ts'],bundle:true,format:'iife',globalName:'splash',write:false});
+const entry=await build({entryPoints:[fileURLToPath(new URL('../admission/splash.ts',import.meta.url))],bundle:true,format:'iife',globalName:'splash',write:false});
 for(const engine of [chromium,webkit]){
  const browser=await engine.launch();
  try{

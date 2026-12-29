@@ -7,7 +7,9 @@ const blank:View={channels:[],dms:[],messages:{}};
 export function hasRole(text:string,name:string){
  const token='@'+name.toLowerCase(),body=text.toLowerCase();
  for(let pos=body.indexOf(token);pos>=0;pos=body.indexOf(token,pos+1)){
-  if(!/[\p{L}\p{N}_@]/u.test(body[pos-1]??'')&&!/[\p{L}\p{N}_]/u.test(body[pos+token.length]??''))return true;
+  // Read up to two UTF-16 units so a supplementary letter stays intact.
+  const before=body.slice(Math.max(0,pos-2),pos),end=pos+token.length;
+  if(!/[\p{L}\p{M}\p{N}_@]$/u.test(before)&&!/^[\p{L}\p{M}\p{N}_]/u.test(body.slice(end,end+2)))return true;
  }
  return false;
 }

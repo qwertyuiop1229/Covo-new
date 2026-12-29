@@ -101,10 +101,17 @@ async function resumeBurst(page,event,change,verify,isHistory){
  const entered=Promise.withResolvers(),release=Promise.withResolvers(),received=Promise.withResolvers();
  const reads=[];
  let frames=0;
+ const arrivals=new Set();
  const capture=socket=>{
   if(!socket.url().endsWith('/watch'))return;
   socket.on('framereceived',({payload})=>{
-   if(payload===JSON.stringify(event)&&++frames===3)received.resolve();
+   let frame;
+   try{frame=JSON.parse(String(payload))}catch{return}
+   if(frame!==event){
+    if(!event.startsWith('dm/')||frame?.room!==event||!Number.isSafeInteger(frame.dmArrival)||arrivals.has(frame.dmArrival))return;
+    arrivals.add(frame.dmArrival);
+   }
+   if(++frames===3)received.resolve();
   });
  };
  const hold=async route=>{
@@ -245,6 +252,22 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
  const preview=dialog.locator('.covo-settings-chat-preview');
  const canvasColor=()=>preview.evaluate(el=>getComputedStyle(el).backgroundColor);
  const initial=await canvasColor();
+ if(process.env.COVO_STORAGE_QUOTA==='1'){
+  await mail.evaluate(()=>{
+   const original=Storage.prototype.setItem;
+   window.restoreStorage=()=>{Storage.prototype.setItem=original;delete window.restoreStorage};
+   Storage.prototype.setItem=function(key,value){
+    if(this===localStorage&&key.startsWith('next-display/'))throw new DOMException('Full','QuotaExceededError');
+    return original.call(this,key,value);
+   };
+  });
+  try{
+   await dialog.getByText('ライト',{exact:true}).click();
+   await mail.getByText('設定を保存できませんでした。',{exact:true}).first().waitFor();
+   assert.equal(await canvasColor(),initial);
+  }finally{await mail.evaluate(()=>window.restoreStorage())}
+  console.log('display storage failure reported and previous theme retained');
+ }
  await dialog.getByText('ライト',{exact:true}).click();
  assert.notEqual(await canvasColor(),initial);
  const light=await canvasColor();
@@ -1561,7 +1584,12 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
    await g.getByRole('button',{name:'ピン留め一覧',exact:true}).click();
    await g.getByLabel('ピン留め済みのメッセージ').getByText(/サーバーテストB/).waitFor();
    await g.getByRole('button',{name:'ピン留め一覧',exact:true}).press('Escape');
-  },body=>body.op==='channel'&&body.cmd==='history'&&body.room===room);
+  },body=>{
+   if(body.op==='channel')return body.cmd==='history'&&body.room===room;
+   // Reconnect can include the initial history in the directory request.
+   const view=body.op==='list'?body.activeGuild:body.op==='guild'&&body.cmd==='show'?body:null;
+   return view?.room===room&&!!view.history;
+  });
   await sent.click({button:'right'});
   await mail.getByLabel('メッセージの操作').getByRole('button',{name:'ピン留めを外す',exact:true}).click();
   await g.getByRole('button',{name:'ピン留め一覧',exact:true}).click();
@@ -2381,6 +2409,22 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await inbox.click();
  console.log('inactive channel inbox passed');
  await click(mail,(await liveTest.db.prepare("SELECT title FROM guilds WHERE id LIKE 'srv/%'").first()).title);
+ if(process.env.COVO_READ_CHECK==='1'){
+  const endpoint='http://127.0.0.1:8795/direct';
+  const rejectRead=route=>route.request().method()==='POST'&&route.request().postDataJSON().op==='readServer'
+   ?route.fulfill({status:503,body:'{}',contentType:'application/json'}):route.fallback();
+  const mark=async()=>{await mail.locator('.covo-server-title').click();await click(mail,'すべて既読にする')};
+  const success=mail.getByText('すべてのチャンネルを既読にしました',{exact:true});
+  await mail.route(endpoint,rejectRead);
+  try{
+   await mark();
+   await mail.getByText('既読にできませんでした。',{exact:true}).first().waitFor();
+   assert.equal(await success.count(),0);
+  }finally{await mail.unroute(endpoint,rejectRead)}
+  await mark();
+  await success.first().waitFor();
+  console.log('read all failed without false confirmation and retry succeeded');
+ }
  await mail.locator('.covo-server-title').click();await click(mail,'サーバー設定');
  await mail.getByLabel(/^親チャンネル/).selectOption({label:'#一般'},{timeout:5000});
  await mail.getByLabel('スレッド名',{exact:true}).fill('一般の話題');
@@ -2415,6 +2459,13 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await mail.locator('.covo-server-title').waitFor({state:'detached',timeout:6000});
  assert.equal(await liveTest.db.prepare('SELECT id FROM guilds').first(),null);
  console.log('server delete UI passed');
+ if(process.env.COVO_READ_CHECK==='1'){
+  await mail.locator('.covo-dm-item').first().click({button:'right'});
+  await mail.getByRole('menuitem',{name:'DMを開いて確認',exact:true}).click();
+  await mail.getByRole('log').locator('article.covo-message').first().waitFor();
+  assert.equal(await mail.getByText('DMを既読にしました',{exact:true}).count(),0);
+  console.log('DM context menu opens the conversation without a premature receipt');
+ }
  await mail.locator('.covo-dm-item').first().hover();
  await click(mail,'dev のDMを閉じる');
  await mail.locator('.covo-dm-item').first().waitFor({state:'detached'});

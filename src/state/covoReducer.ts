@@ -52,6 +52,7 @@ export interface CovoState {
   serverOrderEdit?: 'draft' | 'saving' | 'failed';
   folders: ServerFolder[];
   dmThreads: DirectMessageThread[];
+  dmReadOnViewOnly?: boolean;
   friends: FriendRelation[];
   messages: Record<string, Message[]>;
   typingSummaryByRoom: Record<string, string>;
@@ -197,7 +198,7 @@ export type CovoAction =
   | { type: 'TOGGLE_MUTE_CHANNEL'; channelId: string }
   | { type: 'TOGGLE_MUTE_SERVER'; serverId: string }
   | { type: 'MARK_CHANNEL_READ'; serverId: string; channelId: string }
-  | { type: 'MARK_SERVER_READ'; serverId: string }
+  | { type: 'MARK_SERVER_READ'; serverId: string; done?: (ok: boolean) => void }
   | { type: 'MARK_DM_READ'; threadId: string }
   | { type: 'DISMISS_MENTION'; messageId: string }
   | { type: 'ADD_SERVER'; name: string; accentColor: string; iconUrl?: string; onError?: (message: string) => void }

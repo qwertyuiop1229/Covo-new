@@ -210,7 +210,7 @@ export function useCovoSession(){
  const hiddenItems=data.hiddenItems??[];
  const state={...ui,...displayPrefs,serverOrderEdit,folders:folders.filter(f=>index.servers.some(g=>f.servers.includes(g.id))),messages,dismissedMentionIds:[...ui.dismissedMentionIds,...hiddenItems.map(h=>h.id).filter(Boolean)],...parseMutes(snapshot),users,friends:index.friends,dmThreads:index.dmThreads.filter(t=>(!closed.has(t.id)&&!hiddenItems.some(h=>!h.id&&h.room===t.id))||room===t.id||summary.dms.some(d=>d.room===t.id&&d.unread>0)).map(t=>({...t,unreadCount:t.id===active?0:summary.dms.find(x=>x.room===t.id)?.unread??0})),servers:servers.map(g=>withUnread({...g,folderId:folders.find(f=>(f as typeof f&{servers:string[]}).servers?.includes(g.id))?.id},summary,active)).map(g=>({...g,categories:g.categories.map(c=>({...c,collapsed:folded.has(g.id+'|'+c.id)}))})),
   activeNav:discover?'discover':guild?'server':'dm',activeServerId:guild?.id,activeChannelId:data.guilds.find(g=>g.room===room)?.selected??guild?.id,
-  dmSubView:!guild&&room?{threadId:room}:'friends'} as typeof ui;
+  dmReadOnViewOnly:true,dmSubView:!guild&&room?{threadId:room}:'friends'} as typeof ui;
  useLayoutEffect(()=>{
   const host=container.parentElement!;
   host.dataset.theme=state.theme;
@@ -257,7 +257,10 @@ export function useCovoSession(){
     .finally(()=>{savingOrder.current=false;setOrderSaving(false)});
    return;
   }
-  if(orderChanged||savingOrder.current)return;
+  if(orderChanged||savingOrder.current){
+   if(a.type==='MARK_SERVER_READ')a.done?.(false);
+   return;
+  }
   if(a.type==='SELECT_DISCOVER'){explore(true);perform({type:'SELECT_HOME',subView:'friends'});return}
   if(a.type==='BLOCK_USER'||a.type==='REMOVE_FRIEND_RELATION')raw({type:'SET_CONTEXT_MENU',menu:null});
   if(remote.has(a.type)||a.type==='SELECT_HOME'||a.type==='RESTORE_CHAT')explore(false);
@@ -331,7 +334,14 @@ export function useCovoSession(){
    return;
   }
   if(a.type==='MARK_SERVER_READ'||a.type==='MARK_CHANNEL_READ'){
-   void nextAction('readServer',a.type==='MARK_CHANNEL_READ'?{room:a.channelId,single:true}:{room:a.serverId}).then(()=>{raw(a);window.dispatchEvent(new Event('next-invalid'))}).catch(()=>raw({type:'SHOW_TOAST',message:'既読にできませんでした。'}));return;
+   const done=a.type==='MARK_SERVER_READ'?a.done:undefined;
+   void nextAction('readServer',a.type==='MARK_CHANNEL_READ'?{room:a.channelId,single:true}:{room:a.serverId}).then(result=>{
+    if(!Array.isArray(result?.rows))throw Error('readServer');
+    raw(a);window.dispatchEvent(new Event('next-invalid'));
+   }).then(()=>done?.(true),()=>{
+    done?.(false);
+    raw({type:'SHOW_TOAST',message:'既読にできませんでした。'});
+   });return;
   }
   const visibility=(room:string,on:boolean,id='')=>void nextAction('visibility',{room,on,id}).catch(()=>raw({type:'SHOW_TOAST',message:'非表示の設定を同期できませんでした。'}));
   if(a.type==='DISMISS_MENTION'){

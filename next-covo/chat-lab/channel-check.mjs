@@ -440,7 +440,11 @@ await isolated(async(store,mf,restart)=>{
   assert.ok((await change('roleSave',{...junior,manageRoles:true},b)).error);
   assert.ok((await change('roleSave',{...junior,position:20},other)).error);
   assert.ok((await change('roleSave',{...junior,manageArt:true},other)).error);
-  assert.ok((await change('roleSave',{...junior,administrator:true},a)).error);
+  assert.ok((await change('roleSave',{...junior,administrator:true},other)).error);
+  const adminId=(await change('roleSave',{...junior,administrator:true},a)).created;
+  assert.ok(adminId);
+  assert.ok((await api(a,'show')).roles.some(r=>r.id===adminId&&r.administrator));
+  assert.ok((await change('roleDrop',{id:adminId},a)).room);
   await change('roleSave',{...update,manageRoles:true,writable:false});
   assert.ok((await change('roleSave',junior,other)).error);
   await change('roleSave',{...update,manageRoles:true});

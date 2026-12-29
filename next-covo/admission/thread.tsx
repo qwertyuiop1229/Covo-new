@@ -383,6 +383,13 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
  const [attachmentStatus,setAttachmentStatus]=useState(''),[attachmentNotice,setAttachmentNotice]=useState(''),[attachmentError,setAttachmentError]=useState('');
  const [sticker,setSticker]=useState<string>();
  const [outgoing,setOutgoing]=useState<Row[]>([]);
+ const [failed,setFailed]=useState<{id:string,body:string,reply?:string,stamp:boolean}[]>([]);
+ useEffect(()=>{
+  if(!failed.length)return;
+  const delivered=new Set(m.rows.map(row=>row.id));
+  if(failed.some(item=>delivered.has(item.id)))setFailed(items=>items.filter(item=>!delivered.has(item.id)));
+ },[m.rows,failed]);
+ const firstFailed=failed[0];
  const [retracted,setRetracted]=useState<Set<string>>(new Set());
  const [reacting,setReacting]=useState<Map<string,boolean>>(new Map());
  const editing=useRef(new Set<string>());
@@ -458,20 +465,24 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
    await work();
   });
  };
- function sendText(body:string,parent?:Row){
+ function sendText(body:string,parent?:Row,stamp=false){
   if(!m.send||!body)return;
   const send=m.send,id=crypto.randomUUID();
   setOutgoing(current=>[...current,{id,body,reply:parent?.id,pending:true,seq:0,mine:true,name:m.selfName??'自分',read:[],likes:[]}]);
   const payload=m.direct&&parent?encodeSecureMessageAction({type:'reply',target:parent.id,text:body}):body;
   enqueue(async()=>{
-   const ok=await send(payload,[],parent?.id,id).catch(()=>false);
+   let ok=false;
+   try{ok=await send(payload,[],parent?.id,id)===true}catch{}
    setOutgoing(current=>current.filter(row=>row.id!==id));
-   if(ok!==true)sendFailed();
+   if(!ok){
+    if(abort.current.signal.aborted)sendFailed();
+    else setFailed(items=>[...items,{id,body,reply:parent?.id,stamp}]);
+   }
   });
  }
  function sendSticker(){
   if(!sticker||m.locked||busy)return;
-  warn('');sendText(sticker);setSticker(undefined);
+  warn('');sendText(sticker,undefined,true);setSticker(undefined);
   if(!matchMedia('(any-pointer: coarse)').matches)focusChatComposer(input.current);
  }
  function waitingAttachmentDraft(){
@@ -500,7 +511,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
   if(!matchMedia('(any-pointer: coarse)').matches)focusChatComposer(input.current);
   if(!files.length&&!m.waiting){
    sendText(body,target);
-   if(selected)sendText(selected,body?undefined:target);
+   if(selected)sendText(selected,body?undefined:target,true);
    return;
   }
   hold.current=true;setBusy(true);setAttachmentNotice('');setAttachmentError('');
@@ -529,7 +540,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
     }
     if(result===true){
      if(usedOriginal)setAttachmentNotice(attachmentOriginalNotice);
-     if(selected)sendText(selected);
+     if(selected)sendText(selected,undefined,true);
     }else{
      setDraft(body);answer(target?.id);setSticker(selected);
      if(usedOriginal&&result==='attachments-sent')setAttachmentNotice(attachmentOriginalNotice);
@@ -734,6 +745,19 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
   {attachmentError&&(m.direct?<p role="alert" className="px-4 py-2 text-sm">{attachmentError}</p>:
    <div className="covo-feedback mx-4 sm:mx-6"><p role="alert">{attachmentError}</p></div>)}
   {notice&&<p role="status">{notice}</p>}
+  {m.send&&firstFailed&&<div className="covo-feedback mx-4 sm:mx-6">
+   <p role="status">送信できませんでした。接続と送信状況を確認してください。</p>
+   <p className="truncate">{firstFailed.stamp?'スタンプ':firstFailed.body}</p>
+   <button type="button" className="covo-secondary" disabled={disabled||!!draft||!!sticker||!!reply||!!files.length||m.waiting}
+    onClick={()=>{
+     if(firstFailed.stamp)setSticker(firstFailed.body);
+     else setDraft(firstFailed.body);
+     answer(firstFailed.reply);
+     setFailed(items=>items.slice(1));
+     focusChatComposer(input.current);
+    }}>入力欄に戻す</button>
+   <button type="button" className="covo-secondary" onClick={()=>setFailed(items=>items.slice(1))}>破棄</button>
+  </div>}
   {m.send&&<form className="relative covo-composer mx-4 my-4 flex flex-wrap items-center gap-2 sm:mx-6" onSubmit={e=>{e.preventDefault();void submit()}}>
    {reply&&<SecureReplyDraft name={target?.name} cancel={()=>answer(undefined)}/>}
    {stickerDraft()}

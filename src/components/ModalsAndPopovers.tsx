@@ -2007,8 +2007,9 @@ export const ContextMenu: React.FC<{
               type="button"
               role="menuitem"
               onClick={() => {
-                dispatch({ type: 'MARK_SERVER_READ', serverId: menu.targetId });
-                dispatch({ type: 'SHOW_TOAST', message: 'サーバーを既読にしました' });
+                dispatch({ type: 'MARK_SERVER_READ', serverId: menu.targetId, done: ok => {
+                  if (ok) dispatch({ type: 'SHOW_TOAST', message: 'サーバーを既読にしました' });
+                } });
               }}
               className={itemClass}
             >
@@ -2518,12 +2519,17 @@ export const ContextMenu: React.FC<{
               type="button"
               role="menuitem"
               onClick={() => {
+                if (state.dmReadOnViewOnly) {
+                  dispatch({ type: 'SET_CONTEXT_MENU', menu: null });
+                  dispatch({ type: 'OPEN_DM_WITH_USER', userId: targetDmThread.userId });
+                  return;
+                }
                 dispatch({ type: 'MARK_DM_READ', threadId: targetDmThread.id });
                 dispatch({ type: 'SHOW_TOAST', message: 'DMを既読にしました' });
               }}
               className={itemClass}
             >
-              <span>既読にする</span>
+              <span>{state.dmReadOnViewOnly ? 'DMを開いて確認' : '既読にする'}</span>
               <Check className="w-3.5 h-3.5 opacity-80" />
             </button>
             <button
