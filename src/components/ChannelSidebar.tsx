@@ -192,7 +192,8 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                 >
                   <button
                     type="button"
-                    onClick={() => {
+                    onClick={event => {
+                      if(event.ctrlKey && !window.dispatchEvent(new CustomEvent('covo-background-tab',{cancelable:true,detail:{key:'dm:'+thread.id}})))return;
                       dispatch({ type: 'SELECT_HOME', subView: { threadId: thread.id } });
                       onOpenConversation?.();
                     }}
@@ -557,8 +558,9 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                                   <button
                                     type="button"
                                     aria-disabled={!allowed || undefined}
-                                    onClick={() => {
+                                    onClick={event => {
                                       if (!allowed) return;
+                                      if(event.ctrlKey && !window.dispatchEvent(new CustomEvent('covo-background-tab',{cancelable:true,detail:{key:'c:'+ch.id}})))return;
                                       dispatch({
                                         type: 'SELECT_CHANNEL',
                                         serverId: activeServer.id,

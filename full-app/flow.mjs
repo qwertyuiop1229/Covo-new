@@ -789,6 +789,13 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
  await g.getByLabel('ピン留め済みのメッセージ').getByText(/返信です/).waitFor();
  assert.equal(await g.getByRole('log').getByLabel('ピン留め済み',{exact:true}).count(),0);
  await click(g,'ピン留め一覧');
+ if(process.env.COVO_DESKTOP_CHECK==='1'){
+  await mail.addInitScript(()=>{
+   if(window.top===window && ['127.0.0.1','localhost'].includes(location.hostname)){
+    window.__COVO_DESKTOP__={version:1,window:async()=>true};
+   }
+  });
+ }
  const restoreEnd=await startSample(liveTest,[mail,g],'restore');
  console.log('DM pin received');
  if(liveTest){
@@ -825,6 +832,23 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
  await mail.getByLabel('ピン留め済みのメッセージ').getByText(/返信です/).first().waitFor({timeout:5000});
  await click(mail,'ピン留め一覧');
  console.log('DM pin after reload passed');
+ if(process.env.COVO_DESKTOP_CHECK==='1'){
+  const tabs=mail.getByRole('tablist',{name:'会話タブ'});
+  const message=mail.getByRole('log').getByText('返信です',{exact:true});
+  const input=mail.getByLabel('メッセージ',{exact:true});
+  await input.fill('タブ下書きの保持');
+  await mail.getByRole('button',{name:'新しいタブ',exact:true}).click();
+  const jump=mail.getByRole('dialog',{name:'会話を検索'});
+  await jump.getByRole('button',{name:'フレンド',exact:true}).click();
+  await message.waitFor({state:'hidden'});
+  await tabs.getByRole('tab').first().click();
+  await message.waitFor();
+  assert.equal(await input.inputValue(),'タブ下書きの保持');
+  await input.fill('');
+  await tabs.getByRole('tab').last().click({button:'middle'});
+  assert.equal(await tabs.getByRole('tab').count(),1);
+  console.log('desktop tab DM draft and room restore passed');
+ }
  if(process.env.COVO_CHAT_OPEN==='1'&&liveTest){
   await click(mail,'フレンド');
   const marker=mail.getByRole('log').getByText('返信です',{exact:true});

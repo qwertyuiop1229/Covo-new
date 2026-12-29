@@ -1,5 +1,6 @@
+import {activateTab,clearDesktopSession} from '../utils/desktopSession';
 import React, {useEffect, useRef, useState} from 'react';
-import {ArrowLeft, ArrowRight, Minus, Plus, Search, Square, X} from 'lucide-react';
+import {ArrowLeft, ArrowRight, Pin, MessageCircle, Minus, Plus, Search, Square, X} from 'lucide-react';
 import type {CovoAction,CovoState} from '../state/covoReducer';
 
 type Host = {version: number; window:(operation:string)=>Promise<boolean>};
@@ -24,7 +25,7 @@ export function CaptionControls(){
   </div>;
 }
 
-export type Destination = {key:string; label:string; action:CovoAction; unread?:number; icon?:string};
+export type Destination = {key:string; label:string; action:CovoAction; unread?:number; mentions?:number; icon?:string};
 export function destinations(s:CovoState):Destination[]{
   const targets:Destination[]=[{key:'home',label:'フレンド',action:{type:'SELECT_HOME',subView:'friends'}},
     {key:'discover',label:'発見',action:{type:'SELECT_DISCOVER'}}];
@@ -36,7 +37,7 @@ export function destinations(s:CovoState):Destination[]{
   for(const server of s.servers){
     targets.push({key:'s:'+server.id,label:server.name,icon:server.iconUrl,action:{type:'SELECT_SERVER',serverId:server.id}});
     for(const c of server.channels) targets.push({key:'c:'+c.id,label:server.name+' · #'+c.name,
-      unread:c.mentionCount || Number(!!c.unread),icon:server.iconUrl,
+      mentions:c.mentionCount,unread:Number(!!c.unread),icon:server.iconUrl,
       action:{type:'SELECT_CHANNEL',serverId:server.id,channelId:c.id}});
   }
   return targets;
@@ -47,42 +48,196 @@ function current(s:CovoState){
   return s.activeChannelId ? 'c:'+s.activeChannelId : 's:'+s.activeServerId;
 }
 type Props={state:CovoState;dispatch:React.Dispatch<CovoAction>;title:string;icon:React.ReactNode};
+type Tab = {id:string;keys:string[];at:number;pinned:boolean};
+const latest=(t:Tab)=>t.keys[t.at];
+const fresh=(key:string):Tab=>({id:crypto.randomUUID(),keys:[key],at:0,pinned:false});
+function visit(t:Tab,key:string):Tab{
+  if(latest(t)===key)return t;
+  const keys=t.keys.slice(Math.max(0,t.at-48),t.at+1).concat(key);
+  return {...t,keys,at:keys.length-1};
+}
+function loadTabs(storage:string,key:string){
+  const first=fresh(key);
+  try{
+    const saved=JSON.parse(localStorage.getItem(storage)??'null');
+    if(Array.isArray(saved)&&saved.length>0&&saved.length<=9&&saved.every(t=>
+      typeof t?.key==='string' && t.key.length<=256 && typeof t.pinned==='boolean')){
+      const tabs:Tab[]=saved.map(t=>({...fresh(t.key),pinned:t.pinned}));
+      const remembered=saved.findIndex(t=>t.active===true);
+      const selected=remembered>=0&&(key==='home'||latest(tabs[remembered])===key)
+        ? remembered : tabs.findIndex(t=>latest(t)===key);
+      if(selected>=0)return {tabs,selected};
+      if(tabs.length<9)return {tabs:[first,...tabs],selected:0};
+      // While the web shell restores a conversation it can briefly report home.
+      return {tabs,selected:Math.max(0,saved.findIndex(t=>t.active===true))};
+    }
+  }catch{}
+  return {tabs:[first],selected:0};
+}
 export function DesktopBar({state,dispatch,title,icon}:Props){
+  useEffect(()=>()=>clearDesktopSession(),[]);
   const active=current(state),targets=destinations(state);
-  const [history,setHistory]=useState({keys:[active],at:0});
+  const storage='covo.desktop.tabs.1/'+state.currentUserId;
+  const [model,setModel]=useState(()=>loadTabs(storage,active));
+  const {tabs,selected}=model;
+  const tab=tabs[selected];
+  React.useLayoutEffect(()=>activateTab(tab.id),[tab.id]);
+  const restoring=useRef(true);
+  const [menu,setMenu]=useState<string>();
   const [query,setQuery]=useState<string|null>(null);
+  const [firstPage,setFirstPage]=useState(()=>{try{return localStorage.getItem(storage+'/initial')==='friends'}catch{return false}});
   const dialog=useRef<HTMLDialogElement>(null);
+  const drag=useRef<string>('');
   const results=targets.filter(x=>x.label.toLowerCase().includes((query??'').toLowerCase())).slice(0,40);
+  const lookup=(key:string)=>targets.find(t=>t.key===key);
+  const update=(next:Tab[],at=selected)=>setModel({tabs:next,selected:at});
+  const change=(t:Tab)=>update(tabs.map(item=>item.id===t.id?t:item));
   useEffect(()=>{
-    setHistory(h=>h.keys[h.at]===active?h:{keys:[...h.keys.slice(Math.max(0,h.at-48),h.at+1),active],at:Math.min(49,h.at+1)});
+    try{localStorage.setItem(storage,JSON.stringify(tabs.map((t,i)=>({key:latest(t),pinned:t.pinned,active:i===selected}))))}catch{}
+  },[tabs,storage,selected]);
+  useEffect(()=>{
+    if(restoring.current){
+      restoring.current=false;
+      if(latest(tab)!==active){
+        const previous=lookup(latest(tab));
+        if(previous){dispatch(previous.action);return}
+      }
+    }
+    setModel(old=>{
+      const t=old.tabs[old.selected];
+      if(latest(t)===active)return old;
+      if(t.pinned&&old.tabs.length<9){
+        const next=visit({...t,id:crypto.randomUUID(),pinned:false},active);
+        return {tabs:[...old.tabs,next],selected:old.tabs.length};
+      }
+      return {...old,tabs:old.tabs.map(item=>item===t?visit({...t,pinned:false},active):item)};
+    });
   },[active]);
   function move(delta:number){
-    const at=history.at+delta;
-    const target=targets.find(t=>t.key===history.keys[at]);
-    if(target){setHistory({...history,at});dispatch(target.action)}
+    const at=tab.at+delta,target=lookup(tab.keys[at]);
+    if(!target)return;
+    change({...tab,at});
+    dispatch(target.action);
+  }
+  function select(next:Tab[],i:number){
+    const visible=next[i];
+    if(!visible)return;
+    const target=lookup(latest(visible));
+    if(!target){
+      dispatch({type:'SHOW_TOAST',message:'この会話は現在開けません。'});
+      if(!next.includes(tab)){
+        const fallback=next.findIndex(t=>lookup(latest(t)));
+        if(fallback>=0)select(next,fallback);
+        else {update([fresh('home')],0);dispatch({type:'SELECT_HOME',subView:'friends'})}
+      }
+      return;
+    }
+    activateTab(visible.id,target.key===active);
+    update(next,i);
+    if(target.key!==active)dispatch(target.action);
+  }
+  function open(key=active,background=false){
+    if(tabs.length===9)return;
+    const child=visit({...tab,id:crypto.randomUUID(),pinned:false},key);
+    const next=[...tabs,child];
+    if(background)update(next);
+    else select(next,next.length-1);
+  }
+  function add(){
+    if(tabs.length===9)return;
+    open(firstPage?'home':active);
+    if(!firstPage)setQuery('');
+  }
+  function close(i:number,mode='one'){
+    setMenu(undefined);
+    const next=tabs.filter((t,n)=>mode==='one'?n!==i:t.pinned||n===i||mode==='right'&&n<i);
+    if(!next.length){nativeAction('close');return}
+    const keep=next.indexOf(tab);
+    if(keep>=0)update(next,keep);
+    else select(next,Math.min(i,next.length-1));
+  }
+  function pin(t:Tab){
+    change({...t,pinned:!t.pinned});
+    setMenu(undefined);
   }
   useEffect(()=>{
     if(query!==null && !dialog.current?.open)dialog.current?.showModal();
     if(query===null)dialog.current?.close();
   },[query]);
   useEffect(()=>{
-    const key=(e:KeyboardEvent)=>{
-      if(e.isComposing||e.defaultPrevented)return;
-      if(e.ctrlKey && e.key.toLowerCase()==='k'){e.preventDefault();setQuery('')}
-      if(e.altKey && ['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();move(e.key==='ArrowLeft'?-1:1)}
+    const openTab=(event:Event)=>{
+      const e=event as CustomEvent<{key:string}>;
+      if(!lookup(e.detail.key))return;
+      e.preventDefault();
+      open(e.detail.key,true);
     };
-    window.addEventListener('keydown',key);
-    return ()=>window.removeEventListener('keydown',key);
+    const outside=(e:MouseEvent)=>{
+      if(!e.composedPath().some(t=>t instanceof Element&&t.classList.contains('covo-tab-menu')))setMenu(undefined);
+    };
+    const key=(e:KeyboardEvent)=>{
+      if(e.isComposing||e.defaultPrevented||e.repeat||state.activeModal)return;
+      if(e.key==='Escape'){setMenu(undefined);return}
+      if(query!==null)return;
+      if(e.altKey && ['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();move(e.key==='ArrowLeft'?-1:1);return}
+      if(!e.ctrlKey||e.altKey)return;
+      const k=e.key.toLowerCase();
+      if(k==='k'){e.preventDefault();setQuery('')}
+      else if(k==='t'){e.preventDefault();add()}
+      else if(k==='w'){e.preventDefault();close(selected)}
+      else if(k==='p'&&e.shiftKey){e.preventDefault();pin(tab)}
+      else if(k==='tab'){e.preventDefault();select(tabs,(selected+(e.shiftKey?-1:1)+tabs.length)%tabs.length)}
+      else if(e.shiftKey&&/^Digit[1-9]$/.test(e.code)){e.preventDefault();select(tabs,Number(e.code.at(-1))-1)}
+    };
+    window.addEventListener('covo-background-tab',openTab);
+    window.addEventListener('mousedown',outside);
+    window.addEventListener('keydown',key,true);
+    return ()=>{
+      window.removeEventListener('covo-background-tab',openTab);
+      window.removeEventListener('mousedown',outside);
+      window.removeEventListener('keydown',key,true);
+    };
   });
   return <>
     <div className="covo-nav">
-      <button aria-label="戻る" disabled={history.at===0} onClick={()=>move(-1)}><ArrowLeft size={16}/></button>
-      <button aria-label="進む" disabled={history.at===history.keys.length-1} onClick={()=>move(1)}><ArrowRight size={16}/></button>
+      <button aria-label="戻る" disabled={tab.at===0} onClick={()=>move(-1)}><ArrowLeft size={16}/></button>
+      <button aria-label="進む" disabled={tab.at===tab.keys.length-1} onClick={()=>move(1)}><ArrowRight size={16}/></button>
       <button aria-label="会話を検索" onClick={()=>setQuery('')}><Search size={16}/></button>
     </div>
     <div className="covo-tab-strip">
-      <button className="covo-chat-tab" aria-current="page" title={title}>{icon}<span>{title}</span></button>
-      <button aria-label="新しいタブ" onClick={()=>setQuery('')}><Plus size={17}/></button>
+      <div role="tablist" aria-label="会話タブ" style={{'--tab-count':tabs.length} as React.CSSProperties}>
+        {tabs.map((t,i)=>{
+          const target=lookup(latest(t)),name=i===selected?title:target?.label??'利用できない会話';
+          return <div key={t.id} className="covo-tab-slot" data-active={i===selected} draggable
+            onAuxClick={e=>{if(e.button===1)close(i)}}
+            onDragStart={e=>{drag.current=t.id;e.dataTransfer.setData('application/covo-tab',t.id)}}
+            onDragOver={e=>{if(drag.current)e.preventDefault()}}
+            onDragEnd={()=>{drag.current=''}}
+            onDrop={e=>{
+              e.preventDefault();
+              const from=tabs.findIndex(x=>x.id===drag.current);
+              if(from<0)return;
+              const next=[...tabs];next.splice(i,0,...next.splice(from,1));
+              update(next,next.indexOf(tab));drag.current='';
+            }}
+            onContextMenu={e=>{e.preventDefault();setMenu(t.id)}}>
+            <button role="tab" aria-selected={i===selected} className="covo-chat-tab" title={name}
+              onClick={()=>select(tabs,i)}>
+              {t.pinned?<Pin size={13}/>:target?.icon?<img src={target.icon} alt=""/>:i===selected?icon:<MessageCircle size={14}/>}
+              <span>{name}</span>
+              {i!==selected && !!(target?.mentions||target?.unread) &&
+                <b aria-label={target?.mentions?'メンション':'未読'}>{target?.mentions?'@'+target.mentions:target?.unread}</b>}
+            </button>
+            <button aria-label={name+' のタブを閉じる'} onClick={()=>close(i)}><X size={13}/></button>
+            {menu===t.id&&<div className="covo-tab-menu" role="menu">
+              <button onClick={()=>pin(t)}>{t.pinned?'固定を解除':'タブを固定'}</button>
+              <button onClick={()=>close(i,'others')}>ほかのタブを閉じる</button>
+              <button onClick={()=>close(i,'right')}>右側のタブを閉じる</button>
+              <button onClick={()=>close(i)}>タブを閉じる</button>
+            </div>}
+          </div>
+        })}
+      </div>
+      <button aria-label="新しいタブ" disabled={tabs.length>=9} onClick={add}><Plus size={17}/></button>
     </div>
     <div className="covo-drag" onDoubleClick={()=>nativeAction('maximize')}
       onMouseDown={e=>{if(e.button===0 && e.detail===1)nativeAction('drag')}}/>
@@ -92,8 +247,12 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
         <input autoFocus aria-label="移動先" placeholder="チャンネルやフレンドを検索"
           value={query??''} onChange={e=>setQuery(e.target.value)}
           onKeyDown={e=>{if(!e.nativeEvent.isComposing && e.key==='Enter' && results[0]){e.preventDefault();dispatch(results[0].action);setQuery(null)}}}/>
+        <label><input type="checkbox" checked={firstPage} onChange={e=>{
+          setFirstPage(e.target.checked);
+          try{localStorage.setItem(storage+'/initial',e.target.checked?'friends':'search')}catch{}
+        }}/> 新規タブでフレンド一覧を開く</label>
         {results.length===0 && <p>一致する会話がありません</p>}
-        {results.map(t=><button key={t.key} onClick={()=>{dispatch(t.action);setQuery(null)}}>{t.label}</button>)}
+        {results.map(t=><button key={t.key} onClick={e=>{if(e.ctrlKey)open(t.key,true);else dispatch(t.action);setQuery(null)}}>{t.label}</button>)}
       </div>
     </dialog>
   </>;

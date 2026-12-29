@@ -8,9 +8,25 @@ const bundle=await build({stdin:{resolveDir:process.cwd(),loader:'tsx',contents:
 import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {TitleBar} from './src/components/TitleBar';
+import {ChatTimeline} from './admission/ChatTimeline';
+import {activeTabId} from './src/utils/desktopSession';
+const lines=Array.from({length:50},(_,i)=>({id:'msg'+i,seq:i+1}));
+function Conversation(){
+  const scroll=React.useRef(null),handle=React.useRef(null);
+  const [tab,select]=React.useState(activeTabId);
+  React.useEffect(()=>{
+    const sync=()=>select(activeTabId());
+    window.addEventListener('covo-timeline-switch',sync);
+    return ()=>window.removeEventListener('covo-timeline-switch',sync);
+  },[]);
+  return <div id="viewport" className="covo-history" ref={scroll} style={{height:240,overflow:'auto'}}>
+    <ChatTimeline key={tab} scroll={scroll} handle={handle} prefix="test" roomKey="test" lines={lines}
+      own={()=>true} render={m=><div style={{height:48}}>{m.id}</div>}/>
+  </div>;
+}
 function App(){
   const [room,setRoom]=React.useState('home');
-  const state={servers:[{id:'s',name:'放課後',channels:[{id:'a',name:'一般'},{id:'b',name:'部室'}]}],
+  const state={servers:[{id:'s',name:'放課後',channels:[{id:'a',name:'一般',mentionCount:2},{id:'b',name:'部室'}]}],
     currentUserId:'test',friends:[],dmThreads:[{id:'dm',userId:'peer',unreadCount:0}],users:{peer:{id:'peer',displayName:'yuki'}},
     activeNav:room==='home'||room==='dm'?'dm':room==='discover'?'discover':'server',
     activeServerId:'s',activeChannelId:room,dmSubView:room==='dm'?{threadId:'dm'}:'friends',appSettings:{unreadBadge:true}};
@@ -18,7 +34,7 @@ function App(){
     setRoom(a.type==='OPEN_DM_WITH_USER'?'dm':a.type==='SELECT_DISCOVER'?'discover':
       a.type==='SELECT_SERVER'?'a':a.channelId||'home');
   }
-  return <><TitleBar state={state} dispatch={go}/><output>{room}</output></>;
+  return <><TitleBar state={state} dispatch={go}/><output>{room}</output>{room==="dm"&&<Conversation/>}</>;
 }
 createRoot(document.querySelector('main')).render(<App/>);
 `},bundle:true,write:false,define:{'process.env.NODE_ENV':'"production"'}});
@@ -58,6 +74,86 @@ try{
       await input.press('Enter');
       await page.locator('output').getByText('dm',{exact:true}).waitFor();
       await page.locator('dialog').waitFor({state:'hidden'});
+      const tabs=page.getByRole('tab');
+      await button('新しいタブ').click();
+      await input.fill('部室');
+      await input.press('Enter');
+      await page.locator('output').getByText('b',{exact:true}).waitFor();
+      assert.equal(await tabs.count(),2);
+      await tabs.nth(1).click({button:'right'});
+      await button('タブを固定').click();
+      await button('会話を検索').click();
+      await input.fill('一般');
+      await input.press('Enter');
+      await page.locator('output').getByText('a',{exact:true}).waitFor();
+      await tabs.nth(2).waitFor();
+      assert.equal(await tabs.count(),3);
+      await tabs.first().click();
+      await page.locator('output').getByText('dm',{exact:true}).waitFor();
+      assert.equal(await page.getByLabel('メンション',{exact:true}).innerText(),'@2');
+      await page.evaluate(()=>window.dispatchEvent(new CustomEvent('covo-background-tab',{cancelable:true,detail:{key:'home'}})));
+      await tabs.nth(3).waitFor();
+      await page.locator('output').getByText('dm',{exact:true}).waitFor();
+      await tabs.nth(3).click({button:'middle'});
+      assert.equal(await tabs.count(),3);
+      await button('会話を検索').click();
+      await page.getByRole('checkbox').check();
+      await page.keyboard.press('Escape');
+      for(let i=3;i<9;i++)await button('新しいタブ').click();
+      assert.equal(await tabs.count(),9);
+      assert.equal(await button('新しいタブ').isDisabled(),true);
+      assert.ok(await bar.evaluate(el=>el.scrollWidth<=el.clientWidth));
+      await tabs.first().click({button:'right'});
+      await button('ほかのタブを閉じる').click();
+      assert.equal(await tabs.count(),2);
+      await page.locator('output').getByText('dm',{exact:true}).waitFor();
+      await page.keyboard.press('Control+Tab');
+      await page.locator('output').getByText('b',{exact:true}).waitFor();
+      await page.keyboard.press('Control+Shift+Tab');
+      await page.locator('output').getByText('dm',{exact:true}).waitFor();
+      await page.keyboard.press('Control+Shift+Digit2');
+      await page.locator('output').getByText('b',{exact:true}).waitFor();
+      await page.reload();
+      await page.addStyleTag({content:css});
+      await page.evaluate(()=>{
+        window.commands=[];
+        window.__COVO_DESKTOP__={version:1,window:async cmd=>window.commands.push(cmd)};
+      });
+      await page.addScriptTag({content:bundle.outputFiles[0].text});
+      await page.locator('output').getByText('b',{exact:true}).waitFor();
+      assert.equal(await tabs.count(),2);
+      await tabs.nth(1).click({button:'right'});
+      await button('固定を解除').waitFor();
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Control+Shift+p');
+      await tabs.nth(1).click({button:'right'});
+      await button('タブを固定').waitFor();
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Control+w');
+      await page.locator('output').getByText('dm',{exact:true}).waitFor();
+      assert.equal(await tabs.count(),1);
+      await button('会話を検索').click();
+      await page.getByRole('checkbox').uncheck();
+      await page.keyboard.press('Escape');
+
+      const settle=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())))));
+      await settle();
+      await page.locator('#viewport').evaluate(el=>el.scrollTop=520);
+      await settle();
+      const pos=()=>page.locator('#viewport').evaluate(el=>el.scrollTop);
+      assert.ok(Math.abs(await pos()-520)<2);
+      await button('新しいタブ').click();
+      await page.keyboard.press('Escape');
+      await settle();
+      assert.ok(await pos()>1000);
+      await page.locator('#viewport').evaluate(el=>el.scrollTop=900);
+      await settle();
+      await tabs.first().click();
+      await settle();
+      assert.ok(Math.abs(await pos()-520)<2,'first tab position '+await pos());
+      await tabs.last().click();
+      await settle();
+      assert.ok(Math.abs(await pos()-900)<2,'last tab position '+await pos());
       for(const name of ['最小化','最大化または元に戻す','ウィンドウを閉じる'])await button(name).click();
       assert.deepEqual(await page.evaluate(()=>window.commands),['custom','minimize','maximize','close']);
     }

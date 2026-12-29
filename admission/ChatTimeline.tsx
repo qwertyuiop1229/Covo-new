@@ -1,3 +1,4 @@
+import {activeTabId,positionFor,rememberPosition} from '../src/utils/desktopSession';
 import { ArrowDown } from 'lucide-react';
 import { Component, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
@@ -93,6 +94,7 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
   render(line: T, index: number): ReactNode;
 }) {
   const key = 'covo.read.v1.' + roomKey;
+  const [positionKey]=useState(()=>activeTabId()+'/'+key);
   const [initial] = useState(() => {
     const local = roomKey ? lastRead(key, lines) : -1;
     const confirmed = initialReadThrough === undefined ? -1
@@ -100,26 +102,29 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
     const seen = Math.max(local, confirmed);
     const first = lines.findIndex((line, i) => i > seen && !own(line) &&
       (initialReadThrough === undefined ? local >= 0 : lastSequence(line) > initialReadThrough));
-    return { seen, first };
+    const saved=positionFor(positionKey);
+    const restored=saved?lines.findIndex(line=>line.id===saved.id):-1;
+    return { seen, first, start:restored>=0?restored:first, offset:restored>=0?saved?.top:undefined };
   });
+  const offset=useRef(initial.offset);
   const root = useRef<HTMLDivElement>(null);
   const heights = useRef(new Map<string, number>());
   const [marker, setMarker] = useState<string | undefined>(lines[initial.first]?.id);
   const seenId = useRef(lines[initial.seen]?.id);
   const seenIndex = useRef(initial.seen);
   const [away, setAway] = useState(false);
-  const follow = useRef(initial.first < 0);
+  const follow = useRef(initial.start < 0);
   const previous = useRef(lines);
   const centered = useRef<string|undefined>(undefined);
   const latest=useRef<(()=>void)|undefined>(undefined);
   const departure = useRef<Animation|undefined>(undefined);
   useLayoutEffect(()=>()=>departure.current?.cancel(),[]);
   const anchor = useRef<Position | undefined>(undefined);
-  const target = useRef<{ id?: string; focus?: boolean; measured?: boolean; direction?: number; motion?: { start:number; from:number; duration:number } } | null>({ id: lines[initial.first]?.id });
+  const target = useRef<{ id?: string; focus?: boolean; measured?: boolean; direction?: number; motion?: { start:number; from:number; duration:number } } | null>({ id: lines[initial.start]?.id });
   const paging = useRef<{ movingUp: boolean; top: number; edge?: PreviousPage['cursor']; attempted: boolean; pending: boolean }>({ movingUp: false, top: 0, attempted: false, pending: false });
   const [failed, setFailed] = useState<PreviousPage['cursor']>();
   const [windowRange, setRange] = useState<WindowState>(() => {
-    const index = initial.first < 0 ? lines.length : initial.first;
+    const index = initial.start < 0 ? lines.length : initial.start;
     const start = Math.max(0, index - buffer - 10);
     const end = Math.min(lines.length, index + buffer + 12);
     return { start, end, before: start * estimate, after: (lines.length - end) * estimate, head: lines[0]?.id, first: lines[start]?.id };
@@ -285,6 +290,7 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
         if (first < 0) {
           first = index;
           anchor.current = { id: row.dataset.chatRow!, top: rect.top - boxTop, scrollTop: viewport!.scrollTop };
+          rememberPosition(positionKey,follow.current ? undefined : {id:anchor.current.id,top:anchor.current.top/zoom});
         }
         last = index;
         if (unobstructed && rect.bottom <= bottom + 1 &&
@@ -415,7 +421,8 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
       target.current = null;
       follow.current = !row||!!destination.focus&&viewport.scrollHeight-viewport.clientHeight-viewport.scrollTop<4;
       if (row) {
-        if(!destination.focus)viewport.scrollTop += (row.getBoundingClientRect().top - top()) / scale() - 10;
+        if(!destination.focus)viewport.scrollTop += (row.getBoundingClientRect().top - top()) / scale() - (offset.current ?? 10);
+        offset.current=undefined;
         if (destination.focus) {
           row.querySelector<HTMLElement>('article.covo-message, [data-chat-message], [tabindex="-1"]')?.focus({ preventScroll: true });
           const reduced = !!list.closest('[data-reduce-motion="true"]') || matchMedia('(prefers-reduced-motion: reduce)').matches;

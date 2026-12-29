@@ -1,3 +1,4 @@
+import {activeTabId,inDesktop,draftFor,rememberDraft} from '../src/utils/desktopSession';
 import {dayLabel,messageDay,messageTime,useSwipeReply,useThreadDay} from './thread-gestures';
 import {CornerUpLeft,Sticker} from 'lucide-react';
 import {releaseAsset} from '../src/utils/appRelease';
@@ -375,8 +376,17 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
   window.addEventListener('next-signal',show);
   return ()=>{for(const p of people.values())clearTimeout(p.timer);window.removeEventListener('next-signal',show)};
  },[m.room,m.uid]);
- const [draft,setDraft]=useState(''),[reply,answer]=useState<string>(),[busy,setBusy]=useState(false),[notice,warn]=useState('');
+ const [,refreshTimeline]=useState(0);
  useEffect(()=>{
+  if(!inDesktop())return;
+  const switchTab=()=>refreshTimeline(n=>n+1);
+  window.addEventListener('covo-timeline-switch',switchTab);
+  return ()=>window.removeEventListener('covo-timeline-switch',switchTab);
+ },[]);
+ const draftKey=JSON.stringify([m.uid,m.room,m.epoch]);
+ const [draft,setDraft]=useState(()=>draftFor(draftKey)),[reply,answer]=useState<string>(),[busy,setBusy]=useState(false),[notice,warn]=useState('');
+ useEffect(()=>{
+  rememberDraft(draftKey,draft);
   if(m.send)window.dispatchEvent(new CustomEvent('next-input',{detail:{room:m.room,uid:m.uid,cancel:!draft}}));
  },[draft,m.uid,m.room,!!m.send]);
  useEffect(()=>()=>{window.dispatchEvent(new CustomEvent('next-input',{detail:{room:m.room,uid:m.uid,cancel:true}}))},[m.uid,m.room]);
@@ -727,7 +737,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
   </header>
   <div className="relative min-h-0 flex-1"><div ref={scroll} {...swipe} tabIndex={-1} role="log" className={m.direct?"covo-history covo-message-list flex h-full w-full flex-col overflow-y-auto p-4":"covo-history h-full overflow-y-auto px-4 py-5 sm:px-7"}>
    <List {...(m.direct?{}:{className:"covo-message-list flex flex-col"})}>
-   {showTimeline&&<ChatTimeline lines={display} older={m.older} historyComplete={!m.waiting&&!m.decryptFailed&&!m.retry} scroll={scroll} handle={timeline} prefix="next-" initialReadThrough={openingRead.current} roomKey={JSON.stringify([m.uid,m.room])} own={r=>r.mine} render={(r,index)=>{
+   {showTimeline&&<ChatTimeline key={activeTabId()} lines={display} older={m.older} historyComplete={!m.waiting&&!m.decryptFailed&&!m.retry} scroll={scroll} handle={timeline} prefix="next-" initialReadThrough={openingRead.current} roomKey={JSON.stringify([m.uid,m.room])} own={r=>r.mine} render={(r,index)=>{
     const before=display[index-1],after=display[index+1];
     const day=messageDay(r.posted);
     const same=(other:Row|undefined)=>!!other&&!!r.posted&&messageDay(other.posted)===day&&other.mine===r.mine&&(m.direct||(other.actor??other.name)===(r.actor??r.name))&&!other.album&&!r.album&&messageTime(other.posted)===messageTime(r.posted);

@@ -59,7 +59,10 @@ const ServerButton: React.FC<{
       <Tooltip label={server.name} side="right">
         <button
           type="button"
-          onClick={onSelect}
+          onClick={event=>{
+            if(event.ctrlKey && !window.dispatchEvent(new CustomEvent('covo-background-tab',{cancelable:true,detail:{key:'s:'+server.id}})))return;
+            onSelect();
+          }}
           onContextMenu={onContextMenu}
           aria-label={server.name}
           aria-current={active ? 'page' : undefined}
