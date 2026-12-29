@@ -44,6 +44,8 @@ fn desktop_window(window: WebviewWindow, action: String) -> Result<bool, String>
             }
             return Ok(true);
         }
+        "custom" => window.set_decorations(false),
+        "standard" => window.set_decorations(true),
         "minimize" => window.minimize(),
         "maximize" => match window.is_maximized() {
             Ok(true) => window.unmaximize(),
@@ -76,7 +78,7 @@ fn main() {
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                     .title("Covo")
                     .inner_size(1200., 800.)
-                    .min_inner_size(720., 480.)
+                    .min_inner_size(800., 480.)
                     .visible(!check)
                     .focused(!check)
                     .initialization_script(include_str!("bridge.js"))

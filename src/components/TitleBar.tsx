@@ -14,12 +14,15 @@ import { InboxPopover } from './InboxPopover';
 import { Tooltip } from './Tooltip';
 import { AnimatedPresence } from './AnimatedPresence';
 
+import {CaptionControls,DesktopBar,desktopHost} from './DesktopBar';
+
 interface TitleBarProps {
   state: CovoState;
   dispatch: React.Dispatch<CovoAction>;
 }
 
 export const TitleBar: React.FC<TitleBarProps> = ({ state, dispatch }) => {
+  const desktop=!!desktopHost();
   const [inboxOpen, setInboxOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -80,9 +83,10 @@ export const TitleBar: React.FC<TitleBarProps> = ({ state, dispatch }) => {
 
   return (
     <header
-      className="dc-theme-surface h-10 md:h-8 shrink-0 flex items-center justify-between px-2.5 md:px-3 select-none relative z-30"
+      className={desktop?"dc-theme-surface covo-desktop-bar shrink-0 flex items-center select-none relative z-30":"dc-theme-surface h-10 md:h-8 shrink-0 flex items-center justify-between px-2.5 md:px-3 select-none relative z-30"}
       style={{ backgroundColor: 'var(--dc-bg-titlebar)' }}
     >
+      {desktop ? <DesktopBar key={state.currentUserId} state={state} dispatch={dispatch} title={titleText} icon={titleIcon}/> : <>
       {/* Left: Covo Brand mark */}
       <div className="flex items-center gap-2 min-w-0 md:w-44 pl-0.5 shrink-0">
         <span className="text-[12px] font-bold tracking-tight text-[var(--dc-text-secondary)] truncate">
@@ -98,8 +102,9 @@ export const TitleBar: React.FC<TitleBarProps> = ({ state, dispatch }) => {
         </span>
       </div>
 
+      </>}
       {/* Right: PWA Install + Inbox & Help */}
-      <div className="flex items-center justify-end gap-1 md:w-44 shrink-0" ref={popoverRef}>
+      <div className={desktop?"flex items-center gap-1 shrink-0":"flex items-center justify-end gap-1 md:w-44 shrink-0"} ref={popoverRef}>
         <div className="hidden sm:flex">
         </div>
         <Tooltip label="受信ボックス" side="bottom">
@@ -198,6 +203,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({ state, dispatch }) => {
           )}
         </AnimatedPresence>
       </div>
+      {desktop && <CaptionControls/>}
     </header>
   );
 };
