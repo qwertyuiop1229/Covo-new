@@ -55,6 +55,7 @@ export const InboxPopover: React.FC<InboxPopoverProps> = ({
     .filter((f) => f.type === 'pending_in')
     .map((f) => state.users[f.userId])
     .filter(Boolean);
+  const unreadDms = state.dmThreads.filter(thread => thread.unreadCount > 0);
 
   const unreadItems: Array<{ server: Server; channel: Channel; messages: Message[] }> =
     state.servers.flatMap((server) =>
@@ -82,7 +83,7 @@ export const InboxPopover: React.FC<InboxPopoverProps> = ({
   }
   mentionItems.sort((a, b) => b.message.timestamp.localeCompare(a.message.timestamp));
 
-  const unreadBadgeCount = unreadItems.length;
+  const unreadBadgeCount = unreadItems.length + unreadDms.length;
   const mentionBadgeCount = mentionItems.length;
 
   const jumpTo = (serverId: string, channelId: string, highlightMessageId?: string) => {
@@ -94,6 +95,28 @@ export const InboxPopover: React.FC<InboxPopoverProps> = ({
     });
     onClose();
   };
+
+  const directItems = unreadDms.map(thread => {
+    const peer = state.users[thread.userId] ?? FALLBACK_INBOX_USER;
+    return (
+      <button
+        key={thread.id}
+        type="button"
+        onClick={() => {
+          dispatch({ type: 'SELECT_HOME', subView: { threadId: thread.id } });
+          onClose();
+        }}
+        className="w-full flex items-center gap-2.5 rounded-xl border border-[var(--dc-border-subtle)] bg-[var(--dc-bg-elevated)] px-3 py-2.5 text-left hover:bg-[var(--dc-bg-modifier-hover)] transition-colors cursor-pointer"
+      >
+        <AvatarWithStatus user={peer} size={30} showStatus={false} />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-xs font-bold text-[var(--dc-text-primary)]">{peer.displayName}</span>
+          <span className="block text-[11px] text-[var(--dc-text-muted)]">ダイレクトメッセージ</span>
+        </span>
+        <span className="shrink-0 text-[11px] text-[var(--dc-text-secondary)]">未読{thread.unreadCount}件</span>
+      </button>
+    );
+  });
 
   return (
     <div
@@ -320,13 +343,14 @@ export const InboxPopover: React.FC<InboxPopoverProps> = ({
               </div>
             )}
 
+            {directItems}
             <div className="space-y-2">
               <div className="px-1 text-[11px] font-bold text-[var(--dc-text-muted)] flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>最近のハイライト</span>
               </div>
 
-              {mentionItems.length === 0 && unreadItems.length === 0 && pendingIncoming.length === 0 ? (
+              {mentionItems.length === 0 && unreadBadgeCount === 0 && pendingIncoming.length === 0 ? (
                 <div className="py-10 text-center space-y-2">
                   <Inbox className="w-10 h-10 mx-auto text-[var(--dc-text-muted)] opacity-50" />
                   <div className="text-xs font-semibold text-[var(--dc-text-primary)]">
@@ -386,7 +410,8 @@ export const InboxPopover: React.FC<InboxPopoverProps> = ({
 
         {tab === 'unread' && (
           <>
-            {unreadItems.length === 0 ? (
+            {directItems}
+            {unreadBadgeCount === 0 ? (
               <div className="py-12 text-center space-y-2">
                 <CheckCheck className="w-10 h-10 mx-auto text-[var(--dc-green)] opacity-75" />
                 <div className="text-sm font-bold text-[var(--dc-text-primary)]">

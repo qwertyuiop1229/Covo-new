@@ -7,12 +7,17 @@ const {outputFiles}=await build({
  stdin:{resolveDir:parentDirectory(import.meta.dirname),loader:'tsx',contents:`
   import {createRoot} from 'react-dom/client';
   import {InboxPopover} from '../src/components/InboxPopover';
-  const state={friends:[],messages:{},servers:[2,0,1].map((count,i)=>({
+  const state={friends:[],messages:{},dmThreads:[],users:{},servers:[2,0,1].map((count,i)=>({
    id:String(i),channels:[0,1].map(j=>({id:i+'-'+j,unread:j<count}))
   }))};
   window.actions=[];
-  createRoot(document.querySelector('main')).render(<InboxPopover state={state}
-   dispatch={action=>window.actions.push(action)} onClose={()=>{}}/>);
+  const root=createRoot(document.querySelector('main'));
+  const render=state=>root.render(<InboxPopover state={state}
+   dispatch={action=>window.actions.push(action)} onClose={()=>{window.inboxClosed=true}}/>);
+  window.showDm=unreadCount=>render({...state,servers:[],
+   dmThreads:[{id:'dm/test',userId:'peer',unreadCount}],
+   users:{peer:{id:'peer',username:'peer',displayName:'相手の表示名',avatarColor:'#5865F2'}}});
+  render(state);
  `},bundle:true,write:false,jsx:'automatic',
 });
 for(const engine of [chromium,webkit]){
@@ -34,6 +39,18 @@ for(const engine of [chromium,webkit]){
   assert.deepEqual(await sent(),['0','2','0','2']);
   await page.evaluate(()=>actions[3].done(true));
   assert.deepEqual(await sent(),['0','2','0','2','SHOW_TOAST']);
-  console.log(engine.name(),'read all deduplicated, partial failure and retry passed');
+  await page.evaluate(()=>window.showDm(2));
+  const dm=page.getByRole('button',{name:/相手の表示名.*未読2件/});
+  await dm.waitFor();
+  assert.equal(await page.getByText('すべて確認済みです！').count(),0);
+  const unread=page.getByRole('button',{name:/^未読\s*1$/});
+  await unread.click();
+  await dm.click();
+  assert.deepEqual(await page.evaluate(()=>actions.at(-1)),{type:'SELECT_HOME',subView:{threadId:'dm/test'}});
+  assert.equal(await page.evaluate(()=>window.inboxClosed),true);
+  await page.evaluate(()=>window.showDm(0));
+  await page.getByText('未読のメッセージはありません').waitFor();
+  assert.equal(await dm.count(),0);
+  console.log(engine.name(),'server read-all and DM-only inbox, open, and empty state passed');
  }finally{await browser.close()}
 }
