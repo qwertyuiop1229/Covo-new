@@ -221,6 +221,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   if(op==='logoutDevice')return call(op,{old:data.old});
   if(op==='keyBackup')return call(op,{backup:data.backup,previous:data.previous});
   if(op==='revoke')return call(op,{});
+  if(op==='profileInvite')return call('guild',{cmd:'invite',room:data.room,rev:data.rev,target:data.peer,client},signal);
   if(op==='serverOrder'){
    const result=await call(op,{data,client});
    me.serverOrder=result.order;

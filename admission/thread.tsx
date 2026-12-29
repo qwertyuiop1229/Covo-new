@@ -26,6 +26,7 @@ import {SafeTextLinks} from '../src/components/SafeTextLinks';
 import {useAttachmentSelection} from '../src/hooks/useAttachmentSelection';
 import {attachmentMediaKind,attachmentOriginalNotice,prepareAttachmentMedia} from '../src/utils/attachmentMedia';
 import {submitOnComposerEnter} from '../src/utils/chatComposer';
+import {dmProfileOnDesktop,useIgnoredProfileIds} from '../src/utils/profilePreferences';
 import {reactionChoices,decodeSecureMessageAction,encodeSecureMessageAction} from '../src/utils/secureMessageActions';
 import {ChatEmojiPicker,ChatEmojiText,EmojiComposer,focusChatComposer,insertChatEmoji} from './ChatEmojiPicker';
 import {SecurePins,type PinPageSource,SecureMessageControls,SecureReplyDraft,SecureReplyLink,SecureReactions} from './SecureMessageControls';
@@ -335,8 +336,26 @@ function HistoryGap({page}:{page:Gap}){
  },[page.cursor,failed]);
  return <div ref={ref} className="covo-history-start">{failed?<button type="button" onClick={()=>setFailed(false)}>履歴を再試行</button>:'前後のメッセージを取得中…'}</div>;
 }
-const searchText=(row:Row)=>row.body;
+function IgnoredMessage({children}:{children:()=>React.ReactNode}){
+ const [open,setOpen]=useState(false);
+ return <details className="covo-ignored-message" onToggle={event=>setOpen(event.currentTarget.open)}>
+  <summary>無視したユーザーのメッセージを表示</summary>{open&&children()}
+ </details>;
+}
 function Thread({m,painted}:{m:Model,painted:()=>void}){
+ const ignoredProfiles=useIgnoredProfileIds(m.uid);
+ const peerId=m.direct?m.peer?.uid:undefined;
+ const isIgnored=useCallback((row:Row)=>!row.mine&&ignoredProfiles.has(row.actor??peerId??''),[ignoredProfiles,peerId]);
+ const searchText=useCallback((row:Row)=>isIgnored(row)?'':row.body,[isIgnored]);
+ const [profileShown,setProfileShown]=useState(()=>matchMedia('(min-width:1120px)').matches&&dmProfileOnDesktop(m.uid));
+ useEffect(()=>{
+  const update=(event:Event)=>{
+   const {room,shown}=(event as CustomEvent<{room:string;shown:boolean}>).detail;
+   if(m.room===room)setProfileShown(shown);
+  };
+  window.addEventListener('covo-dm-profile-state',update);
+  return ()=>window.removeEventListener('covo-dm-profile-state',update);
+ },[m.room]);
  const [queuePreview]=useState(createAutomaticPreviews);
  const [imageCache]=useState(createImagePreviewCache);
  useLayoutEffect(()=>imageCache.prune(new Set(m.rows.filter(row=>row.open).map(row=>row.id))),[imageCache,m.rows]);
@@ -628,7 +647,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
     const stamp=expression&&expressionKind(expression.slot)==='sticker';
     const quote=r.reply&&<SecureReplyLink author={parentAuthor?.displayName}
      authorColor={!m.direct&&parentAuthor?displayRoleColor(m.nameColors?.[parentAuthor.id]):undefined} removing={retracted.has(r.reply)}
-     preview={parent?.open?'添付ファイル':stamp?'スタンプ':parent?.body.replace(/\s+/g,' ').slice(0,180)}
+     preview={parent&&isIgnored(parent)?'無視したユーザーのメッセージ':parent?.open?'添付ファイル':stamp?'スタンプ':parent?.body.replace(/\s+/g,' ').slice(0,180)}
      icon={stamp?<Sticker size={13} aria-hidden="true"/>:undefined}
      avatar={parentAuthor&&<AvatarWithStatus user={parentAuthor} size={16} showStatus={false}/>}
      label="返信元を表示" jump={parent||m.history&&!retracted.has(r.reply)?()=>jump(r.reply!):undefined}/>;
@@ -636,14 +655,25 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
     const authorId=r.mine?m.uid:r.actor??(m.direct?m.peer?.uid:undefined);
     const roleColor=authorId&&!m.direct?m.nameColors?.[authorId]:undefined;
     const nameColor=displayRoleColor(roleColor);
-    const displayName=m.direct&&!r.mine?author.displayName:r.name;
-    const image=!!r.open&&attachmentPreviewType(r.body)?.kind==='image';
+    const bubbles=prefs.appSettings.bubbleMessageMode;
+    const displayName=m.direct?author.displayName:r.name;
+    const ignored=isIgnored(r);
+    const image=!ignored&&!!r.open&&attachmentPreviewType(r.body)?.kind==='image';
     const showProfile=(event:React.MouseEvent<HTMLButtonElement>)=>{
      event.currentTarget.dispatchEvent(new CustomEvent('covo-thread-profile',{bubbles:true,composed:true,
       detail:{uid:authorId,rect:event.currentTarget.getBoundingClientRect()}}));
     };
     const avatar=<AvatarWithStatus user={author} size={avatarSize} showStatus={false}/>;
     const avatarControl=authorId?<button type="button" className="covo-thread-profile-trigger" aria-label={author.displayName+'のプロフィールを表示'} onClick={showProfile}>{avatar}</button>:avatar;
+    const heading=<header className="covo-message-heading">
+     {authorId?<button type="button" className="covo-message-author covo-thread-author-trigger text-sm font-semibold" style={{color:nameColor}} onClick={showProfile}><ChatEmojiText text={displayName} inline/></button>
+      :<span className="covo-message-author text-sm font-semibold"><ChatEmojiText text={displayName} inline/></span>}
+     {!bubbles&&!r.pending&&!!r.posted&&<time>{messageTime(r.posted)}</time>}
+    </header>;
+    if(r.album&&!bubbles)return <div data-mine={r.mine} className="covo-message">
+     <span className="covo-thread-avatar">{avatarControl}</span>
+     <div className="min-w-0 flex-1">{heading}<div className="covo-attachment-album">{r.album.map(file=>renderRow(file,true))}</div></div>
+    </div>;
     if(r.album)return <div className="min-w-0">
      {m.direct&&!r.mine?<div data-dm="" data-mine="false" className="covo-message">
       {avatarControl}
@@ -653,22 +683,22 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
       <div className="covo-attachment-album">{r.album.map(file=>renderRow(file,true))}</div>
      </>}
     </div>;
+    const content=()=>r.uploading?<span className="covo-thread-attachment-pending">{r.uploading}</span>
+     :r.open?<Media key={r.id} row={r} queuePreview={queuePreview} imageCache={imageCache}/>
+     :<p className="covo-message-body whitespace-pre-wrap break-words"><SafeTextLinks text={r.body}
+      renderText={text=>scope?<ServerExpressionText scope={scope} text={text}/>:<ChatEmojiText text={text}/>}/></p>;
     return <article data-thread-row="" data-grouped={grouped||undefined} data-reply-id={!r.pending&&m.send?r.id:undefined} data-mine={r.mine} data-dm={m.direct?'':undefined} key={r.id} id={'next-'+r.id} tabIndex={-1} className="covo-message min-w-0" style={tile?{padding:0,margin:0}:undefined}>
      {tile?<span hidden/>:<span className="covo-thread-avatar">{avatarControl}</span>}
      {quote&&<div className="covo-thread-quote">{quote}</div>}
      <div className="min-w-0 flex-1" style={tile?{width:"100%",maxWidth:"100%"}:undefined}>
-      {(!m.direct||(!prefs.appSettings.bubbleMessageMode&&!r.mine))&&!tile&&!grouped&&<header className="covo-message-heading">
-       {authorId?<button type="button" className="covo-message-author covo-thread-author-trigger text-sm font-semibold" style={{color:nameColor}} onClick={showProfile}><ChatEmojiText text={displayName} inline/></button>
-        :<span className="covo-message-author text-sm font-semibold"><ChatEmojiText text={displayName} inline/></span>}
-      </header>}
+      {(!m.direct||!bubbles)&&!tile&&!grouped&&heading}
       <div className="covo-receipted-content" data-image-preview={image||undefined}>
        <MessageContent row={r} observer={m.observer} image={image}>
-        {r.uploading?<span className="covo-thread-attachment-pending">{r.uploading}</span>:r.open?<Media key={r.id} row={r} queuePreview={queuePreview} imageCache={imageCache}/>:<p className="covo-message-body whitespace-pre-wrap break-words"><SafeTextLinks text={r.body}
-         renderText={text=>scope?<ServerExpressionText scope={scope} text={text}/>:<ChatEmojiText text={text}/>}/></p>}
+        {ignored?<IgnoredMessage>{content}</IgnoredMessage>:content()}
        </MessageContent>
        <div className="covo-thread-meta">
         {!r.pending&&r.mine&&<ReadReceipt readers={r.read} profiles={profiles} group={!m.direct}/>}
-        {r.pending?<span role="status">送信中</span>:!!r.posted&&<time>{messageTime(r.posted)}</time>}
+        {r.pending?<span role="status">送信中</span>:!!r.posted&&(bubbles?<time>{messageTime(r.posted)}</time>:grouped&&<time className="sr-only">{messageTime(r.posted)}</time>)}
        </div>
       </div>
       <SecureReactions reactions={reacts} uid={m.me} busy={!r.react||disabled} toggle={react}/>
@@ -729,6 +759,8 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
    <SecureMessageSearch history={m.history} messages={rows} messageText={searchText} author={r=>r.name} jump={jump}/>
    {(m.direct||m.loadPins)&&<SecurePins pins={rows.filter(r=>r.pinned).reverse().map(r=>({id:r.id,label:r.name+' · '+r.body}))}
     load={m.loadPins} canJump={id=>byId.has(id)||!!m.history} jump={jump}/>}
+   {m.direct&&m.peer&&<button type="button" className="covo-icon" aria-label="プロフィール表示を切り替える" aria-expanded={profileShown}
+    onClick={event=>event.currentTarget.dispatchEvent(new CustomEvent('covo-dm-profile',{bubbles:true,composed:true,detail:event.currentTarget}))}><Users size={18}/></button>}
   </header>
   <div className="relative min-h-0 flex-1"><div ref={scroll} {...swipe} tabIndex={-1} role="log" className={m.direct?"covo-history covo-message-list flex h-full w-full flex-col overflow-y-auto p-4":"covo-history h-full overflow-y-auto px-4 py-5 sm:px-7"}>
    <List {...(m.direct?{}:{className:"covo-message-list flex flex-col"})}>

@@ -18,9 +18,9 @@ export async function sendPush(data:object){
  return send('push',data);
 }
 
-export async function nextAction(op:string,data:object){
+export async function nextAction(op:string,data:object,signal?:AbortSignal){
  if(!send)throw Error('login');
- return send(op,data);
+ return send(op,data,signal);
 }
 
 export async function joinServerViaInvite(_uid:string,code:string){

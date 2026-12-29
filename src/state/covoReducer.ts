@@ -225,6 +225,7 @@ export type CovoAction =
   | { type: 'DELETE_SERVER_EVENT'; serverId: string; eventId: string }
   | { type: 'ACCEPT_FRIEND'; userId: string }
   | { type: 'BLOCK_USER'; userId: string }
+  | { type: 'INVITE_USER_TO_SERVER'; userId: string; serverId: string; done: (ok: boolean) => void }
   | { type: 'REMOVE_FRIEND_RELATION'; userId: string }
   | { type: 'ADD_FRIEND_REQUEST'; username: string }
   | { type: 'SET_FRIEND_RELATIONS'; relations: FriendRelation[] }

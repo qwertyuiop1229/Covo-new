@@ -11,6 +11,7 @@ import {nextAction} from './actions';
 import {PushOffer} from './push-offer';
 import {useState} from 'react';
 import type {User} from '../src/types/covo';
+import {DmProfile,FullProfile,ProfileMenu} from './profile';
 
 import {createContext,useContext,useReducer,useRef,useCallback,useLayoutEffect,useMemo,useSyncExternalStore} from 'react';
 import App from '../src/App';
@@ -21,7 +22,7 @@ import {hydrate} from './directory';
 export const Session=createContext<Props|null>(null);
 export function directory(...args:[HTMLElement,string,Props['perform'],HTMLElement,Props['presence']?]){
  const [box,uid,perform,hint,presence]=args;
- return mountDirectory(box,uid,perform,hint,presence,p=><Session.Provider value={p}><App key={p.uid} preview serverDirectory={p.serverDirectory} pushOffer={<PushOffer key={p.uid} uid={p.uid}/>}/></Session.Provider>);
+ return mountDirectory(box,uid,perform,hint,presence,p=><Session.Provider value={p}><App key={p.uid} preview serverDirectory={p.serverDirectory} pushOffer={<PushOffer key={p.uid} uid={p.uid}/>} FullProfile={FullProfile} ProfileMenu={ProfileMenu}/></Session.Provider>);
 }
 export function ChatArea({onOpenMobileMenu,state,dispatch,onSelectProfilePopout}:{onOpenMobileMenu?:()=>void,state:Parameters<typeof MemberList>[0]['state'],dispatch:(a:CovoAction)=>void,onSelectProfilePopout:(uid:string,rect:DOMRect)=>void}){
  const [compactList,setList]=useState(false);
@@ -71,7 +72,11 @@ export function ChatArea({onOpenMobileMenu,state,dispatch,onSelectProfilePopout}
  if(p?.room&&activeServer&&activeChannel?.type==='forum')return <ForumView key={activeChannel.id} server={activeServer} channel={activeChannel} canPost={(activeServer.memberTimeouts?.[p.uid]??0)<=Date.now()&&p.data.guilds.find(g=>g.room===activeServer.id)?.channels?.find(c=>c.id===activeChannel.id)?.role!=='reader'} onBack={onOpenMobileMenu} dispatch={dispatch}
   create={(name,done)=>p.perform({type:'TEAM_CHANGE',serverId:activeServer.id,rev:p.data.guilds.find(g=>g.room===activeServer.id)?.rev,change:{cmd:'channelAdd',parent:activeChannel.id,title:name,gate:p.data.guilds.find(g=>g.room===activeServer.id)?.channels?.find(c=>c.id===activeChannel.id)?.gate??null,forumTopic:true},done} as unknown as CovoAction)}/>;
  if(p?.room&&activeChannel?.type==='voice')return <main className="flex-1 min-w-0 overflow-y-auto p-5"><button type="button" className="covo-secondary" onClick={onOpenMobileMenu??(()=>dispatch({type:'SELECT_CHANNEL',serverId:state.activeServerId,channelId:state.activeServerId}))}>一覧に戻る</button><h1 className="mt-4 text-lg font-bold">{activeChannel.name}</h1><p className="mt-2 text-[var(--dc-text-secondary)]">ボイスチャンネルの設定を保存できます。音声接続は準備中です。</p></main>;
+ const dmProfile=state.activeNav==='dm'&&state.dmSubView!=='friends'
+  ?state.dmThreads.find(thread=>thread.id===p?.room):undefined;
+ const peer=dmProfile&&state.users[dmProfile.userId];
  return p?.room?<>{loading?<ChatLoading bubbles={state.appSettings.bubbleMessageMode} compact={state.appSettings.compactMessageMode}/>:<slot name="thread"/>}
+ {dmProfile&&peer&&p&&<DmProfile key={dmProfile.id} user={peer} state={state} dispatch={dispatch} container={p.container} room={dmProfile.id}/> }
  {state.activeNav==='server'&&p.data.guilds.some(g=>g.room===p.room&&g.selected)&&(compactList||(!onOpenMobileMenu&&state.showMemberList))&&<>
   {compactList&&<button aria-label="メンバー一覧を閉じる" className="absolute inset-0 z-10 bg-black/30" onClick={()=>setList(false)}/>}
   {!compactList&&<div className="relative z-10 hidden lg:block w-0">
@@ -263,6 +268,12 @@ export function useCovoSession(){
   }
   if(orderChanged||savingOrder.current){
    if(a.type==='MARK_SERVER_READ')a.done?.(false);
+   return;
+  }
+  if(a.type==='INVITE_USER_TO_SERVER'){
+   const guild=data.guilds.find(item=>item.room===a.serverId&&!item.ticket);
+   if(!guild?.rev)return a.done(false);
+   void nextAction('profileInvite',{room:guild.room,rev:guild.rev,peer:a.userId}).then(result=>a.done(!!result&&!result.error),()=>a.done(false));
    return;
   }
   if(a.type==='SELECT_DISCOVER'){explore(true);perform({type:'SELECT_HOME',subView:'friends'});return}

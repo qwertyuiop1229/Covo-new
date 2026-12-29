@@ -16,7 +16,7 @@ export function shadowStyles(css){
   + '\n:host([data-reduce-motion="true"]) *, :host([data-reduce-motion="true"]) *::before, :host([data-reduce-motion="true"]) *::after {animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}';
 }
 export async function styles(){
- const css=['index.css','internal.css','workspace.css','components/platformConsole.css','../admission/account-switch.css'].map(read).join('\n').replace('@import "tailwindcss";','@import "tailwindcss" source(none);');
+ const css=['index.css','internal.css','workspace.css','components/platformConsole.css','../admission/account-switch.css','../full-app/profile.css'].map(read).join('\n').replace('@import "tailwindcss";','@import "tailwindcss" source(none);');
  const compiler=await compile(css,{base,onDependency(){}});
  return compiler.build(components.flatMap(f=>read(f).split(/[\s'"`{}]+/).filter(x=>x.length<130)))+
   '\n.dc-pill{top:50%;translate:none;transform:translateY(-50%)}';

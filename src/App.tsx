@@ -1,3 +1,5 @@
+import type {User} from './types/covo';
+import type {CovoAction,CovoState} from './state/covoReducer';
 import {getMessageGroupSpacing} from './data/defaultAppSettings';
 import {AppNotifications} from './components/AppNotifications';
 import { LoginDeviceCheck } from './components/LoginDeviceCheck';
@@ -64,7 +66,12 @@ function ControlUnavailable() {
 const PlatformConsole = lazy(() => import('./components/PlatformConsole')
   .then(({ PlatformConsole }) => ({ default: PlatformConsole }), () => ({ default: ControlUnavailable })));
 
-export default function App({ preview, serverDirectory, pushOffer }: { preview?: boolean; serverDirectory?: boolean; pushOffer?: React.ReactNode } = {}) {
+type ProfileControls = { user: User; state: CovoState; dispatch: React.Dispatch<CovoAction>; onClose?: () => void };
+export default function App({ preview, serverDirectory, pushOffer, FullProfile, ProfileMenu }: {
+  preview?: boolean; serverDirectory?: boolean; pushOffer?: React.ReactNode;
+  FullProfile?: React.ComponentType<ProfileControls & { section?: 'servers' | 'friends'; isExiting?: boolean }>;
+  ProfileMenu?: React.ComponentType<ProfileControls>;
+} = {}) {
   useEffect(attachTouchMenus, []);
   const {
     state,
@@ -741,6 +748,12 @@ export default function App({ preview, serverDirectory, pushOffer }: { preview?:
         </div>
       )}
 
+      {FullProfile && renderedModal?.type === 'full_profile' && state.users[renderedModal.userId] && (
+        <FullProfile key={renderedModal.userId} user={state.users[renderedModal.userId]} state={state}
+          section={renderedModal.section} dispatch={dispatchFromOverlay} isExiting={modalExiting}
+          onClose={() => dispatch({ type: 'SET_MODAL', modal: null })} />
+      )}
+
       {renderedPopout && (
         <UserProfilePopout
           userId={renderedPopout.userId}
@@ -749,6 +762,7 @@ export default function App({ preview, serverDirectory, pushOffer }: { preview?:
           dispatch={dispatchFromOverlay}
           onClose={() => setProfilePopout(null)}
           isExiting={popoutExiting}
+          ProfileMenu={ProfileMenu}
         />
       )}
 

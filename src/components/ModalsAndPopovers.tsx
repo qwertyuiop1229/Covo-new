@@ -1534,7 +1534,8 @@ export const UserProfilePopout: React.FC<{
   dispatch: React.Dispatch<CovoAction>;
   onClose: () => void;
   isExiting?: boolean;
-}> = ({ userId, rect, state, dispatch, onClose, isExiting = false }) => {
+  ProfileMenu?: React.ComponentType<{user: User; state: CovoState; dispatch: React.Dispatch<CovoAction>; onClose?: () => void}>;
+}> = ({ userId, rect, state, dispatch, onClose, isExiting = false, ProfileMenu }) => {
   const user = state.users[userId];
   const lastOnlineAt = user?.status === 'offline' ? user.lastOnlineAt : undefined;
   const [quickDm, setQuickDm] = useState('');
@@ -1602,6 +1603,9 @@ export const UserProfilePopout: React.FC<{
           boxShadow: 'var(--dc-shadow-floating)',
         }}
       >
+        {ProfileMenu && <div className="covo-popout-profile-tools">
+          <ProfileMenu user={user} state={state} dispatch={dispatch} onClose={onClose} />
+        </div>}
         <div
           className="rounded-[13px] overflow-hidden"
           style={{ backgroundColor: 'var(--dc-bg-floating)' }}
@@ -1610,7 +1614,7 @@ export const UserProfilePopout: React.FC<{
           <div className="h-[84px] relative covo-profile-banner" style={{ backgroundColor: user.bannerColor }}>
             {user.bannerUrl && <img src={user.bannerUrl} alt="" />}
             {user.id !== state.currentUserId && state.friends.some(friend => friend.userId === user.id && friend.type === 'friend') && (
-              <button type="button" aria-label="ダイレクトメッセージを開く" title="ダイレクトメッセージを開く"
+              <button type="button" aria-label="ダイレクトメッセージを開く" title="ダイレクトメッセージを開く" style={ProfileMenu ? {right:48} : undefined}
                 className="absolute top-2.5 right-2.5 w-7 h-7 rounded-full bg-black/45 hover:bg-black/65 text-white flex items-center justify-center cursor-pointer"
                 onClick={() => { onClose(); dispatch({type:'OPEN_DM_WITH_USER',userId:user.id}); }}>
                 <MessageCircle size={16} />
@@ -1625,6 +1629,7 @@ export const UserProfilePopout: React.FC<{
                     dispatch({ type: 'SET_MODAL', modal: { type: 'settings', tab: 'profile' } });
                   }}
                   aria-label="プロフィールを編集"
+                  style={ProfileMenu ? {right:48} : undefined}
                   className="absolute top-2.5 right-2.5 w-7 h-7 rounded-full bg-black/45 hover:bg-black/65 text-white flex items-center justify-center transition-colors cursor-pointer"
                 >
                   <Pencil className="w-3.5 h-3.5" />

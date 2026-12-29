@@ -489,6 +489,15 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
  await g.getByRole('log').getByRole('button',{name:'soraのプロフィールを表示'}).click();
  const messageProfile=g.getByRole('dialog',{name:'soraのプロフィール'});
  await messageProfile.waitFor();
+ if(liveTest){
+  await messageProfile.getByLabel('プロフィールの操作').click();
+  await messageProfile.getByRole('button',{name:'プロフィール全体を表示'}).click();
+  const fullProfile=g.locator('dialog.covo-full-profile[open]');
+  await fullProfile.getByRole('button',{name:'詳細プロフィールを閉じる'}).click();
+  await fullProfile.waitFor({state:'hidden'});
+  await g.getByRole('log').getByRole('button',{name:'soraのプロフィールを表示'}).click();
+  await messageProfile.waitFor();
+ }
  await g.mouse.click(3,90);
  await messageProfile.waitFor({state:'hidden'});
  await g.getByRole('log').getByRole('button',{name:'soraのプロフィールを表示'}).click();
@@ -849,6 +858,28 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
  await mail.waitForTimeout(2000);assert.equal(requests,before);
  console.log('shell encrypted roundtrip, reload, requests',before,'idle 0',liveTest?count():JSON.stringify(host.metrics()));
  await verifySticker(g,mail,true);
+ if(liveTest){
+  let profileRequests=0;
+  const trackProfile=request=>{if(request.method()==='POST'&&new URL(request.url()).port==='8795'&&request.postDataJSON()?.op==='profileDetails')profileRequests++};
+  g.on('request',trackProfile);
+  const toggle=g.getByRole('button',{name:'プロフィール表示を切り替える'});
+  if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
+  const profilePane=g.locator('.covo-dm-profile');
+  await profilePane.getByRole('button',{name:'プロフィール全体を表示'}).waitFor();
+  assert.equal(profileRequests,0);
+  await profilePane.getByRole('button',{name:'プロフィール全体を表示'}).click();
+  const profile=g.locator('dialog.covo-full-profile[open]');
+  await profile.locator('dt').getByText('フレンドになった日').waitFor();
+  await profile.locator('dt:has-text("フレンドになった日") + dd').filter({hasText:/\d{4}年\d{1,2}月\d{1,2}日/}).waitFor();
+  await profile.getByRole('button',{name:'共通のサーバー 0'}).click();
+  await profile.getByText('共通のサーバーはありません。').waitFor();
+  assert.equal(profileRequests,1);
+  await profile.getByRole('button',{name:'詳細プロフィールを閉じる'}).click();
+  await profile.waitFor({state:'hidden'});
+  if(await toggle.getAttribute('aria-expanded')==='true')await toggle.click();
+  g.off('request',trackProfile);
+  console.log('DM profile panel used zero requests, details used one and showed the recorded acceptance date');
+ }
  if(process.env.COVO_ATTACHMENT_CHECK==='1')await verifyMediaTransport(g,mail,liveTest, process.env.COVO_STORAGE_ACTIONS==='1'?reviewer:undefined);
  if(process.env.COVO_ATTACHMENT_RACE==='1')await verifyAttachmentRace(g,mail);
  if(process.env.COVO_RESUME==='1'){

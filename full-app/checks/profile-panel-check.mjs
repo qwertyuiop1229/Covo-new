@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {build} from 'esbuild';
+import {chromium,webkit} from 'playwright';
+
+const {outputFiles}=await build({bundle:true,write:false,jsx:'automatic',loader:{'.css':'empty'},
+ stdin:{resolveDir:import.meta.dirname,loader:'tsx',contents:`
+ import {createRoot} from 'react-dom/client';
+ import {useState} from 'react';
+ import {DmProfile,FullProfile} from '../profile';
+ import {bindNext} from '../actions';
+ const user={id:'peer',displayName:'海野',username:'umino',status:'offline',lastOnlineAt:1735689600,joinedAt:'2025年1月1日',avatarColor:'#365567',bannerColor:'#567887',bio:'自己紹介'};
+ const state={currentUserId:'qa',users:{peer:user,friend:{...user,id:'friend',displayName:'共通の友人'}},friends:[{userId:'peer',type:'friend'},{userId:'friend',type:'friend'}],
+  servers:[{id:'srv/team',name:'サーバーA',memberIds:['qa'],accentColor:'#246',shortName:'A'}]};
+ window.actions=[];window.queries=[];
+ bindNext(async(op,data)=>{window.queries.push([op,data]);return {accepted:1735689600,servers:['srv/team','srv/private'],friends:['friend','private']}});
+ function App(){
+  const [modal,setModal]=useState(null);
+  const dispatch=action=>{
+   window.actions.push(action);
+   if(action.type==='SET_MODAL')setModal(action.modal);
+   if(action.type==='INVITE_USER_TO_SERVER')action.done(true);
+  };
+  const container=document.querySelector('main');
+  return <div className="covo-conversation" style={{display:'flex',height:'80vh',position:'relative'}}>
+   <section style={{flex:1}}><button type="button" onClick={event=>event.currentTarget.dispatchEvent(new CustomEvent('covo-dm-profile',{bubbles:true,detail:event.currentTarget}))}>切り替え</button></section>
+   <DmProfile user={user} state={state} dispatch={dispatch} container={container} room="dm/test"/>
+   {modal&&<FullProfile key={modal.userId} user={state.users[modal.userId]} state={state} section={modal.section} dispatch={dispatch} onClose={()=>setModal(null)}/>}
+  </div>;
+ }
+ createRoot(document.querySelector('main')).render(<App/>);
+ `}
+});
+for(const engine of [chromium,webkit]){
+ const browser=await engine.launch();
+ try{
+  for(const width of [390,1280]){
+   const page=await browser.newPage({viewport:{width,height:800}});
+   await page.route('https://covo.test/',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><main class="covo-app-shell covo-surface dc-theme-surface" data-theme="light"></main>'}));
+   await page.goto('https://covo.test/');
+   await page.addStyleTag({content:readFileSync(new URL('../../site/shell.css',import.meta.url),'utf8')});
+   await page.addScriptTag({content:outputFiles[0].text});
+   const toggle=page.getByRole('button',{name:'切り替え'});
+   const pane=page.getByRole('complementary',{name:'海野のプロフィール'});
+   if(width<1120){assert.equal(await pane.count(),0);await toggle.click();}
+   await pane.waitFor();
+   const colors=new Set();
+   for(const theme of ['ash','dark','onyx','light']){
+    await page.locator('main').evaluate((el,theme)=>el.dataset.theme=theme,theme);
+    colors.add(await pane.evaluate(el=>getComputedStyle(el).backgroundColor));
+   }
+   assert.equal(colors.size,4);
+   assert.deepEqual(await page.evaluate(()=>window.queries),[]);
+   if(width>=1120){
+    await toggle.click();
+    await pane.waitFor({state:'hidden'});
+    await toggle.click();
+    await pane.waitFor();
+   }
+   await pane.getByRole('button',{name:'プロフィール全体を表示'}).click();
+   const profile=page.getByRole('dialog',{name:'海野のプロフィール全体'});
+   await profile.getByText('フレンドになった日').waitFor();
+   await profile.getByRole('button',{name:'共通のフレンド 1'}).click();
+   await profile.getByRole('button',{name:'共通の友人'}).waitFor();
+   await profile.getByRole('button',{name:'共通のサーバー 1'}).click();
+   await profile.getByRole('button',{name:/サーバーA/}).waitFor();
+   assert.equal(await profile.getByText('srv/private').count(),0);
+   assert.equal(await page.evaluate(()=>window.queries.length),1);
+   await profile.getByRole('button',{name:'プロフィール',exact:true}).click();
+   await profile.getByLabel('メモ（この端末の自分だけに表示）').fill('個人メモ');
+   await profile.getByRole('button',{name:'メモを保存'}).click();
+   assert.ok(await profile.getByRole('button',{name:'メモを保存'}).isDisabled());
+   await profile.getByRole('button',{name:'共通のサーバー 1'}).click();
+   await profile.getByRole('button',{name:/サーバーA/}).click();
+   await profile.waitFor({state:'hidden'});
+   assert.equal(await page.evaluate(()=>window.actions.at(-1).serverId),'srv/team');
+   if(width<1120)await toggle.click();
+   await pane.getByLabel('プロフィールの操作').click();
+   await pane.getByRole('button',{name:'無視する'}).click();
+   await pane.getByLabel('プロフィールの操作').click();
+   await pane.getByRole('button',{name:'無視を解除'}).waitFor();
+   await pane.getByRole('button',{name:'サーバーに招待'}).click();
+   await pane.getByRole('button',{name:'サーバーA'}).click();
+   assert.ok(await page.evaluate(()=>window.actions.some(action=>action.type==='INVITE_USER_TO_SERVER')));
+   await page.close();
+  }
+  console.log(engine.name(),'profile pane, menu, full view, notes, shared server navigation and one request');
+ }finally{await browser.close()}
+}
