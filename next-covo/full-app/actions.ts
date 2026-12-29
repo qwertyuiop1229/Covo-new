@@ -1,4 +1,4 @@
-import type {DiagnosticSubmission} from '../../src/security/diagnosticSchema';
+import {diagnosticTransportReport,type DiagnosticSubmission} from '../../src/security/diagnosticSchema';
 let send:((op:string,data:object,signal?:AbortSignal)=>Promise<any>)|undefined;
 export function bindNext(action:typeof send,_uid?:string){
  send=action;
@@ -7,7 +7,7 @@ export function bindNext(action:typeof send,_uid?:string){
 export async function submitNextReport(data:DiagnosticSubmission,signal:AbortSignal){
  signal.throwIfAborted();
  if(!send)throw Error('login');
- const result=await send('diagnostic',data,signal);
+ const result=await send('diagnostic',{...data,report:diagnosticTransportReport(data.report)},signal);
  signal.throwIfAborted();
  if(result?.ok!==true||!Number.isFinite(result.expires)||result.expires<=Date.now())throw Error('diagnostic response');
  return result.expires;

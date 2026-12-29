@@ -10,10 +10,17 @@ let operations=0;
 const sql={exec:(q,...args)=>{operations++;const results=db.prepare(q).all(...args);return {toArray:()=>results}}};
 const tasks=[];
 let lookups=0;
+let afterLookup;
 const state={storage:{sql},waitUntil:task=>tasks.push(task)};
 const focused=new Set();
 const shownDm=new Set();
-const push=new NextPush(state,{prepare:q=>({bind:(...args)=>({all:()=>{lookups++;return {results:db.prepare(q).all(...args)}}})})},(uid,device,room,seq)=>room.startsWith('dm/')?shownDm.has(JSON.stringify([uid,device,room,seq])):focused.has(uid+'/'+device));
+const push=new NextPush(state,{prepare:q=>({bind:(...args)=>({all:async()=>{
+ lookups++;
+ const results=db.prepare(q).all(...args);
+ const change=afterLookup;afterLookup=undefined;
+ await change?.();
+ return {results};
+}})})},(uid,device,room,seq)=>room.startsWith('dm/')?shownDm.has(JSON.stringify([uid,device,room,seq])):focused.has(uid+'/'+device));
 const sent=[];push.send=async endpoint=>{sent.push(endpoint);return true};
 db.exec(`
  INSERT INTO users(uid) VALUES('u'),('p');
@@ -179,7 +186,13 @@ console.log('push settings, replacement and status are isolated by account and d
  const [first,second]=tickets;
  assert.ok(first&&second&&first!==second);
  const delayed=ticket=>push.settings('u','pc',{op:'destination',endpoint,ticket,received:Date.now()+120000});
+ const normalQueries=lookups,normalLocal=operations;
  assert.deepEqual(await delayed(second),{kind:'dm',thread:'dm/1'});
+ assert.equal(lookups-normalQueries,1);
+ assert.equal(operations-normalLocal,2);
+ afterLookup=()=>update({dm:false});
+ assert.deepEqual(await delayed(second),{});
+ await update({});
  assert.deepEqual(await delayed(first),{kind:'channel',server:'srv/1',channel:'chn/1'});
  assert.deepEqual(await delayed(crypto.randomUUID()),{});
  assert.deepEqual(await delayed(undefined),{});
@@ -207,5 +220,19 @@ console.log('push settings, replacement and status are isolated by account and d
   await assert.rejects(push.settings('u','pc',{op:'test',endpoint}),/delivery/);
   assert.deepEqual(await push.settings('u','pc',{op:'status',endpoint}),{enabled:false,routing:false});
  }finally{globalThis.fetch=real}
+ await push.settings('u','pc',{op:'save',endpoint,prefs:{...prefs},keys});
+ push.send=async(url,params,ticket)=>{tickets.push(ticket);return true};
+ await dm();
+ const current=tickets.at(-1);
+ assert.deepEqual(await delayed(current),{kind:'dm',thread:'dm/1'});
+ const removeLookups=lookups;
+ afterLookup=async()=>{
+  await push.settings('u','pc',{op:'remove',endpoint});
+  await push.settings('p','sender',{op:'save',endpoint,prefs:{...prefs},keys});
+ };
+ assert.deepEqual(await delayed(current),{});
+ assert.equal(lookups-removeLookups,1);
+ assert.deepEqual(await push.settings('p','sender',{op:'destination',endpoint,ticket:current}),{});
+ console.log('Rechecking notification destination uses one D1 read and two local queries; removed or replaced endpoints cannot reuse the ticket');
  console.log('delayed push, notification routing, temporary failure retry and expired endpoint removal passed',size);
 }

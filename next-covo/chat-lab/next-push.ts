@@ -94,30 +94,43 @@ export class NextPush {
   if(op==='key')return {key:(await this.key()).pub};
   if(typeof endpoint!=='string'||!allowed.test(endpoint))throw Error('endpoint');
   if(op==='remove'){this.sql.exec('DELETE FROM subscribers WHERE endpoint=? AND uid=? AND device=?',endpoint,uid,device);return {}}
-  const row=this.sql.exec('SELECT prefs,last,event FROM subscribers WHERE endpoint=? AND uid=? AND device=?',endpoint,uid,device).toArray()[0];
+  const subscription=()=>this.sql.exec('SELECT prefs,last,event FROM subscribers WHERE endpoint=? AND uid=? AND device=?',endpoint,uid,device).toArray()[0];
+  const row=subscription();
   if(op==='destination'){
-   if(!row)return {};
-   const stored=JSON.parse(row.prefs);
-   if(data.ticket||stored.keys){
-    const match=stored.routes?.find((r:any)=>r.ticket===data.ticket);
-    if(!match||Date.now()-match.at>86400000)return {};
-    row.event=match.event;
-   }else if(!row.event||!Number.isSafeInteger(data.received)||data.received<row.last-2000||
-      data.received>row.last+32000||Date.now()-row.last>86400000)return {};
-   if(row.event.startsWith('[')){
-    const [room,id,start]=JSON.parse(row.event);
-    const p=JSON.parse(row.prefs);
-    if(!p.quiet&&p.group&&!p.muted.includes(room)&&(await this.attendees(room,id,start)).some((x:any)=>x.uid===uid&&x.device===device))
-     return {kind:'channel',server:room,channel:room};
-    return {};
+   const route=(sub:Row|undefined)=>{
+    if(!sub)return;
+    const prefs=JSON.parse(sub.prefs);
+    if(data.ticket||prefs.keys){
+     const match=prefs.routes?.find((r:any)=>r.ticket===data.ticket);
+     if(match&&Date.now()-match.at<=86400000)return {event:match.event,prefs};
+    }else if(sub.event&&Number.isSafeInteger(data.received)&&data.received>=sub.last-2000&&
+      data.received<=sub.last+32000&&Date.now()-sub.last<=86400000)return {event:sub.event,prefs};
+   };
+   const requested=route(row);
+   if(!requested||requested.prefs.quiet)return {};
+   const {event}=requested;
+   const reminder=event.startsWith('[');
+   let room:string,server:string;
+   if(reminder){
+    const [eventRoom,id,start]=JSON.parse(event);
+    room=server=eventRoom;
+    if(!requested.prefs.group||requested.prefs.muted.includes(room)||
+      !(await this.attendees(room,id,start)).some((x:any)=>x.uid===uid&&x.device===device))return {};
+   }else{
+    const pos=event.lastIndexOf('/'),seq=Number(event.slice(pos+1));
+    if(pos<1||!Number.isSafeInteger(seq)||seq<1)return {};
+    room=event.slice(0,pos);
+    const match=(await unread(this.db,room,seq,[uid],true)).find((x:any)=>x.device===device&&x.uid===uid);
+    if(!match)return {};
+    server=match.server;
    }
-   const pos=row.event.lastIndexOf('/'),room=row.event.slice(0,pos),seq=Number(row.event.slice(pos+1));
-   if(pos<1||!Number.isSafeInteger(seq)||seq<1)return {};
-   const match=(await unread(this.db,room,seq,[uid],true)).find((x:any)=>x.device===device&&x.uid===uid);
-   if(!match)return {};
-   const prefs=JSON.parse(row.prefs),dm=room.startsWith('dm/');
-   if(prefs.quiet||!(dm?prefs.dm:prefs.group&&!prefs.muted.includes(room)&&!prefs.muted.includes(match.server)))return {};
-   return dm?{kind:'dm',thread:room}:{kind:'channel',channel:room,server:match.server};
+   // The D1 read yields. Recheck this endpoint and the same ticket after
+   // logout, replacement or preference changes without a second D1 read.
+   const current=route(subscription()),dm=!reminder&&room.startsWith('dm/');
+   if(!current||current.event!==event)return {};
+   const {prefs}=current;
+   if(prefs.quiet||!(dm?prefs.dm:prefs.group&&!prefs.muted.includes(room)&&!prefs.muted.includes(server)))return {};
+   return dm?{kind:'dm',thread:room}:{kind:'channel',channel:room,server};
   }
   if(op==='status'){
    if(!row)return {enabled:false,routing:false};

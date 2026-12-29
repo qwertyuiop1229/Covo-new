@@ -61,6 +61,15 @@ export type DiagnosticReport = {
 };
 export type DiagnosticSubmission = { automatic?:true; id: string; report: DiagnosticReport };
 
+export function diagnosticTransportReport(report: DiagnosticReport): DiagnosticReport {
+  const { logs, errors, ...summary } = report;
+  return { ...summary, errors: errors.map(({ detail, ...entry }) => {
+    if (!detail) return entry;
+    const { message, ...metadata } = detail;
+    return Object.keys(metadata).length ? { ...entry, detail: metadata } : entry;
+  }) };
+}
+
 export function limitDiagnosticReport(report:DiagnosticReport):DiagnosticReport {
  const {logs,...rest}=report;
  const limited={...rest,errors:[...report.errors],...(logs?.length?{logs:[...logs]}:{})};

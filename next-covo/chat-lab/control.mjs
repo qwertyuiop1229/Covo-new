@@ -1,14 +1,14 @@
 import {inspectStorage} from './storage-inspection.mjs';
 import {audit} from './authority.mjs';
-import {parseDiagnosticSubmission,DIAGNOSTIC_MAX_BYTES,DIAGNOSTIC_RETENTION_MS} from '../../src/security/diagnosticSchema.ts';
+import {diagnosticTransportReport,parseDiagnosticSubmission,DIAGNOSTIC_MAX_BYTES,DIAGNOSTIC_RETENTION_MS} from '../../src/security/diagnosticSchema.ts';
 import {summarizeDiagnostics} from '../../src/types/platformDiagnostics.ts';
 const reportDay=24*60*60*1000;
 const reportsPerDay=288;
 export async function report(db,uid,value){
  const x=parseDiagnosticSubmission(value);
  if(!x)throw Error('invalid');
- const data=JSON.stringify(x.report);
- if(new TextEncoder().encode(data).length>DIAGNOSTIC_MAX_BYTES)throw Error('invalid');
+ if(new TextEncoder().encode(JSON.stringify(x.report)).length>DIAGNOSTIC_MAX_BYTES)throw Error('invalid');
+ const data=JSON.stringify(diagnosticTransportReport(x.report));
  const q=(sql,...a)=>db.prepare(sql).bind(...a);
  const now=Date.now(),expires=now+DIAGNOSTIC_RETENTION_MS;
  const [,lookup]=await db.batch([
@@ -105,7 +105,7 @@ export async function control(db,actor,p,disconnect){
   if(!Array.isArray(targets)||!targets.length||targets.length>30)throw Error('invalid');
   const {results}=await q(`SELECT expires expiresAt,status,report FROM next_reports
    WHERE expires>? AND status IN ('new','reviewed') AND (uid,id,expires) IN (SELECT value->>'$.uid',value->>'$.id',value->>'$.expiresAt' FROM json_each(?))`,asOf,JSON.stringify(targets)).all();
-  return {asOf,entries:results.map(x=>({...x,report:JSON.parse(x.report)}))};
+  return {asOf,entries:results.map(x=>({...x,report:diagnosticTransportReport(JSON.parse(x.report))}))};
  }
  if(op!=='list')throw Error('access');
  const args=[asOf],where=['expires>?',"status IN ('new','reviewed')"];
@@ -115,7 +115,7 @@ export async function control(db,actor,p,disconnect){
  }
  if(filters.source){where.push("EXISTS(SELECT 1 FROM json_each(report,'$.errors') WHERE value->>'$.source'=?)");args.push(filters.source)}
  const {results}=await q('SELECT uid,id,expires expiresAt,report,status FROM next_reports WHERE '+where.join(' AND ')+' ORDER BY expires DESC,uid DESC,id DESC LIMIT 31',...args).all();
- const entries=results.slice(0,30).map(r=>({...r,report:JSON.parse(r.report)}));
+ const entries=results.slice(0,30).map(r=>({...r,report:diagnosticTransportReport(JSON.parse(r.report))}));
  const last=entries.at(-1);
  return {entries,asOf,versions:summarizeDiagnostics(entries,filters.source),next:results.length>30?{uid:last.uid,id:last.id,expiresAt:last.expiresAt}:null};
 }

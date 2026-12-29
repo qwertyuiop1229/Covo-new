@@ -1,6 +1,6 @@
 import { withRequestDeadline } from '../services/requestDeadline';
-import { createDiagnosticReport, observeDiagnostics, recentDiagnosticLogs } from './diagnostics';
-import { DIAGNOSTIC_RETENTION_MS,limitDiagnosticReport,parseDiagnosticSubmission,type DiagnosticEntry, type DiagnosticSubmission } from './diagnosticSchema';
+import { createDiagnosticReport, observeDiagnostics } from './diagnostics';
+import { DIAGNOSTIC_RETENTION_MS,diagnosticTransportReport,limitDiagnosticReport,parseDiagnosticSubmission,type DiagnosticEntry, type DiagnosticSubmission } from './diagnosticSchema';
 
 const key = (uid:string) => 'covo:auto-diagnostic:' + uid;
 const changed = 'covo:diagnostic-preference';
@@ -24,13 +24,15 @@ export function watchReports(uid:string, send:(value:DiagnosticSubmission, signa
   let failures=0;
   const pending=new Map<string,DiagnosticEntry>();
   const seen=new Set<string>();
-  let incidentLogs:DiagnosticSubmission['report']['logs'];
   const outbox=requiredDevice?'covo:diagnostic-outbox:'+uid+':'+requiredDevice:undefined;
   const sharing=()=>!!requiredDevice||enabled(uid);
   const allowed=()=>!closed && sharing() && navigator.onLine;
   if(outbox)try{
     const saved=parseDiagnosticSubmission(JSON.parse(sessionStorage.getItem(outbox)??'null'));
-    if(saved?.automatic)retry=saved;
+    if(saved?.automatic){
+      retry={...saved,report:diagnosticTransportReport(saved.report)};
+      persist(retry);
+    }
   }catch{ /* Storage can be unavailable in a private session. */ }
   function persist(batch:DiagnosticSubmission|undefined) {
     if(!outbox)return;
@@ -40,14 +42,14 @@ export function watchReports(uid:string, send:(value:DiagnosticSubmission, signa
     }catch{ /* The in-memory queue can still send. */ }
   }
   const batchFromPending=():DiagnosticSubmission=>({automatic:true,id:crypto.randomUUID(),
-    report:limitDiagnosticReport({...createDiagnosticReport(),logs:incidentLogs,errors:[...pending.values()].slice(0,30)})});
+    report:limitDiagnosticReport(diagnosticTransportReport({...createDiagnosticReport(),errors:[...pending.values()].slice(0,30)}))});
   function cancel() {
     window.clearTimeout(timer);
     timer=undefined;
     due=Infinity;
   }
   function reset(){
-    cancel(); active?.abort(); pending.clear(); retry=undefined; seen.clear(); incidentLogs=undefined;
+    cancel(); active?.abort(); pending.clear(); retry=undefined; seen.clear();
   }
   function schedule(wait:number) {
     if(active || closed || (!pending.size && !retry)) return;
@@ -109,13 +111,11 @@ export function watchReports(uid:string, send:(value:DiagnosticSubmission, signa
     if(!active && !pending.size && !retry && !seen.size) {
       const current=createDiagnosticReport();
       for(const e of current.errors) pending.set(e.source+':'+e.code,e);
-      if(current.errors.length)incidentLogs=current.logs;
     }
     schedule(delay());
   }
   const stop=observeDiagnostics((source,code,minute,detail)=>{
     if(!sharing()) return;
-    incidentLogs=recentDiagnosticLogs();
     const type=source+':'+code;
     const time=new Date(minute*60000).toISOString().slice(0,16)+'Z';
     const current=pending.get(type);
