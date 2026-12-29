@@ -34,6 +34,7 @@ export async function channelFiles(store,kv,install=true,dm=false,{thumbnails=fa
  const partTag=(room,id,slot,part,digest)=>['next',room,id,slot,part,digest].join('/');
  const activeOriginal=` AND EXISTS(SELECT 1 FROM channel_parts base WHERE base.room=x.room AND base.post=x.post
   AND base.slot=x.slot AND base.part=0 AND base.ready=1 AND base.expires>unixepoch())`;
+ const activeSession=` AND EXISTS(SELECT 1 FROM users u WHERE u.uid=? AND u.disabled=0 AND u.cutoff<?)`;
  return {
   async status(s,room,id,slot,part,digest){
    validate(slot,part);
@@ -83,11 +84,14 @@ export async function channelFiles(store,kv,install=true,dm=false,{thumbnails=fa
   },
   async get(s,room,id,slot,part,reportAvailability=false){
    validate(slot,part);
-   const args=[s.device,s.uid,s.pub,room,id,slot,part];
-   const query=part===-1?read+activeOriginal:read;
+   const grantArgs=[s.device,s.uid,s.pub,room,id];
+   const sessionArgs=[s.uid,s.at];
+   const args=[...grantArgs,slot,part,...sessionArgs];
+   const query=read+(part===-1?activeOriginal:'')+activeSession;
    const [item]=await run(query,...args);
    if(item){
     const data=await kv.get(item.tag,'arrayBuffer');
+    // Access can change while the object is being read.
     if((await run(query,...args))[0]?.tag!==item.tag)throw Error('denied');
     if(data)return data;
    }
@@ -97,7 +101,7 @@ export async function channelFiles(store,kv,install=true,dm=false,{thumbnails=fa
      WHERE t.room=? AND t.id=? AND t.grouped=0 AND t.kind='post' AND t.wire<>'' AND a.frozen=0`:`
      SELECT t.posted FROM channel_posts t JOIN channel_roster r ON r.room=t.room AND r.device=? AND r.uid=? AND r.pub=?
      WHERE t.room=? AND t.id=? AND t.body<>'' AND t.epoch>=r.since AND json_extract(t.boxes,'$."'||r.device||'"') IS NOT NULL`;
-    const [grant]=await run(authorized,...args.slice(0,5));
+    const [grant]=await run(authorized+activeSession,...grantArgs,...sessionArgs);
     if(grant&&part===-1)return null;
     if(grant&&grant.posted>Math.floor(Date.now()/1000)-300)return undefined;
    }

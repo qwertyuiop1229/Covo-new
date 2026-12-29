@@ -1467,6 +1467,16 @@ await isolated(async(store,mf,restart)=>{
   await run('UPDATE channel_parts SET expires=unixepoch()-1 WHERE room=? AND post=? AND part=0',room,post.id);
   await assert.rejects(get(last,-1),/denied/);
   await run('UPDATE channel_parts SET expires=? WHERE room=? AND post=? AND part=0',stored[1].expires,room,post.id);
+  const cutoff=await channelFiles(store,{async get(...args){
+   const part=await kv.get(...args);
+   await run('UPDATE users SET cutoff=? WHERE uid=?',last.s.at,last.s.uid);
+   return part;
+  }},false,false,{thumbnails:true});
+  await assert.rejects(cutoff.get(last.s,room,post.id,0,0),/denied/);
+  for(const part of [0,-1])await assert.rejects(media.get(last.s,room,post.id,0,part,true),/denied/);
+  assert.equal((await media.get({...last.s,at:last.s.at+1},room,post.id,0,0)).byteLength,parts[0].byteLength);
+  assert.equal((await get(a,-1)).byteLength,preview.byteLength);
+  await run('UPDATE users SET cutoff=0 WHERE uid=?',last.s.uid);
   const race=await channelFiles(store,{async get(...args){
    const part=await kv.get(...args);const current=await api(a,'history');
    const removed=await control(a,'remove',post.id,current);assert.ok(removed.reset);return part;
@@ -1495,6 +1505,7 @@ await isolated(async(store,mf,restart)=>{
   await media.get(a.s,room,next.id,0,0);
   console.log('Thumbnails use the original expiry and access checks, survive duplicate upload, and are cleaned up with the original');
   console.log('two banned devices denied attachment, owner retained access');
+  console.log('session cutoff during a media read denies the old session and preserves fresh and peer access');
   console.log('48MiB encrypted channel attachment, resume, retired device, cancel during read and KV cleanup passed');
  },{kvNamespaces:['MEDIA'],kvPersist:false});
  async function editOther(){

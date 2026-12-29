@@ -10,7 +10,7 @@ import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 const file=f=>readFileSync(f,'utf8');
 await isolated(async(store,mf,restart)=>{
- const schema=file('direct.sql').slice(file('direct.sql').indexOf('CREATE TABLE handles'))+'\n'+['guild','channel','channel-activity','channel-files','reaction-mask','direct-archive','direct-history'].map(f=>file(f+'.sql')).join('\n');
+ const schema=file('direct.sql').slice(file('direct.sql').indexOf('CREATE TABLE handles'))+'\n'+['guild','channel','channel-activity','channel-files','reaction-mask','direct-archive','direct-history','dm-retention'].map(f=>file(f+'.sql')).join('\n');
  for(const sql of schema.split(/;\s*(?=ALTER |CREATE |$)/).filter(x=>x.trim()))await store.run(sql);
  const run=(...args)=>store.run(...args);
  for(const sql of [
@@ -47,6 +47,19 @@ await isolated(async(store,mf,restart)=>{
  await trial.put(base,room,id,0,0,original);
  assert.equal(await trial.status(base,room,id,0,0,digest),true);
  await assert.rejects(trial.status(reader,room,id,0,0,digest),/denied/);
+ assert.equal(await trial.get(reader,room,id,0,-1,true),null);
+ const duringCutoff=await channelFiles(store,{
+  async get(...args){
+   const bytes=await mediaKv.get(...args);
+   await run('UPDATE users SET cutoff=? WHERE uid=?',reader.at,reader.uid);
+   return bytes;
+  }
+ },false,true,{thumbnails:true});
+ await assert.rejects(duringCutoff.get(reader,room,id,0,0),/denied/);
+ for(const part of [0,-1])await assert.rejects(trial.get(reader,room,id,0,part,true),/denied/);
+ assert.equal((await trial.get({...reader,at:reader.at+1},room,id,0,0)).byteLength,100);
+ assert.equal((await trial.get(base,room,id,0,0)).byteLength,100);
+ await run('UPDATE users SET cutoff=0 WHERE uid=?',reader.uid);
  await trial.put(base,room,id,0,-1,new ArrayBuffer(33));
  assert.equal((await trial.get(reader,room,id,0,-1)).byteLength,33);
  await run("UPDATE devices SET revoked=1 WHERE id='bb'");
