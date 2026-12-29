@@ -68,7 +68,16 @@ try{
     assert.match(response.headers()['content-security-policy'],/default-src 'none'/);
     if(process.argv.includes('--full'))assert.equal(await page.locator('main > a[href*="pages.dev"]').count(),0);
     else assert.equal(await page.locator('main > a[href="https://covo-talk.pages.dev/"]').getAttribute('href'),'https://covo-talk.pages.dev/');
-    assert.ok(await page.evaluate(()=>document.images[0].naturalWidth>0 && document.documentElement.scrollWidth<=innerWidth));
+    if(full){
+      if(!live)await page.getByRole('status',{name:'Covoを開いています'}).waitFor();
+      assert.equal(await page.evaluate(async()=>{
+        const icon=new Image();
+        icon.src=document.querySelector('link[rel="icon"]').href;
+        await icon.decode();
+        return icon.naturalWidth;
+      }),192);
+    }else assert.ok(await page.evaluate(()=>document.images[0].naturalWidth>0));
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     if(!live)assert.deepEqual(external,[]);
     await page.close();
   }
