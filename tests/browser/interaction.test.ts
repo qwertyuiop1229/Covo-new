@@ -343,7 +343,8 @@ test('attachment albums keep five picks, render visible photos and delete stored
     await page.getByRole('dialog').getByRole('img', {name: 'photo-1.png'}).waitFor();
     assert.deepEqual(requests, { put:0, get:0, delete:0 });
     await page.getByRole('button', {name:'プレビューを閉じる'}).click();
-    await panel.getByLabel('添付の画質').selectOption('original');
+    await panel.getByRole('button',{name:'添付の画質'}).click();
+    await panel.getByRole('button',{name:'オリジナル'}).click();
     await page.getByRole('button', {name:'グループメッセージを送信'}).click();
     const album = page.locator('article').filter({ hasText:'photo-1.png' });
     const image = album.getByRole('button', {name:'photo-1.png をプレビュー'});
@@ -352,18 +353,26 @@ test('attachment albums keep five picks, render visible photos and delete stored
     assert.equal(await album.locator('.covo-inline-image').count(), 3);
     assert.equal(await album.getByText('voice.wav').count(), 0);
     assert.equal(requests.put, 5);
-    const firstPhoto = [...storage.keys()][0];
-    assert.equal(readsByFile.get(firstPhoto), 1);
+    // Upload order need not match display order. Cached previews need no network read.
+    const checkReads = () => {
+      for (const [id,count] of readsByFile) {
+        assert.ok(storage.has(id));
+        assert.equal(count,1);
+      }
+    };
+    checkReads();
     const before = requests.get;
     await image.click();
     const dialog = page.getByRole('dialog');
     const zoom = dialog.locator('.covo-image-zoom');
     await zoom.waitFor();
-    await zoom.dblclick();
-    assert.equal(await dialog.getByRole('button', { name: '拡大率をリセット' }).textContent(), '200%');
+    await zoom.locator('img').evaluate(el => (el as HTMLImageElement).decode());
+    await zoom.locator('img').dblclick();
+    await page.clock.runFor(250);
+    await dialog.getByRole('button', { name: '拡大率をリセット' }).filter({hasText:'225%'}).waitFor({timeout:2000});
     await zoom.hover();
     await page.mouse.wheel(0, -250);
-    await page.waitForFunction(() => Number.parseInt(document.querySelector('[aria-label="拡大率をリセット"]')?.textContent ?? '') > 200);
+    await page.waitForFunction(() => Number.parseInt(document.querySelector('[aria-label="拡大率をリセット"]')?.textContent ?? '') > 225);
     assert.equal(requests.get, before);
     await dialog.getByRole('button', {name:'プレビューを閉じる'}).click();
     await page.getByRole('button', {name:'会話を閉じる'}).click();
@@ -372,7 +381,7 @@ test('attachment albums keep five picks, render visible photos and delete stored
     await page.getByRole('button', {name:'鍵を開く', exact:true}).click();
     await image.scrollIntoViewIfNeeded();
     await page.waitForFunction(() => document.querySelector('[aria-label="photo-1.png をプレビュー"]')?.hasAttribute('data-ready'));
-    assert.equal(readsByFile.get(firstPhoto), 1);
+    checkReads();
     const afterReopen = requests.get;
     await image.click();
     await dialog.getByRole('img', {name:'photo-1.png'}).waitFor();
@@ -450,12 +459,13 @@ test('attachment image zoom supports touch double-tap and pinch', async () => {
     await page.getByRole('button', {name:'sample.png をプレビュー'}).tap();
     const view = page.getByRole('dialog').locator('.covo-image-zoom');
     const reset = page.getByRole('button', {name:'拡大率をリセット'});
+    await view.locator('img').evaluate(el => (el as HTMLImageElement).decode());
     await view.tap();
     await view.tap();
-    assert.equal(await reset.textContent(), '200%');
+    await reset.filter({hasText:'225%'}).waitFor({timeout:2000});
     await view.tap();
     await view.tap();
-    assert.equal(await reset.textContent(), '100%');
+    await reset.filter({hasText:'100%'}).waitFor({timeout:2000});
     if (browser.browserType().name() !== 'chromium') return;
     const box = (await view.boundingBox())!;
     const x = box.x + box.width / 2, y = box.y + box.height / 2;
@@ -479,11 +489,15 @@ test('portrait image fits fully at 100 percent and zoom uses a short transition'
       await page.setViewportSize(viewport);
       const bounds = await image.boundingBox();
       assert.ok(bounds && bounds.y >= 0 && bounds.x >= 0 && bounds.y + bounds.height <= viewport.height);
-      assert.ok(Math.abs(bounds!.width / bounds!.height - 420 / 1500) < .02);
+      // The image element fills the viewer. Its bitmap is fitted inside that box.
+      assert.deepEqual(await image.evaluate(el => {
+        const img = el as HTMLImageElement;
+        return [getComputedStyle(img).objectFit, img.naturalWidth, img.naturalHeight];
+      }), ['contain',420,1500]);
     }
     await image.dblclick();
     await page.waitForFunction(() => parseFloat(getComputedStyle(document.querySelector('dialog img')!).transitionDuration) > 0);
-    assert.equal(await page.getByRole('button',{name:'拡大率をリセット'}).textContent(),'200%');
+    assert.equal(await page.getByRole('button',{name:'拡大率をリセット'}).textContent(),'225%');
     await page.emulateMedia({reducedMotion:'reduce'});
     assert.equal(await image.evaluate(el => getComputedStyle(el).transitionDuration), '0s');
   } finally { await page.close(); }
@@ -791,7 +805,9 @@ test('timeline opens at first unread, searches offscreen history and follows onl
     await page.clock.runFor(500);
     assert.ok(Math.abs((await page.getByText(/記録 No.27 /).boundingBox())!.y - y) < 3);
     await click('最新のメッセージへ');
+    await page.clock.runFor(500);
     await page.getByText('読んでいる間の新着').waitFor({timeout:3000});
+    await page.clock.runFor(500);
     assert.ok(await list.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 3));
     for (let i=0; i<65; i++) {
       if (await list.evaluate(el => el.scrollTop < 1)) break;
@@ -1764,7 +1780,7 @@ test('service operations previews changes and confirms them on demand in the mob
     await page.getByRole('combobox', { name: 'ダイレクトメッセージ' }).selectOption('test');
     await page.getByRole('textbox', { name: 'テストユーザーのアカウントID' }).fill('LocalTester');
     await page.getByRole('button', { name: '変更内容を確認' }).click();
-    await page.getByText('ダイレクトメッセージ · テストユーザーのみ').waitFor();
+    await page.getByText('ダイレクトメッセージ · リスト内のアカウントだけ').waitFor();
     assert.deepEqual(changes.map(({ op }) => op), ['read']);
     await page.getByRole('textbox', { name: '変更理由（監査ログに記録）' }).fill('検証用');
     await page.getByRole('button', { name: '本人確認して反映' }).click();
@@ -2145,7 +2161,7 @@ test('report shares only selected evidence and the operator opens a case on dema
     await page.getByRole('heading', { name: 'サーバー' }).waitFor();
     assert.equal(operations.length, 0);
     await page.getByRole('button', { name: '通報センター' }).click();
-    await page.getByText('通報を確認中…').waitFor();
+    await page.getByRole('status',{name:'通報を確認中…'}).waitFor();
     assert.ok(await page.getByRole('button', { name: '一覧を更新' }).isDisabled());
     await page.getByRole('button', { name: '通報を開く' }).click();
     await page.getByText('通報対象の本文').waitFor();
@@ -3218,7 +3234,8 @@ test('account settings share a permission check across tabs and remounts', async
       else assert.equal(await link.count(),0);
       await button('設定一覧に戻る').click();
       await button('アプリ情報').click();
-      assert.equal(await page.getByRole('link',{name:'テストUIを開く'}).getAttribute('href'),'/?preview=ui');
+      await page.getByText(/^バージョン /).waitFor();
+      assert.equal(await page.locator('a[href="/?preview=ui"]').count(),0);
       await button('設定一覧に戻る').click();
       await button('マイアカウント').click();
       if (allowed) await link.waitFor();
@@ -3316,7 +3333,7 @@ test('phone push settings use permission on demand and save only changes',async(
     await page.getByRole('switch',{name:'サーバー',exact:true}).tap();
     await tap('テスト通知を送る');
     await tap('この端末の通知を解除');
-    await page.getByText('通知を解除しました。').waitFor();
+    await page.getByRole('button',{name:'通知を有効にする',exact:true}).waitFor();
     assert.deepEqual(ops,['key','save','update','test','remove']);
   }finally{await page.close();}
 });
@@ -3439,7 +3456,7 @@ test('push read acknowledges only visible recent incoming rows once, never under
     await page.evaluate(()=>document.querySelector('dialog')!.close());
     await page.waitForTimeout(550);
     assert.deepEqual(calls,[{op:'read',events:rows.slice(8,10)}]);
-    assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('covo.read.v1.push')!)[0]),rows.at(-1));
+    assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('covo.read.v1.push')!).ids[0]),rows.at(-1));
     await page.evaluate(()=>{window.dispatchEvent(new Event('focus'));document.querySelector('.covo-history')!.scrollTop=0;});
     await page.waitForTimeout(600);
     assert.deepEqual(calls.slice(1),[{op:'read',events:rows.slice(0,4)}]);

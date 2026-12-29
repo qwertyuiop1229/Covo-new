@@ -598,6 +598,8 @@ test('profile crop, ID conflicts, gesture cancellation and bubbles on mouse and 
       await button('変更を保存').click();
       await button('変更を保存').waitFor({state:'hidden'});
       assert.ok(await settings.locator('img[src^="data:image/"]').count()>0);
+      const dismiss = page.getByRole('complementary',{name:'システム通知'}).getByRole('button',{name:/通知.*閉じる/}).first();
+      if (await dismiss.isVisible()) await dismiss.click();
       if(width<768) await button('設定一覧に戻る').click();
       await button('外観').click();
       await button('吹き出し').click();
