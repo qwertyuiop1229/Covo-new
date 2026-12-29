@@ -1,0 +1,246 @@
+use windows::{
+    core::PWSTR,
+    Win32::System::RemoteDesktop::{
+        WTSActive, WTSFreeMemory, WTSQuerySessionInformationW, WTSSessionInfoEx, WTSINFOEXW,
+        WTS_CURRENT_SESSION, WTS_SESSIONSTATE_UNLOCK,
+    },
+};
+
+// Read the session once per eligible arrival. Unknown sessions get the private preview.
+fn unlocked() -> bool {
+    let mut bytes = 0;
+    let mut data = PWSTR::null();
+    // The query allocates a WTSINFOEXW for this session. Copy only after checking
+    // its size and free the WTS allocation before inspecting the tagged union.
+    unsafe {
+        if WTSQuerySessionInformationW(
+            None,
+            WTS_CURRENT_SESSION,
+            WTSSessionInfoEx,
+            &mut data,
+            &mut bytes,
+        )
+        .is_err()
+            || data.is_null()
+        {
+            return false;
+        }
+        let info = (bytes as usize >= std::mem::size_of::<WTSINFOEXW>())
+            .then(|| data.0.cast::<WTSINFOEXW>().read_unaligned());
+        WTSFreeMemory(data.0.cast());
+        let Some(info) = info else { return false };
+        if info.Level != 1 {
+            return false;
+        }
+        let state = info.Data.WTSInfoExLevel1;
+        state.SessionState == WTSActive && state.SessionFlags == WTS_SESSIONSTATE_UNLOCK as i32
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Preview {
+    Detail,
+    Sender,
+    Hidden,
+}
+
+pub struct Arrival<'a> {
+    pub sender: &'a str,
+    pub room: &'a str,
+    pub text: &'a str,
+    pub current: bool,
+    pub eligible: bool,
+}
+#[derive(Debug, PartialEq)]
+pub enum Decision {
+    Excluded,
+    Reading,
+    InApp,
+    Toast(String),
+}
+
+fn escape(text: &str, limit: usize) -> String {
+    text.chars().filter(|c|!c.is_control() && !matches!(c,'\u{fffe}'|'\u{ffff}'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
+        .take(limit).collect::<String>().replace('&',"&amp;").replace('<',"&lt;").replace('>',"&gt;")
+}
+pub fn decide(event: &Arrival, preview: Preview, focused: bool, other: bool) -> Decision {
+    decide_with(event, preview, focused, other, unlocked)
+}
+fn decide_with(
+    event: &Arrival,
+    preview: Preview,
+    focused: bool,
+    other: bool,
+    check: impl FnOnce() -> bool,
+) -> Decision {
+    if !event.eligible {
+        return Decision::Excluded;
+    }
+    let private = preview == Preview::Hidden && !focused || !check();
+    if focused && !private {
+        if event.current {
+            return Decision::Reading;
+        }
+        if !other {
+            return Decision::InApp;
+        }
+    }
+    let mut title = "Covo".to_string();
+    let mut body = "新しいメッセージがあります".to_string();
+    if !private && preview != Preview::Hidden {
+        let sender = escape(event.sender, 64);
+        let room = escape(event.room, 80);
+        if !sender.is_empty() {
+            title = sender
+        }
+        if !room.is_empty() && room != title {
+            title.push_str(" · ");
+            title.push_str(&room)
+        }
+        if preview == Preview::Detail {
+            let text = escape(event.text, 240);
+            if !text.trim().is_empty() {
+                body = text
+            }
+        }
+    }
+    Decision::Toast(format!(
+        r#"<toast><visual><binding template="ToastGeneric"><text>{title}</text><text>{body}</text></binding></visual></toast>"#
+    ))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Notice {
+    tag: String,
+    preview: Preview,
+    current: bool,
+    notify_other: bool,
+    sender: String,
+    room: String,
+    text: String,
+}
+
+fn valid_tag(tag: &str) -> bool {
+    tag.len() == 16
+        && tag
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+}
+
+#[tauri::command]
+pub fn desktop_notice(
+    window: tauri::WebviewWindow,
+    event: Notice,
+) -> Result<&'static str, &'static str> {
+    if window.label() != "main"
+        || !crate::trusted(&window.url().map_err(|_| "origin")?)
+        || crate::smoke()
+    {
+        return Err("origin");
+    }
+    if !valid_tag(&event.tag)
+        || event.sender.len() > 1024
+        || event.room.len() > 1024
+        || event.text.len() > 4096
+    {
+        return Err("format");
+    }
+    let foreground = window.is_visible().unwrap_or(false)
+        && window.is_focused().unwrap_or(false)
+        && !window.is_minimized().unwrap_or(true);
+    let arrival = Arrival {
+        sender: &event.sender,
+        room: &event.room,
+        text: &event.text,
+        current: event.current,
+        eligible: true,
+    };
+    match decide(&arrival, event.preview, foreground, event.notify_other) {
+        Decision::Excluded => Ok("excluded"),
+        Decision::Reading => Ok("reading"),
+        Decision::InApp => Ok("in-app"),
+        Decision::Toast(xml) => post(&event.tag, &xml).map_err(|_| "os-error"),
+    }
+}
+
+fn post(tag: &str, xml: &str) -> windows::core::Result<&'static str> {
+    use windows::{
+        Data::Xml::Dom::XmlDocument,
+        UI::Notifications::{NotificationSetting, ToastNotification, ToastNotificationManager},
+    };
+    let notifier = ToastNotificationManager::CreateToastNotifierWithId(&"dev.covo.windows".into())?;
+    if notifier.Setting()? != NotificationSetting::Enabled {
+        return Ok("disabled");
+    }
+    let doc = XmlDocument::new()?;
+    doc.LoadXml(&xml.into())?;
+    let toast = ToastNotification::CreateToastNotification(&doc)?;
+    toast.SetTag(&tag.into())?;
+    toast.SetGroup(&"messages".into())?;
+    notifier.Show(&toast)?;
+    // Show succeeds even when focus assist suppresses the banner.
+    Ok("submitted")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn policy_matrix() {
+        for preview in [Preview::Detail, Preview::Sender, Preview::Hidden] {
+            for i in 0..32 {
+                let (eligible, current, focused, other, open) =
+                    (i & 1 != 0, i & 2 != 0, i & 4 != 0, i & 8 != 0, i & 16 != 0);
+                let message = Arrival {
+                    sender: "Alice",
+                    room: "Club",
+                    text: "<private>&\0",
+                    eligible,
+                    current,
+                };
+                let result = decide_with(&message, preview, focused, other, || {
+                    assert!(eligible);
+                    open
+                });
+                if !eligible {
+                    assert_eq!(result, Decision::Excluded)
+                } else if open && focused && current {
+                    assert_eq!(result, Decision::Reading)
+                } else if open && focused && !other {
+                    assert_eq!(result, Decision::InApp)
+                } else {
+                    let Decision::Toast(xml) = result else {
+                        panic!("{result:?}")
+                    };
+                    assert_eq!(xml.contains("Alice"), open && preview != Preview::Hidden);
+                    assert_eq!(xml.contains("Club"), open && preview != Preview::Hidden);
+                    assert_eq!(xml.contains("private"), open && preview == Preview::Detail);
+                    assert!(!xml.contains("<private>") && !xml.contains('\0'));
+                }
+            }
+        }
+    }
+    #[test]
+    fn message_tags() {
+        assert!(valid_tag("aR3_b884-1234567"));
+        for invalid in ["short", "aR3_b884/1234567", "aR3_b884-12345678"] {
+            assert!(!valid_tag(invalid))
+        }
+    }
+    #[test]
+    fn local_session() {
+        let msg = Arrival {
+            sender: "",
+            room: "",
+            text: "",
+            eligible: true,
+            current: false,
+        };
+        assert!(matches!(
+            decide(&msg, Preview::Detail, false, false),
+            Decision::Toast(_)
+        ));
+    }
+}

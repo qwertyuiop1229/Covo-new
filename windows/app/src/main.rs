@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod notification;
 mod resident;
 use tauri::{
     webview::NewWindowResponse, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
@@ -86,7 +87,10 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![desktop_window])
+        .invoke_handler(tauri::generate_handler![
+            desktop_window,
+            notification::desktop_notice
+        ])
         .setup(move |app| {
             let handle = app.handle().clone();
             let tray = !check && resident::install(app).is_ok();

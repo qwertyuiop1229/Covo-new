@@ -30,6 +30,9 @@ try{
   await page.waitForURL(home);
   await page.waitForFunction(()=>window.calls.length===1);
   assert.deepEqual(await page.evaluate(()=>window.calls),[{command:'desktop_window',action:'ready'}]);
+  const event={tag:'aR3_b884-1234567',preview:'hidden',current:false,notifyOther:false,sender:'',room:'',text:''};
+  await page.evaluate(value=>window.__COVO_DESKTOP__.notify(value),event);
+  assert.deepEqual(await page.evaluate(()=>window.calls[1]),{command:'desktop_notice',event});
   await page.getByText('switch',{exact:true}).click();
   await page.waitForURL(home+'?accountSlot=2#chat');
   assert.equal(ctx.pages().length,1);
