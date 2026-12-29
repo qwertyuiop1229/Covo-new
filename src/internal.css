@@ -1033,8 +1033,16 @@ details.contact-check > summary {color:var(--dc-text-primary); font-size:15px;}
 [data-bubbles] .covo-secure-reply { margin-bottom:.22rem; border:0; border-inline-start:2px solid var(--dc-text-muted); border-radius:.4rem .65rem .65rem .4rem; background:var(--dc-bg-modifier-hover); }
 [data-bubbles] .covo-composer .covo-secure-reply { margin:.25rem .15rem 0; }
 
-.covo-member-resizer { transform:translateX(50%); }
-.covo-member-resizer::after { left:50%; right:auto; transform:translateX(-50%); }
+.covo-right-pane-resizer {
+  position:absolute; z-index:2; inset-block:0; inset-inline-start:0; width:10px;
+  cursor:col-resize; touch-action:none; outline:none;
+}
+.covo-right-pane-resizer::after {
+  content:""; position:absolute; inset-block:0; inset-inline-start:0; width:2px;
+  background:var(--dc-brand); opacity:0; transition:opacity .15s ease; pointer-events:none;
+}
+.covo-right-pane-resizer:is(:hover,:focus-visible,[data-dragging])::after { opacity:1; }
+@media (any-pointer:coarse) { .covo-right-pane-resizer { width:14px; } }
 .covo-server-label { font-size: 1rem; max-width: 100%; overflow:hidden; }
 .covo-inline-server-settings { flex:1; min-width:0; min-height:0; border-radius:0; }
 .covo-inline-server-settings > :is(header, div) { min-width:0; }

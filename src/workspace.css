@@ -201,18 +201,45 @@
 
 /* The workspace owns the screen insets. A conversation mounted inside it
    extends its background behind the home indicator and insets controls once. */
-.covo-thread-surface.covo-app-shell { padding:0; top:0; }
+.covo-thread-surface.covo-app-shell { padding:0; top:0; --covo-composer-inset:8px; }
+.covo-app-shell { --covo-bottom-bar-height:54px; --covo-bottom-bar-offset:8px; }
+.covo-userdock-controls { min-height:calc(var(--covo-bottom-bar-height,54px) - 2px); }
+@media (max-width:767px) { .covo-thread-surface.covo-app-shell { --covo-composer-inset:10px; } }
 .covo-thread-surface > .covo-view,
 .covo-mobile-layer > :first-child { padding-bottom:calc(var(--covo-safe-bottom) / var(--covo-ui-zoom, 1)); }
 .covo-wide-navigation { background:var(--dc-bg-frame); }
 .covo-conversation { background:var(--dc-bg-canvas); }
-.covo-thread-surface .covo-composer { margin-bottom:max(6px, calc(var(--covo-composer-bottom, 1rem) + var(--covo-bottom-adjust, 0px))); }
-.covo-wide-navigation > .covo-desktop-userdock { left:.5rem; bottom:calc(max(4px, var(--covo-dock-bottom, .5rem) + var(--covo-bottom-adjust, 0px)) + var(--covo-safe-bottom) / var(--covo-ui-zoom, 1)); }
+.covo-thread-surface .covo-composer {
+  margin-inline:var(--covo-composer-inset);
+  margin-bottom:max(6px, calc(var(--covo-bottom-bar-offset) + var(--covo-bottom-adjust, 0px)));
+  min-height:var(--covo-bottom-bar-height); padding:4px;
+  --covo-composer-control-size:40px;
+}
+.covo-thread-surface .covo-composer :is(.covo-file-picker,.covo-composer-expressions,.covo-send) {
+  display:inline-grid; place-items:center; flex:none;
+  width:var(--covo-composer-control-size); height:var(--covo-composer-control-size);
+  min-width:var(--covo-composer-control-size); min-height:var(--covo-composer-control-size);
+  border:0; padding:0; border-radius:10px; background:transparent;
+}
+.covo-thread-surface .covo-composer :is(.covo-file-picker,.covo-composer-expressions,.covo-send):hover:not(:disabled) {
+  background:var(--dc-bg-modifier-hover);
+}
+.covo-thread-surface .covo-composer .covo-send:not(:disabled) { color:var(--dc-text-link); }
+@media (any-pointer:coarse) {
+  .covo-thread-surface .covo-composer { --covo-composer-control-size:44px; }
+}
+.covo-wide-navigation > .covo-desktop-userdock { left:.5rem; bottom:calc(max(4px, var(--covo-bottom-bar-offset) + var(--covo-bottom-adjust, 0px)) + var(--covo-safe-bottom) / var(--covo-ui-zoom, 1)); }
 @media (display-mode: browser) and (any-pointer: coarse) and (min-width: 48rem) {
  .covo-thread-surface > .covo-view { padding-bottom:calc(max(0px,var(--covo-safe-bottom) - 18px) / var(--covo-ui-zoom, 1)); }
- .covo-thread-surface { --covo-composer-bottom:8px; }
- .covo-wide-navigation > .covo-desktop-userdock { bottom:calc(max(4px, 8px + var(--covo-bottom-adjust, 0px)) + max(0px,var(--covo-safe-bottom) - 18px) / var(--covo-ui-zoom, 1)); }
+ .covo-wide-navigation > .covo-desktop-userdock { bottom:calc(max(4px, var(--covo-bottom-bar-offset) + var(--covo-bottom-adjust, 0px)) + max(0px,var(--covo-safe-bottom) - 18px) / var(--covo-ui-zoom, 1)); }
 }
+.covo-dm-avatar {
+  display:grid; place-items:center; width:40px; height:40px; flex:none;
+  margin-inline-start:4px; border-radius:9px; cursor:pointer;
+}
+.covo-dm-avatar:hover { background:var(--dc-bg-modifier-active); }
+.covo-mobile-directory .covo-dm-avatar { width:48px; height:48px; margin-inline-start:0; }
+.covo-mobile-directory .covo-dm-item .covo-directory-row { padding-inline-start:7px; }
 .covo-dm-unread { flex:none; inline-size:.55rem; block-size:.55rem; margin-inline:.3rem; border-radius:50%; background:#f23f42; }
 .covo-mobile-directory .covo-dm-unread { min-width:0; min-height:0; padding:0; background:#f23f42; }
 .covo-rail-dm-unread { position:absolute; inset:auto .55rem .15rem auto; pointer-events:none; box-shadow:0 0 0 2px var(--dc-bg-rail); }
@@ -262,7 +289,7 @@
 @media (prefers-reduced-motion:reduce) {
   :where(.covo-app-shell, .covo-thread-surface) :is(.overflow-y-auto,.overflow-auto,.dc-scroll,.covo-history,.covo-rich-draft,.covo-emoji-library-content) { transition-property:none; }
 }
-.covo-thread-surface .covo-history { overflow-x:hidden; }
+.covo-thread-surface .covo-history { overflow-x:hidden; width:calc(100% - 4px); margin-inline-end:4px; }
 .covo-thread-surface [data-chat-row] { padding-block-end:var(--covo-message-gap,16px); }
 .covo-thread-surface:not([data-bubbles]) [data-chat-row] {
   padding-block-end:max(var(--covo-message-gap,16px), .75rem);
@@ -323,7 +350,7 @@
 .covo-draft-quality-options { position:absolute; z-index:8; right:0; bottom:calc(100% + 5px); min-width:140px; padding:4px; background:var(--dc-bg-floating); border:1px solid var(--dc-border-subtle); border-radius:9px; box-shadow:0 6px 20px #0005; }
 .covo-draft-quality-options button { display:flex; align-items:center; justify-content:space-between; width:100%; padding:6px 8px; border-radius:5px; font-size:11px; }
 .covo-draft-quality-options button:is(:hover,:focus-visible,[aria-pressed=true]) { background:var(--dc-bg-modifier-hover); }
-.covo-thread-typing { display:flex; align-items:center; gap:.5rem; min-width:0; margin:2px 16px 4px; color:var(--dc-text-secondary); font-size:11px; }
+.covo-thread-typing { display:flex; align-items:center; gap:.5rem; min-width:0; margin:2px var(--covo-composer-inset) 4px; color:var(--dc-text-secondary); font-size:11px; }
 .covo-thread-typing b { font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .covo-thread-typing > span { display:flex; gap:3px; flex:none; }
 .covo-thread-typing i { width:4px; height:4px; background:currentColor; border-radius:50%; }
@@ -431,3 +458,21 @@ button.covo-reply-reference:focus-visible { outline:2px solid var(--dc-text-link
 
 .covo-thread-profile-trigger { display:flex; cursor:pointer; border-radius:50%; }
 .covo-thread-profile-trigger:focus-visible { outline:2px solid var(--dc-text-link); outline-offset:3px; }
+
+.covo-create-channel {
+  max-height:calc(100dvh - 24px);
+  overflow:auto;
+}
+.covo-channel-kind-grid { display:grid; gap:6px; margin-top:8px; }
+.covo-channel-kind-grid button { gap:8px; padding:.6rem .75rem; }
+.covo-channel-kind-grid button > span { flex:none; }
+.covo-channel-access { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr)); gap:12px; }
+.covo-channel-form-field { min-width:0; display:grid; gap:5px; color:var(--dc-text-secondary); font-size:.78rem; font-weight:650; }
+.covo-channel-form-field > :is(input,select,textarea) { margin:0; min-width:0; width:100%; }
+.covo-forum-guide { grid-column:1/-1; }
+.covo-create-channel .covo-channel-form-actions { padding-top:10px; border-top:1px solid var(--dc-border-subtle); }
+.covo-current-device { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px 18px; }
+.covo-current-device > div { flex:1 1 15rem; min-width:0; }
+.covo-current-device h3 { font-weight:700; }
+.covo-current-device p { margin-top:5px; color:var(--dc-text-secondary); font-size:.86rem; }
+.covo-current-device .covo-secondary { min-height:40px; }

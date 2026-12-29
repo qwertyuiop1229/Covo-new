@@ -214,7 +214,7 @@ export const UserDock: React.FC<UserDockProps> = ({ state, dispatch, className =
       )}
 
       {/* User Controls Row — symmetrically padded and vertically centered */}
-      <div className="h-[52px] px-1.5 flex items-center justify-between gap-1">
+      <div className="covo-userdock-controls px-1.5 flex items-center justify-between gap-1">
         <button
           type="button"
           onClick={() => setStatusPopoverOpen((prev) => !prev)}

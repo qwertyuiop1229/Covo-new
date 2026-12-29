@@ -430,6 +430,7 @@ export const CreateChannelModal: React.FC<{
   dispatch: React.Dispatch<CovoAction>;
   isExiting?: boolean;
 }> = ({ serverId, categoryId, appMode = 'demo', dispatch, isExiting = false }) => {
+  const nameFieldId = React.useId();
   const [name, setName] = useState('');
   const [channelType, setChannelType] = useState<ChannelType>('text');
   const [submitting, setSubmitting] = useState(false);
@@ -437,7 +438,7 @@ export const CreateChannelModal: React.FC<{
   const ALL_TYPES: Array<{ type: ChannelType; label: string; desc: string; icon: React.ReactNode }> = [
     { type: 'text', label: 'テキスト', desc: 'メッセージや画像、ファイルを送信', icon: <Hash className="w-5 h-5" /> },
     { type: 'voice', label: 'ボイス', desc: '音声・ビデオ・画面共有で会話', icon: <Volume2 className="w-5 h-5" /> },
-    { type: 'announcement', label: 'アナウンス', desc: '重要なお知らせをメンバーへ配信', icon: <Megaphone className="w-5 h-5" /> },
+    { type: 'announcement', label: 'アナウンス', desc: '重要なお知らせをまとめるチャンネル', icon: <Megaphone className="w-5 h-5" /> },
     { type: 'forum', label: 'フォーラム', desc: 'トピックごとのスレッドを作成', icon: <MessageSquare className="w-5 h-5" /> },
   ];
   const TYPES =
@@ -471,7 +472,7 @@ export const CreateChannelModal: React.FC<{
         }}
         className={`${
           isExiting ? 'animate-dc-modal-out' : 'animate-dc-modal'
-        } dc-floating-surface w-full max-w-md rounded-xl border p-6 space-y-5`}
+        } dc-floating-surface covo-create-channel w-full max-w-md rounded-xl border p-6 space-y-4`}
       >
         <div className="flex items-start justify-between">
           <h2 className="text-lg font-bold text-[var(--dc-text-primary)]">チャンネルを作成</h2>
@@ -485,16 +486,15 @@ export const CreateChannelModal: React.FC<{
           </button>
         </div>
 
-        <div className="space-y-2">
-          <label className="block text-xs font-bold text-[var(--dc-text-secondary)]">
-            チャンネルの種類
-          </label>
-          <div className="space-y-2">
+        <fieldset className="covo-channel-kinds">
+          <legend className="block text-xs font-bold text-[var(--dc-text-secondary)]">チャンネルの種類</legend>
+          <div className="covo-channel-kind-grid">
             {TYPES.map((t) => (
               <button
                 key={t.type}
                 type="button"
                 onClick={() => setChannelType(t.type)}
+                aria-pressed={channelType === t.type}
                 className={`w-full p-3 rounded-lg border flex items-center justify-between text-left transition-colors cursor-pointer ${
                   channelType === t.type
                     ? 'border-[var(--dc-brand)] bg-[var(--dc-brand)]/10'
@@ -520,10 +520,10 @@ export const CreateChannelModal: React.FC<{
               </button>
             ))}
           </div>
-        </div>
+        </fieldset>
 
-        <div>
-          <label className="block text-xs font-bold text-[var(--dc-text-secondary)] mb-1.5">
+        <div className="covo-channel-form-field">
+          <label className="block text-xs font-bold text-[var(--dc-text-secondary)] mb-1.5" htmlFor={nameFieldId}>
             チャンネル名
           </label>
           <input
@@ -531,8 +531,9 @@ export const CreateChannelModal: React.FC<{
             value={name}
             onChange={(e) => setName(e.target.value)}
             required
+            id={nameFieldId}
             placeholder="新しいチャンネル"
-            className="w-full px-3 py-2 rounded-lg text-sm border outline-none focus:border-[var(--dc-brand)]"
+            className="covo-field w-full px-3 py-2 rounded-lg text-sm border outline-none focus:border-[var(--dc-brand)]"
             style={{
               backgroundColor: 'var(--dc-bg-input)',
               color: 'var(--dc-text-primary)',
@@ -541,7 +542,7 @@ export const CreateChannelModal: React.FC<{
           />
         </div>
 
-        <div className="flex items-center justify-end gap-3">
+        <div className="covo-channel-form-actions flex items-center justify-end gap-3">
           <button
             type="button"
             onClick={() => dispatch({ type: 'SET_MODAL', modal: null })}

@@ -556,7 +556,7 @@ export function ChatEmojiPicker({ disabled, onEmoji, onSticker, expressionScope,
     <div ref={root} onBlur={(event) => {
       if (mode && event.relatedTarget instanceof Node && !root.current?.contains(event.relatedTarget) && !composerTarget(event.relatedTarget)) close(false);
     }}>
-      <button ref={toggle} type="button" className="covo-icon" disabled={disabled} aria-label="絵文字とスタンプ"
+      <button ref={toggle} type="button" className="covo-icon covo-composer-expressions" disabled={disabled} aria-label="絵文字とスタンプ"
         aria-expanded={Boolean(mode)} aria-controls={mode ? id : undefined}
         onClick={() => { if (mode) close(); else { setMode('emoji'); if (!catalog) fetchCatalog(); } }}><Smile size={19} aria-hidden="true" /></button>
       {mode && !disabled && (

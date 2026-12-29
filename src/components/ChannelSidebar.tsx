@@ -190,20 +190,19 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                       : 'text-[var(--dc-text-secondary)] hover:bg-[var(--dc-bg-modifier-hover)] hover:text-[var(--dc-text-primary)]'
                   }`}
                 >
+                  <button type="button" className="covo-dm-avatar" aria-label={user.displayName + 'のプロフィールを表示'}
+                    onClick={(event) => onSelectProfilePopout(user.id, event.currentTarget.getBoundingClientRect())}>
+                    <AvatarWithStatus user={user} size={compact ? 40 : 32} statusSize="sm" ringColor="var(--dc-bg-sidebar)" />
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
                       dispatch({ type: 'SELECT_HOME', subView: { threadId: thread.id } });
                       onOpenConversation?.();
                     }}
+                    aria-current={isSelected ? 'true' : undefined}
                     className="covo-directory-row flex-1 min-w-0 flex items-center gap-2.5 px-2 py-1.5 text-left cursor-pointer"
                   >
-                    <AvatarWithStatus
-                      user={user}
-                      size={compact ? 40 : 32}
-                      statusSize="sm"
-                      ringColor="var(--dc-bg-sidebar)"
-                    />
                     <div className="min-w-0 flex-1">
                       <div className="covo-dm-name text-[14px] font-medium truncate leading-tight">
                         {user.displayName}

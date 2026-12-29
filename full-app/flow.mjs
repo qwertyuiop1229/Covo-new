@@ -858,6 +858,22 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
  await mail.waitForTimeout(2000);assert.equal(requests,before);
  console.log('shell encrypted roundtrip, reload, requests',before,'idle 0',liveTest?count():JSON.stringify(host.metrics()));
  await verifySticker(g,mail,true);
+ if(liveTest&&process.env.COVO_DEVICE_FOCUS_TEST==='1'){
+  const extra=await newBrowser(390);
+  try{
+   await password(extra,email,false);
+   await click(extra,'元の端末で承認する');
+   await click(extra,'普段の端末に申請する');
+   await extra.getByLabel('6桁の確認番号').waitFor();
+   await mail.bringToFront();
+   const approval=mail.getByRole('dialog',{name:'端末の申請'});
+   await approval.waitFor();
+   assert.equal(await approval.locator('output').innerText(),await extra.locator('output').innerText());
+   await approval.getByRole('button',{name:'心当たりがない・断る'}).click();
+   await approval.waitFor({state:'hidden'});
+   console.log('background device request opened on the original device on focus, without manual refresh');
+  }finally{await extra.context().close()}
+ }
  if(liveTest){
   let profileRequests=0;
   const trackProfile=request=>{if(request.method()==='POST'&&new URL(request.url()).port==='8795'&&request.postDataJSON()?.op==='profileDetails')profileRequests++};
@@ -866,6 +882,35 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
   const profilePane=g.locator('.covo-dm-profile');
   await profilePane.getByRole('button',{name:'プロフィール全体を表示'}).waitFor();
+  const avatar=g.locator('.covo-dm-item .covo-dm-avatar').first();
+  if(await avatar.isVisible()){
+   const selected=g.locator('.covo-dm-item .covo-directory-row[aria-current]');
+   const activeConversation=await selected.allTextContents();
+   await avatar.click();
+   await g.getByRole('dialog',{name:/のプロフィール$/}).waitFor();
+   assert.deepEqual(await selected.allTextContents(),activeConversation);
+   await g.keyboard.press('Escape');
+  }
+  const composer=g.locator('.covo-thread-surface .covo-composer');
+  const dock=g.locator('.covo-desktop-userdock');
+  if(await dock.isVisible()){
+   const [input,dockBox]=await Promise.all([composer.boundingBox(),dock.boundingBox()]);
+   assert.ok(Math.abs(input.y-dockBox.y)<=2&&Math.abs(input.height-dockBox.height)<=2,JSON.stringify({input,dockBox}));
+  }
+  const resize=g.getByRole('separator',{name:'個チャのプロフィールの幅'});
+  if(await resize.isVisible()){
+   const before=Number(await resize.getAttribute('aria-valuenow'));
+   const box=await resize.boundingBox();
+   const logBox=await g.getByRole('log').boundingBox();
+   assert.ok(box.x-logBox.x-logBox.width>=3);
+   await g.mouse.move(box.x+3,box.y+30);
+   await g.mouse.down();
+   await g.mouse.move(box.x-21,box.y+30,{steps:4});
+   await g.mouse.up();
+   assert.ok(Number(await resize.getAttribute('aria-valuenow'))>before);
+   await resize.press('Home');
+   assert.equal(await resize.getAttribute('aria-valuenow'),'232');
+  }
   assert.equal(profileRequests,0);
   await profilePane.getByRole('button',{name:'プロフィール全体を表示'}).click();
   const profile=g.locator('dialog.covo-full-profile[open]');
@@ -1102,9 +1147,10 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  const boundary=async()=>{
   const handle=await splitter.boundingBox();
   const members=await mail.locator('.covo-member-list').boundingBox();
-  assert.ok(Math.abs(handle.x+handle.width/2-members.x)<1,'resize handle must center on the member pane edge');
-  const line=await splitter.evaluate(el=>getComputedStyle(el,'::after').left);
-  assert.ok(Math.abs(parseFloat(line)-handle.width/2)<1,'highlight must center on the resize handle');
+  const history=await mail.getByRole('log').boundingBox();
+  assert.ok(Math.abs(handle.x-members.x)<1,'resize handle must begin on the member pane edge');
+  assert.ok(handle.x-history.x-history.width>=3,'scrollbar and resize target must have separate hit areas');
+  assert.equal(await splitter.evaluate(el=>getComputedStyle(el,'::after').left),'0px');
   return handle;
  };
  const handle=await boundary();
@@ -2494,11 +2540,14 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
    await mail.locator('.covo-server-title').click();await click(mail,'チャンネルを作成');
    const form=mail.getByRole('dialog',{name:'チャンネルを作成'});
    await form.getByText(kind,{exact:true}).click();
-   await form.getByPlaceholder('新しいチャンネル').fill(name);
+   await form.getByLabel('チャンネル名',{exact:true}).fill(name);
+   if(kind==='フォーラム')await form.getByLabel('投稿ガイド（任意）').fill('最初にテーマを書いてください。');
    await form.getByRole('button',{name:'チャンネルを作成',exact:true}).click();
   }
   await createChannel('フォーラム','交流フォーラム');
   await mail.getByRole('heading',{name:'交流フォーラム'}).waitFor();
+  await mail.getByText('最初にテーマを書いてください。',{exact:true}).waitFor();
+  await mail.getByLabel('トピックを検索').fill('自己');
   await mail.getByLabel('トピック名').fill('自己紹介');
   await click(mail,'トピックを作成');
   await mail.getByRole('heading',{name:'自己紹介'}).waitFor();

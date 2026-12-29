@@ -12,6 +12,7 @@ import {PushOffer} from './push-offer';
 import {useState} from 'react';
 import type {User} from '../src/types/covo';
 import {DmProfile,FullProfile,ProfileMenu} from './profile';
+import {useRightPaneWidth} from './right-pane-width';
 
 import {createContext,useContext,useReducer,useRef,useCallback,useLayoutEffect,useMemo,useSyncExternalStore} from 'react';
 import App from '../src/App';
@@ -26,11 +27,7 @@ export function directory(...args:[HTMLElement,string,Props['perform'],HTMLEleme
 }
 export function ChatArea({onOpenMobileMenu,state,dispatch,onSelectProfilePopout}:{onOpenMobileMenu?:()=>void,state:Parameters<typeof MemberList>[0]['state'],dispatch:(a:CovoAction)=>void,onSelectProfilePopout:(uid:string,rect:DOMRect)=>void}){
  const [compactList,setList]=useState(false);
- const [memberWidth,setMemberWidth]=useState(()=>{try{return Math.min(380,Math.max(184,Number(localStorage.getItem('covo-member-width'))||240))}catch{return 240}});
- const [resizing,markResize]=useState(false);
- const drag=useRef<{x:number,width:number}>(null);
- const applyWidth=(n:number)=>setMemberWidth(Math.min(380,Math.max(184,n)));
- const saveWidth=()=>{try{localStorage.setItem('covo-member-width',String(memberWidth))}catch{}};
+ const {width:memberWidth,separator:memberResize}=useRightPaneWidth('covo-member-width',240,184,380);
  const settings=state.activeModal?.type==='server_settings'?state.activeModal:undefined;
  const target=state.servers.find(server=>server.id===settings?.serverId);
 
@@ -80,18 +77,7 @@ export function ChatArea({onOpenMobileMenu,state,dispatch,onSelectProfilePopout}
  {state.activeNav==='server'&&p.data.guilds.some(g=>g.room===p.room&&g.selected)&&(compactList||(!onOpenMobileMenu&&state.showMemberList))&&<>
   {compactList&&<button aria-label="メンバー一覧を閉じる" className="absolute inset-0 z-10 bg-black/30" onClick={()=>setList(false)}/>}
   {!compactList&&<div className="relative z-10 hidden lg:block w-0">
-   <div role="separator" aria-label="メンバー一覧の幅" aria-orientation="vertical" aria-valuemin={184} aria-valuemax={380} aria-valuenow={memberWidth}
-    tabIndex={0} className="covo-sidebar-resizer covo-member-resizer absolute inset-y-0 right-0 cursor-col-resize"
-    data-dragging={resizing||undefined}
-    onKeyDown={event=>{
-     if(event.key==='ArrowLeft'||event.key==='ArrowRight'){event.preventDefault();applyWidth(memberWidth+(event.key==='ArrowLeft'?12:-12))}
-    }}
-    onBlur={saveWidth} onPointerDown={event=>{
-     if(!event.isPrimary||event.button!==0)return;
-     event.currentTarget.setPointerCapture(event.pointerId);
-     drag.current={x:event.clientX,width:memberWidth};markResize(true);
-    }} onPointerMove={event=>{if(drag.current)applyWidth(drag.current.width+drag.current.x-event.clientX)}}
-    onLostPointerCapture={()=>{drag.current=null;markResize(false);saveWidth()}}/>
+   <div {...memberResize} aria-label="メンバー一覧の幅" className="covo-right-pane-resizer"/>
   </div>}
   {loading&&!compactList?<aside style={{width:memberWidth}} className="covo-member-list w-60 shrink-0 border-l hidden lg:block px-2 py-4">
    <LoadingRows label="メンバーを読み込んでいます" count={4}/>
@@ -408,7 +394,7 @@ export function useCovoSession(){
    if(!g||g.role!=='owner'&&!g.power?.events||id===room)return done(false);
    const layout=a as unknown as {category?:string;kind?:string};
    const change=a.type==='DELETE_CHANNEL'?{cmd:'channelDrop',id}:
-    {cmd:a.type==='ADD_CHANNEL'?'channelAdd':'channelEdit',id,title:a.name.trim(),topic:'topic' in a?a.topic:'',
+    {cmd:a.type==='ADD_CHANNEL'?'channelAdd':'channelEdit',id,title:a.name.trim(),topic:'topic' in a&&typeof a.topic==='string'?a.topic:'',
      ...(typeof layout.category==='string'?{category:layout.category.trim(),kind:a.type==='ADD_CHANNEL'?a.channelType:layout.kind??'text'}:{}),
      gate:(a as typeof a&{gate?:string}).gate||null};
    return perform({type:'TEAM_CHANGE',serverId:g.room,rev:g.rev,change,done} as unknown as CovoAction);

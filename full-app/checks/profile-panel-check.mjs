@@ -52,6 +52,20 @@ for(const engine of [chromium,webkit]){
    assert.equal(colors.size,4);
    assert.deepEqual(await page.evaluate(()=>window.queries),[]);
    if(width>=1120){
+    const resize=pane.getByRole('separator',{name:'個チャのプロフィールの幅'});
+    await page.waitForFunction(()=>Math.abs(document.querySelector('.covo-dm-profile-track').getBoundingClientRect().width-272)<.2);
+    const bounds=await resize.boundingBox();
+    assert.ok(await resize.evaluate(el=>{
+     const area=el.getBoundingClientRect();return document.elementFromPoint(area.left+3,area.top+28)===el;
+    }));
+    await page.mouse.move(bounds.x+3,bounds.y+28);
+    await page.mouse.down();
+    await page.mouse.move(bounds.x-29,bounds.y+28,{steps:5});
+    await page.mouse.up();
+    await page.waitForFunction(()=>document.querySelector('[aria-label="個チャのプロフィールの幅"]').getAttribute('aria-valuenow')==='304',null,{timeout:3000});
+    await resize.press('ArrowRight');
+    assert.equal(await resize.getAttribute('aria-valuenow'),'292');
+    assert.equal(await page.evaluate(()=>localStorage.getItem('covo-dm-profile-width/qa')),'292');
     await toggle.click();
     await pane.waitFor({state:'hidden'});
     await toggle.click();

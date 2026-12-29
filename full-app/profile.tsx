@@ -1,11 +1,12 @@
 import {Archive, Ellipsis, MessageCircle, Pencil, Server as ServerIcon, ShieldBan, UserRound, X} from 'lucide-react';
-import {useEffect, useRef, useState, useSyncExternalStore, type Dispatch} from 'react';
+import {useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type Dispatch} from 'react';
 import {AvatarWithStatus} from '../src/components/AvatarWithStatus';
 import {LastOnline} from '../src/components/LastOnline';
 import type {CovoAction, CovoState} from '../src/state/covoReducer';
 import type {User} from '../src/types/covo';
 import {dmProfileOnDesktop,saveDmProfileOnDesktop,saveProfilePreference,useProfilePreference} from '../src/utils/profilePreferences';
 import {nextAction} from './actions';
+import {useRightPaneWidth} from './right-pane-width';
 import './profile.css';
 
 type Controls = {user:User; state:CovoState; dispatch:Dispatch<CovoAction>; onClose?:()=>void};
@@ -107,6 +108,7 @@ export function DmProfile({user,state,dispatch,container,room}:Controls & {conta
  const wide=useSyncExternalStore(listenWidth,wideSnapshot,()=>false);
  const [desktop,setDesktop]=useState(()=>dmProfileOnDesktop(state.currentUserId));
  const [mobile,setMobile]=useState(false);
+ const {width,separator}=useRightPaneWidth('covo-dm-profile-width/'+state.currentUserId,272,232,380);
  const shown=wide?desktop:mobile;
  const trigger=useRef<HTMLButtonElement>(null);
  const closeButton=useRef<HTMLButtonElement>(null);
@@ -131,7 +133,8 @@ export function DmProfile({user,state,dispatch,container,room}:Controls & {conta
  };
  return <>
   {!wide&&shown&&<button type="button" className="covo-profile-drawer-scrim" tabIndex={-1} aria-label="プロフィールを閉じる" onClick={close}/>}
-  <div className="covo-dm-profile-track" data-open={shown||undefined} aria-hidden={!shown} inert={!shown}>
+  <div className="covo-dm-profile-track" data-open={shown||undefined} aria-hidden={!shown} inert={!shown}
+    data-resizing={wide&&separator['data-dragging']||undefined} style={{'--covo-profile-width':width+'px'} as CSSProperties}>
    <aside className="covo-dm-profile" aria-label={user.displayName+'のプロフィール'} onKeyDown={event=>{
     if(event.key==='Escape'&&!wide){event.stopPropagation();close()}
     if(event.key==='Tab'&&!wide){
@@ -140,6 +143,7 @@ export function DmProfile({user,state,dispatch,container,room}:Controls & {conta
      if(edge===event.target){event.preventDefault();(event.shiftKey?focusable.at(-1):focusable[0])?.focus()}
     }
    }}>
+    {wide&&shown&&<div {...separator} aria-label="個チャのプロフィールの幅" className="covo-right-pane-resizer"/>}
     <div className="covo-profile-sidebar-tools">
      <ProfileMenu user={user} state={state} dispatch={dispatch}/>
      <button ref={closeButton} type="button" className="covo-icon" title="閉じる" aria-label="プロフィール欄を閉じる" onClick={close}><X size={18}/></button>

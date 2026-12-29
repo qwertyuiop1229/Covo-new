@@ -17,6 +17,7 @@ export function openDeviceDialog(box: HTMLElement, label: string) {
   dialog.addEventListener('keydown', event => { if (event.key === 'Escape') event.stopPropagation(); });
   dialog.addEventListener('close', () => dialog.remove(), {once:true});
   box.append(dialog);
-  dialog.showModal();
+  try { dialog.showModal(); }
+  catch { dialog.remove(); return; }
   return dialog;
 }

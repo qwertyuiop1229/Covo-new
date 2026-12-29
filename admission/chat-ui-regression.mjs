@@ -132,6 +132,11 @@ for(const engine of [chromium,webkit]){
    assert.equal(await page.getByRole("log").isVisible(),false);release();
    const composer=page.locator(".covo-message-input");
    await composer.waitFor();
+   const composerActions=await page.locator('.covo-composer :is(.covo-file-picker,.covo-composer-expressions,.covo-send)').evaluateAll(items=>items.map(item=>{
+    const box=item.getBoundingClientRect();return [box.width,box.height];
+   }));
+   assert.equal(composerActions.length,3);
+   assert.ok(composerActions.every(([w,h])=>w===h&&w===composerActions[0][0]));
    const view=page.locator('.covo-thread-surface > .covo-view');
    await view.evaluate(element=>{
     const dataTransfer=new DataTransfer();

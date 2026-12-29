@@ -214,14 +214,14 @@ function deviceNameField(existing:Entry[]=[]){
  if(!suggested||duplicate)add('p',duplicate?'同じ名前の端末があります。見分けやすい名前を入力してください。空欄でも登録できます。':'端末の名前を入力してください。空欄でも登録できます。');
  return (id:string)=>registrationDeviceName(field.value,id,existing);
 }
-async function review(user:User,key:CryptoKey,uid:string,p:Pair,dialog?:HTMLDialogElement){
+async function review(user:User,key:CryptoKey,uid:string,p:Pair,dialog?:HTMLDialogElement,stillCurrent=()=>true){
  const draw:typeof screen=dialog?((heading,text)=>{
   const title=document.createElement('h2'),detail=document.createElement('p');
   title.textContent=heading;detail.textContent=text??'';dialog.replaceChildren(title,detail);
  }):screen;
  const append=dialog?((tag:'p'|'output',text:string)=>{const el=document.createElement(tag);el.textContent=text;dialog.append(el);return el}):add;
  const code=await numberFor(uid,p);
- if(auth.currentUser!==user||dialog&&!dialog.isConnected)return;
+ if(auth.currentUser!==user||dialog&&(!dialog.open||!dialog.isConnected)||!stillCurrent())return;
  const compare=uid===user.uid?'新しく使う端末に表示された6桁の番号と、下の番号が同じなら許可してください。':'申請した本人に6桁の番号を聞き、下の番号と同じなら許可してください。';
  const applicant=p.email+' の申請です。';
  if(p.primary)draw('最初の端末を交換しますか？',applicant+'交換すると、以前の最初の端末では利用できなくなります。'+compare,'approval');
@@ -555,7 +555,7 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
  function showMethod(method:'device'|'admin'){
   const hasOriginal=method==='device';
   screen(hasOriginal?'元の端末で承認する':'元の端末が使えない',
-   hasOriginal?'元の端末でCovoを開いてください。ログアウトしている場合は、同じアカウントでログインし直してください。申請を送ったら、元の端末で「端末の申請を確認」を開きます。'
+   hasOriginal?'元の端末でCovoを開いてください。ログアウトしている場合は、同じアカウントでログインし直してください。申請を送ると、元の端末を前面にしたときに確認画面が開きます。'
     :'管理者に承認を依頼できます。回復コードを保存している場合は、バックアップから再開する方法もあります。','choose');
   nameFor=deviceNameField(existing);
   const name=box.querySelector<HTMLInputElement>('input[name="deviceName"]');
@@ -859,18 +859,22 @@ async function refresh(){
   const p=row?.status==='approved'?row.swap:row;
   return p?.status==='pending'&&p.parentId===entry.keys.deviceId&&Date.now()-p.created.toMillis()<600000?p:undefined;
  };
- const present=async(p:Pair,automatic=false)=>{
+ const present=async(p:Pair,allowed=()=>true)=>{
   const signer=p.method==='admin'&&reviewer?await reviewerKey(scope,u.uid).catch(()=>null):null;
-  if(auth.currentUser!==u||locked(u)||automatic&&(document.hidden||!document.hasFocus()))return;
-  if(p.method==='admin'&&!signer)return;
-  if(p.method==='device'){
-   const dialog=openDeviceDialog(box,'端末の申請');
-   if(dialog)await review(u,unlocked.deviceSigningKey,u.uid,p,dialog);
-  }else if(signer){
-   if(p.primary||p.old){await review(u,signer.key,u.uid,p);return}
-   const dialog=openDeviceDialog(box,'端末の申請');
-   if(dialog)await review(u,signer.key,u.uid,p,dialog);
+  if(auth.currentUser!==u||locked(u)||!allowed())return false;
+  const key=p.method==='device'?unlocked.deviceSigningKey:signer?.key;
+  if(!key)return false;
+  if(p.method==='admin'&&(p.primary||p.old)){await review(u,key,u.uid,p);return true}
+  const dialog=openDeviceDialog(box,'端末の申請');
+  if(!dialog)return false;
+  try{
+   await review(u,key,u.uid,p,dialog,allowed);
+   if(dialog.querySelector('output')&&dialog.open)return true;
+  }catch{
+   // A request that could not be rendered is still eligible on the next focus.
   }
+  if(dialog.open)dialog.close();
+  return false;
  };
  button('端末の申請を確認',async()=>{
   const row=(await withRequestDeadline(new AbortController().signal,()=>readServer(readDoc(readDb,'secondDevice',u.uid)),8000)).data() as Pair|undefined;
@@ -882,25 +886,43 @@ async function refresh(){
   await present(p);
  },true);
  const heading=box.querySelector('h1');
- let shown='',candidate:Pair|undefined;
+ let shown='',opening=false,candidate:Pair|undefined,unsubscribe:(()=>void)|undefined;
  const stop=new AbortController();
- const observer=new MutationObserver(()=>{if(box.querySelector('h1')!==heading){stop.abort();observer.disconnect()}});
+ const active=()=>!stop.signal.aborted&&auth.currentUser===u&&box.querySelector('h1')===heading;
+ const observer=new MutationObserver(()=>{if(!active())stop.abort()});
+ const requestId=(p:Pair)=>p.keys.deviceId+':'+p.created.seconds+':'+p.created.nanoseconds;
  const maybeOpen=()=>{
-  if(!candidate||stop.signal.aborted||document.hidden||!document.hasFocus()||busy||auth.currentUser!==u||
-     box.querySelector('h1')!==heading||Date.now()-candidate.created.toMillis()>=600000)return;
-  const id=candidate.keys.deviceId+':'+candidate.created.toMillis();
+  if(!candidate||!active()||document.hidden||!document.hasFocus()||busy||opening||Date.now()-candidate.created.toMillis()>=600000)return;
   if(candidate.method!=='device'&&(!reviewer||candidate.primary||candidate.old))return;
-  if(id!==shown){shown=id;void present(candidate,true).catch(()=>{})}
+  const p=candidate,id=requestId(p);
+  if(id===shown)return;
+  const allowed=()=>active()&&!!candidate&&requestId(candidate)===id&&Date.now()-p.created.toMillis()<600000&&!document.hidden&&document.hasFocus();
+  opening=true;
+  void present(p,allowed).then(opened=>{if(opened)shown=id},()=>{}).finally(()=>{
+   opening=false;
+   if(candidate&&requestId(candidate)!==id)maybeOpen();
+  });
  };
- const unsubscribe=onSnapshot(refPair,{includeMetadataChanges:true},snap=>{
-  if(snap.metadata.fromCache||snap.metadata.hasPendingWrites||stop.signal.aborted)return;
-  candidate=pending(snap.data() as Pair|undefined);maybeOpen();
- },()=>stop.abort());
- stop.signal.addEventListener('abort',()=>{unsubscribe();observer.disconnect()},{once:true});
+ const watch=()=>{
+  if(!active()||unsubscribe||!navigator.onLine)return;
+  unsubscribe=onSnapshot(refPair,{includeMetadataChanges:true},snap=>{
+   if(snap.metadata.fromCache||snap.metadata.hasPendingWrites||!active())return;
+   candidate=pending(snap.data() as Pair|undefined);
+   maybeOpen();
+  },error=>{
+   unsubscribe=undefined;
+   candidate=undefined;
+   if(!['unavailable','deadline-exceeded','cancelled'].includes(error.code))stop.abort();
+  });
+ };
+ const resume=()=>{if(!document.hidden){watch();maybeOpen()}};
+ stop.signal.addEventListener('abort',()=>{unsubscribe?.();observer.disconnect()},{once:true});
  observer.observe(box,{childList:true});
- window.addEventListener('focus',maybeOpen,{signal:stop.signal});
+ window.addEventListener('focus',resume,{signal:stop.signal});
+ window.addEventListener('online',resume,{signal:stop.signal});
  window.addEventListener('covo-admission-idle',maybeOpen,{signal:stop.signal});
- document.addEventListener('visibilitychange',maybeOpen,{signal:stop.signal});
+ document.addEventListener('visibilitychange',resume,{signal:stop.signal});
+ watch();
  leave();
  {
   const controls=Array.from(box.querySelectorAll('button'));
