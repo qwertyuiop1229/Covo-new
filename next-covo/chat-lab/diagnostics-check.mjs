@@ -14,6 +14,11 @@ await isolated(async ({db})=>{
  const submission={id:crypto.randomUUID(),automatic:true,report:{schema:1,appVersion:'0.0.0',
   environment:{os:'ios-ipados',browser:'safari',display:'browser',network:'online',indexedDbAvailable:true,serviceWorkerControlled:false},errors:[entry],logs:[{level:'error',text:'sample private notes'}]}};
  assert.ok(parseDiagnosticSubmission(submission));
+ const privateText='client_secret_value=sample';
+ assert.equal(parseDiagnosticSubmission({...submission,report:{...submission.report,
+  logs:[{level:'error',text:privateText}]}}),undefined);
+ assert.equal(parseDiagnosticSubmission({...submission,report:{...submission.report,
+  errors:[{...entry,detail:{message:privateText}}]}}),undefined);
  for(const detail of [{message:'Request failed for person@example.com'},{failure:'private data'},{module:'https://example.com/private'},{status:900},{line:'x'}]){
   assert.equal(parseDiagnosticSubmission({...submission,report:{...submission.report,errors:[{...entry,detail}]}}),undefined);
  }

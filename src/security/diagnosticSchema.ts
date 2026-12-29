@@ -29,7 +29,8 @@ export const diagnosticFailureNames = [
 export const diagnosticModule = /^(?:start|setup|next-push|workspace|operator|transport|app-[A-Z0-9]{8})\.js$/;
 export function scrubDiagnosticText(text:string){
  return text.slice(0,1000)
-  .replace(/(?:authorization|bearer|password|passphrase|token|secret|cookie|credential|private[ _-]?key|recovery[ _-]?code)\b[^;]*/gi,'[非表示]')
+  // Redact the whole field, including compound names such as client_secret_value.
+  .replace(/\b[\w-]*(?:authorization|bearer|password|passphrase|token|secret|cookie|credential|private[ _-]?key|recovery[ _-]?code)(?=\b|_)[^;]*/gi,'[非表示]')
   .replace(/(?:https?|blob|file|data):[^\s)]+/gi,'[URL]')
   .replace(/[\w.+%-]+@[\w.-]+\.[a-z]{2,}/gi,'[メール]')
   .replace(/(?:[A-Z]:\\|\/(?:Users|home)\/)[^\s)]+/gi,'[パス]')
