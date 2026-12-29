@@ -68,7 +68,7 @@ cd cloudflare-worker
 npx wrangler deploy
 ```
 
-公開後は、2つの検証用アカウントで DM とグループの送受信、端末管理 API の接続を確認します。iPhone ではホーム画面に追加した PWA からも起動してください。Cloudflare Pages 以外を使う場合は [本番用 PWA のヘッダー](security-phase-7.md#本番用-pwa-のヘッダー) を参照してください。
+公開後は、2つの検証用アカウントで DM とグループの送受信、端末管理 API の接続を確認します。iPhone ではホーム画面に追加した PWA からも起動してください。Cloudflare Pages 以外を使う場合は [本番用 PWA のヘッダー](security/security-phase-7.md#本番用-pwa-のヘッダー) を参照してください。
 
 ## 暗号化 DM の小容量添付
 

@@ -33,15 +33,15 @@ const groups=[
  ['UPDATE_MY_PROFILE UPDATE_MY_PROFILE_FULL','部分','本人の編集をD1で競合検出。フレンドの差分取得。画像サイズ上限と全画面反映が残る']
 ];
 const scope={
- ADD_SERVER_EVENT:'community.mjs / flow.mjs',DELETE_SERVER:'channel-check.mjs / community.mjs',
+ ADD_SERVER_EVENT:'community.mjs / flow.mjs',DELETE_SERVER:'../chat-lab/checks/channel-check.mjs / community.mjs',
  RESTORE_CHAT:'friends.mjs / flow.mjs',SELECT_DISCOVER:'actions.ts / friends.mjs',TOGGLE_FOLDER:'bridge.tsx',
- APPLY_PRESENCE_MAP:'flow.mjs / live-worker.mjs',MARK_SERVER_READ:'channel-check.mjs / mentions.ts',
- SET_ROOM_TYPING:'flow.mjs / social.mjs',SET_SERVER_NICKNAME:'channel-check.mjs',UPDATE_MY_PROFILE:'flow.mjs / channel-check.mjs',
- ADD_SERVER:'flow.mjs',ADD_CHANNEL:'flow.mjs / channel-check.mjs',APPLY_RTDB_READ_STATE:'flow.mjs / push-check.mjs',
- BLOCK_USER:'contacts-check.mjs / flow.mjs',CLOSE_DM_THREAD:'flow.mjs',DELETE_MESSAGE:'channel-check.mjs',UPDATE_SERVER_OVERVIEW:'flow.mjs',
- DELETE_SERVER_ROLE:'channel-check.mjs',SET_MEMBER_ROLES:'flow.mjs / channel-check.mjs',DISCONNECT_VOICE:'bridge.tsx',
- SEND_MESSAGE:'flow.mjs',SET_REPLY_TO:'thread.tsx',TOGGLE_MEMBER_LIST:'bridge.tsx',TOGGLE_MUTE_CHANNEL:'bridge.tsx / push-check.mjs',
- TOGGLE_PIN_MESSAGE:'channel-ui.mjs / contacts-check.mjs / flow.mjs',UPDATE_MY_ACCOUNT:'auth-ui.tsx'
+ APPLY_PRESENCE_MAP:'flow.mjs / live-worker.mjs',MARK_SERVER_READ:'../chat-lab/checks/channel-check.mjs / mentions.ts',
+ SET_ROOM_TYPING:'flow.mjs / social.mjs',SET_SERVER_NICKNAME:'../chat-lab/checks/channel-check.mjs',UPDATE_MY_PROFILE:'flow.mjs / ../chat-lab/checks/channel-check.mjs',
+ ADD_SERVER:'flow.mjs',ADD_CHANNEL:'flow.mjs / ../chat-lab/checks/channel-check.mjs',APPLY_RTDB_READ_STATE:'flow.mjs / checks/push-check.mjs',
+ BLOCK_USER:'../chat-lab/checks/contacts-check.mjs / flow.mjs',CLOSE_DM_THREAD:'flow.mjs',DELETE_MESSAGE:'../chat-lab/checks/channel-check.mjs',UPDATE_SERVER_OVERVIEW:'flow.mjs',
+ DELETE_SERVER_ROLE:'../chat-lab/checks/channel-check.mjs',SET_MEMBER_ROLES:'flow.mjs / ../chat-lab/checks/channel-check.mjs',DISCONNECT_VOICE:'bridge.tsx',
+ SEND_MESSAGE:'flow.mjs',SET_REPLY_TO:'thread.tsx',TOGGLE_MEMBER_LIST:'bridge.tsx',TOGGLE_MUTE_CHANNEL:'bridge.tsx / checks/push-check.mjs',
+ TOGGLE_PIN_MESSAGE:'channel-ui.mjs / ../chat-lab/checks/contacts-check.mjs / flow.mjs',UPDATE_MY_ACCOUNT:'auth-ui.tsx'
 };
 export const rows=groups.flatMap(([keys,state,detail])=>keys.split(' ').map(key=>{
  const evidence=scope[keys.split(' ')[0]];

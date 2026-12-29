@@ -1,5 +1,9 @@
 # 新環境のソースからのビルド
 
+[フォルダー案内](../FOLDERS.md) · [画面の検証](full-app/checks/) · [通信の検証](chat-lab/checks/)
+
+検証は各領域の直下で実行します。たとえば chat-lab に移動してから `node --import tsx checks/channel-check.mjs` を実行します。
+
 ## ローカルでの通信量の再計測
 
 依存関係とエミュレーターの準備後、このディレクトリで次のコマンドを実行します。環境変数は子プロセスだけに設定します。
@@ -48,15 +52,15 @@ D1は対象時間内のローカルWorkerとDurable Objectの読み書き行数�
 
 ## 40M-8の記録
 
-本番は40M-5のまま。新環境の試験には使い捨てD1へ channel-activity.sql、channel-files.sql、channel-mls.sql を順に追加し、専用の CHANNEL_MEDIA をローカルにバインドする。新しいスキーマは live-check.mjs を参照。一般チャンネルの通常画面では鍵配布と予備補充を裏で進め、本文は個別HPKEを維持。個チャはMLS。添付は3日・暗号文合計768MiBまで。IndexedDBの送信待ちを確認して再送し、世代が変わった場合は選び直す。アップロード回数制御と本番用マイグレーションは未完。
+本番は40M-5のまま。新環境の試験には使い捨てD1へ channel-activity.sql、channel-files.sql、channel-mls.sql を順に追加し、専用の CHANNEL_MEDIA をローカルにバインドする。新しいスキーマは chat-lab/checks/live-check.mjs を参照。一般チャンネルの通常画面では鍵配布と予備補充を裏で進め、本文は個別HPKEを維持。個チャはMLS。添付は3日・暗号文合計768MiBまで。IndexedDBの送信待ちを確認して再送し、世代が変わった場合は選び直す。アップロード回数制御と本番用マイグレーションは未完。
 
 ## 40M-7の記録
 
 40M-5からの公開準備には新環境限定で channel-activity.sql と channel-files.sql、専用KV CHANNEL_MEDIA、Workerとブラウザーの同時更新が必要。40M-6の使い捨てローカルDBには上書き適用せず、新しい試験DBで実行。添付は3日間の試験保存。KVの利用制限と期限後の索引清掃を整えるまで公開しない。MLSは依然別試験で、配布中断後120秒以上経ち全員に予備パッケージがある場合に別の投稿可能端末で再開。通常画面の配布はHPKEのまま。
 
-40M-6 の一般チャンネルでは channel-activity.sql が必須。40M-5 の公開D1に適用していないため、そのままWorkerのみ公開しない。channel-mls.sql と channel-files.mjs は隔離した Miniflare 専用。CHANNEL_LOAD=yes で node --import tsx channel-check.mjs を実行すると公開鍵の事前登録、交換、強制終了、タブ競合、添付取得中の取消、容量試算を確認できる。
+40M-6 の一般チャンネルでは channel-activity.sql が必須。40M-5 の公開D1に適用していないため、そのままWorkerのみ公開しない。channel-mls.sql と channel-files.mjs は隔離した Miniflare 専用。CHANNEL_LOAD=yes で node --import tsx checks/channel-check.mjs を実行すると公開鍵の事前登録、交換、強制終了、タブ競合、添付取得中の取消、容量試算を確認できる。
 
-新環境は40M-5。channel-retention.sql の後に channel-replies.sql を一度適用済み。端末交換の承認には新しい start.js が必要。Firestore の streamControl/generation は承認と同じトランザクションで更新する。Worker は追加端末への配信前に世代を確認し、失敗・変更時は権限を再確認する。旧版を開いたままの場合は更新する。channel-stream-check.mjs は認証と世代取得を模擬した配信単体試験。CHANNEL_LOAD=yes で node --import tsx channel-check.mjs を実行すると容量試算とローカルMLS交換を含む。公開版のサーバー投稿は個別HPKE。channel-relay.mjs は試験用で本番D1にはテーブルを作成しない。
+新環境は40M-5。channel-retention.sql の後に channel-replies.sql を一度適用済み。端末交換の承認には新しい start.js が必要。Firestore の streamControl/generation は承認と同じトランザクションで更新する。Worker は追加端末への配信前に世代を確認し、失敗・変更時は権限を再確認する。旧版を開いたままの場合は更新する。chat-lab/checks/channel-stream-check.mjs は認証と世代取得を模擬した配信単体試験。CHANNEL_LOAD=yes で node --import tsx checks/channel-check.mjs を実行すると容量試算とローカルMLS交換を含む。公開版のサーバー投稿は個別HPKE。channel-relay.mjs は試験用で本番D1にはテーブルを作成しない。
 
 新URLは https://covo-talk.web.app 。現在の https://covo-talk.pages.dev は別のプロジェクトで配信中。
 
@@ -64,13 +68,13 @@ D1は対象時間内のローカルWorkerとDurable Objectの読み書き行数�
 - JRE 21 以上とルートの開発依存関係、Playwright Chromium が必要。PowerShell で ./publish.ps1 はローカル検証のみ。-Publish を付けた場合だけ新環境に公開する。公開済みの検査は node check.mjs --live を使う。
 - 公開先は https://covo-talk.web.app/ 。Googleまたはメールで登録し、登録済み管理者のChromeで /admission.html の申請を承認する。ユーザーIDを決めてフレンドを承認すると個チャを開ける。初回端末が手元にないときは「手元にないので管理者に頼む」で番号を照合する。追加端末と、自分か相手の初回端末のどちらかで同じ個チャを開く。直近最大50件を引き継ぐ（暗号化後のデータ量により減少）。メール確認前・承認前は個チャを利用できない。
 - 40M-3 は channel.sql の後に channel-retention.sql を1回だけ適用。公開Workerは従来の端末別暗号化を使用し、MLSを二重に適用する経路は検証専用。自分の投稿の取り消しは投稿可能な人が行う。所有者・管理者は他の投稿も取り消せる。ピンもこの2役。最新100件とピンを除く7日経過分は次回のチャンネル操作で整理。再送防止IDは保持。旧タブは再読み込みが必要。新しい長文の圧縮と取り消し通知は旧版未対応。
-- 受信時は最大80件の差分をまとめる。4台以下は即時、5台以上は登録台数に応じ最長32秒の待ち時間。定期取得なし。投稿・権限変更・手動取り消し・ピンは待機させない。node channel-window-check.mjs と CHANNEL_LOAD=yes の node --import tsx channel-check.mjs で負荷を再現。無料枠の値は投稿頻度と送信者の分布に依存。
-- 40M-2 は新D1に chat-lab/channel.sql を適用し、保護した本体を含むWorkerを更新。サーバーを開いて「# 一般」を選ぶ。旧タブは再読み込みが必要。1投稿2,000文字、履歴30件ずつ。既存のDMのMLSと独立。投稿ごとに本文鍵を生成し、宛先ごとにHPKEで保護する。端末登録前・再参加前の投稿は読めない。履歴の再配布と既読はまだない。端末の公開鍵の配信は認証済みWorkerを信頼し、MLSの前方秘匿性は備えない。node --import tsx channel-check.mjs で検証する。
-- 40M は chat-lab/guild.sql と covo-next-chat のみ。フレンド → サーバー → 作成する → フレンドを招待。招待先はサーバー一覧で7日以内に参加。上限は所有者込み30人。管理者はメンバーと閲覧のみの利用者を退出・BANでき、所有者は役割変更とBAN解除ができる。所有者は退出不可。サーバー名・役割・所属・招待はD1上の管理情報。40M-2 の「# 一般」でテキストを送受信する。node --import tsx guild-check.mjs は chat-lab で実行する。
+- 受信時は最大80件の差分をまとめる。4台以下は即時、5台以上は登録台数に応じ最長32秒の待ち時間。定期取得なし。投稿・権限変更・手動取り消し・ピンは待機させない。node checks/channel-window-check.mjs と CHANNEL_LOAD=yes の node --import tsx checks/channel-check.mjs で負荷を再現。無料枠の値は投稿頻度と送信者の分布に依存。
+- 40M-2 は新D1に chat-lab/channel.sql を適用し、保護した本体を含むWorkerを更新。サーバーを開いて「# 一般」を選ぶ。旧タブは再読み込みが必要。1投稿2,000文字、履歴30件ずつ。既存のDMのMLSと独立。投稿ごとに本文鍵を生成し、宛先ごとにHPKEで保護する。端末登録前・再参加前の投稿は読めない。履歴の再配布と既読はまだない。端末の公開鍵の配信は認証済みWorkerを信頼し、MLSの前方秘匿性は備えない。node --import tsx checks/channel-check.mjs で検証する。
+- 40M は chat-lab/guild.sql と covo-next-chat のみ。フレンド → サーバー → 作成する → フレンドを招待。招待先はサーバー一覧で7日以内に参加。上限は所有者込み30人。管理者はメンバーと閲覧のみの利用者を退出・BANでき、所有者は役割変更とBAN解除ができる。所有者は退出不可。サーバー名・役割・所属・招待はD1上の管理情報。40M-2 の「# 一般」でテキストを送受信する。node --import tsx checks/guild-check.mjs は chat-lab で実行する。
 - 40L-5 は新環境の D1 に chat-lab/direct-archive.sql を追加。最初の端末で会話ごとに「履歴のバックアップ」→「保存して復元コードを表示」。コードは本人だけで保管。初回端末で同期した本文が対象で、直近最大200件・暗号化データ256 KiBまで。取り消した分は遡って補充しない。次回からは新着分だけを開いた会話で保存する。
 - 承認済みの2台目で同じ会話を開き「復元コードで履歴を開く」を選択。両者の最初の端末が不在でも保存済みの本文は閲覧可能。新端末の通信鍵の更新にはどちらかの初回端末で会話を開く必要がある。ネット接続は必要。復元コードを紛失した場合は元の端末で再表示する。端末の確認番号やアカウントのパスワードは使えない。
 - 公開用Worker・D1は covo-next-chat 専用。DirectSignals はWebSocketで更新を知らせる。認証と承認の照合は各APIで行い、本文・端末秘密鍵を通知に載せない。DB初期化と端末申請用索引は適用済み。40L-4 の追加テーブルとトリガーは chat-lab/direct-history.sql。既存DBに direct.sql を再実行しない。公開版には開発用の署名経路を含めない。
-- admission/try-friends.ps1 -LiveCheck でローカルのFirebaseとMiniflareを使い中継なしの経路を検査。chat-lab/public-check.mjs は本番に一時Authユーザーを作成・削除するため明示的に本番確認するときだけ実行する。
+- admission/try-friends.ps1 -LiveCheck でローカルのFirebaseとMiniflareを使い中継なしの経路を検査。chat-lab/checks/public-check.mjs は本番に一時Authユーザーを作成・削除するため明示的に本番確認するときだけ実行する。
 - 本番用 dist、秘密情報、過去の退避ファイルはこのサイトに置かない。次の認証画面は公開可能なシェルに限定し、保護された本体は別途承認後に取得する。サイトをまたいだCookieに依存しない。
 - HostingのロールバックでDBやAuthは元に戻らない。障害時は現行サイトを案内し、新DBへの書き込みは停止したままにする。
 

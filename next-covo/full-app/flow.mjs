@@ -2618,7 +2618,7 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await mail.unroute(releaseRoute);
  await mail.route(releaseRoute,route=>route.fulfill({json:{version:newerVersion,revision}}));
  await click(mail,'更新を確認する');
- // The protected production build mounts the separate update banner. Its behavior is exercised by manual-release-check.mjs.
+ // The protected production build mounts the separate update banner. Its behavior is exercised by checks/manual-release-check.mjs.
  await mail.getByText('利用できる更新があります。',{exact:true}).waitFor();
  await mail.unroute(releaseRoute);
  await click(mail,'素材とライセンス');

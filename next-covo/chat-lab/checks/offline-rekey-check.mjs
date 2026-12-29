@@ -1,0 +1,83 @@
+import {recover,installRepair} from '../commit-repair.mjs';
+import {isolated,seed,channel,client} from '../fixture.mjs';
+import {install,maintain,week,pinData,pin} from '../expiry.mjs';
+import {catchUp} from '../offline-rekey.mjs';
+import {approve} from '../swap.mjs';
+import {advance,confirmDevice,sealEndpoint} from '../handover.mjs';
+import {encryptMlsMessage} from '../../../src/crypto/mlsGroup.ts';
+import assert from 'node:assert/strict';
+const [a,b,c,d,f]=await Promise.all(['a','b','a','a','a'].map(client));
+for(const room of ['dm/multi/expiry/long','expiry/long'])await isolated(async (store,_,restart)=>{
+ await seed(store,[a,b],room,2);
+ await store.run('INSERT INTO devices(id,uid,pub) VALUES(?,?,?)',c.session.device,'a',c.session.pub);
+ await install(store,room);await installRepair(store);
+ const commits=[],model=await channel(room,[a,b,c],change=>commits.push(change));
+ commits.length=0;
+ const saved={...model.snapshot(1),lines:[],after:0};
+ const clock=Date.now()+90*86400000;
+ const sent=[];
+ async function send(n){
+  for(let i=0;i<n;i++){
+   const e=await model.send(0,'post '+sent.length);
+   await store.write(a.session,e);
+   sent.push(e);
+  }
+ }
+ async function exchange(old,next){
+  const before=model.snapshot(0).group.epoch,id=crypto.randomUUID();
+  await model.replace(2,next);
+  const clients=[a,b,next];
+  const keys=await Promise.all(clients.map(()=>crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt'])));
+  const packets=await Promise.all(clients.map((u,i)=>sealEndpoint(keys[i],id,room,u.session.device,model.snapshot(i))));
+  const after=(await store.run('SELECT max(seq) n FROM events'))[0].n;
+  const step={room,before,after,changes:commits.slice(-2),leaves:packets.map(({device,hash})=>({device,hash}))};
+  const request=await approve(a,old,next,(await store.run('SELECT rev FROM policy'))[0].rev,{id,rooms:[step]});
+  const data={request,packages:[packets]};
+  assert.equal(await advance(store,data),'frozen');
+  store=await restart();
+  assert.equal(await advance(store,data),'frozen');
+  await assert.rejects(catchUp(store,b.session,room,saved,commits),/denied/);
+  assert.equal(await advance(store,data,true,await confirmDevice(next,keys[2],data)),'done');
+  await assert.rejects(store.pull(old.session,room),/denied/);
+ }
+ await send(110);
+ const first=sent[0].id;
+ await pin(store,a.session,room,first,true,0,await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},a.key,pinData(a.session,room,first,true,0)));
+ await exchange(c,d);
+ await send(65);
+ await exchange(d,f);
+ await send(55);
+ await store.write(a.session,await a.event(room,'remove',sent[201].id,'',undefined,6));
+ store=await restart();
+ const expired=await maintain(store,room,clock);
+ assert.equal(expired.expired,128);
+ assert.equal((await store.run("SELECT count(*) n FROM events WHERE typeof(raw_id)='blob' AND wire='' AND length(raw_id)=16"))[0].n,129);
+ await assert.rejects(catchUp(store,b.session,room,saved,commits.slice(1)),/fresh state/);
+ await assert.rejects(catchUp(store,b.session,room,saved,[...commits].reverse()),/key history/);
+ const forged=structuredClone(commits);forged[1].id=crypto.randomUUID();
+ await assert.rejects(catchUp(store,b.session,room,saved,forged));
+ assert.equal(saved.group.epoch,2);
+ await assert.rejects(recover(store,b.session,room,saved,forged,clock));
+ store=await restart();
+ const state=await recover(store,b.session,room,saved,[commits[1],commits[3]],clock);
+ assert.deepEqual((await recover(store,b.session,room,saved,[],clock)).lines,state.lines);
+ await store.run('DELETE FROM commit_index WHERE epoch=4');
+ await assert.rejects(recover(store,b.session,room,saved,[],clock),/trusted rejoin/);
+ assert.deepEqual((await recover(store,b.session,room,saved,commits.slice(0,2),clock)).lines,state.lines);
+ const expected=sent.filter((e,i)=>!i||i>=129&&i!==201);
+ assert.deepEqual(state.lines.map(l=>l.id),expected.map(e=>e.id));
+ assert.equal(state.lines[0].text,'post 0');
+ assert.equal(state.lines.at(-1).text,'post 229');
+ assert.deepEqual((await catchUp(store,b.session,room,state,[],clock)).lines,state.lines);
+ const id=crypto.randomUUID();
+ const msg=await encryptMlsMessage(room,state.state,state.group,id,'b','rejoined');
+ const wire=room.startsWith('dm/')?JSON.stringify({device:b.session.device,mls:msg.wire}):msg.wire;
+ const e=await b.event(room,'post','',wire,id,6);
+ const seq=await store.write(b.session,e);
+ assert.equal(await model.read(0,{...e,actor:'b',seq}),'rejoined');
+ await store.run('UPDATE devices SET revoked=1 WHERE id=?',b.session.device);
+ await assert.rejects(catchUp(store,b.session,room,saved,commits),/denied/);
+ await assert.rejects(recover(store,b.session,room,saved),/denied/);
+ console.log(room,'repaired partial and empty journals; unavailable archive and revoked access rejected');
+ console.log(room,'90-day clock, 4 key changes, 230 posts, 129 markers, pin, restart and reply passed');
+},{restartLab:true});

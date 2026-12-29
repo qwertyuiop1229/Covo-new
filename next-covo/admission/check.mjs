@@ -37,7 +37,7 @@ const opts=shell?.options(true,true);
 const css=full?shell.shadowStyles(await shell.styles())+
  ':host{display:block;text-align:left;color:var(--dc-text-primary)} ::slotted(p:empty){display:none}':'';
 const bundle=async pin=>(await build({jsx:'automatic',stdin:{contents:`import './start';import {getAuth,GoogleAuthProvider,signInWithCredential,signInWithEmailAndPassword} from 'firebase/auth';globalThis.mockPassword=(email,password)=>signInWithEmailAndPassword(getAuth(),email,password);globalThis.mockGoogle=async email=>{await signInWithCredential(getAuth(),GoogleAuthProvider.credential(JSON.stringify({sub:email,email,email_verified:true})))}`,resolveDir:process.cwd()},write:false,format:'esm',bundle:true,minify:true,
- plugins:[...(opts?.plugins??[]),...(liveRoute?[(await import('../chat-lab/live-check.mjs')).plugin]:direct?[]:[{
+ plugins:[...(opts?.plugins??[]),...(liveRoute?[(await import('../chat-lab/checks/live-check.mjs')).plugin]:direct?[]:[{
   name:'admission-local-worker',setup(b){
    b.onLoad({filter:/start\.ts$/},({path})=>({contents:readFileSync(path,'utf8').replaceAll('https://covo-next-chat.astro-fray-server.workers.dev/direct','http://127.0.0.1:8795/direct'),loader:'ts',resolveDir:process.cwd()}));
   }
@@ -144,7 +144,7 @@ walkthrough: try{
  await click(reviewer,'このブラウザーで署名鍵を準備');
  const pin=await reviewer.locator('code').innerText();
  assert.equal(pin.length,122);activePin=pin;
- const liveRouteTools=(liveRoute||!direct)?await import('../chat-lab/live-check.mjs'):null;
+ const liveRouteTools=(liveRoute||!direct)?await import('../chat-lab/checks/live-check.mjs'):null;
  let protectedUi;
  if(protectedTest){
   const {releaseCandidate}=await import('../full-app/candidate.mjs');
@@ -952,7 +952,7 @@ walkthrough: try{
   console.log('account password plus Google login passed');
  }
  if(direct){
-  const {exercise}=full?await import('../full-app/flow.mjs'):await import('../chat-lab/friends-check.mjs');
+  const {exercise}=full?await import('../full-app/flow.mjs'):await import('../chat-lab/checks/friends-check.mjs');
   await env.withSecurityRulesDisabled(async c=>setDoc(doc(c.firestore(),'reviewers/qaDelegate'),{active:true,registrationSigner:true}));
   const verifyReviewer=async enabled=>{
    const delegated=env.authenticatedContext('qaDelegate',{email_verified:true,covoReviewer:true,auth_time:Math.floor(Date.now()/1000),firebase:{sign_in_provider:'google.com',identities:{}}}).firestore();

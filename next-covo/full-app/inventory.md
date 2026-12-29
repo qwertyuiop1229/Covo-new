@@ -24,25 +24,25 @@
 
 | 操作 | 判定 | 新環境での対応と残り | 関連実装・試験（グループ単位） | 元src内の参照 |
 |---|---|---|---|---|
-| ADD_CHANNEL | 部分 | team.mjs でテキストの追加・編集・削除とKV再試行。一般固定。カテゴリとアナウンスは接続済み、空カテゴリは保持しない | flow.mjs / channel-check.mjs | components/ModalsAndPopovers.tsx:460、hooks/useCovoSession.ts:1421 |
+| ADD_CHANNEL | 部分 | team.mjs でテキストの追加・編集・削除とKV再試行。一般固定。カテゴリとアナウンスは接続済み、空カテゴリは保持しない | flow.mjs / ../chat-lab/checks/channel-check.mjs | components/ModalsAndPopovers.tsx:460、hooks/useCovoSession.ts:1421 |
 | ADD_SERVER | 部分 | 元の作成フォーム → friends.mjs → guild.mjs create。招待一覧との共存を要確認 | flow.mjs | components/ModalsAndPopovers.tsx:200、hooks/useCovoSession.ts:1349 |
 | ADD_SERVER_EVENT | 部分 | 作成・回答・削除を保存。日時通知と競合時の案内は未確認 | community.mjs / flow.mjs | components/ModalsAndPopovers.tsx:1289、hooks/useCovoSession.ts:1469 |
 | APPLY_PRESENCE_MAP | 部分 | フレンドのWebSocket接続とステータス。非フレンドの在席と実機の休止は未確認 | flow.mjs / live-worker.mjs | hooks/useCovoSession.ts:372 |
-| APPLY_RTDB_READ_STATE | 部分 | friends.mjs dmAction seen と channel-ui.mjs seen。DM・サーバーの未読集計。横断メンションは80件ずつ取得。継続して付与されているロール名の変更を投稿順で照合 | flow.mjs / push-check.mjs | hooks/useCovoSession.ts:247 |
-| BLOCK_USER | 部分 | フレンド解除・ブロック・解除を接続。解除後は自動再登録しない。切断・復帰時のローカルDM整理を検証。長期実機は未確認 | contacts-check.mjs / flow.mjs | components/ModalsAndPopovers.tsx:1818、hooks/useCovoSession.ts:1573 |
+| APPLY_RTDB_READ_STATE | 部分 | friends.mjs dmAction seen と channel-ui.mjs seen。DM・サーバーの未読集計。横断メンションは80件ずつ取得。継続して付与されているロール名の変更を投稿順で照合 | flow.mjs / checks/push-check.mjs | hooks/useCovoSession.ts:247 |
+| BLOCK_USER | 部分 | フレンド解除・ブロック・解除を接続。解除後は自動再登録しない。切断・復帰時のローカルDM整理を検証。長期実機は未確認 | ../chat-lab/checks/contacts-check.mjs / flow.mjs | components/ModalsAndPopovers.tsx:1818、hooks/useCovoSession.ts:1573 |
 | CLOSE_DM_THREAD | 部分 | D1で非表示を同期しフレンドから再表示。競合は要検証 | flow.mjs | components/ChannelSidebar.tsx:247、components/ModalsAndPopovers.tsx:2512、hooks/useCovoSession.ts:1143 |
-| DELETE_CHANNEL | 部分 | team.mjs でテキストの追加・編集・削除とKV再試行。一般固定。カテゴリとアナウンスは接続済み、空カテゴリは保持しない | flow.mjs / channel-check.mjs | components/ModalsAndPopovers.tsx:1070、hooks/useCovoSession.ts:1451 |
-| DELETE_MESSAGE | 部分 | DM・一般で暗号化投稿の取り消し。旧平文データは移さない | channel-check.mjs | App.tsx:603、components/ChatArea.tsx:1334、components/ModalsAndPopovers.tsx:2267、hooks/useCovoSession.ts:1150 |
-| DELETE_SERVER | 部分 | 所有者と版を検査して一括削除。外部KVの完了確認は別 | channel-check.mjs / community.mjs | components/ServerSettingsModal.tsx:1343、hooks/useCovoSession.ts:1394 |
+| DELETE_CHANNEL | 部分 | team.mjs でテキストの追加・編集・削除とKV再試行。一般固定。カテゴリとアナウンスは接続済み、空カテゴリは保持しない | flow.mjs / ../chat-lab/checks/channel-check.mjs | components/ModalsAndPopovers.tsx:1070、hooks/useCovoSession.ts:1451 |
+| DELETE_MESSAGE | 部分 | DM・一般で暗号化投稿の取り消し。旧平文データは移さない | ../chat-lab/checks/channel-check.mjs | App.tsx:603、components/ChatArea.tsx:1334、components/ModalsAndPopovers.tsx:2267、hooks/useCovoSession.ts:1150 |
+| DELETE_SERVER | 部分 | 所有者と版を検査して一括削除。外部KVの完了確認は別 | ../chat-lab/checks/channel-check.mjs / community.mjs | components/ServerSettingsModal.tsx:1343、hooks/useCovoSession.ts:1394 |
 | DELETE_SERVER_EVENT | 部分 | 作成・回答・削除を保存。日時通知と競合時の案内は未確認 | community.mjs / flow.mjs | components/ModalsAndPopovers.tsx:1444、hooks/useCovoSession.ts:1501 |
-| DELETE_SERVER_ROLE | 部分 | 元の編集画面から表示順・色・別表示と限定チャンネルの投稿・投稿管理を保存。絵文字・スタンプの追加と管理を分離。サーバー概要の編集権限を分離。下位ロール管理を条件付きで委任。招待設定値を保持。既定メンバーに招待権限あり。全権限委任は未対応 | channel-check.mjs | components/ServerSettingsModal.tsx:1222、hooks/useCovoSession.ts:1405 |
+| DELETE_SERVER_ROLE | 部分 | 元の編集画面から表示順・色・別表示と限定チャンネルの投稿・投稿管理を保存。絵文字・スタンプの追加と管理を分離。サーバー概要の編集権限を分離。下位ロール管理を条件付きで委任。招待設定値を保持。既定メンバーに招待権限あり。全権限委任は未対応 | ../chat-lab/checks/channel-check.mjs | components/ServerSettingsModal.tsx:1222、hooks/useCovoSession.ts:1405 |
 | DISCONNECT_VOICE | 部分 | 元の端末内表示状態のみ。通話や機器の動作は未確認 | bridge.tsx | components/ChatArea.tsx:309、components/UserDock.tsx:214 |
-| DISMISS_MENTION | 部分 | 閲覧可能な投稿まで端末別に一括既読。受信ボックス表示時に端末で復号。非表示をD1に保存。過去のロール構成は未保持 | channel-check.mjs / mentions.ts | components/InboxPopover.tsx:530 |
+| DISMISS_MENTION | 部分 | 閲覧可能な投稿まで端末別に一括既読。受信ボックス表示時に端末で復号。非表示をD1に保存。過去のロール構成は未保持 | ../chat-lab/checks/channel-check.mjs / mentions.ts | components/InboxPopover.tsx:530 |
 | EDIT_MESSAGE | 旧版停止 | useCovoSession でも通常送信と編集が停止中。暗号化編集は未対応 | — | components/ChatArea.tsx:1102、hooks/useCovoSession.ts:1146 |
-| KICK_MEMBER | 部分 | guild-ui.mjs → guild.mjs role/kick。限定チャンネルへのロール付与に対応。元のメンバー一覧と検索、ロール付与・解除を接続。所有者のタイムアウト・解除・BANを接続。委任や階層制御は残る | flow.mjs / channel-check.mjs | App.tsx:652、components/ServerSettingsModal.tsx:1284、hooks/useCovoSession.ts:1407 |
-| MARK_CHANNEL_READ | 部分 | friends.mjs dmAction seen と channel-ui.mjs seen。DM・サーバーの未読集計。横断メンションは80件ずつ取得。継続して付与されているロール名の変更を投稿順で照合 | flow.mjs / push-check.mjs | components/InboxPopover.tsx:438、components/ModalsAndPopovers.tsx:2094、hooks/useCovoSession.ts:1282 |
-| MARK_DM_READ | 部分 | friends.mjs dmAction seen と channel-ui.mjs seen。DM・サーバーの未読集計。横断メンションは80件ずつ取得。継続して付与されているロール名の変更を投稿順で照合 | flow.mjs / push-check.mjs | components/ModalsAndPopovers.tsx:2500、hooks/useCovoSession.ts:1309 |
-| MARK_SERVER_READ | 部分 | 閲覧可能な投稿まで端末別に一括既読。受信ボックス表示時に端末で復号。非表示をD1に保存。過去のロール構成は未保持 | channel-check.mjs / mentions.ts | components/ChannelSidebar.tsx:395、components/InboxPopover.tsx:149、components/ModalsAndPopovers.tsx:1989、hooks/useCovoSession.ts:1294 |
+| KICK_MEMBER | 部分 | guild-ui.mjs → guild.mjs role/kick。限定チャンネルへのロール付与に対応。元のメンバー一覧と検索、ロール付与・解除を接続。所有者のタイムアウト・解除・BANを接続。委任や階層制御は残る | flow.mjs / ../chat-lab/checks/channel-check.mjs | App.tsx:652、components/ServerSettingsModal.tsx:1284、hooks/useCovoSession.ts:1407 |
+| MARK_CHANNEL_READ | 部分 | friends.mjs dmAction seen と channel-ui.mjs seen。DM・サーバーの未読集計。横断メンションは80件ずつ取得。継続して付与されているロール名の変更を投稿順で照合 | flow.mjs / checks/push-check.mjs | components/InboxPopover.tsx:438、components/ModalsAndPopovers.tsx:2094、hooks/useCovoSession.ts:1282 |
+| MARK_DM_READ | 部分 | friends.mjs dmAction seen と channel-ui.mjs seen。DM・サーバーの未読集計。横断メンションは80件ずつ取得。継続して付与されているロール名の変更を投稿順で照合 | flow.mjs / checks/push-check.mjs | components/ModalsAndPopovers.tsx:2500、hooks/useCovoSession.ts:1309 |
+| MARK_SERVER_READ | 部分 | 閲覧可能な投稿まで端末別に一括既読。受信ボックス表示時に端末で復号。非表示をD1に保存。過去のロール構成は未保持 | ../chat-lab/checks/channel-check.mjs / mentions.ts | components/ChannelSidebar.tsx:395、components/InboxPopover.tsx:149、components/ModalsAndPopovers.tsx:1989、hooks/useCovoSession.ts:1294 |
 | RESET_TO_DEMO | 対象外 | 認証中のデモデータ混入を禁止 | — | hooks/useCovoSession.ts:303 |
 | RESTORE_CHAT | 部分 | 端末ごとに最後の会話を保存し再認可。全復帰経路は未検証 | friends.mjs / flow.mjs | hooks/useLastChat.ts:52 |
 | SELECT_DISCOVER | 部分 | 元画面の招待コード・URLから本人宛の招待に参加 | actions.ts / friends.mjs | App.tsx:167、components/ServerRail.tsx:312、hooks/useCovoSession.ts:1143 |
@@ -50,11 +50,11 @@
 | SET_CHANNEL_MESSAGES | 部分 | 旧平文書込を使わず friends.mjs と channel-ui.mjs が暗号化送受信、復帰、再試行を担当 | flow.mjs | hooks/useCovoSession.ts:924 |
 | SET_CONNECTION_ERROR | 部分 | 旧平文書込を使わず friends.mjs と channel-ui.mjs が暗号化送受信、復帰、再試行を担当 | flow.mjs | hooks/useCovoSession.ts:792 |
 | SET_CUSTOM_STATUS | 部分 | フレンドのWebSocket接続とステータス。非フレンドの在席と実機の休止は未確認 | flow.mjs / live-worker.mjs | components/UserDock.tsx:163、hooks/useCovoSession.ts:1626 |
-| SET_MEMBER_ROLES | 部分 | guild-ui.mjs → guild.mjs role/kick。限定チャンネルへのロール付与に対応。元のメンバー一覧と検索、ロール付与・解除を接続。所有者のタイムアウト・解除・BANを接続。委任や階層制御は残る | flow.mjs / channel-check.mjs | components/ServerSettingsModal.tsx:1130、hooks/useCovoSession.ts:1406 |
+| SET_MEMBER_ROLES | 部分 | guild-ui.mjs → guild.mjs role/kick。限定チャンネルへのロール付与に対応。元のメンバー一覧と検索、ロール付与・解除を接続。所有者のタイムアウト・解除・BANを接続。委任や階層制御は残る | flow.mjs / ../chat-lab/checks/channel-check.mjs | components/ServerSettingsModal.tsx:1130、hooks/useCovoSession.ts:1406 |
 | SET_MESSAGES_LOADING | 部分 | 旧平文書込を使わず friends.mjs と channel-ui.mjs が暗号化送受信、復帰、再試行を担当 | flow.mjs | hooks/useCovoSession.ts:914 |
 | SET_REPLY_TO | 部分 | thread.tsx と各会話の操作。メニューの完全一致は未確認 | thread.tsx | components/ChatArea.tsx:1279、components/ModalsAndPopovers.tsx:2218 |
 | SET_ROOM_TYPING | 部分 | 参加権限を確認し本文なしで通知。複数人は個別に6秒で消去。長文継続は未完 | flow.mjs / social.mjs | hooks/useCovoSession.ts:967 |
-| SET_SERVER_NICKNAME | 部分 | 本人のサーバー別名をD1に保存、一覧から取得。投稿者名の全表示箇所は未照合 | channel-check.mjs | components/ModalsAndPopovers.tsx:1129、hooks/useCovoSession.ts:1458 |
+| SET_SERVER_NICKNAME | 部分 | 本人のサーバー別名をD1に保存、一覧から取得。投稿者名の全表示箇所は未照合 | ../chat-lab/checks/channel-check.mjs | components/ModalsAndPopovers.tsx:1129、hooks/useCovoSession.ts:1458 |
 | SET_USER_STATUS | 部分 | フレンドのWebSocket接続とステータス。非フレンドの在席と実機の休止は未確認 | flow.mjs / live-worker.mjs | components/UserDock.tsx:131、hooks/useCovoSession.ts:1613 |
 | SET_VOICE_VIEW_OPEN | 部分 | 元の端末内表示状態のみ。通話や機器の動作は未確認 | bridge.tsx | components/ChatArea.tsx:214、components/UserDock.tsx:198 |
 | TOGGLE_CAMERA | 部分 | 元の端末内表示状態のみ。通話や機器の動作は未確認 | bridge.tsx | components/ChatArea.tsx:279、components/UserDock.tsx:226 |
@@ -63,18 +63,18 @@
 | TOGGLE_FOLDER | 部分 | 作成・移動・取り出しと開閉をD1へ保存。最後のサーバーを取り出すと空フォルダーを削除。並べ替えと別端末への反映・再読込を確認 | bridge.tsx | components/ServerRail.tsx:198 |
 | TOGGLE_MEMBER_LIST | 部分 | 元のMemberListを接続。スマホでは一時表示。全権限の表示は未照合 | bridge.tsx | components/ChatArea.tsx:502 |
 | TOGGLE_MUTE | 部分 | 元の端末内表示状態のみ。通話や機器の動作は未確認 | bridge.tsx | components/ChatArea.tsx:266、components/UserDock.tsx:296 |
-| TOGGLE_MUTE_CHANNEL | 部分 | 元のメニューと端末内の保存・タブ間同期。アカウント単位のミュート保存と模擬配信。競合時・実配信は未確認 | bridge.tsx / push-check.mjs | components/ChatArea.tsx:462、components/ModalsAndPopovers.tsx:2110、hooks/useCovoSession.ts:1321 |
-| TOGGLE_MUTE_SERVER | 部分 | 元のメニューと端末内の保存・タブ間同期。アカウント単位のミュート保存と模擬配信。競合時・実配信は未確認 | bridge.tsx / push-check.mjs | components/ModalsAndPopovers.tsx:2045、hooks/useCovoSession.ts:1335 |
-| TOGGLE_PIN_MESSAGE | 部分 | 個チャ・一般のピンと一覧。個チャは再読込と取り消し時の解除を検査。旧投稿の一覧は未確認 | channel-ui.mjs / contacts-check.mjs / flow.mjs | components/ChatArea.tsx:625、components/ModalsAndPopovers.tsx:2248、hooks/useCovoSession.ts:1178 |
+| TOGGLE_MUTE_CHANNEL | 部分 | 元のメニューと端末内の保存・タブ間同期。アカウント単位のミュート保存と模擬配信。競合時・実配信は未確認 | bridge.tsx / checks/push-check.mjs | components/ChatArea.tsx:462、components/ModalsAndPopovers.tsx:2110、hooks/useCovoSession.ts:1321 |
+| TOGGLE_MUTE_SERVER | 部分 | 元のメニューと端末内の保存・タブ間同期。アカウント単位のミュート保存と模擬配信。競合時・実配信は未確認 | bridge.tsx / checks/push-check.mjs | components/ModalsAndPopovers.tsx:2045、hooks/useCovoSession.ts:1335 |
+| TOGGLE_PIN_MESSAGE | 部分 | 個チャ・一般のピンと一覧。個チャは再読込と取り消し時の解除を検査。旧投稿の一覧は未確認 | channel-ui.mjs / ../chat-lab/checks/contacts-check.mjs / flow.mjs | components/ChatArea.tsx:625、components/ModalsAndPopovers.tsx:2248、hooks/useCovoSession.ts:1178 |
 | TOGGLE_REACTION | 部分 | thread.tsx と各会話の操作。メニューの完全一致は未確認 | thread.tsx | components/ChatArea.tsx:1216、components/ModalsAndPopovers.tsx:2198、hooks/useCovoSession.ts:1206 |
 | TOGGLE_SCREENSHARE | 部分 | 元の端末内表示状態のみ。通話や機器の動作は未確認 | bridge.tsx | components/ChatArea.tsx:294、components/UserDock.tsx:240 |
-| UPDATE_CHANNEL | 部分 | team.mjs でテキストの追加・編集・削除とKV再試行。一般固定。カテゴリとアナウンスは接続済み、空カテゴリは保持しない | flow.mjs / channel-check.mjs | components/ModalsAndPopovers.tsx:966、hooks/useCovoSession.ts:1437 |
+| UPDATE_CHANNEL | 部分 | team.mjs でテキストの追加・編集・削除とKV再試行。一般固定。カテゴリとアナウンスは接続済み、空カテゴリは保持しない | flow.mjs / ../chat-lab/checks/channel-check.mjs | components/ModalsAndPopovers.tsx:966、hooks/useCovoSession.ts:1437 |
 | UPDATE_MY_ACCOUNT | 部分 | LinkedMethods によるログイン方法の追加。ID・表示名・パスワードを接続。削除とパスワード再認証をエミュレーターで検証。Google実機、障害復帰が残る | auth-ui.tsx | components/UserSettingsModal.tsx:1674、hooks/useCovoSession.ts:1666 |
-| UPDATE_MY_PROFILE | 部分 | 本人の編集をD1で競合検出。フレンドの差分取得。画像サイズ上限と全画面反映が残る | flow.mjs / channel-check.mjs | reducer 定義のみ・動的呼出要確認 |
-| UPDATE_MY_PROFILE_FULL | 部分 | 本人の編集をD1で競合検出。フレンドの差分取得。画像サイズ上限と全画面反映が残る | flow.mjs / channel-check.mjs | components/UserSettingsModal.tsx:446、hooks/useCovoSession.ts:1635 |
+| UPDATE_MY_PROFILE | 部分 | 本人の編集をD1で競合検出。フレンドの差分取得。画像サイズ上限と全画面反映が残る | flow.mjs / ../chat-lab/checks/channel-check.mjs | reducer 定義のみ・動的呼出要確認 |
+| UPDATE_MY_PROFILE_FULL | 部分 | 本人の編集をD1で競合検出。フレンドの差分取得。画像サイズ上限と全画面反映が残る | flow.mjs / ../chat-lab/checks/channel-check.mjs | components/UserSettingsModal.tsx:446、hooks/useCovoSession.ts:1635 |
 | UPDATE_SERVER_OVERVIEW | 部分 | 所有者・委任された担当者による名前・色・説明の保存と競合拒否。D1の名前は40文字上限、元画面は50文字 | flow.mjs | components/ServerSettingsModal.tsx:547、hooks/useCovoSession.ts:1379 |
-| UPSERT_SERVER_NICKNAMES | 部分 | 本人のサーバー別名をD1に保存、一覧から取得。投稿者名の全表示箇所は未照合 | channel-check.mjs | hooks/useCovoSession.ts:593 |
-| UPSERT_SERVER_ROLE | 部分 | 元の編集画面から表示順・色・別表示と限定チャンネルの投稿・投稿管理を保存。絵文字・スタンプの追加と管理を分離。サーバー概要の編集権限を分離。下位ロール管理を条件付きで委任。招待設定値を保持。既定メンバーに招待権限あり。全権限委任は未対応 | channel-check.mjs | components/ServerSettingsModal.tsx:249、hooks/useCovoSession.ts:1404 |
+| UPSERT_SERVER_NICKNAMES | 部分 | 本人のサーバー別名をD1に保存、一覧から取得。投稿者名の全表示箇所は未照合 | ../chat-lab/checks/channel-check.mjs | hooks/useCovoSession.ts:593 |
+| UPSERT_SERVER_ROLE | 部分 | 元の編集画面から表示順・色・別表示と限定チャンネルの投稿・投稿管理を保存。絵文字・スタンプの追加と管理を分離。サーバー概要の編集権限を分離。下位ロール管理を条件付きで委任。招待設定値を保持。既定メンバーに招待権限あり。全権限委任は未対応 | ../chat-lab/checks/channel-check.mjs | components/ServerSettingsModal.tsx:249、hooks/useCovoSession.ts:1404 |
 
 ## 操作（74）
 

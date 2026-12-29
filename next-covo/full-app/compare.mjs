@@ -74,7 +74,7 @@ try{
   console.log(label,'different pixels',changed);if(changed.n!==0)process.exitCode=1;
  }
  if(connected){
-  const {verify}=await import('./d1-check.mjs');
+  const {verify}=await import('./checks/d1-check.mjs');
   await verify(await open(true));
  }else for(const width of [1280,375]){
   for(const p of pages){await p.setViewportSize({width,height:800});await p.goto('http://127.0.0.1:41231/')}

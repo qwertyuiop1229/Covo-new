@@ -2,7 +2,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,writeFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 const read=f=>readFileSync(new URL(f,import.meta.url),'utf8').replace(/^\uFEFF/,'');
-const files=[...read('../chat-lab/live-check.mjs').split('const schema=')[1].split('.replace(')[0].matchAll(/source\('([\w-]+\.sql)'\)/g)].map(m=>m[1]);
+const files=[...read('../chat-lab/checks/live-check.mjs').split('const schema=')[1].split('.replace(')[0].matchAll(/source\('([\w-]+\.sql)'\)/g)].map(m=>m[1]);
 assert.ok(files.length>=12);
 const target=new DatabaseSync(':memory:'),remote=new DatabaseSync(':memory:');
 for(const file of files)target.exec(read('../chat-lab/'+file));
