@@ -1,6 +1,6 @@
 {
-  "firestore": { "rules": "firestore.rules", "indexes": "firestore.indexes.json" },
-  "database": { "rules": "database.rules.json" },
+  "firestore": { "rules": "config/firebase/compat/firestore.rules", "indexes": "config/firebase/compat/firestore.indexes.json" },
+  "database": { "rules": "config/firebase/compat/database.rules.json" },
   "emulators": {
     "auth": { "host": "127.0.0.1", "port": 9099 },
     "firestore": { "host": "127.0.0.1", "port": 8787 },

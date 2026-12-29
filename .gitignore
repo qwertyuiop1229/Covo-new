@@ -4,6 +4,7 @@ dist/
 coverage/
 .DS_Store
 *.log
+logs/
 .env*
 !.env.example
 .dev.vars*
@@ -16,7 +17,7 @@ coverage/
 test-results/
 firebase-applet-config.json
 .firebaserc
-/firebase.json
+/firebase.compat.json
 /firebase.rollout.json
 /security-server/wrangler.jsonc
 /cloudflare-worker/wrangler.toml
@@ -30,3 +31,25 @@ firebase-applet-config.json
 *serviceAccount*.json
 *recovery-code*
 *.covo-backup
+
+# Hosting inputs live in this directory alongside files produced by the build.
+/site/*
+!/site/covo.png
+!/site/firebase-messaging-sw.js
+!/site/setup.html
+!/site/welcome.css
+
+/admission/emoji-index.json
+/admission/wrangler.generated.json
+/chat-lab/private.generated.txt
+/chat-lab/ui.generated.json
+/chat-lab/wrangler.live.generated.json
+/chat-lab/ui-audit.md
+
+# Benchmark output, inventory snapshots, and deployment inputs kept locally.
+/chat-lab/*.json
+!/chat-lab/firebase.json
+!/chat-lab/package.json
+!/chat-lab/package-lock.json
+!/chat-lab/wrangler.admin.json
+/full-app/before-10a.sql.json

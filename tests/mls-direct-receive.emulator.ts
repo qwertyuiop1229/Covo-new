@@ -54,7 +54,7 @@ async function waitForObservation(observation: Promise<void>, description: strin
 test('evaluate an isolated MLS delivery query and its authorization boundaries', { timeout: 45_000 }, async (t) => {
   assert.match(process.env.FIRESTORE_EMULATOR_HOST ?? '', /^127\.0\.0\.1:\d+$/);
   const projectId = 'demo-covo-mls-delivery';
-  const original = readFileSync('firestore.rules', 'utf8');
+  const original = readFileSync('config/firebase/compat/firestore.rules', 'utf8');
   const marker = '        // Channel Messages (Fallback when RTDB is not configured)';
   assert.ok(original.includes(marker));
   const env = await initializeTestEnvironment({ projectId, firestore: { rules: original.replace(marker, candidate + marker) } });

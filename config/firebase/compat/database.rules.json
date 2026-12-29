@@ -1,0 +1,26 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "presenceV2": {
+      "accounts": {
+        "$uid": {
+          "mode": {
+            ".read": "auth != null && root.child('presenceV2/accounts').child(auth.uid).child('access/enabled').val() == true",
+            ".write": "auth != null && auth.uid == $uid && data.parent().child('access/enabled').val() == true",
+            ".validate": "newData.val() == 'online' || newData.val() == 'idle' || newData.val() == 'dnd' || newData.val() == 'offline'"
+          },
+          "sessions": {
+            ".read": "auth != null && root.child('presenceV2/accounts').child(auth.uid).child('access/enabled').val() == true && data.parent().child('access/enabled').val() == true && data.parent().child('mode').val() != 'offline'",
+            "$session": {
+              ".write": "auth != null && auth.uid == $uid && (!newData.exists() || (data.parent().parent().child('access/enabled').val() == true && data.parent().parent().child('mode').exists() && data.parent().parent().child('mode').val() != 'offline'))",
+              ".validate": "newData.isBoolean() && $session.matches(/^[A-Za-z0-9_-]{20}$/)"
+            }
+          },
+          ".read": "auth != null && auth.uid == 'covo-presence-writer' && auth.token.covoPresenceWriter == true && auth.token.firebase.sign_in_provider == 'custom'",
+          ".write": "auth != null && auth.uid == 'covo-presence-writer' && auth.token.covoPresenceWriter == true && auth.token.firebase.sign_in_provider == 'custom'"
+        }
+      }
+    }
+  }
+}

@@ -44,7 +44,7 @@ test('isolated Enterprise Rules and the bundled Worker with real local KV', { ti
     txn.set('platformAudit/earlier', { action: 'recoverySupportViewed', at: 100 });
     txn.set('platformAudit/newer', { action: 'registrationChanged', at: 200 });
   });
-  const indexes = JSON.parse(await readFile('firestore.indexes.json', 'utf8'));
+  const indexes = JSON.parse(await readFile('config/firebase/compat/firestore.indexes.json', 'utf8'));
   assert.deepEqual(indexes.indexes.filter((index: { collectionGroup: string }) => index.collectionGroup === 'platformAudit')
     .map((index: { fields: { fieldPath: string; order: string }[] }) => index.fields.map((field) => [field.fieldPath, field.order])),
   [[['at', 'DESCENDING'], ['__name__', 'DESCENDING']],

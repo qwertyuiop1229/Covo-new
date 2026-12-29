@@ -1,4 +1,4 @@
-import {convertLegacyInvite} from '../next-covo/full-app/legacy-invite.mjs';
+import {convertLegacyInvite} from '../full-app/legacy-invite.mjs';
 // Invoked exclusively by Pages. Private payloads are never published as static JS.
 const enc = new TextEncoder();
 const cookie = '__Host-covo-access';

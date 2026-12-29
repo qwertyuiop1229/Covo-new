@@ -195,8 +195,8 @@ before(async () => {
   }
   env = await initializeTestEnvironment({
     projectId,
-    firestore: { rules: readFileSync('firestore.rules', 'utf8') },
-    database: { rules: readFileSync('database.rules.json', 'utf8') },
+    firestore: { rules: readFileSync('config/firebase/compat/firestore.rules', 'utf8') },
+    database: { rules: readFileSync('config/firebase/compat/database.rules.json', 'utf8') },
   });
   await env.withSecurityRulesDisabled(async (context) => {
     const db = context.firestore();

@@ -6,9 +6,22 @@ import { join } from 'node:path';
 import assert from 'node:assert/strict';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
+const firebase = JSON.parse(await readFile(join(root, 'firebase.json'), 'utf8'));
+assert.equal(firebase.hosting.site, 'covo-talk');
+assert.equal(firebase.hosting.public, 'site');
+assert.equal(firebase.firestore.rules, 'admission/firestore.rules');
+assert.equal(firebase.firestore.indexes, 'admission/firestore.indexes.json');
+assert.equal(firebase.database.rules, 'database.rules.json');
+for (const file of ['firebase.json', 'firebase.emulator.json', 'firebase.emulator.rollout.json']) {
+  const config = JSON.parse(await readFile(join(root, file), 'utf8'));
+  for (const path of [config.firestore.rules, config.firestore.indexes, config.database.rules]) {
+    if (file !== 'firebase.json') assert.ok(path.startsWith('config/firebase/compat/'), file);
+    await access(join(root, path));
+  }
+}
 const entryPoints = [];
 for (const area of ['chat-lab', 'full-app']) {
-  const dir = join(root, 'next-covo', area, 'checks');
+  const dir = join(root, area, 'checks');
   const files = (await readdir(dir)).filter(name => name.endsWith('-check.mjs'));
   assert.ok(files.length, `No checks in ${dir}`);
   for (const name of files) {
@@ -16,6 +29,11 @@ for (const area of ['chat-lab', 'full-app']) {
     entryPoints.push(entry);
     const source = await readFile(entry, 'utf8');
     for (const [, ref] of source.matchAll(/new URL\(['"]([^'"]+)['"],\s*import\.meta\.url\)/g)) {
+      // Only an explicit read of the old environment needs its private config.
+      if (name === '11x-legacy-check.mjs' && ref === '../../firebase-applet-config.json') {
+        await access(join(root, 'firebase-applet-config.example.json'));
+        continue;
+      }
       const target = new URL(ref, pathToFileURL(entry));
       if (target.protocol === 'file:') await access(target);
     }

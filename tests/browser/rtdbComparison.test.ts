@@ -67,7 +67,7 @@ test('compare scoped RTDB presence, typing and MLS wake-ups with the existing au
   for (const key of ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy']) delete process.env[key];
   const env = await initializeTestEnvironment({
     projectId,
-    firestore: { rules: await readFile('firestore.rules', 'utf8') },
+    firestore: { rules: await readFile('config/firebase/compat/firestore.rules', 'utf8') },
     database: { rules: JSON.stringify(prototypeRules) },
   });
   t.after(() => env.cleanup());

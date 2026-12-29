@@ -11,7 +11,7 @@ test('live presence merges connections and enforces access with the deployed rul
   const projectId = 'demo-covo-presence';
   assert.match(process.env.FIREBASE_DATABASE_EMULATOR_HOST ?? '', /^127\.0\.0\.1:\d+$/);
   for (const name of ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy']) delete process.env[name];
-  const env = await initializeTestEnvironment({ projectId, database: { rules: await readFile('database.rules.json', 'utf8') } });
+  const env = await initializeTestEnvironment({ projectId, database: { rules: await readFile('config/firebase/compat/database.rules.json', 'utf8') } });
   await env.clearDatabase();
   await env.withSecurityRulesDisabled(ctx => set(ref(ctx.database(), 'presenceV2/accounts'), { Alice: { access: { enabled: true } }, Bob: { access: { enabled: true } } }));
   t.after(() => env.cleanup());

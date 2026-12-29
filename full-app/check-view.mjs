@@ -1,0 +1,12 @@
+import {adapted} from './original-view.mjs';
+import {mkdirSync,writeFileSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+const cwd=fileURLToPath(new URL('.',import.meta.url));
+const local=f=>new URL('./results/'+f,import.meta.url);
+mkdirSync(local(''),{recursive:true});
+const code=adapted().replaceAll("from '../full-app/","from '../").replaceAll("from './","from '../../admission/").replaceAll("from '../src/","from '../../src/");
+writeFileSync(local('chat-view.tsx'),code);
+writeFileSync(local('tsconfig.json'),JSON.stringify({extends:'../../tsconfig.json',include:['chat-view.tsx']}));
+execFileSync(process.execPath,['../node_modules/typescript/bin/tsc','-p','results/tsconfig.json','--pretty','false'],{cwd,stdio:'inherit'});
+console.log('adapted thread type check passed');

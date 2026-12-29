@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const rulesText = fs.readFileSync(path.resolve(process.cwd(), 'firestore.rules'), 'utf8');
+const rulesText = fs.readFileSync(path.resolve(process.cwd(), 'config/firebase/compat/firestore.rules'), 'utf8');
 const blueprint = JSON.parse(
   fs.readFileSync(path.resolve(process.cwd(), 'config/firebase/firebase-blueprint.json'), 'utf8'),
 ) as {

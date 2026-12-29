@@ -1,6 +1,6 @@
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
-npm.cmd run build
+npm.cmd run build:compat
 if($LASTEXITCODE -ne 0){throw 'Build failed'}
 $out=node scripts/package-pages.mjs
 if($LASTEXITCODE -ne 0 -or !$out){throw 'Packaging failed'}

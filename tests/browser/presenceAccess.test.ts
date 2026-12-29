@@ -21,8 +21,8 @@ test('registration, suspension and deletion govern existing RTDB identities', { 
   assert.match(databaseHost, /^127\.0\.0\.1:\d+$/);
   for (const key of ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy']) delete process.env[key];
   const env = await initializeTestEnvironment({
-    projectId, firestore: { rules: await readFile('firestore.rules', 'utf8') },
-    database: { rules: await readFile('database.rules.json', 'utf8') },
+    projectId, firestore: { rules: await readFile('config/firebase/compat/firestore.rules', 'utf8') },
+    database: { rules: await readFile('config/firebase/compat/database.rules.json', 'utf8') },
   });
   t.after(() => env.cleanup());
   const db = restSecurityStore({ project: projectId, emulatorOrigin: 'http://' + firestoreHost, token: async () => 'owner' });
