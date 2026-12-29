@@ -8,6 +8,7 @@ publish = false
 tauri-build = "=2.7.4"
 
 [dependencies]
+winreg = "=0.56.0"
 tauri = { version = "=2.12.5", features = ["tray-icon","custom-protocol"] }
 tauri-plugin-single-instance = "=2.5.4"
 serde_json = "1"

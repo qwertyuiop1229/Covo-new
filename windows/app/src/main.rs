@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod resident;
 use tauri::{
     webview::NewWindowResponse, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
@@ -60,27 +61,45 @@ fn desktop_window(window: WebviewWindow, action: String) -> Result<bool, String>
 }
 fn main() {
     let check = smoke();
+    let verify_tray = std::env::args().nth(1).as_deref() == Some("--verify-resident");
     let mut builder = tauri::Builder::default();
     if !check {
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            if let Some(main) = app.get_webview_window("main") {
-                let _ = main.show();
-                let _ = main.unminimize();
-                let _ = main.set_focus();
+        builder = builder.plugin(tauri_plugin_single_instance::init(move |app, args, _| {
+            if args.iter().any(|s| s == "--verify-resident") {
+                if verify_tray {
+                    resident::verify(app.clone());
+                }
+                return;
+            }
+            if !args.iter().any(|s| s == "--tray") {
+                resident::restore(app)
             }
         }));
     }
     builder
+        .on_window_event(|win, event| {
+            if win.label() == "main" {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    if win.app_handle().tray_by_id("covo").is_some() && win.hide().is_ok() {
+                        api.prevent_close();
+                    }
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![desktop_window])
         .setup(move |app| {
             let handle = app.handle().clone();
+            let tray = !check && resident::install(app).is_ok();
+            let visible = !check
+                && !verify_tray
+                && !(tray && std::env::args().nth(1).as_deref() == Some("--tray"));
             let mut view =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                     .title("Covo")
                     .inner_size(1200., 800.)
                     .min_inner_size(800., 480.)
-                    .visible(!check)
-                    .focused(!check)
+                    .visible(visible)
+                    .focused(visible)
                     .initialization_script(include_str!("bridge.js"))
                     .on_navigation(|url| {
                         trusted(url)
@@ -113,8 +132,18 @@ fn main() {
                             Err(_) => NewWindowResponse::Deny,
                         }
                     });
-            if check {
-                let dir = app.path().app_local_data_dir()?.join("login-check");
+            if verify_tray {
+                if !tray {
+                    return Err("tray unavailable".into());
+                }
+                view = view.position(-20000., -20000.);
+            }
+            if check || verify_tray {
+                let dir = app.path().app_local_data_dir()?.join(if verify_tray {
+                    "tray-check"
+                } else {
+                    "login-check"
+                });
                 view = view.data_directory(dir);
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {

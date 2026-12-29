@@ -1,0 +1,157 @@
+use std::{io, path::Path};
+use tauri::{
+    menu::{CheckMenuItem, Menu, MenuItem, Submenu},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Manager,
+};
+use winreg::{
+    enums::{HKEY_CURRENT_USER, KEY_SET_VALUE},
+    RegKey,
+};
+
+const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+const VALUE: &str = "CovoDesktop";
+const OPTIONS: [(&str, &str); 3] = [
+    ("off", "起動しない"),
+    ("tray", "トレイに常駐"),
+    ("open", "ウィンドウを開く"),
+];
+
+fn command(exe: &Path, mode: &str) -> io::Result<Option<String>> {
+    let path = exe.to_str().ok_or(io::ErrorKind::InvalidInput)?;
+    match mode {
+        "off" => Ok(None),
+        "tray" | "open" => Ok(Some(format!(
+            "\"{path}\"{}",
+            if mode == "tray" { " --tray" } else { "" }
+        ))),
+        _ => Err(io::ErrorKind::InvalidInput.into()),
+    }
+}
+fn startup() -> usize {
+    let value: io::Result<String> = RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(RUN)
+        .and_then(|k| k.get_value(VALUE));
+    match value {
+        Ok(line) if line.ends_with(" --tray") => 1,
+        Ok(_) => 2,
+        Err(_) => 0,
+    }
+}
+fn set_startup(mode: &str) -> io::Result<()> {
+    let line = command(&std::env::current_exe()?, mode)?;
+    let run = RegKey::predef(HKEY_CURRENT_USER)
+        .create_subkey_with_flags(RUN, KEY_SET_VALUE)?
+        .0;
+    match line {
+        Some(value) => run.set_value(VALUE, &value),
+        None => match run.delete_value(VALUE) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        },
+    }
+}
+
+pub fn restore(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.show();
+        let _ = win.unminimize();
+        let _ = win.set_focus();
+    }
+}
+
+pub fn install(app: &tauri::App) -> tauri::Result<()> {
+    let show = MenuItem::with_id(app, "show", "Covo を開く", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Covo を終了", true, None::<&str>)?;
+    let settings = Submenu::new(app, "サインイン時の起動", true)?;
+    let current = startup();
+    let mut items = Vec::new();
+    for (i, (id, label)) in OPTIONS.iter().enumerate() {
+        let item = CheckMenuItem::with_id(app, *id, *label, true, current == i, None::<&str>)?;
+        settings.append(&item)?;
+        items.push(item);
+    }
+    let menu = Menu::with_items(app, &[&show, &settings, &quit])?;
+    TrayIconBuilder::with_id("covo")
+        .icon(app.default_window_icon().expect("Covo icon").clone())
+        .tooltip("Covo")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(move |app, event| match event.id.as_ref() {
+            "show" => restore(app),
+            "quit" => app.exit(0),
+            mode if OPTIONS.iter().any(|(id, _)| *id == mode) => {
+                let ok = set_startup(mode).is_ok();
+                let selected = startup();
+                for (i, item) in items.iter().enumerate() {
+                    let _ = item.set_checked(i == selected);
+                }
+                let _ = settings.set_text(if ok {
+                    "サインイン時の起動"
+                } else {
+                    "サインイン時の起動（保存失敗）"
+                });
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if matches!(
+                event,
+                TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                }
+            ) {
+                restore(tray.app_handle());
+            }
+        })
+        .build(app)?;
+    Ok(())
+}
+
+#[test]
+fn startup_modes() {
+    let exe = Path::new(r"C:\ユーザー 名\Covo.exe");
+    assert_eq!(command(exe, "off").unwrap(), None);
+    assert_eq!(
+        command(exe, "tray").unwrap().unwrap(),
+        r#""C:\ユーザー 名\Covo.exe" --tray"#
+    );
+    assert_eq!(
+        command(exe, "open").unwrap().unwrap(),
+        r#""C:\ユーザー 名\Covo.exe""#
+    );
+    assert!(command(exe, "other").is_err());
+}
+
+pub fn verify(app: AppHandle) {
+    std::thread::spawn(move || {
+        let Some(win) = app.get_webview_window("main") else {
+            app.exit(3);
+            return;
+        };
+        if win.is_visible().unwrap_or(true) {
+            app.exit(4);
+            return;
+        }
+        let started = std::time::Instant::now();
+        restore(&app);
+        if !win.is_visible().unwrap_or(false) || started.elapsed().as_secs() > 1 {
+            app.exit(5);
+            return;
+        }
+        if win.close().is_err() {
+            app.exit(6);
+            return;
+        }
+        for _ in 0..100 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            if matches!(win.is_visible(), Ok(false)) && app.tray_by_id("covo").is_some() {
+                app.exit(10);
+                return;
+            }
+        }
+        app.exit(7)
+    });
+}
