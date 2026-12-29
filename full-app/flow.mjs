@@ -1,6 +1,53 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
+// Optional loopback baseline. Never write URLs, payloads or account identifiers.
+async function startSample(liveTest, pages, scenario){
+ if(process.env.COVO_BASELINE!=='1')return;
+ assert.equal(typeof liveTest?.traffic,'function','baseline requires COVO_TRAFFIC_CHECK=1');
+ const requests=[];
+ const collect=request=>{
+  const url=new URL(request.url());
+  if(url.hostname==='127.0.0.1'||url.hostname==='localhost')requests.push(request);
+ };
+ const before=await liveTest.traffic();
+ for(const page of pages)page.on('request',collect);
+ const start=performance.now();
+ return async()=>{
+  const elapsedMs=Math.round(performance.now()-start);
+  for(const page of pages)page.off('request',collect);
+  const after=await liveTest.traffic();
+  const delta=Object.fromEntries(Object.keys(after).filter(k=>typeof after[k]==='number').map(k=>[k,after[k]-before[k]]));
+  let requestBytes=0,responseBytes=0,unknown=0;
+  await Promise.all(requests.map(async req=>{
+   requestBytes+=req.postDataBuffer()?.length??0;
+   // Long-lived streams must not delay the next scenario.
+   if(req.url().includes('/Listen/channel')||req.url().includes('/Write/channel')){unknown++;return}
+   const sizes=await Promise.race([req.sizes().catch(()=>null),new Promise(resolve=>setTimeout(resolve,250,null))]);
+   if(sizes?.responseBodySize>=0)responseBytes+=sizes.responseBodySize;
+   else unknown++;
+  }));
+  console.log('desktop baseline',JSON.stringify({scenario,elapsedMs,requests:requests.length,requestBytes,responseBytes,unknown,...delta}));
+ };
+}
+
+async function measureWithdrawal(liveTest, sender, recipient, kind, publish){
+ const direct=kind==='dm';
+ const action=direct?'送信を取り消す':'メッセージを削除';
+ const text='本人取り消し試験 '+kind;
+ const message=page=>page.getByRole('log').getByText(text,{exact:true});
+ await publish(text);
+ for(const page of [sender,recipient])await message(page).waitFor();
+ await message(sender).click({button:'right'});
+ await sender.getByLabel('メッセージの操作').getByRole('button',{name:action,exact:true}).click();
+ const confirm=sender.getByRole('dialog').getByRole('button',{name:direct?action:'削除する',exact:true});
+ await confirm.waitFor();
+ const finish=await startSample(liveTest,[sender,recipient],kind+'-withdraw');
+ await confirm.click();
+ await Promise.all([sender,recipient].map(page=>message(page).waitFor({state:'hidden',timeout:8000})));
+ await finish();
+}
+
 async function measureChatOpen(page,kind,open,marker){
  const calls=[];
  const trace=!!process.env.COVO_SQL_TRACE;
@@ -169,8 +216,10 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   p.on('request',r=>{if(r.url().endsWith('/direct')||new URL(r.url()).port==='8795')requests++});
   await p.setViewportSize({width:1280,height:800});
   await p.getByLabel('ユーザーID',{exact:true}).fill(p===mail?'sora':'dev');
+  const startupEnd=await startSample(liveTest,[p],'first-shell');
   await click(p,'このIDで始める');
   await p.locator('.covo-app-shell').first().waitFor();
+  await startupEnd?.();
   await click(p,'フレンド');
  }
  await mail.locator('.covo-app-shell').getByLabel('ユーザー設定',{exact:true}).click();
@@ -485,7 +534,9 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   await g.getByText('sora が入力中…').waitFor({timeout:5500});
   console.log('typing received');
  }
+ const dmDeliveryEnd=await startSample(liveTest,[mail,g],'dm-delivery');
  await send(mail,g,'はじめまして');
+ await dmDeliveryEnd?.();
  await g.getByRole('log').getByRole('button',{name:'soraのプロフィールを表示'}).click();
  const messageProfile=g.getByRole('dialog',{name:'soraのプロフィール'});
  await messageProfile.waitFor();
@@ -738,6 +789,7 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
  await g.getByLabel('ピン留め済みのメッセージ').getByText(/返信です/).waitFor();
  assert.equal(await g.getByRole('log').getByLabel('ピン留め済み',{exact:true}).count(),0);
  await click(g,'ピン留め一覧');
+ const restoreEnd=await startSample(liveTest,[mail,g],'restore');
  console.log('DM pin received');
  if(liveTest){
   let releaseStyle;
@@ -768,6 +820,7 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
  await mail.locator('[data-covo-splash]').waitFor({state:'hidden'});
  if(process.env.COVO_PROTECTED_TEST==='1')assert.equal(await mail.locator('[data-covo-splash]').getAttribute('data-progress'),'100');
  console.log('Reload keeps splash visible until the restored DM is rendered');
+ await restoreEnd?.();
  await click(mail,'ピン留め一覧');
  await mail.getByLabel('ピン留め済みのメッセージ').getByText(/返信です/).first().waitFor({timeout:5000});
  await click(mail,'ピン留め一覧');
@@ -776,7 +829,9 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   await click(mail,'フレンド');
   const marker=mail.getByRole('log').getByText('返信です',{exact:true});
   await marker.waitFor({state:'hidden'});
+  const dmOpenEnd=await startSample(liveTest,[mail],'dm-open');
   await measureChatOpen(mail,'dm',()=>open(mail,'dev'),marker);
+  await dmOpenEnd?.();
  }
  if(process.env.COVO_DM_REOPEN==='1'&&liveTest){
   const home=mail.getByRole('button',{name:'フレンド',exact:true}).first();
@@ -845,8 +900,10 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
  assert.equal(records.length,expectedMessages);
  assert.doesNotMatch(JSON.stringify(records),/はじめまして|返信です|同時送信|復帰後/);
  await mail.waitForTimeout(1000);
+ const idleEnd=await startSample(liveTest,[mail,g],'idle');
  const before=requests;
  await mail.waitForTimeout(2000);assert.equal(requests,before);
+ await idleEnd?.();
  console.log('shell encrypted roundtrip, reload, requests',before,'idle 0',liveTest?count():JSON.stringify(host.metrics()));
  await verifySticker(g,mail,true);
  if(process.env.COVO_ATTACHMENT_CHECK==='1')await verifyMediaTransport(g,mail,liveTest, process.env.COVO_STORAGE_ACTIONS==='1'?reviewer:undefined);
@@ -856,6 +913,7 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   const measure=r=>{if(r.method()==='POST'&&new URL(r.url()).port==='8795'){
    try{if(r.postDataJSON().op==='list')lists++}catch{}
   }};
+  const resumeEnd=await startSample(liveTest,[mail,g],'resume');
   mail.on('request',measure);
   await mail.evaluate(()=>{
    window.dispatchEvent(new Event('pagehide'));
@@ -866,6 +924,7 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   await mail.waitForTimeout(1600);
   mail.off('request',measure);
   console.log('three resume events, directory calls',lists);
+  await resumeEnd?.();
   assert.equal(lists,1);
   if(liveTest){
    let watchCount=0;
@@ -929,6 +988,9 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   await old.getByRole('log').getByText(/新版から旧呼出/).first().waitFor();
   await old.close();await mail.bringToFront();
   console.log('published 7 argument contract DM roundtrip passed');
+ }
+ if(process.env.COVO_BASELINE==='1'){
+  await measureWithdrawal(liveTest,mail,g,'dm',text=>send(mail,g,text));
  }
  if(liveTest)return guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,count,reviewer,password,email,selectGoogle});
  await host.block();
@@ -1474,6 +1536,7 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await post(mail,'運営削除の確認');await see(g,'運営削除の確認');
  const candidate=await liveTest.db.prepare("SELECT room,id FROM channel_posts WHERE room LIKE 'chn/%' ORDER BY seq DESC LIMIT 1").first();
  await click(reviewer,'サーバー');
+ const moderatorDeleteEnd=await startSample(liveTest,[mail,g,reviewer],'moderator-delete');
  await click(reviewer,'メッセージ削除');
  await reviewer.locator('input[name=channel]').fill(candidate.room);
  await reviewer.locator('input[name=target]').fill(candidate.id);
@@ -1483,6 +1546,10 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  for(const p of [mail,g])await p.getByText('運営削除の確認',{exact:true}).waitFor({state:'hidden',timeout:6500});
  await click(reviewer,'登録申請');
  console.log('admin removal on both clients passed');
+ await moderatorDeleteEnd?.();
+ if(process.env.COVO_BASELINE==='1'){
+  await measureWithdrawal(liveTest,mail,g,'channel',text=>post(mail,text));
+ }
  await mail.locator('.covo-server-title').click();await click(mail,'サーバー設定');
  await mail.getByLabel(/^親チャンネル/).selectOption({label:'#部室'},{timeout:5000});
  await mail.getByLabel('スレッド名',{exact:true}).fill('分室');
@@ -1543,6 +1610,7 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await g.getByLabel('グループメッセージ',{exact:true}).waitFor();
  assert.equal(await g.getByText('参加前の本文',{exact:true}).count(),0);
  const calls=new Map();
+ const channelDeliveryReadEnd=await startSample(liveTest,[mail,g],'channel-delivery-read');
  const baselineTraffic=await liveTest?.traffic?.();
  const deliveryTimes=[],keyRequests=[];
  const trafficSince=async start=>{
@@ -1614,6 +1682,7 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  const authorReceipt=mail.getByRole('log').locator('article').filter({has:mail.getByText('サーバーテストA',{exact:true})}).locator('.covo-read-label');
  const checkAuthorReceipt=async()=>{await authorReceipt.waitFor({timeout:8000});assert.equal(await authorReceipt.innerText(),'既読 1')};
  await checkAuthorReceipt();
+ await channelDeliveryReadEnd?.();
  await sentForPin.click({button:'right'});
  await mail.getByLabel('メッセージの操作').getByRole('button',{name:'ピン留め',exact:true}).click();
  await pinToggle.click();
@@ -2028,7 +2097,9 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
    await mail.getByRole('button',{name:'ダイレクトメッセージ',exact:true}).first().click();
    assert.ok((await response).ok());
    await marker.waitFor({state:'hidden'});
+   const channelOpenEnd=await startSample(liveTest,[mail],'channel-open');
    const result=await measureChatOpen(mail,'server',()=>click(mail,serverTitle),marker);
+   await channelOpenEnd?.();
    assert.deepEqual(result.calls,['guild/show+history']);
    samples.push(result);
   }
