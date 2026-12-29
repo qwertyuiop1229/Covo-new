@@ -859,3 +859,38 @@ for(const total of [60,300]){
  assert.deepEqual(viewers[59].messages,[]);
  console.log('cold offline fanout encodes 2 payloads for 59 authorized recipients; state and privacy retained');
 }
+
+for(const mode of ['deviceLogout','retired']){
+ const uid='device-check-'+mode,device='first',peer='observer-'+mode,now=Date.now();
+ const online={uid,friends:[peer],presenceLease:true,presenceStatus:'online',presenceAt:now,presenceUntil:now+presenceLease};
+ const affected=socket({...online,device,client:'affected',at:100});
+ const remaining=socket({...online,device:mode==='deviceLogout'?device:'second',client:'remaining',at:101});
+ const pending=socket({pending:uid,device,at:100});
+ const viewer=socket({uid:peer,friends:[uid],presenceHistory:true});
+ for(const ws of [affected,pending])ws.close=code=>{ws.closeCode=code};
+ const instance=new DirectSignals({...signals.state,getWebSockets:()=>[affected,remaining,pending,viewer]},{});
+ instance._inbox={sql:{exec(){}}};
+ const post=data=>instance.fetch(new Request('https://signals.internal/',{method:'POST',body:JSON.stringify(data)}));
+ instance.presence(viewer,{snapshotOnly:true});
+ assert.equal(viewer.messages.at(-1).presence.includes(uid),true);
+ const before=viewer.messages.length;
+ assert.equal((await post({[mode]:{uid,device,cutoff:100},notices:[]})).status,204);
+ assert.deepEqual([affected.closeCode,pending.closeCode],[4004,4004]);
+ assert.deepEqual(affected.session,{ended:true});
+ assert.deepEqual(pending.session,{ended:true});
+ await instance.webSocketMessage(affected,'presence:online');
+ assert.equal(affected.closeCode,4004);
+ assert.deepEqual(affected.session,{ended:true});
+ assert.equal(viewer.messages.slice(before).some(message=>message.status==='offline'),false);
+ await post({notices:[[uid,'dm/check']]});
+ assert.deepEqual(affected.messages,[]);
+ assert.deepEqual(remaining.messages,['dm/check']);
+ // The close callback may run after the replacement has already received data.
+ instance.webSocketClose(affected);
+ assert.equal(viewer.messages.slice(before).some(message=>message.status==='offline'),false);
+ instance.webSocketClose(remaining);
+ const offline=viewer.messages.slice(before).filter(message=>message.status==='offline');
+ assert.equal(offline.length,1);
+ assert.ok(offline[0].lastSeen>=Math.floor(now/1000));
+}
+console.log('device logout and retirement stop routing before the close callback and preserve permitted presence');

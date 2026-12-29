@@ -95,7 +95,9 @@ export function adminService(auth,db){
     if(!prior||prior.revision<revision){
      t.set(ref,{revision,paused,until:until===null?null:new Date(until),scoped:!!scope});
      if(scope)t.set(scopeRef,{revision,audience:scope.audience,accounts:scope.accounts});
-     else if(prior?.scoped)t.delete(scopeRef);
+     // Remove the old audience in the same transaction using the
+     // service account's existing create/update permission.
+     else if(prior?.scoped)t.set(scopeRef,{revision});
     }else if(prior.revision===revision){
      const oldScope=prior.scoped?(await t.get(scopeRef)).data():null;
      const oldUntil=prior.until instanceof Date?prior.until.getTime():prior.until?.toMillis?.()??null;

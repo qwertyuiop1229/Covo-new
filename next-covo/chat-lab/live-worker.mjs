@@ -173,6 +173,17 @@ export class DirectSignals{
   sockets?.delete(ws);
   if(sockets?.size===0)indexes.byUid.delete(uid);
  }
+ endSession(ws,session,code){
+  const now=Math.min(Date.now(),session.presenceUntil||Infinity);
+  try{
+   this.presence(ws,{closing:true,lastOnline:this.lastOnlineAt(session,now)},new Map([[ws,session]]));
+  }finally{
+   this.removePresenceSocket(session.uid,ws);
+   // Do not keep the session routable while waiting for the close callback.
+   ws.serializeAttachment({ended:true});
+   ws.close(code,'access');
+  }
+ }
  lastOnlineAt(s,now){
   if(s?.hidden||!s?.friends)return;
   const ended=s.presenceStatus==='idle'?Math.min(now,s.presenceAt):s.presenceStatus==='online'||!s.presenceLease?now:0;
@@ -423,7 +434,7 @@ export class DirectSignals{
     this.inbox.sql.exec('DELETE FROM subscribers WHERE uid=? AND device=?',uid,device);
     for(const ws of this.state.getWebSockets()){
      const a=ws.deserializeAttachment();
-     if((a?.uid===uid||a?.pending===uid)&&a?.device===device&&a.at<=cutoff)ws.close(4004,'access');
+     if((a?.uid===uid||a?.pending===uid)&&a?.device===device&&a.at<=cutoff)this.endSession(ws,a,4004);
     }
     return new Response(null,{status:204});
    }
@@ -432,7 +443,7 @@ export class DirectSignals{
     this.inbox.sql.exec('DELETE FROM subscribers WHERE uid=? AND device=?',uid,device);
     for(const ws of this.state.getWebSockets()){
      const a=ws.deserializeAttachment();
-     if(a?.uid===uid&&a.device===device)ws.close(4004,'access');
+     if((a?.uid===uid||a?.pending===uid)&&a?.device===device)this.endSession(ws,a,4004);
     }
    }
    if(data.roster){
@@ -465,10 +476,7 @@ export class DirectSignals{
     for(const ws of this.state.getWebSockets()){
      const a=ws.deserializeAttachment();
      if((a?.uid===data.disconnect||a?.pending===data.disconnect)&&(!data.cutoff||!(a.at>data.cutoff))){
-      this.presence(ws,{closing:true});
-      this.removePresenceSocket(a.uid,ws);
-      ws.serializeAttachment({ended:true});
-      ws.close(data.cutoff?4004:4003,'access');
+      this.endSession(ws,a,data.cutoff?4004:4003);
      }
     }
     if(data.erased){
@@ -499,6 +507,7 @@ export class DirectSignals{
     }catch{packet.valid=false}
    }
    for(const ws of sockets){
+    if(ws.readyState!==1)continue;
     const a=ws.deserializeAttachment();
     if(bind&&a?.uid===bind.uid&&a.device===bind.device&&a.client===bind.client&&a.push){
      // Publishing or advancing a receipt already verifies this device. Never switch rooms or cross
@@ -581,6 +590,7 @@ export class DirectSignals{
  async webSocketMessage(ws,data){
   try{
    const a=ws.deserializeAttachment();
+   if(a?.ended)return;
    const pulse=a.uid&&a.presenceLease&&typeof data==='string'&&/^presence:(online|idle|offline)(?::(\d{1,4}))?$/.exec(data);
    if(pulse){
     await this.pulsePresence(ws,a,pulse[1],Number(pulse[2]??0));
@@ -601,7 +611,7 @@ export class DirectSignals{
     ws.serializeAttachment({...a,foreground:data==='foreground'});return;
    }
    if(a.uid&&data==='leave'){delete a.reauth;ws.serializeAttachment({...a,room:null});return}
-   if(a.ended||a.pending||a.uid||a.started<Date.now()-30000||typeof data!=='string'||data.length>12000)throw Error();
+   if(a.pending||a.uid||a.started<Date.now()-30000||typeof data!=='string'||data.length>12000)throw Error();
    const {token,proof,body}=JSON.parse(data);
    const {op,client,push,social,ownRead,presenceHistory,receiptBatch,coalesceReauth,presenceLease:clientLease}=JSON.parse(body);
    if(op!=='watch'||!/^[-a-f0-9]{36}$/.test(client))throw Error();

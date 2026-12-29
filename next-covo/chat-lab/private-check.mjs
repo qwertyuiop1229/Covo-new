@@ -35,7 +35,10 @@ const call=async(url,body,missing)=>{
 const uid='offline-proof-'+crypto.randomUUID();
 const path='reviewers/'+uid;
 const doc={name:root.split('/v1/')[1]+'/'+path,fields:{active:{booleanValue:true},registrationSigner:{booleanValue:true}}};
-const run=adapter((url,body,missing)=>call(url.replace('https://firestore.googleapis.com/v1/projects/covo-talk', 'http://127.0.0.1:8793/v1/projects/demo-covo-40b'),body&&JSON.parse(JSON.stringify(body).replaceAll('projects/covo-talk/','projects/demo-covo-40b/')),missing));
+const run=adapter((url,body,missing)=>{
+ assert.ok(!body?.writes?.some(write=>write.delete),'The production Admin service has no document delete permission');
+ return call(url.replace('https://firestore.googleapis.com/v1/projects/covo-talk', 'http://127.0.0.1:8793/v1/projects/demo-covo-40b'),body&&JSON.parse(JSON.stringify(body).replaceAll('projects/covo-talk/','projects/demo-covo-40b/')),missing);
+});
 const admission=settings=>run(new Request('https://auth.internal/admission',{method:'POST',body:JSON.stringify(settings)}));
 const admissionDocs=['admission','admissionScope'].map(name=>root+'/serviceState/'+name);
 try{
@@ -47,7 +50,7 @@ try{
  const stopped={revision:2,paused:true,until:null};
  assert.equal((await admission(stopped)).status,204);
  assert.equal((await call(admissionDocs[0])).fields.until.nullValue,null);
- assert.equal(await call(admissionDocs[1],undefined,true),null);
+ assert.deepEqual((await call(admissionDocs[1])).fields,{revision:{integerValue:'2'}});
  const released={revision:3,paused:false,until:null};
  assert.equal((await admission(released)).status,204);
  assert.equal((await admission(released)).status,204);
