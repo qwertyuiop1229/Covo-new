@@ -12,7 +12,12 @@ const read=p=>readFileSync(base+p,'utf8').replaceAll('\r\n','\n');
 const files=['firestore.rules','database.rules.json','firestore.indexes.json',...['src','security-server','cloudflare-worker','public'].flatMap(dir=>readdirSync(base+dir,{recursive:true}).map(f=>dir+'/'+f.replaceAll('\\','/')).filter(f=>/\.(?:[cm]?[jt]sx?|css|webmanifest)$/.test(f)&&!/(?:node_modules|\.wrangler|\/dist\/|\.test\.|\.spec\.)/.test(f)))].sort();
 const opts=options(true,true);
 const result=await build({absWorkingDir:base,entryPoints:['next-covo/admission/start.ts'],jsx:'automatic',bundle:true,write:false,format:'esm',metafile:true,minify:true,...opts,define:{...opts.define,LOCAL:'true',TRUSTED_PIN:'""'}});
-assert.doesNotMatch(result.outputFiles[0].text,/ai-studio-applet|covo-talk\.pages\.dev|covo-security-api|ai-studio-discordui/);
+// Only the exact Pages startup literal is expected in the admitted app.
+const startup=JSON.stringify('https://covo-talk.pages.dev/_chat/startup');
+const code=result.outputFiles[0].text;
+assert.ok(code.includes(startup),'Missing Pages startup fallback');
+const unexpected=code.replaceAll(startup,'').match(/ai-studio-applet|covo-talk\.pages\.dev|covo-security-api|ai-studio-discordui/i);
+assert.ok(!unexpected,'Unexpected legacy reference: '+unexpected?.[0]);
 const included=new Set(Object.values(result.metafile.outputs).flatMap(out=>Object.entries(out.inputs).filter(([,x])=>x.bytesInOutput>0).map(([p])=>p)));
 assert.ok(included.has('src/App.tsx')&&included.has('next-covo/full-app/bridge.tsx')&&!included.has('src/hooks/useCovoSession.ts'));
 const reducer=read('src/state/covoReducer.ts').split('export type CovoAction =')[1].split('export function covoReducer')[0];
@@ -34,6 +39,7 @@ export const routes={
  SET_MESSAGES_LOADING:['bridge.tsx','data-next-loading','DM・チャンネル初回に原本の3行。低速時や全設定の比較は未了'],
  SET_REPLY_TO:['../admission/thread.tsx','SecureReplyDraft','返信先の指定と解除'],
  SET_ROOM_TYPING:['../chat-lab/friends.mjs',"call('typing'",'本文なしの入力通知'],
+ SET_USER_STATUS:['../chat-lab/live-worker.mjs','async pulsePresence(','在席状態は接続から自動更新。旧版の手動操作とは異なる'],
  TOGGLE_PIN_MESSAGE:['../chat-lab/friends.mjs',"cmd:'pin'",'個チャのピンと再読込'],
  TOGGLE_REACTION:['../chat-lab/channel-ui.mjs',"'activity':'like'",'サーバーの反応。DMはheart'],
  UPSERT_SERVER_NICKNAMES:['bridge.tsx','nicknames','別名の表示。全表示箇所の一致は未確認']
@@ -45,7 +51,7 @@ const evidence=Object.entries(routes).map(([name,entry])=>{
  assert.ok(readFileSync(new URL(file,import.meta.url),'utf8').includes(needle),name);
  return '- '+name+'　'+file+'　'+note;
 });
-const lines=['# 元Covoとの移行照合表','','## 40M-9W 直接参照のない15操作の対応箇所（静的検査）',...evidence,'',
+const lines=['# 元Covoとの移行照合表','','## 40M-9W 直接参照のない'+evidence.length+'操作の対応箇所（静的検査）',...evidence,'',
  '元のファイル、状態操作、APIの固定部分を列挙。参照はビルドまたは文字列の存在のみ。表示・保存・権限・実機の合格を意味しません。動的ルートはまとめて表示。旧コード変更時は差分を確認してから基準を更新する。','',
  ...report(actions),'## 操作（'+actions.length+'）','',...actions.map(a=>'- '+a+'　'+classify(a)),'',
  '## セキュリティAPI（'+paths.length+'）','',...audit(paths),'',

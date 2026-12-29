@@ -4,6 +4,8 @@
 
 ## 新環境 [next-covo](next-covo/)
 
+新環境とルートには、それぞれ専用の firebase.json、firestore.rules、database.rules.json があります。新環境のビルドや Firebase 操作は next-covo 内で行い、適用先を区別します。
+
 | フォルダー | 役割 |
 | --- | --- |
 | [admission](next-covo/admission/) | ログイン、申請・承認、起動、チャット画面の入口。icons は画面用アイコン |
@@ -11,7 +13,7 @@
 | [full-app/checks](next-covo/full-app/checks/) | 画面、権限、復帰、配信状態などの検証。ローカルの results は計測結果と検証入力 |
 | [chat-lab](next-covo/chat-lab/) | DM・チャンネルの通信、Worker、D1の定義、負荷計測。計測用JSONには再試験で読み込むものがある |
 | [chat-lab/checks](next-covo/chat-lab/checks/) | 通信、端末交換、切断・再接続などの検証 |
-| [chat-pages](next-covo/chat-pages/) | Pages 経由のチャット接続設定と試験。内部の site はその配信用ファイル |
+| [chat-pages](next-covo/chat-pages/) | 標準の通信先に接続できない場合の予備経路。covo-talk.pages.dev の /_chat/ から新環境のチャットWorkerへ転送。内部の site はその配信用ファイル |
 | [site](next-covo/site/) | 新環境の Hosting 用。setup.html、welcome.css、covo.png、firebase-messaging-sw.js とビルド出力が同居 |
 | chat-relay/service | ローカルに残る空の作業場所。現行のチャット処理は chat-lab にある |
 
@@ -65,6 +67,7 @@ try {
   node full-app/checks/hosting-check.mjs --local
 } finally { Pop-Location }
 npm run check:paths
+node next-covo/full-app/inventory.mjs
 ```
 
 checks 内には本番接続やテスト用アカウント作成を行うものもあります。check:paths は検証スクリプトを実行せず、相対インポートと固定のファイル参照を調べます。
