@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
 import {chromium} from 'playwright';
-import {createGate} from '../../legacy-covo/compat/scripts/pages-gate.mjs';
+import {convertLegacyInvite} from '../legacy-invite.mjs';
 import {adapted} from '../original-view.mjs';
 import {importLegacyExport} from '../import-legacy-export.ts';
 import {createLegacyArchiveTrial} from '../legacy-archive-trial.mjs';
@@ -81,20 +81,13 @@ export async function check11z({store,room,channel,legacyInvite,accounts,call,no
  try{
   const origin='http://127.0.0.1:'+server.address().port;
   const oldOrigin='https://covo-talk.pages.dev';
-  const gate=createGate({origin:oldOrigin,legacyInviteDestination:origin,files:{}});
   for(const path of ['/?invite=','/invite/']){
-   const response=await gate.fetch(new Request(oldOrigin+path+legacyInvite),{});
-   assert.equal(response.status,302);
-   assert.equal(response.headers.get('referrer-policy'),'no-referrer');
-   assert.equal(response.headers.get('cache-control'),'private, no-store');
-   const redirected=new URL(response.headers.get('location'));
+   const redirected=new URL(convertLegacyInvite(oldOrigin+path+legacyInvite,origin));
    assert.equal(redirected.origin,origin);
    assert.equal(redirected.hash,'#talk');
    assert.equal((await call('guest2','sharePreview',{code:redirected.searchParams.get('invite')})).preview.serverId,room);
   }
-  assert.equal((await gate.fetch(new Request(oldOrigin+'/invite/invalid%2Fcode'),{})).status,404);
-  assert.equal((await gate.fetch(new Request(oldOrigin+'/?invite='+legacyInvite,{method:'POST'}),{})).status,405);
-  assert.equal(await (await gate.fetch(new Request(oldOrigin+'/'),{ASSETS:{fetch:()=>new Response('public landing')}})).text(),'public landing');
+  assert.equal(convertLegacyInvite(oldOrigin+'/invite/invalid%2Fcode',origin),null);
   browser=await chromium.launch();
   const page=await browser.newPage({viewport:{width:390,height:844}});
   await page.goto(origin+'/export');
@@ -125,6 +118,6 @@ export async function check11z({store,room,channel,legacyInvite,accounts,call,no
   await page.getByRole('button',{name:'移行した履歴'}).click();
   await page.getByText('閲覧できる移行履歴はありません。').waitFor();
   assert.equal((await page.request.get(origin+'/attachment?uid=staff&post=first&file=good')).status(),404);
-  console.log('11Z: old-device export, read-only chat history, original attachment bytes and edge invite redirect passed');
+  console.log('11Z: old-device export, read-only chat history, original attachment bytes and invite URL conversion passed');
  }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}
 }

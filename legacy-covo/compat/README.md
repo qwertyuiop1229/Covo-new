@@ -1,6 +1,6 @@
 # 従来版の互換試験
 
-現行版の開発手順は [README](../../README.md) を参照してください。以下の Vite 用 dev・preview は従来版向けです。旧環境のローカル設定は firebase.compat.json に分離しました。ルートの firebase.json は現行版専用です。
+現行版の開発手順は [README](../../README.md) を参照してください。以下の Vite 用 dev:compat・preview:compat は従来版向けです。旧環境のローカル設定は firebase.compat.json に分離しました。ルートの firebase.json は現行版専用です。
 
 **公開開発バックアップ。Covo独自のコード・素材は権利留保です。** [利用条件](../../LICENSE.md)
 
@@ -23,21 +23,21 @@ Node.js 22 以降を使用します。以下のコマンドはすべてリポジ
 ```bash
 npm ci
 npm ci --prefix legacy-covo/compat/cloudflare-worker
-VITE_COVO_DEMO_ONLY=1 npm run dev
+VITE_COVO_DEMO_ONLY=1 npm run dev:compat
 ```
 
-デモでは Firebase にログインせず、サンプルデータと設定の「セキュリティセンター」を表示する。通常の開発起動は `npm run dev`。Firebase に接続して確認する場合は `firebase-applet-config.json` と Worker の設定を検証環境の値に変更する。
+デモでは Firebase にログインせず、サンプルデータと設定の「セキュリティセンター」を表示する。通常の開発起動は `npm run dev:compat`。Firebase に接続して確認する場合は `firebase-applet-config.json` と Worker の設定を検証環境の値に変更する。
 
 ## 検証
 
 ```bash
-npm run lint
-npm test
+npm run lint:compat
+npm run test:compat
 npm run build:compat
-npm run test:rules
+npm run test:compat:rules
 npx playwright install chromium firefox webkit
-npm run test:browser
-npm run test:pwa
+npm run test:compat:browser
+npm run test:compat:pwa
 ```
 
 `test:rules` はローカルの Auth・Firestore・RTDB Emulator と Java 21 以降を使用する。`firebase.emulator.json` の対象は `demo-covo-rules`。実サービスには接続しない。

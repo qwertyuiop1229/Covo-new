@@ -60,7 +60,7 @@
 | node_modules | 現行版と従来版で共有する開発用パッケージ |
 | .git・.firebase・.wrangler | Git 履歴、Firebase と Cloudflare のローカル状態 |
 
-現行版はルートで npm run build を実行します。従来版は同じ場所で npm run build:compat を実行します。
+現行版は legacy-covo なしで npm run dev、npm run build、npm test、npm run test:browser を実行できます。従来版は同じ場所で npm run build:compat を実行します。
 
 ## ローカル確認の例
 
@@ -73,6 +73,7 @@ npm run build
 node full-app/checks/hosting-check.mjs --local
 npm run check:paths
 node full-app/inventory.mjs
+node chat-lab/feature-audit.mjs
 ```
 
-checks 内には本番接続やテスト用アカウント作成を行うものもあります。check:paths は検証スクリプトを実行せず、相対インポートと固定のファイル参照を調べます。
+checks 内には本番接続やテスト用アカウント作成を行うものもあります。check:paths はビルドで検査用の CSS などを生成してから、各検証スクリプトを実行せずに相対インポートと固定のファイル参照を調べます。

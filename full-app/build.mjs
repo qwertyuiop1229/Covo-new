@@ -26,8 +26,6 @@ export function options(next,admitted=false,release=false){
  const config=release?{projectId:'covo-talk',authDomain:'covo-talk.firebaseapp.com'}:admitted?{projectId:'demo-covo-40b',apiKey:'demo-key',authDomain:'demo-covo-40b.firebaseapp.com'}:{projectId:'demo-covo-shell',apiKey:'local-only',appId:'local',authDomain:'localhost',firestoreDatabaseId:'(default)'};
  return {define:{__COVO_NEXT_PROFILE__:JSON.stringify(next),__COVO_AUTH__:JSON.stringify(config),__COVO_NAMESPACE__:release?'"covo-talk-(default)"':'"demo-covo-shell"',__COVO_DB_SCOPE__:release?'["covo-talk","(default)"]':'["demo-covo-shell","(default)"]','import.meta.env':release?'{}':'{"VITE_COVO_DEMO_ONLY":"1"}','process.env.NODE_ENV':'"production"'},
   plugins:[{name:'separate-app',setup(b){
-   b.onResolve({filter:/firebase-applet-config\.json$/},()=>({path:'config',namespace:'local'}));
-   b.onLoad({filter:/.*/,namespace:'local'},()=>({contents:JSON.stringify(config),loader:'json'}));
    b.onLoad({filter:/contactSigners\.ts$/},()=>({contents:'export const contactSigners=[]'}));
    b.onLoad({filter:/\.css$/},()=>({contents:'',loader:'empty'}));
    if(release){

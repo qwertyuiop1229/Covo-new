@@ -48,6 +48,7 @@ firebase-applet-config.json
 
 # Benchmark output, inventory snapshots, and deployment inputs kept locally.
 /chat-lab/*.json
+!/chat-lab/current-feature-baseline.json
 !/chat-lab/firebase.json
 !/chat-lab/package.json
 !/chat-lab/package-lock.json

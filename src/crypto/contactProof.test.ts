@@ -1,7 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
-import {stageSigner} from '../../legacy-covo/compat/scripts/stage-contact-signer';
 import {callCode} from './adminContact';
 import {contactBinding} from './firstContact';
 import {generateSigner,descriptor,signContact,verifyContact,checkFirst,lifetime} from './contactProof';
@@ -23,10 +21,6 @@ test('25A independent signer, scope, time, conflict, remote code and bootstrap',
   assert.equal(await check(await signContact(a,(await generateSigner()).privateKey,entry)),'unknown');
   assert.equal(await check({...proof,binding:'a'.repeat(64)}),'unknown');
   assert.notEqual(await callCode('one'),await callCode('two'));
-  const source=readFileSync('src/crypto/contactSigners.ts','utf8');
-  const raw=JSON.stringify(a);
-  assert.ok((await stageSigner(source,raw,scope,'Admin',device)).includes(a.key));
-  await assert.rejects(stageSigner(source,raw,scope,'Other',device));
   let calls=0;
   const fetch=async()=>{calls++;return proof;};
   assert.equal(await checkFirst(scope,uid,fp,fetch,[]),'unknown');

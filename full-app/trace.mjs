@@ -12,7 +12,7 @@ const opts=options(true,true,true);
 const entries=['../admission/start.ts','../chat-lab/friends.mjs','../chat-lab/live-worker.mjs','../chat-lab/private-admin.mjs'];
 const graphs=await Promise.all(entries.map(async(entry,i)=>{
  const result=await build({entryPoints:[entry],jsx:'automatic',format:'esm',bundle:true,write:false,minify:true,metafile:true,
- ...(i?{external:['./private.generated.txt']}:{...opts,define:{...opts.define,LOCAL:'false',TRUSTED_PIN:JSON.stringify(read('../admission/reviewer.pub').trim())}})});
+ ...(i?{external:['./private.generated.txt','./ui.generated.json']}:{...opts,define:{...opts.define,LOCAL:'false',TRUSTED_PIN:JSON.stringify(read('../admission/reviewer.pub').trim())}})});
  return new Set(Object.entries(Object.values(result.metafile.outputs)[0].inputs).filter(([,x])=>x.bytesInOutput).map(([p])=>resolve(p)));
 }));
 const lines=['# 40M-10M 操作と配信先の照合','','実際の出力に含まれるモジュールと処理の位置。全分岐の動作保証ではありません。','','| 操作・旧経路 | 新環境の出力 | 対応位置 | 確認範囲と残り |','|---|---|---|---|'];
@@ -48,8 +48,7 @@ console.log('direct',direct.length,'indirect',Object.values(routes).filter(Boole
 assert.equal(direct.length,35);
 lines.push('','## 管理対象を指定する旧APIの内訳','','| 旧URLの分岐 | Workerの処理 |','|---|---|');
 for(const [legacy,cmd] of Object.entries({platformServerRoute:'serverEdit',platformAdminRoute:'serverAdmin',deletionRoute:'serverDelete',grantRoute:'grants'})){
- const old=read('../legacy-covo/compat/security-server/http.ts').split('\n').find(line=>line.includes('const '+legacy+' ='));
- assert.ok(old&&read('../chat-lab/live-worker.mjs').includes("'"+cmd+"'"),legacy);
+ assert.ok(read('../chat-lab/live-worker.mjs').includes("'"+cmd+"'"),legacy);
  lines.push('| '+legacy+' | '+cmd+' |');
 }
 lines.push('','## ブラウザーで確認した範囲','','- フレンドの接続、入力中、同時送信、通信復帰、DMピン留めの再読込、サーバー既読、非公開チャンネルの権限解除、サーバー削除。','- 登録承認、回復コード、管理者による端末承認、復元後の個チャ・一般チャンネルでの往復。','- 通報、制限、監査ログ、運営権限の付与と解除、診断、削除中断と再開。通知は模擬登録、Chromiumでの模擬受信、クリック先8条件（遅延時の識別子を含む）。自動ロック1分の前後を時刻模擬で確認。手動ロックで2タブの会話を閉じ、再認証で再開。','- チャット画面の比較は375pxと1280pxで2種類の表示。読込中の表示、全ニックネーム表示、端末固有操作や旧APIの全入力の同等性は未確認。');

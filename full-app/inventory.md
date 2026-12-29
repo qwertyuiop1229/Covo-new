@@ -18,7 +18,7 @@
 - TOGGLE_REACTION　../chat-lab/channel-ui.mjs　サーバーの反応。DMはheart
 - UPSERT_SERVER_NICKNAMES　bridge.tsx　別名の表示。全表示箇所の一致は未確認
 
-元のファイル、状態操作、APIの固定部分を列挙。参照はビルドまたは文字列の存在のみ。表示・保存・権限・実機の合格を意味しません。動的ルートはまとめて表示。旧コード変更時は差分を確認してから基準を更新する。
+現行設定・共通ファイル、状態操作、APIの固定部分を列挙。参照はビルドまたは文字列の存在のみ。表示・保存・権限・実機の合格を意味しません。動的ルートはまとめて表示。現行コード変更時は差分を確認してから基準を更新する。
 
 ## 40M-10L 再照合（旧51操作）
 元コードの各ファイルで最初の文字列参照を記載。部分は実装の一部が存在することを示し、通し試験の合格数ではない。
@@ -186,42 +186,12 @@
 - /security/v1/session/resume　部分対応　friends.mjs　再接続。旧APIの再開条件とは異なる
 - /security/v1/session/revoke　部分対応　control.mjs　D1で即時遮断、次の起動で未完の切断を再実行。非公開WorkerのREST経路を追加。本番認証は未確認
 
-## 元ファイル（229）
+## 現行設定・共通ファイル（200）
 
-- legacy-covo/compat/cloudflare-worker/src/index.ts　個別確認　16da4347f17f0820
-- legacy-covo/compat/config/firebase/compat/database.rules.json　個別確認　fe6322120a1dbeb4
-- legacy-covo/compat/config/firebase/compat/firestore.indexes.json　個別確認　e07a57cae3eadaab
-- legacy-covo/compat/config/firebase/compat/firestore.rules　個別確認　46a6e097bb1cc0d9
-- legacy-covo/compat/security-server/accountAccess.ts　個別確認　0ecc33083090984f
-- legacy-covo/compat/security-server/accountDeletion.ts　個別確認　75fe459039765ffe
-- legacy-covo/compat/security-server/attachments.ts　個別確認　4b15dfee6011dd81
-- legacy-covo/compat/security-server/diagnosticInbox.ts　個別確認　8987d62cde7ff12c
-- legacy-covo/compat/security-server/historyRetention.ts　個別確認　e156870784bf06e7
-- legacy-covo/compat/security-server/http.ts　個別確認　1912a1134bbac279
-- legacy-covo/compat/security-server/index.ts　個別確認　1792e400829322f2
-- legacy-covo/compat/security-server/legacyServerData.ts　個別確認　f937a66889c07ef8
-- legacy-covo/compat/security-server/lifecycle.ts　個別確認　22e1d2e843e99370
-- legacy-covo/compat/security-server/linkedDirectory.ts　個別確認　276a4626cc5dda70
-- legacy-covo/compat/security-server/mlsGroups.ts　個別確認　6fec65ba842db1bd
-- legacy-covo/compat/security-server/nodeServer.ts　個別確認　0691b01ef5f5ec11
-- legacy-covo/compat/security-server/platformAdmin.ts　個別確認　678c143b44406eb0
-- legacy-covo/compat/security-server/platformAudit.ts　個別確認　fae8a42143fb2e33
-- legacy-covo/compat/security-server/platformDiagnostics.ts　個別確認　b0c80a09a2b0c373
-- legacy-covo/compat/security-server/platformServer.ts　個別確認　b80130d46d34ebb9
-- legacy-covo/compat/security-server/platformServerAdministration.ts　個別確認　3f02d909cc88a162
-- legacy-covo/compat/security-server/platformServerDeletion.ts　個別確認　92720ac812c79265
-- legacy-covo/compat/security-server/platformStorage.ts　個別確認　b243e71d783da4e5
-- legacy-covo/compat/security-server/presenceAccess.ts　個別確認　4c976dfb4d8570ab
-- legacy-covo/compat/security-server/push.ts　個別確認　110ccea2d3b7028f
-- legacy-covo/compat/security-server/recoverySupport.ts　個別確認　ee9485a209cdd233
-- legacy-covo/compat/security-server/registrationReceipt.ts　個別確認　c98c2f3c7f0bcb33
-- legacy-covo/compat/security-server/reports.ts　個別確認　e779770ea1ff472c
-- legacy-covo/compat/security-server/requestLimits.ts　個別確認　2abf83fe7dcdd65b
-- legacy-covo/compat/security-server/restStore.ts　個別確認　4e84f94dc9b10bfd
-- legacy-covo/compat/security-server/serverAdmin.ts　個別確認　228723cfa9cd7a6c
-- legacy-covo/compat/security-server/serviceOperations.ts　個別確認　f4b3cccdb108372f
-- legacy-covo/compat/security-server/store.ts　個別確認　58ddcad48d23b1d4
-- legacy-covo/compat/security-server/worker.ts　個別確認　f41d61128d0fe4a6
+- admission/firestore.indexes.json　個別確認　8b216321c38b2fb5
+- admission/firestore.rules　個別確認　94e278432f444c9d
+- database.rules.json　個別確認　a3e7169cd0db5f07
+- firebase.json　個別確認　e098a29ff837694f
 - public/push-sw.js　個別確認　b5b10230dd041bb4
 - src/App.tsx　出力あり　e3576b8f9cbffffa
 - src/authClient.ts　出力あり　4587158874ba45f5
@@ -320,6 +290,7 @@
 - src/crypto/inviteEnrollment.ts　個別確認　6a2e0f764760f2fd
 - src/crypto/legacyChannelExport.ts　出力あり　f2f188fcacfeaba7
 - src/crypto/linkedDm.ts　出力あり　40510772599f217f
+- src/crypto/mlsBoundary.fixture.ts　個別確認　e59560367cb0a7f3
 - src/crypto/mlsCiphersuite.ts　出力あり　772c004eb9087ef8
 - src/crypto/mlsGroup.ts　出力あり　0d79319f6d26a836
 - src/crypto/mlsRoomClient.ts　出力あり　82904461b432ef93
@@ -331,7 +302,7 @@
 - src/crypto/verifiedPeers.ts　出力あり　5ae2664cb2d56ffe
 - src/data/defaultAppSettings.ts　出力あり　e0073c02b9b8c42e
 - src/data/initialData.ts　出力あり　d3e72455514fd61e
-- src/firebase.ts　個別確認　5a9d41cacd3f18a4
+- src/firebase.ts　個別確認　ac82dfe89bda701c
 - src/forms.css　個別確認　9288d6b03d1770de
 - src/hooks/useAttachmentComposer.ts　出力あり　30906f416d830b8f
 - src/hooks/useAttachmentPreviewCache.ts　出力あり　492a52501df91629

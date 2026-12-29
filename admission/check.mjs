@@ -6,7 +6,7 @@ import {friendsHost} from '../chat-lab/friends-host.mjs';
 const interactive=process.env.COVO_TRY==='1';
 const direct=interactive||process.env.COVO_DIRECT==='1';
 let friends,liveTest,liveRequests=0;
-const liveRoute=process.env.COVO_LIVE_CHECK==='yes'&&direct&&!interactive;
+const liveRoute=process.env.COVO_LIVE_CHECK==='yes'&&direct;
 import {labHost} from '../chat-lab/admitted-test.mjs';
 import {verifySetup} from './verify-setup.mjs';
 import {build} from 'esbuild';
@@ -31,7 +31,7 @@ async function account(email){
 }
 const env=await initializeTestEnvironment({projectId});
 const full=process.env.COVO_FULL==='1';
-if(full)assert.ok(direct&&!interactive&&!process.env.COVO_REMOTE);
+if(full)assert.ok(direct&&(!interactive||liveRoute)&&!process.env.COVO_REMOTE);
 const shell=full?await import('../full-app/build.mjs'):null;
 const opts=shell?.options(true,true);
 const css=full?shell.shadowStyles(await shell.styles())+
@@ -74,7 +74,8 @@ await new Promise(done=>server.listen(0,'127.0.0.1',done));
 const origin='http://127.0.0.1:'+server.address().port;
 const host=direct?friends=await friendsHost(origin,()=>activePin):await labHost(env,origin);
 let activePin;
-const browser=await chromium.launch({headless:!interactive});
+const smoke=interactive&&full&&process.env.COVO_DEV_SMOKE==='1';
+const browser=await chromium.launch({headless:!interactive||smoke});
 const ipadStartup=process.env.COVO_IPAD_APPROVAL==='1';
 const ipad=ipadStartup||process.env.COVO_PAIR_WEBKIT==='1'?await webkit.launch():null;
 const bad=[],pages=[];
@@ -357,7 +358,11 @@ walkthrough: try{
  const mail=await open(interactive?720:320,ipadStartup),g=await open(interactive?720:390);
  if(interactive){
   console.log('ローカル体験版。テスト用アカウントだけでお試しください。管理者画面で一覧を更新し、申請を承認してください。管理者画面を閉じると終了します。');
-  await reviewer.waitForEvent('close',{timeout:0});
+  if(smoke){
+   await Promise.all([see(mail,'ログイン'),see(g,'ログイン')]);
+   assert.ok(!reviewer.isClosed());
+   console.log('Local preview ready');
+  }else await reviewer.waitForEvent('close',{timeout:0});
  }else{
  const email='member@example.com';
  await password(mail,email);await see(mail,'メールアドレスの確認待ち');

@@ -11,12 +11,20 @@
 ```powershell
 npm ci
 npm ci --prefix chat-lab
+npm run lint
+npm test
 npm run build
 node build-setup.mjs --full --check
 npm run check:paths
 ```
 
-現行版のローカル操作試験は下の「ローカルでの通信量の再計測」を参照してください。`npm run dev`、`npm run preview`、`npm run build:compat` は従来版の Vite 用です。従来版の設定や検証ツールは legacy-covo/compat 内に置きます。
+現行版は legacy-covo を置かずに開発・検証・公開準備ができます。Node.js 24.12 以降、Java、Firebase CLI（firebase.cmd）、Playwright の Chromium を用意してください。既存の依存バージョンで npm ci を再現するため、プロジェクトの .npmrc で peer 依存の自動解決を無効にしています。
+
+- `npm run dev` はビルド後にローカルの Firebase エミュレーターと模擬チャットを起動します。管理画面を閉じると終了します。変更後は再起動してください。
+- `npm run preview` はビルド工程を省いて同じローカル環境を開きます。公開用の画面はビルド後に `node full-app/checks/hosting-check.mjs --local` で検証します。
+- `npm run test:preview` は画面起動、`npm run test:browser` はログインから会話までを自動確認します。エミュレーターを使う試験は順番に実行します。
+- `./publish.ps1` は引数なしで公開前試験と Worker のドライランを実行します。実際の公開には別途、権限・本番設定・リリース条件の確認が必要です。
+- 従来版のコマンドは `npm run dev:compat`、`npm run test:compat` などに分離しました。従来の個別試験は test:rules → test:compat:rules のように読み替えてください。
 
 検証は各領域の直下で実行します。たとえば chat-lab に移動してから `node --import tsx checks/channel-check.mjs` を実行します。
 

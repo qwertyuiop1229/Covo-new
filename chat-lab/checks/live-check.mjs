@@ -82,6 +82,7 @@ export async function testLive(origin,pin,protectedUi){
  const measured=measure&&process.env.COVO_SQL_TRACE?localWorker.replace('reads:0,writes:0,statements:0','tables:{},reads:0,writes:0,statements:0'):localWorker;
  const script=(await build({stdin:{contents:loadSecret?instrumentLoadWorker(worker,loadSecret):measured,resolveDir:dir},bundle:true,format:'esm',write:false,plugins:[{name:'local',setup(b){
   b.onLoad({filter:/gate\.ts$/},()=>({contents:measuredGate,loader:'ts',resolveDir:process.cwd()}));
+  b.onResolve({filter:/private\.generated\.txt$/},()=>({path:dir+'/private.generated.txt'}));
   b.onLoad({filter:/private\.generated\.txt$/},()=>({contents:code,loader:'text'}));
   b.onLoad({filter:/ui\.generated\.json$/},()=>({contents:JSON.stringify(protectedUi??{}),loader:'json'}));
   b.onResolve({filter:/ui\.generated\.json$/},a=>({path:dir+'/ui.generated.json'}));

@@ -12,13 +12,8 @@ assert.equal(firebase.hosting.public, 'site');
 assert.equal(firebase.firestore.rules, 'admission/firestore.rules');
 assert.equal(firebase.firestore.indexes, 'admission/firestore.indexes.json');
 assert.equal(firebase.database.rules, 'database.rules.json');
-for (const file of ['firebase.json', 'firebase.emulator.json', 'firebase.emulator.rollout.json']) {
-  const base = file === 'firebase.json' ? root : join(root, 'legacy-covo/compat');
-  const config = JSON.parse(await readFile(join(base, file), 'utf8'));
-  for (const path of [config.firestore.rules, config.firestore.indexes, config.database.rules]) {
-    if (file !== 'firebase.json') assert.ok(path.startsWith('config/firebase/compat/'), file);
-    await access(join(base, path));
-  }
+for (const path of [firebase.firestore.rules, firebase.firestore.indexes, firebase.database.rules]) {
+  await access(join(root, path));
 }
 const entryPoints = [];
 for (const area of ['chat-lab', 'full-app']) {
@@ -30,11 +25,6 @@ for (const area of ['chat-lab', 'full-app']) {
     entryPoints.push(entry);
     const source = await readFile(entry, 'utf8');
     for (const [, ref] of source.matchAll(/new URL\(['"]([^'"]+)['"],\s*import\.meta\.url\)/g)) {
-      // Only an explicit read of the old environment needs its private config.
-      if (name === '11x-legacy-check.mjs' && ref === '../../legacy-covo/compat/firebase-applet-config.json') {
-        await access(join(root, 'legacy-covo/compat/firebase-applet-config.example.json'));
-        continue;
-      }
       const target = new URL(ref, pathToFileURL(entry));
       if (target.protocol === 'file:') await access(target);
     }

@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {isolated} from '../../chat-lab/fixture.mjs';
-import {importLegacyServer} from '../import-legacy-server.mjs';
-import {matchLegacyAccounts} from '../legacy-identity.mjs';
-import {dispatch} from '../../chat-lab/direct-core.mjs';
+import {isolated} from '../../../chat-lab/fixture.mjs';
+import {importLegacyServer} from '../../../full-app/import-legacy-server.mjs';
+import {matchLegacyAccounts} from '../../../full-app/legacy-identity.mjs';
+import {dispatch} from '../../../chat-lab/direct-core.mjs';
 
 assert.ok(process.argv.includes('--read-legacy'), 'Explicit read-only legacy check required');
 const require=createRequire(import.meta.url);
@@ -14,7 +14,7 @@ const cli=join(process.env.LOCALAPPDATA,'Covo-dev-tools/firebase-cli/node_module
 const {requireAuth}=require(join(cli,'requireAuth.js'));
 const {getProjectDefaultAccount}=require(join(cli,'auth.js'));
 const {Client}=require(join(cli,'apiv2.js'));
-const config=JSON.parse(readFileSync(new URL('../../legacy-covo/compat/firebase-applet-config.json',import.meta.url),'utf8'));
+const config=JSON.parse(readFileSync(new URL('../firebase-applet-config.json',import.meta.url),'utf8'));
 assert.equal(config.projectId,'ai-studio-applet-webapp-8c740');
 assert.equal(config.firestoreDatabaseId,'ai-studio-discordui-86fae2cd-ecdb-4bb4-ba5f-7e2fdb6b3ff1');
 await requireAuth({project:config.projectId,...getProjectDefaultAccount(process.cwd())});
@@ -90,7 +90,7 @@ if(process.argv.includes('--account-and-history')){
 const originalUids=new Set([server.ownerId,...members.map(m=>m.uid),...bans.map(b=>b.uid??b.id),...audit.map(a=>a.actorId),...invites.map(i=>i.createdBy),...events.map(e=>e.createdBy)]);
 const accounts=new Map([...originalUids].map((uid,i)=>[uid,'trial'+i]));
 await isolated(async store=>{
- const file=name=>readFileSync(new URL('../../chat-lab/'+name+'.sql',import.meta.url),'utf8').replace(/^--.*$/gm,'');
+ const file=name=>readFileSync(new URL('../../../chat-lab/'+name+'.sql',import.meta.url),'utf8').replace(/^--.*$/gm,'');
  const schema=file('direct').slice(file('direct').indexOf('CREATE TABLE handles'))+'\n'+file('guild');
  for(const stmt of schema.split(/;\s*(?=ALTER |CREATE |$)/).filter(x=>x.trim()))await store.run(stmt);
  for(const uid of accounts.values()){

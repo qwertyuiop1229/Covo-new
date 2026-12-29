@@ -12,7 +12,7 @@ import {
 } from './rtdbModel';
 import type { Channel } from '../types/covo';
 
-const rtdbRulesRaw = fs.readFileSync(path.resolve(process.cwd(), 'legacy-covo/compat/config/firebase/compat/database.rules.json'), 'utf8');
+const rtdbRulesRaw = fs.readFileSync(path.resolve(process.cwd(), 'database.rules.json'), 'utf8');
 const rtdbRules = JSON.parse(rtdbRulesRaw) as {
   rules: Record<string, unknown>;
 };
@@ -86,8 +86,8 @@ test('parseRtdbReadState and applyChannelReadState track unread vs muted vs acti
   assert.equal(updated.find((c) => c.id === 'ch_muted')?.unread, false);
 });
 
-test('Phase 0 denies legacy RTDB access without child permissions', () => {
+test('Current RTDB denies all access', () => {
   assert.equal(rtdbRules.rules['.read'], false);
   assert.equal(rtdbRules.rules['.write'], false);
-  assert.deepEqual(Object.keys(rtdbRules.rules).filter(key => !key.startsWith('.')), ['presenceV2']);
+  assert.deepEqual(Object.keys(rtdbRules.rules).filter(key => !key.startsWith('.')), []);
 });

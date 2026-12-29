@@ -1,7 +1,11 @@
 import { auth, googleProvider } from './authClient';
 import type { Database } from 'firebase/database';
 import { getFirestore } from 'firebase/firestore';
-import firebaseConfig from '../legacy-covo/compat/firebase-applet-config.json';
+declare const __COVO_DB_SCOPE__: [string, string];
+const firebaseConfig = {
+  projectId: auth.app.options.projectId!,
+  firestoreDatabaseId: typeof __COVO_DB_SCOPE__ === 'undefined' ? '(default)' : __COVO_DB_SCOPE__[1],
+};
 import { recordFirestoreDiagnostic } from './security/diagnostics';
 
 export const db = getFirestore(auth.app, firebaseConfig.firestoreDatabaseId);

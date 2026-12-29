@@ -21,15 +21,3 @@ test('24E QR is scoped to the admitted UID and environment and yields the same r
   await Promise.all(invalid.map(p=>assert.rejects(p)));
   console.log('24E payload bytes',code.length,JSON.stringify(request).length,JSON.stringify({checked:true,at:now}).length);
 });
-
-test('24E release staging accepts only a recent, bounded contact, never executable data',async()=>{
-  const {stage}=await import('../../legacy-covo/compat/scripts/stage-contact');
-  const {verifiedPeers}=await import('./verifiedPeers');
-  const source='export const verifiedPeers: X[]='+JSON.stringify(verifiedPeers)+';';
-  const entry={id:'d'.repeat(64),binding:'e'.repeat(64),issued:100000};
-  assert.ok(stage(source,JSON.stringify(entry),100001).includes(entry.id));
-  assert.throws(()=>stage(source,JSON.stringify(entry),400000));
-  assert.throws(()=>stage(source,JSON.stringify({...entry,extra:'bad'}),100001));
-  assert.throws(()=>stage(source,JSON.stringify({...entry,binding:'invalid'}),100001));
-  assert.throws(()=>stage('broken',JSON.stringify(entry),100001));
-});
