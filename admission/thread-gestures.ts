@@ -49,7 +49,7 @@ export function useThreadDay(scroll:RefObject<HTMLDivElement|null>,room:string){
   const viewport=scroll.current,header=chip.current;
   const pill=header?.querySelector('span');
   if(!viewport||!header||!pill)return;
-  let frame=0,timer=0;
+  let timer=0;
   let lastScrollTop=Math.max(0,viewport.scrollTop);
   let scrollIntentUntil=0;
   let docked:Element|null=null;
@@ -65,7 +65,6 @@ export function useThreadDay(scroll:RefObject<HTMLDivElement|null>,room:string){
    dock(null);
   };
   const update=()=>{
-   frame=0;
    window.clearTimeout(timer);
    const viewportRect=viewport.getBoundingClientRect();
    const anchor=header.getBoundingClientRect();
@@ -87,7 +86,9 @@ export function useThreadDay(scroll:RefObject<HTMLDivElement|null>,room:string){
    const center=dividerBounds?(dividerBounds.left+dividerBounds.right)/2:
     viewportRect.left+viewport.clientLeft+viewport.clientWidth/2;
    const centerShift=center-(anchor.left+anchor.right)/2;
-   const offset=next?Math.min(0,next.top-pinTop-pill.getBoundingClientRect().height):0;
+   // The recording shows a 50px pitch for a 35px pill during the push.
+   const pitch=next?next.height*50/35:0;
+   const offset=next?Math.min(0,next.top-pinTop-pitch):0;
    header.style.setProperty('--covo-day-center-shift',centerShift+'px');
    header.style.setProperty('--covo-day-offset',offset+'px');
    const label=dayLabel(day);
@@ -95,7 +96,7 @@ export function useThreadDay(scroll:RefObject<HTMLDivElement|null>,room:string){
    dock(currentBounds&&currentBounds.bottom>pinTop?current:null);
    header.toggleAttribute('data-day-handoff',!!docked);
    header.setAttribute('data-visible','');
-   timer=window.setTimeout(hide,800);
+   timer=window.setTimeout(hide,350);
   };
   const markScrollIntent=()=>{scrollIntentUntil=performance.now()+700};
   const scrollKey=(event:KeyboardEvent)=>{
@@ -108,7 +109,8 @@ export function useThreadDay(scroll:RefObject<HTMLDivElement|null>,room:string){
    const now=performance.now();
    if(now>scrollIntentUntil)return;
    scrollIntentUntil=Math.max(scrollIntentUntil,now+250);
-   if(!frame)frame=requestAnimationFrame(update);
+   // Scroll events run before paint. An extra frame leaves the old date behind.
+   update();
   };
   viewport.addEventListener('scroll',schedule,{passive:true});
   for(const event of ['wheel','touchmove','pointerdown'])viewport.addEventListener(event,markScrollIntent,{passive:true});
@@ -118,7 +120,6 @@ export function useThreadDay(scroll:RefObject<HTMLDivElement|null>,room:string){
    viewport.removeEventListener('scroll',schedule);
    for(const event of ['wheel','touchmove','pointerdown'])viewport.removeEventListener(event,markScrollIntent);
    viewport.removeEventListener('keydown',scrollKey);
-   cancelAnimationFrame(frame);
    window.clearTimeout(timer);
   };
  },[scroll,today,room]);

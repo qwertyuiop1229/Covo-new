@@ -404,8 +404,8 @@ button.covo-reply-reference:focus-visible { outline:2px solid var(--dc-text-link
 }
 .covo-day-divider [data-day-docked] { visibility:hidden; }
 .covo-scroll-day-track { position:absolute; inset:0; overflow:hidden; z-index:2; pointer-events:none; }
-.covo-scroll-day { position:absolute; inset:6px 0 auto; display:flex; justify-content:center;
- opacity:0; transition:opacity 180ms ease; }
+.covo-scroll-day { position:absolute; inset:2px 0 auto; display:flex; justify-content:center;
+ opacity:0; transition:opacity 150ms linear; }
 .covo-scroll-day[data-visible] { opacity:1; transition-duration:80ms; }
 .covo-scroll-day[data-day-handoff] { transition:none; }
 .covo-scroll-day span { translate:var(--covo-day-center-shift,0px) var(--covo-day-offset,0px); }

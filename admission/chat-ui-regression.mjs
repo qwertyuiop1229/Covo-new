@@ -755,18 +755,20 @@ for(const engine of [chromium,webkit]){
      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
      const incoming=day.getBoundingClientRect(),floating=header.firstElementChild.getBoundingClientRect();
      return {text:header.textContent,center:(incoming.left+incoming.right-floating.left-floating.right)/2,
-      gap:incoming.top-floating.bottom,docked:day.hasAttribute('data-day-docked')};
+      gap:incoming.top-floating.bottom,height:incoming.height,docked:day.hasAttribute('data-day-docked')};
     },gap);
-    const approaching=await handoff(10);
+    const beforePush=await handoff(48);
+    assert.ok(beforePush.gap>beforePush.height*0.4);
+    const approaching=await handoff(25);
     assert.equal(approaching.text,'昨日');
     assert.ok(Math.abs(approaching.center)<=1,JSON.stringify(approaching));
-    assert.ok(Math.abs(approaching.gap)<=1,JSON.stringify(approaching));
+    assert.ok(Math.abs(approaching.gap-approaching.height*3/7)<=1,JSON.stringify(approaching));
     const crossed=await handoff(-4);
     assert.equal(crossed.text,'今日');
     assert.ok(crossed.docked&&Math.abs(crossed.center)<=1,JSON.stringify(crossed));
     const reversed=await handoff(10);
     assert.equal(reversed.text,'昨日');
-    assert.ok(!reversed.docked&&Math.abs(reversed.gap)<=1,JSON.stringify(reversed));
+    assert.ok(!reversed.docked&&Math.abs(reversed.gap-reversed.height*3/7)<=1,JSON.stringify(reversed));
     await getDay(15,days[1]);
    }
    await page.locator('.covo-scroll-day[data-visible]').waitFor({state:'detached'});
