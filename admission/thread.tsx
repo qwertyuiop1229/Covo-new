@@ -480,6 +480,11 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
    }
   });
  }
+ function chooseSticker(value:string){
+  if(value===sticker)sendSticker();
+  else setSticker(value);
+  focusChatComposer(input.current);
+ }
  function sendSticker(){
   if(!sticker||m.locked||busy)return;
   warn('');sendText(sticker,undefined,true);setSticker(undefined);
@@ -631,7 +636,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
     const authorId=r.mine?m.uid:r.actor??(m.direct?m.peer?.uid:undefined);
     const roleColor=authorId&&!m.direct?m.nameColors?.[authorId]:undefined;
     const nameColor=displayRoleColor(roleColor);
-    const displayName=r.name;
+    const displayName=m.direct&&!r.mine?author.displayName:r.name;
     const image=!!r.open&&attachmentPreviewType(r.body)?.kind==='image';
     const showProfile=(event:React.MouseEvent<HTMLButtonElement>)=>{
      event.currentTarget.dispatchEvent(new CustomEvent('covo-thread-profile',{bubbles:true,composed:true,
@@ -644,7 +649,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
       {avatarControl}
       <div className="min-w-0 flex-1 covo-attachment-album">{r.album.map(file=>renderRow(file,true))}</div>
      </div>:<>
-      <p className="text-sm font-semibold" style={{color:nameColor}}><ChatEmojiText text={displayName} inline/></p>
+      {(!m.direct||prefs.appSettings.bubbleMessageMode)&&<p className="text-sm font-semibold" style={{color:nameColor}}><ChatEmojiText text={displayName} inline/></p>}
       <div className="covo-attachment-album">{r.album.map(file=>renderRow(file,true))}</div>
      </>}
     </div>;
@@ -652,7 +657,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
      {tile?<span hidden/>:<span className="covo-thread-avatar">{avatarControl}</span>}
      {quote&&<div className="covo-thread-quote">{quote}</div>}
      <div className="min-w-0 flex-1" style={tile?{width:"100%",maxWidth:"100%"}:undefined}>
-      {(!m.direct||r.mine)&&!tile&&!grouped&&<header className="covo-message-heading">
+      {(!m.direct||(!prefs.appSettings.bubbleMessageMode&&!r.mine))&&!tile&&!grouped&&<header className="covo-message-heading">
        {authorId?<button type="button" className="covo-message-author covo-thread-author-trigger text-sm font-semibold" style={{color:nameColor}} onClick={showProfile}><ChatEmojiText text={displayName} inline/></button>
         :<span className="covo-message-author text-sm font-semibold"><ChatEmojiText text={displayName} inline/></span>}
       </header>}
@@ -730,11 +735,14 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
    {showTimeline&&<ChatTimeline lines={display} older={m.older} historyComplete={!m.waiting&&!m.decryptFailed&&!m.retry} scroll={scroll} handle={timeline} prefix="next-" initialReadThrough={openingRead.current} roomKey={JSON.stringify([m.uid,m.room])} own={r=>r.mine} render={(r,index)=>{
     const before=display[index-1],after=display[index+1];
     const day=messageDay(r.posted);
-    const same=(other:Row|undefined)=>!!other&&!!r.posted&&messageDay(other.posted)===day&&other.mine===r.mine&&(m.direct||(other.actor??other.name)===(r.actor??r.name))&&!other.album&&!r.album&&messageTime(other.posted)===messageTime(r.posted);
-    return <div className="covo-thread-entry" data-own-continuation={r.mine&&!!after&&after.mine&&!!day&&messageDay(after.posted)===day&&Math.abs((after.posted??0)-(r.posted??0))<=300&&!after.reply||undefined} data-message-day={day||undefined}>
+    const same=(other:Row|undefined)=>!!other&&!!r.posted&&messageDay(other.posted)===day&&other.mine===r.mine&&
+     (m.direct||(other.actor??other.name)===(r.actor??r.name))&&!other.album&&!r.album&&messageTime(other.posted)===messageTime(r.posted);
+    const ownContinuation=r.mine&&after?.mine&&!!day&&messageDay(after.posted)===day&&Math.abs((after.posted??0)-(r.posted??0))<=300;
+    const continuation=!after?.reply&&!after?.gap&&(ownContinuation?'own':same(after)?'peer':undefined);
+    return <div className="covo-thread-entry" data-continuation={continuation||undefined} data-message-day={day||undefined}>
      {r.gap&&<HistoryGap key={r.gap.cursor} page={r.gap}/>}
      {day&&day!==messageDay(before?.posted)&&<div className="covo-day-divider"><span>{dayLabel(day)}</span></div>}
-     {renderRow(r,false,same(before)&&!r.reply)}
+     {renderRow(r,false,same(before)&&!r.reply&&!r.gap)}
     </div>;
    }}/> }
    </List>
@@ -765,8 +773,8 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
    <AttachmentBatchDraft draft={batch} disabled={disabled}/>
    <AttachmentBatchPicker draft={batch} disabled={disabled||m.waiting}/>
    <EmojiComposer expressionScope={scope} ref={input} setValue={setDraft} rows={1} enterKeyHint={prefs.appSettings.enterToSend?"send":"enter"} aria-label={m.direct?'メッセージ':'一般のメッセージ'} className="covo-field covo-message-input min-w-0 flex-1" maxLength={reply||files.length?1900:2000}
-    onKeyDown={e=>submitOnComposerEnter(e,prefs.appSettings.enterToSend)} value={draft} onChange={e=>setDraft(e.target.value)} disabled={disabled} placeholder={destination ? `${destination} にメッセージ` : 'メッセージを入力'}/>
-   <ChatEmojiPicker expressionScope={scope} disabled={disabled} onSticker={setSticker} onEmoji={value=>!!input.current&&insertChatEmoji(input.current,value)}/>
+    onKeyDown={e=>submitOnComposerEnter(e,prefs.appSettings.enterToSend||!!sticker)} value={draft} onChange={e=>setDraft(e.target.value)} disabled={disabled} placeholder={destination ? `${destination} にメッセージ` : 'メッセージを入力'}/>
+   <ChatEmojiPicker expressionScope={scope} disabled={disabled} onSticker={chooseSticker} selectedSticker={sticker??null} onEmoji={value=>!!input.current&&insertChatEmoji(input.current,value)}/>
    <button className="covo-primary covo-send" aria-label="送信" disabled={disabled||(!files.length&&!draft.trim()&&!sticker&&!m.waiting)||!!reply&&!target}><Send size={17}/></button>
   </form>}
   </main>

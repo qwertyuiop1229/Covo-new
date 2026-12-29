@@ -379,12 +379,13 @@ export function focusChatComposer(input: HTMLTextAreaElement | null) {
   (input?.parentElement?.querySelector<HTMLElement>('[data-covo-rich-draft]') ?? input)?.focus();
 }
 
-export function ChatEmojiPicker({ disabled, onEmoji, onSticker, expressionScope, emojiOnly }: {
+export function ChatEmojiPicker({ disabled, onEmoji, onSticker, expressionScope, emojiOnly, selectedSticker }: {
   disabled?: boolean;
   expressionScope?: ExpressionScope;
   emojiOnly?: boolean;
   onEmoji: (value: string) => boolean;
   onSticker: (value: string) => void;
+  selectedSticker?: string | null;
 }) {
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
@@ -497,18 +498,30 @@ export function ChatEmojiPicker({ disabled, onEmoji, onSticker, expressionScope,
     recent.current[kind] = [value, ...recent.current[kind].filter(item => item !== value)].slice(0, 16);
   }
 
+  function composerTarget(target: EventTarget) {
+    return selectedSticker !== undefined && mode === 'sticker' && target instanceof HTMLElement &&
+      target.matches('[data-covo-rich-draft], .covo-message-input') &&
+      target.closest('form') === root.current?.closest('form');
+  }
+
   useEffect(() => {
     if (!mode) return;
-    function dismiss(event: PointerEvent) {
-      if (event.target instanceof Node && !event.composedPath().includes(root.current!)) {
-        setMode(null);
-        setQuery('');
-        setFeedback('');
-      }
+    function dismiss(event: Event) {
+      const path = event.composedPath();
+      if (root.current && !path.includes(root.current) && !path.some(composerTarget)) close(false);
+    }
+    function escapeComposer(event: globalThis.KeyboardEvent) {
+      if (event.key === 'Escape' && !event.isComposing && event.composedPath().some(composerTarget)) close(false);
     }
     document.addEventListener('pointerdown', dismiss);
-    return () => document.removeEventListener('pointerdown', dismiss);
-  }, [mode]);
+    document.addEventListener('focusin', dismiss);
+    document.addEventListener('keydown', escapeComposer);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss);
+      document.removeEventListener('focusin', dismiss);
+      document.removeEventListener('keydown', escapeComposer);
+    };
+  }, [mode, selectedSticker !== undefined]);
 
   function close(restoreFocus = true) {
     setMode(null);
@@ -541,7 +554,7 @@ export function ChatEmojiPicker({ disabled, onEmoji, onSticker, expressionScope,
 
   return (
     <div ref={root} onBlur={(event) => {
-      if (mode && event.relatedTarget instanceof Node && !root.current?.contains(event.relatedTarget)) close(false);
+      if (mode && event.relatedTarget instanceof Node && !root.current?.contains(event.relatedTarget) && !composerTarget(event.relatedTarget)) close(false);
     }}>
       <button ref={toggle} type="button" className="covo-icon" disabled={disabled} aria-label="絵文字とスタンプ"
         aria-expanded={Boolean(mode)} aria-controls={mode ? id : undefined}
@@ -576,12 +589,14 @@ export function ChatEmojiPicker({ disabled, onEmoji, onSticker, expressionScope,
                   {cells.slice(firstRow * columns, lastRow * columns).map((entry, index) => {
                     const customItem = 'slot' in entry ? entry : undefined;
                     const [code, value, label] = 'slot' in entry ? [entry.id, expressionToken(entry), entry.name] : entry;
+                    const stickerValue = customItem ? value : stickerMessage(value);
                     return <button key={code} data-emoji-choice={firstRow * columns + index} type="button"
-                      title={label} aria-label={label} className="covo-emoji-choice flex items-center justify-center rounded-xl"
+                      title={label} aria-label={label} aria-pressed={mode === 'sticker' && selectedSticker !== undefined ? selectedSticker === stickerValue : undefined} className="covo-emoji-choice flex items-center justify-center rounded-xl"
                       onClick={() => {
                         if (mode === 'sticker') {
                           if (!customItem) remember('sticker', value);
-                          close(); onSticker(customItem ? value : stickerMessage(value)); return;
+                          if (selectedSticker === undefined) close();
+                          onSticker(stickerValue); return;
                         }
                         if (onEmoji(value)) { if (!customItem) remember('emoji', value); close(false); }
                         else setFeedback('メッセージは2,000文字までです。');

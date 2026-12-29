@@ -153,6 +153,35 @@ for(const engine of [chromium,webkit]){
     if(element.dispatchEvent(paste))throw Error('File paste was not handled');
    });
    await page.getByRole('button',{name:'paste.txt の添付を取り消す'}).click();
+   await page.getByRole("button",{name:"絵文字とスタンプ"}).click();
+   await page.getByRole("button",{name:"スタンプ",exact:true}).click();
+   const picker=page.getByRole("region",{name:"絵文字とスタンプを選ぶ"});
+   const choice=picker.locator('[data-emoji-choice]').first();
+   if(tablet)await choice.tap();
+   else await choice.click();
+   assert.ok(await picker.isVisible());
+   assert.equal(await choice.getAttribute('aria-pressed'),'true');
+   assert.equal(await page.evaluate(()=>window.message),undefined);
+   assert.ok(await composer.evaluate(el=>el.getRootNode().activeElement===(el.parentElement.querySelector('[data-covo-rich-draft]')??el)));
+   await page.keyboard.type('draft');
+   if(tablet)await choice.tap();
+   else await choice.click();
+   await page.waitForFunction(()=>typeof window.message==="string");
+   assert.notEqual(await page.evaluate(()=>window.message),'draft');
+   assert.equal(await composer.inputValue(),'draft');
+   await composer.fill('');
+   const sentSticker=await page.evaluate(()=>window.message);
+   await page.evaluate(()=>{window.message=undefined});
+   await choice.click();
+   await page.keyboard.press('Enter');
+   await page.waitForFunction(value=>window.message===value,sentSticker);
+   await page.keyboard.press('Escape');
+   await picker.waitFor({state:'hidden'});
+   if(process.argv.includes('--sticker')){
+    console.log('sticker picker',engine.name(),width,'passed');
+    await page.close();
+    continue;
+   }
    if(tablet){
     await checkJumps(page,page.getByRole('log'),width);
     await page.close();
@@ -168,6 +197,7 @@ for(const engine of [chromium,webkit]){
    assert.equal(await page.getByText("暗号化 DM",{exact:true}).count(),0);
    const incoming=page.getByRole('log').locator('article[data-mine=false]');
    assert.equal(await incoming.getByText('peer',{exact:true}).count(),0);
+   await incoming.locator('.covo-message-heading').getByText('相手の表示名',{exact:true}).waitFor();
    const initial=incoming.getByText('相',{exact:true});
    assert.ok(await initial.isVisible());
    assert.equal(await initial.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(50, 73, 97)');
@@ -270,6 +300,7 @@ for(const engine of [chromium,webkit]){
    await touchMenu.waitFor({state:'hidden'});
    const read=page.getByRole('button',{name:'既読',exact:true});
    const body=page.getByRole('log').getByText('hello',{exact:true});
+   assert.equal(await page.locator('article[data-dm][data-mine=true] .covo-message-heading').count(),0);
    const bottom=await composer.evaluate(el=>el.closest('form').getBoundingClientRect().bottom);
    await page.evaluate(()=>window.setFont(15,12));
    await page.waitForFunction(()=>document.querySelector('[data-timeline]').shadowRoot.querySelector('.covo-thread-surface').style.getPropertyValue('--covo-bottom-adjust')==='12px');
@@ -330,13 +361,7 @@ for(const engine of [chromium,webkit]){
    assert.ok(await page.locator('[data-emoji-choice]').count()<100);
    await page.getByRole('button',{name:'最近使った項目'}).click();
    assert.equal((await library.boundingBox()).height,libraryHeight);
-   await page.getByRole("button",{name:"スタンプ",exact:true}).click();
-   const picker=page.getByRole("region",{name:"絵文字とスタンプを選ぶ"});
-   await picker.locator("[data-emoji-choice]").first().click();
-   await picker.waitFor({state:'hidden'});
-   assert.equal(await page.evaluate(()=>window.message),'ab');
-   await page.getByRole('button',{name:'選んだスタンプを送信'}).click();
-   await page.waitForFunction(()=>window.message!=="ab"&&typeof window.message==="string");
+   await page.getByRole('button',{name:'選択を閉じる'}).click();
    await page.evaluate(()=>{window.failSend=true});
    const field=page.getByRole("textbox",{name:"メッセージ",exact:true});
    await field.fill("応答前に表示する本文");
@@ -471,6 +496,7 @@ for(const engine of [chromium,webkit]){
    if(width===1280)await zoomArea.tap({position:blank});
    else await zoomArea.click({position:blank});
    await imageDialog.waitFor({state:'hidden'});
+   assert.equal(await imageFallback.evaluate(el=>getComputedStyle(el).outlineStyle),'none');
    await page.evaluate(()=>window.setTheme('light'));
    await page.locator('.covo-thread-surface[data-theme=light]').waitFor();
    await imageFallback.click();
@@ -721,6 +747,9 @@ for(const engine of [chromium,webkit]){
    await history.getByText('History 2',{exact:true}).waitFor();
    assert.equal(await history.locator('.covo-day-divider').count(),2);
    assert.equal(await history.locator('article[data-grouped]').count(),24);
+   const rowGap=selector=>history.locator(selector).first().evaluate(el=>parseFloat(getComputedStyle(el).paddingBottom));
+   assert.ok(await rowGap('[data-chat-row]:has(> .covo-thread-entry:not([data-continuation]))')>
+    await rowGap('[data-chat-row]:has(> [data-continuation="peer"])'));
    const days=await history.locator('.covo-day-divider').allTextContents();
    assert.deepEqual(days,['昨日','今日']);
    const centered=await history.locator('.covo-day-divider span').first().evaluate(el=>{

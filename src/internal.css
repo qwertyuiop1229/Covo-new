@@ -157,7 +157,8 @@
 }
 .covo-emoji-panel [aria-pressed="true"] { background: var(--dc-bg-modifier-selected); }
 .covo-emoji-choice { transition: background-color 120ms ease, transform 120ms ease; }
-.covo-emoji-choice:hover, .covo-emoji-choice:focus-visible { background: var(--dc-bg-modifier-hover); }
+.covo-emoji-choice:is(:hover,:focus-visible) { background: var(--dc-bg-modifier-hover); }
+.covo-emoji-choice[aria-pressed=true] { background: var(--dc-bg-modifier-selected, var(--dc-bg-modifier-hover)); box-shadow:inset 0 0 0 1px var(--dc-text-link); }
 .covo-emoji-choice:active { transform: scale(.93); }
 @media (prefers-reduced-motion: reduce) {
   .covo-emoji-panel, .covo-emoji-choice { animation: none; transition: none; transform: none; }
@@ -212,6 +213,12 @@
   position: relative; display: block; isolation: isolate; overflow: hidden;
   width: min(100%, 21rem); aspect-ratio: 4 / 3; margin-bottom: .45rem;
   border-radius: .65rem; background: var(--dc-bg-input);
+}
+.covo-surface button.covo-inline-image:focus-visible { outline:none; }
+.covo-inline-image:focus-visible::after {
+  content:""; position:absolute; inset:.48rem .48rem auto auto; width:.55rem; height:.55rem;
+  border-radius:50%; background:var(--dc-text-link); box-shadow:0 0 0 2px var(--dc-bg-elevated);
+  pointer-events:none;
 }
 .covo-inline-image img { width: 100%; height: 100%; object-fit: contain; opacity: 0; }
 .covo-inline-image img[data-wheel-zoom] { transition:transform 105ms ease-out; }
@@ -754,7 +761,7 @@
   font-size: .8rem; background: var(--dc-bg-elevated); cursor: pointer;
 }
 .covo-reaction-chip[aria-pressed="true"] { border-color: var(--dc-text-link); background: var(--dc-brand); color: #fff; }
-.covo-message:focus-visible:not([data-menu-pointer]):not([data-menu-selected]) { outline: 1px solid var(--dc-text-link); outline-offset: .15rem; border-radius: .5rem; }
+.covo-message:focus-visible:not([data-menu-pointer]):not([data-menu-selected]) { outline:none; background-color:var(--dc-bg-modifier-hover); }
 @media (any-pointer: coarse) {
   .covo-secure-actions .covo-icon { min-height: 2.3rem; }
   .covo-secure-action, .covo-reaction-chip { min-height: 2.5rem; }

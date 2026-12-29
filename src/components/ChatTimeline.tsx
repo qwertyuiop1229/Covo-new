@@ -422,7 +422,7 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
           if (bubble) {
             bubble.getAnimations().filter(animation => animation.id === 'covo-bubble-jump').forEach(animation => animation.cancel());
             const frames = reduced
-              ? [{ outline: '2px solid var(--dc-text-link)' }, { outline: '2px solid var(--dc-text-link)' }]
+              ? [{ filter: 'brightness(1.22)' }, { filter: 'brightness(1.22)' }]
               : [0, -7, 6, -4, 3, 0].map(x => ({ transform: 'translateX(' + x + 'px)' }));
             const message=bubble.closest<HTMLElement>('article.covo-message');
             message?.setAttribute('data-bubble-jump','');

@@ -7,6 +7,8 @@ const {outputFiles}=await build({
  stdin:{resolveDir:parentDirectory(import.meta.dirname),loader:'tsx',contents:`
   import {createRoot} from 'react-dom/client';
   import {InboxPopover} from '../src/components/InboxPopover';
+  import {useUnread} from '../full-app/unread';
+  import {bindNext} from '../full-app/actions';
   const state={friends:[],messages:{},dmThreads:[],users:{},servers:[2,0,1].map((count,i)=>({
    id:String(i),channels:[0,1].map(j=>({id:i+'-'+j,unread:j<count}))
   }))};
@@ -18,6 +20,14 @@ const {outputFiles}=await build({
    dmThreads:[{id:'dm/test',userId:'peer',unreadCount}],
    users:{peer:{id:'peer',username:'peer',displayName:'相手の表示名',avatarColor:'#5865F2'}}});
   render(state);
+  window.summaryRequests=0;
+  window.snapshot={channels:[{room:'srv/test',unread:1}],dms:[{room:'dm/test',unread:1,unreadSeq:7}]};
+  bindNext(async()=>{window.summaryRequests++;return window.snapshot});
+  function Summary(){
+   const view=useUnread('test','qa');
+   return <output>{JSON.stringify([view.dms.map(d=>d.unreadSeq),view.channels.length])}</output>;
+  }
+  createRoot(document.body.appendChild(document.createElement('section'))).render(<Summary/>);
  `},bundle:true,write:false,jsx:'automatic',
 });
 for(const engine of [chromium,webkit]){
@@ -46,6 +56,24 @@ for(const engine of [chromium,webkit]){
   const unread=page.getByRole('button',{name:/^未読\s*1$/});
   await unread.click();
   await dm.click();
+  const summary=page.locator('output');
+  await page.waitForFunction(()=>document.querySelector('output').textContent==='[[7],1]');
+  const confirm=(account,seq)=>page.evaluate(([account,seq])=>window.dispatchEvent(
+   new CustomEvent('next-dm-read',{detail:{account,room:'dm/test',seq}})),[account,seq]);
+  await confirm('other',8);
+  assert.equal(await summary.textContent(),'[[7],1]');
+  const beforeRead=await page.evaluate(()=>window.summaryRequests);
+  await confirm('test',7);
+  await page.waitForFunction(()=>document.querySelector('output').textContent==='[[],1]');
+  assert.equal(await page.evaluate(()=>window.summaryRequests),beforeRead);
+  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('next-invalid',{detail:['dm/test']})));
+  await page.waitForFunction(before=>window.summaryRequests>before,beforeRead);
+  assert.equal(await summary.textContent(),'[[],1]');
+  await page.evaluate(()=>{
+   window.snapshot={...window.snapshot,dms:[{room:'dm/test',unread:1,unreadSeq:8}]};
+   window.dispatchEvent(new CustomEvent('next-invalid',{detail:['dm/test']}));
+  });
+  await page.waitForFunction(()=>document.querySelector('output').textContent==='[[8],1]');
   assert.deepEqual(await page.evaluate(()=>actions.at(-1)),{type:'SELECT_HOME',subView:{threadId:'dm/test'}});
   assert.equal(await page.evaluate(()=>window.inboxClosed),true);
   await page.evaluate(()=>window.showDm(0));

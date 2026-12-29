@@ -919,6 +919,9 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   return open;
  }
  let dm,reader,ackTimer;
+ const confirmDmRead=(room,seq)=>{
+  if(home&&Number.isSafeInteger(seq))window.dispatchEvent(new CustomEvent('next-dm-read',{detail:{account:uid,room,seq}}));
+ };
  async function openSelectedPeer(peer){
   if(home)panel.dataset.dmView='';
   if(roomShown!==peer.room){chat.replaceChildren();list.replaceChildren();header.textContent='@'+peer.name;roomShown=null}
@@ -1002,21 +1005,33 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    await attachmentPicker(dm,hint,action);
    dm.backup=recovery(peer,chat,false);
   }
-  if(dm.epoch!==s.epoch)dm.confirmed=0;
+  if(dm.epoch!==s.epoch){clearTimeout(ackTimer);dm.confirmed=0;dm.ackQueued=0}
   dm.epoch=s.epoch;dm.lines=s.lines;
-  if(s.reads)dm.confirmed=Math.max(dm.confirmed??0,s.reads.find(r=>r.uid===uid)?.seq??0);
+  if(s.reads){
+   const seq=s.reads.find(r=>r.uid===uid)?.seq??0;
+   if(seq>(dm.confirmed??0))confirmDmRead(peer.room,seq);
+   dm.confirmed=Math.max(dm.confirmed??0,seq);
+  }
   const seen=id=>s.reads?.find(r=>r.uid===id)?.seq??0;
   reader=new IntersectionObserver(entries=>{
    if(document.hidden||!document.hasFocus()||current!==peer.room||!live())return;
    const item=entries.filter(e=>e.isIntersecting&&e.target.isConnected).sort((a,b)=>b.target.dataset.seq-a.target.dataset.seq)[0]?.target;
-   if(!item||Number(item.dataset.seq)<=seen(uid))return;
-   reader.disconnect();
+   if(!item)return;
    const active=dm,seq=Number(item.dataset.seq);
+   if(seq<=Math.max(seen(uid),active.confirmed??0,active.ackQueued??0))return;
+   active.ackQueued=seq;
    clearTimeout(ackTimer);
    const sendAck=()=>void run(async()=>{
-    if(active!==dm||active.epoch!==s.epoch||!item.isConnected||current!==peer.room||document.hidden||!document.hasFocus()||!live()||seq<=active.confirmed)return;
-    await call('dmAction',{room:peer.room,client,epoch:s.epoch,cmd:'seen',id:item.dataset.id});
-    active.confirmed=Math.max(active.confirmed??0,seq);
+    try{
+     if(active!==dm||active.epoch!==s.epoch||!item.isConnected||current!==peer.room||document.hidden||!document.hasFocus()||!live()||seq<=(active.confirmed??0)||seq!==active.ackQueued)return;
+     const result=await call('dmAction',{room:peer.room,client,epoch:s.epoch,cmd:'seen',id:item.dataset.id});
+     if(Number.isSafeInteger(result.cursor)){
+      if(active.epoch===s.epoch)active.confirmed=Math.max(active.confirmed??0,result.cursor);
+      confirmDmRead(peer.room,result.cursor);
+     }
+    }finally{
+     if(active.ackQueued===seq)active.ackQueued=0;
+    }
    });
    // Give the primary a short head start. If it is offline a visible replica takes over.
    if(me.child){
@@ -1203,6 +1218,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
      if(event?.service){rooms.delete(event);applyService(event.service);continue}
      if(event?.ownRead){
       if(dm&&event.room===current&&dm.room===current)dm.confirmed=Math.max(dm.confirmed??0,event.ownRead);
+      confirmDmRead(event.room,event.ownRead);
       rooms.delete(event);
       if(home)window.dispatchEvent(new CustomEvent('next-invalid',{detail:[event.room]}));
       continue;
