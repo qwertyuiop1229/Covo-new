@@ -14,7 +14,7 @@ const cli=join(process.env.LOCALAPPDATA,'Covo-dev-tools/firebase-cli/node_module
 const {requireAuth}=require(join(cli,'requireAuth.js'));
 const {getProjectDefaultAccount}=require(join(cli,'auth.js'));
 const {Client}=require(join(cli,'apiv2.js'));
-const config=JSON.parse(readFileSync(new URL('../../firebase-applet-config.json',import.meta.url),'utf8'));
+const config=JSON.parse(readFileSync(new URL('../../legacy-covo/compat/firebase-applet-config.json',import.meta.url),'utf8'));
 assert.equal(config.projectId,'ai-studio-applet-webapp-8c740');
 assert.equal(config.firestoreDatabaseId,'ai-studio-discordui-86fae2cd-ecdb-4bb4-ba5f-7e2fdb6b3ff1');
 await requireAuth({project:config.projectId,...getProjectDefaultAccount(process.cwd())});

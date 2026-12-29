@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-// Keys are literal prefixes extracted from security-server/http.ts. Dynamic subroutes are noted together.
+// Keys are literal prefixes extracted from legacy-covo/compat/security-server/http.ts. Dynamic subroutes are noted together.
 export const map={
  'account/deletion':['erase.mjs','export async function erase','削除・再認証。復帰とKVをローカル検査。全履歴の消去は未保証'],
  'attachments/':['channel-files.mjs','FROM events','DMの分割添付。旧データは移さない'],

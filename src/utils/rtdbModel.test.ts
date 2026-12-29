@@ -12,7 +12,7 @@ import {
 } from './rtdbModel';
 import type { Channel } from '../types/covo';
 
-const rtdbRulesRaw = fs.readFileSync(path.resolve(process.cwd(), 'config/firebase/compat/database.rules.json'), 'utf8');
+const rtdbRulesRaw = fs.readFileSync(path.resolve(process.cwd(), 'legacy-covo/compat/config/firebase/compat/database.rules.json'), 'utf8');
 const rtdbRules = JSON.parse(rtdbRulesRaw) as {
   rules: Record<string, unknown>;
 };

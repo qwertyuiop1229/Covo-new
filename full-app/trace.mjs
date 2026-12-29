@@ -48,7 +48,7 @@ console.log('direct',direct.length,'indirect',Object.values(routes).filter(Boole
 assert.equal(direct.length,35);
 lines.push('','## 管理対象を指定する旧APIの内訳','','| 旧URLの分岐 | Workerの処理 |','|---|---|');
 for(const [legacy,cmd] of Object.entries({platformServerRoute:'serverEdit',platformAdminRoute:'serverAdmin',deletionRoute:'serverDelete',grantRoute:'grants'})){
- const old=read('../security-server/http.ts').split('\n').find(line=>line.includes('const '+legacy+' ='));
+ const old=read('../legacy-covo/compat/security-server/http.ts').split('\n').find(line=>line.includes('const '+legacy+' ='));
  assert.ok(old&&read('../chat-lab/live-worker.mjs').includes("'"+cmd+"'"),legacy);
  lines.push('| '+legacy+' | '+cmd+' |');
 }

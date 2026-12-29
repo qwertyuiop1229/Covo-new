@@ -96,7 +96,7 @@ test('MLS accepts two devices per participant at the 30 person boundary',async t
   assert.ok(!canAddMlsDevice(room,'user30',device));
   assert.ok(!canAddMlsDevice(room,'user0','third'));
   const cryptoMs=Math.round(performance.now()-started);
-  const {createMlsGroupService}=await import('../../security-server/mlsGroups');
+  const {createMlsGroupService}=await import('../../legacy-covo/compat/security-server/mlsGroups');
   const rows=new Map<string,any>([['servers/test-server',{ownerId:'user0'}],['servers/test-server/channels/project',{type:'text'}],
     ['servers/test-server/channels/project/mls/state',room]]);
   for(let i=0;i<30;i++){
@@ -111,7 +111,7 @@ test('MLS accepts two devices per participant at the 30 person boundary',async t
     set(path:string,data:object){writes++;rows.set(path,data);},
     create(path:string,data:object){writes++;rows.set(path,data);},
     readEvents:async()=>{queries++;return [rows.get('servers/test-server/channels/project/mls/state/events/'+id)];},
-  } as unknown as import('../../security-server/store').SecurityTransaction;
+  } as unknown as import('../../legacy-covo/compat/security-server/store').SecurityTransaction;
   const service=createMlsGroupService({transaction:async work=>work(tx)});
   const id=crypto.randomUUID();
   const msg=await encryptMlsMessage(group,state,room,id,'user0','test');

@@ -14,6 +14,8 @@ iOS・iPadOSのバックグラウンドでは、ブラウザーのタイマー�
 
 ## 検証環境での有効化
 
+このページは従来版用です。以下の Firebase コマンドは `legacy-covo/compat` 内で実行します。
+
 1. Firebase の検証用プロジェクトに `database.rules.json` を反映します。旧メッセージや旧在席パスへの読み書きは閉じたままです。
 2. Security Worker（Node 版ではサーバープロセス）の設定 `COVO_PRESENCE_RTDB_URL` に同じ Firebase プロジェクトの RTDB URL を指定します。本番Workerでは同じプロジェクトの Firebase Web API キーを `COVO_PRESENCE_AUTH_API_KEY` に設定し、専用の非対話ユーザー `covo-presence-writer` を使用します。短命のFirebase IDトークンをリクエスト時に取得し、在席のユーザー別パスだけに許可します。通常の管理APIには使用できません。
 3. フロントの `VITE_COVO_PRESENCE_DATABASE_URL` に同じ URL を指定してビルドします。空なら従来の手動ステータス表示を使用します。

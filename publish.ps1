@@ -1,4 +1,4 @@
-# Separate from scripts/publish-pages.ps1. Never deploy the main dist/ here.
+# Separate from legacy-covo/compat/scripts/publish-pages.ps1. Never deploy the main dist/ here.
 param([switch]$Publish)
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot

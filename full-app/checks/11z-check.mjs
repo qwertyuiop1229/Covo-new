@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
 import {chromium} from 'playwright';
-import {createGate} from '../../scripts/pages-gate.mjs';
+import {createGate} from '../../legacy-covo/compat/scripts/pages-gate.mjs';
 import {adapted} from '../original-view.mjs';
 import {importLegacyExport} from '../import-legacy-export.ts';
 import {createLegacyArchiveTrial} from '../legacy-archive-trial.mjs';

@@ -4,8 +4,8 @@ import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
 const base=fileURLToPath(new URL('../',import.meta.url));
-const files=['config/firebase/compat/firestore.rules','config/firebase/compat/database.rules.json','public/push-sw.js','cloudflare-worker/src/index.ts','cloudflare-worker/src/index.test.ts'];
-for(const dir of ['src','security-server','tests/browser']){
+const files=['legacy-covo/compat/config/firebase/compat/firestore.rules','legacy-covo/compat/config/firebase/compat/database.rules.json','public/push-sw.js','legacy-covo/compat/cloudflare-worker/src/index.ts','legacy-covo/compat/cloudflare-worker/src/index.test.ts'];
+for(const dir of ['src','legacy-covo/compat/security-server','legacy-covo/compat/tests/browser']){
  for(const name of readdirSync(join(base,dir),{recursive:true})){
   if(/\.(tsx?|mjs|css)$/.test(name)&&!name.includes('node_modules'))files.push(dir+'/'+name.replaceAll('\\','/'));
  }

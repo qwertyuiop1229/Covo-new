@@ -9,7 +9,7 @@ import {build} from 'esbuild';
 import {options} from './build.mjs';
 const base=fileURLToPath(new URL('../',import.meta.url));
 const read=p=>readFileSync(base+p,'utf8').replaceAll('\r\n','\n');
-const files=['config/firebase/compat/firestore.rules','config/firebase/compat/database.rules.json','config/firebase/compat/firestore.indexes.json',...['src','security-server','cloudflare-worker','public'].flatMap(dir=>readdirSync(base+dir,{recursive:true}).map(f=>dir+'/'+f.replaceAll('\\','/')).filter(f=>/\.(?:[cm]?[jt]sx?|css|webmanifest)$/.test(f)&&!/(?:node_modules|\.wrangler|\/dist\/|\.test\.|\.spec\.)/.test(f)))].sort();
+const files=['legacy-covo/compat/config/firebase/compat/firestore.rules','legacy-covo/compat/config/firebase/compat/database.rules.json','legacy-covo/compat/config/firebase/compat/firestore.indexes.json',...['src','legacy-covo/compat/security-server','legacy-covo/compat/cloudflare-worker','public'].flatMap(dir=>readdirSync(base+dir,{recursive:true}).map(f=>dir+'/'+f.replaceAll('\\','/')).filter(f=>/\.(?:[cm]?[jt]sx?|css|webmanifest)$/.test(f)&&!/(?:node_modules|\.wrangler|\/dist\/|\.test\.|\.spec\.)/.test(f)))].sort();
 const opts=options(true,true);
 const result=await build({absWorkingDir:base,entryPoints:['admission/start.ts'],jsx:'automatic',bundle:true,write:false,format:'esm',metafile:true,minify:true,...opts,define:{...opts.define,LOCAL:'true',TRUSTED_PIN:'""'}});
 // Only the exact Pages startup literal is expected in the admitted app.
@@ -22,7 +22,7 @@ const included=new Set(Object.values(result.metafile.outputs).flatMap(out=>Objec
 assert.ok(included.has('src/App.tsx')&&included.has('full-app/bridge.tsx')&&!included.has('src/hooks/useCovoSession.ts'));
 const reducer=read('src/state/covoReducer.ts').split('export type CovoAction =')[1].split('export function covoReducer')[0];
 const actions=[...reducer.matchAll(/\|\s*\{\s*type:\s*'([A-Z_]+)'/g)].map(x=>x[1]).sort();
-const paths=[...new Set(read('security-server/http.ts').replaceAll('\\/','/').match(/\/security\/v1\/[a-zA-Z0-9_\-/]+/g))].sort();
+const paths=[...new Set(read('legacy-covo/compat/security-server/http.ts').replaceAll('\\/','/').match(/\/security\/v1\/[a-zA-Z0-9_\-/]+/g))].sort();
 const ui=files.filter(p=>p.endsWith('.tsx'));
 const bridge=read('full-app/bridge.tsx')+read('full-app/directory.ts');
 const classify=a=>bridge.includes("'"+a+"'")?'参照あり・要照合':'直接参照なし';

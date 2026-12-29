@@ -51,7 +51,7 @@ await isolated(async s=>{
  console.log('matched window 294 posts + receipts',s.reads,s.writes,'per day x24',s.reads*24,s.writes*24);
  assert.equal((await s.run("SELECT count(*) n FROM events WHERE seq<=780"))[0].n,15);
 });
-import {agree} from '../../security-server/historyRetention.ts';
+import {agree} from '../../legacy-covo/compat/security-server/historyRetention.ts';
 for(const size of [24,25,30,40]){
  const devices=Array.from({length:size},(_,i)=>['u'+i,'d'+i]);
  const tx={read:async()=>null};

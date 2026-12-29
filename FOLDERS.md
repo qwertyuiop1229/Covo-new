@@ -4,7 +4,7 @@
 
 ## 現行版（ルート直下）
 
-ルートの [firebase.json](firebase.json) は現行版専用です。Firestore は admission 内のルールと索引、Realtime Database はルートの database.rules.json を参照します。従来版の試験用ルールは [config/firebase/compat](config/firebase/compat/) に分離しました。
+ルートの [firebase.json](firebase.json) は現行版専用です。Firestore は admission 内のルールと索引、Realtime Database はルートの database.rules.json を参照します。従来版の試験用ルールは [互換試験用設定](legacy-covo/compat/config/firebase/compat/) に分離しました。
 
 | フォルダー | 役割 |
 | --- | --- |
@@ -15,7 +15,6 @@
 | [chat-lab/checks](chat-lab/checks/) | 通信、端末交換、切断・再接続などの検証 |
 | [chat-pages](chat-pages/) | 標準の通信先に接続できない場合の予備経路。covo-talk.pages.dev の /_chat/ から新環境のチャットWorkerへ転送。内部の site はその配信用ファイル |
 | [site](site/) | 新環境の Hosting 用。setup.html、welcome.css、covo.png、firebase-messaging-sw.js とビルド出力が同居 |
-| chat-relay/service | ローカルに残る空の作業場所。現行のチャット処理は chat-lab にある |
 
 ## 共通コードと従来版の開発元
 
@@ -27,9 +26,19 @@
 | [src/data](src/data/)・[types](src/types/)・[utils](src/utils/) | データ定義、型、共通関数 |
 | [src/assets/images](src/assets/images/)・[emoji-assets](src/emoji-assets/) | コードから読み込む画像と絵文字素材 |
 | [public](public/) | 公開用の静的ファイル。assets/aistudio は画像、ios-startup は起動画面、twemoji-17 は絵文字 |
-| [security-server](security-server/)・[cloudflare-worker/src](cloudflare-worker/src/) | 従来版の端末・権限管理APIと通知用Worker |
-| [config](config/)・[config/firebase](config/firebase/) | PWA の設定、Firebase データ設計とルール草案。compat は従来版の検証用 |
-| [standalone/covo-web-notes](standalone/covo-web-notes/) | 単独で動かすメモ画面 |
+
+## 従来版の互換試験 [legacy-covo/compat](legacy-covo/compat/README.md)
+
+この中だけが従来版の作業用です。親フォルダーにある同名の保存版とは区別してください。ルートの src と public を共用します。
+
+| compat 内のフォルダー | 役割 |
+| --- | --- |
+| [security-server](legacy-covo/compat/security-server/)・[cloudflare-worker](legacy-covo/compat/cloudflare-worker/) | 従来版の端末・権限管理APIと通知用Worker |
+| [config](legacy-covo/compat/config/) | 従来版のPWA設定、Firebaseのルール・索引と設計資料 |
+| [tests](legacy-covo/compat/tests/)・[tests/browser](legacy-covo/compat/tests/browser/) | 従来版のルール・連携試験とブラウザー操作試験 |
+| [scripts](legacy-covo/compat/scripts/) | 配信準備、データ比較、利用量の確認 |
+| [standalone](legacy-covo/compat/standalone/) | 単独で動くメモ画面 |
+| dist・.aistudio・chat-relay | 従来版のビルド結果、ローカルの制作素材、旧中継の空の作業場所。dist を直接公開しない |
 
 ## 旧Covoの保存版
 
@@ -45,14 +54,13 @@
 
 | フォルダー | 役割 |
 | --- | --- |
-| [tests](tests/)・[tests/browser](tests/browser/) | 共通のルール・連携試験とブラウザー操作試験 |
-| [scripts](scripts/) | 配信準備、データ比較、利用量の確認 |
+| [scripts](scripts/) | 現行版の参照パスと Firebase 設定の照合 |
 | [docs](docs/)・[docs/security](docs/security/) | 機能比較、運用手順、セキュリティ設計と検証記録。implementation はローカル進捗 |
 | logs | 各作業場所で過去に出力されたログ。ツール実行時には元の場所にも再生成される |
-| node_modules・dist | 依存関係と従来版のビルド結果。dist を直接公開しない |
-| .git・.aistudio・.firebase・.wrangler | Git 履歴、開発ツールの設定、Firebase と Cloudflare のローカル状態 |
+| node_modules | 現行版と従来版で共有する開発用パッケージ |
+| .git・.firebase・.wrangler | Git 履歴、Firebase と Cloudflare のローカル状態 |
 
-ルートの package.json、ロックファイル、index.html、Vite・TypeScript・Firebase の設定、環境変数は各ツールや既存のコマンドが参照する位置にあります。
+現行版はルートで npm run build を実行します。従来版は同じ場所で npm run build:compat を実行します。
 
 ## ローカル確認の例
 

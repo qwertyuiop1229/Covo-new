@@ -1,0 +1,4 @@
+/firebase.compat.json
+/firebase.rollout.json
+/security-server/wrangler.jsonc
+/cloudflare-worker/wrangler.toml

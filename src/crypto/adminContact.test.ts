@@ -23,7 +23,7 @@ test('24E QR is scoped to the admitted UID and environment and yields the same r
 });
 
 test('24E release staging accepts only a recent, bounded contact, never executable data',async()=>{
-  const {stage}=await import('../../scripts/stage-contact');
+  const {stage}=await import('../../legacy-covo/compat/scripts/stage-contact');
   const {verifiedPeers}=await import('./verifiedPeers');
   const source='export const verifiedPeers: X[]='+JSON.stringify(verifiedPeers)+';';
   const entry={id:'d'.repeat(64),binding:'e'.repeat(64),issued:100000};

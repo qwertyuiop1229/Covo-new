@@ -2,7 +2,7 @@
 
 [フォルダー案内](FOLDERS.md) · [画面の検証](full-app/checks/) · [通信の検証](chat-lab/checks/)
 
-現行版はこのフォルダー直下で開発します。[旧Covoの保存版](legacy-covo/SOURCE-ARCHIVE.md) と [互換試験の手順](README.compat.md) は比較用です。
+現行版はこのフォルダー直下で開発します。[旧Covoの保存版](legacy-covo/SOURCE-ARCHIVE.md) と [互換試験の手順](legacy-covo/compat/README.md) は比較用です。
 
 ## 最初のビルド
 
@@ -16,7 +16,7 @@ node build-setup.mjs --full --check
 npm run check:paths
 ```
 
-現行版のローカル操作試験は下の「ローカルでの通信量の再計測」を参照してください。`npm run dev`、`npm run preview`、`npm run build:compat` は従来版の Vite 用です。
+現行版のローカル操作試験は下の「ローカルでの通信量の再計測」を参照してください。`npm run dev`、`npm run preview`、`npm run build:compat` は従来版の Vite 用です。従来版の設定や検証ツールは legacy-covo/compat 内に置きます。
 
 検証は各領域の直下で実行します。たとえば chat-lab に移動してから `node --import tsx checks/channel-check.mjs` を実行します。
 

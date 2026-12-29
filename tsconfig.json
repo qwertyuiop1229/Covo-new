@@ -25,5 +25,5 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "exclude": ["dist", "cloudflare-worker", "legacy-covo", "site"]
+  "exclude": ["legacy-covo", "site"]
 }

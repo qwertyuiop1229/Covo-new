@@ -1,7 +1,7 @@
 import { auth, googleProvider } from './authClient';
 import type { Database } from 'firebase/database';
 import { getFirestore } from 'firebase/firestore';
-import firebaseConfig from '../firebase-applet-config.json';
+import firebaseConfig from '../legacy-covo/compat/firebase-applet-config.json';
 import { recordFirestoreDiagnostic } from './security/diagnostics';
 
 export const db = getFirestore(auth.app, firebaseConfig.firestoreDatabaseId);
