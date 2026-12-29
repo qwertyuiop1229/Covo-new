@@ -1,0 +1,37 @@
+{
+  "productName": "Covo Tauri Lab",
+  "version": "0.1.0",
+  "identifier": "dev.covo.lab.tauri",
+  "build": {
+    "frontendDist": "../common"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Covo Tauri Lab",
+        "width": 920,
+        "height": 700,
+        "visible": false
+      }
+    ],
+    "withGlobalTauri": true
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "icon": [
+      "../../../public/favicon.ico"
+    ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "skip"
+      },
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
+  }
+}

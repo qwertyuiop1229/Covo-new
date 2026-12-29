@@ -63,3 +63,21 @@ document.getElementById('run').onclick = () => {
   }
 };
 requestAnimationFrame(() => requestAnimationFrame(() => performance.mark('chat-rendered')));
+
+window.openLabRoom = n => {
+  tabs.lastChild.click();
+  switcher.children[n-1].click();
+};
+const host = window.__TAURI__?.core ?? window.desktopLab;
+if (host) {
+  for (const [label,command] of [['通知を試す','lab_notice'],['既読にする','lab_read']]) {
+    const button = document.createElement('button');
+    button.textContent = label;
+    button.onclick = () => host.invoke(command).catch(error => {result.textContent = String(error)});
+    result.before(button);
+  }
+  tabs.lastChild.click();
+  requestAnimationFrame(() => requestAnimationFrame(async () => {
+    await host.invoke('lab_ready',{events:replay(),tabs:switcher.children.length});
+  }));
+}
