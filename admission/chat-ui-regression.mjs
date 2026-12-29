@@ -714,7 +714,8 @@ for(const engine of [chromium,webkit]){
     const yesterday=new Date(today);
     yesterday.setDate(today.getDate()-1);
     const rows=Array.from({length:26},(_,i)=>({id:'history-'+i,name:'qa',mine:false,body:'History '+i,seq:i+1,posted:(i>=13?+today:+yesterday)/1000,read:[],likes:[]}));
-    log.renderThread({direct:true,title:'履歴',uid:'qa',me:'qa',room:'two dates',waiting:false,locked:false,rows,observer:new IntersectionObserver(()=>{})});
+    window.drawDates=direct=>log.renderThread({direct,title:'履歴',uid:'qa',me:'qa',room:'two dates '+direct,waiting:false,locked:false,rows,observer:new IntersectionObserver(()=>{})});
+    window.drawDates(true);
    });
    const history=page.getByRole('log');
    await history.getByText('History 2',{exact:true}).waitFor();
@@ -742,8 +743,32 @@ for(const engine of [chromium,webkit]){
     }
     await chip.waitFor({timeout:3000});
    };
-   await getDay(3,days[0]);
-   await getDay(15,days[1]);
+   for(const direct of [true,false]){
+    if(!direct)await page.evaluate(()=>window.drawDates(false));
+    await getDay(3,days[0]);
+    const handoff=gap=>history.evaluate(async (el,gap)=>{
+     const day=el.querySelectorAll('.covo-day-divider span')[1];
+     const header=el.parentElement.querySelector('.covo-scroll-day');
+     el.dispatchEvent(new WheelEvent('wheel',{deltaY:1}));
+     el.scrollTop+=day.getBoundingClientRect().top-header.getBoundingClientRect().top-gap;
+     el.dispatchEvent(new Event('scroll'));
+     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+     const incoming=day.getBoundingClientRect(),floating=header.firstElementChild.getBoundingClientRect();
+     return {text:header.textContent,center:(incoming.left+incoming.right-floating.left-floating.right)/2,
+      gap:incoming.top-floating.bottom,docked:day.hasAttribute('data-day-docked')};
+    },gap);
+    const approaching=await handoff(10);
+    assert.equal(approaching.text,'昨日');
+    assert.ok(Math.abs(approaching.center)<=1,JSON.stringify(approaching));
+    assert.ok(Math.abs(approaching.gap)<=1,JSON.stringify(approaching));
+    const crossed=await handoff(-4);
+    assert.equal(crossed.text,'今日');
+    assert.ok(crossed.docked&&Math.abs(crossed.center)<=1,JSON.stringify(crossed));
+    const reversed=await handoff(10);
+    assert.equal(reversed.text,'昨日');
+    assert.ok(!reversed.docked&&Math.abs(reversed.gap)<=1,JSON.stringify(reversed));
+    await getDay(15,days[1]);
+   }
    await page.locator('.covo-scroll-day[data-visible]').waitFor({state:'detached'});
    for(let i=0;i<4;i++){
     assert.ok(await history.evaluate(async el=>{

@@ -23,7 +23,7 @@ export function messageTime(posted?:number){
  return value?minuteFormat.format(value):'';
 }
 
-export function useThreadDay(scroll:RefObject<HTMLDivElement|null>){
+export function useThreadDay(scroll:RefObject<HTMLDivElement|null>,room:string){
  const [today,setToday]=useState(()=>new Date().toDateString());
  useEffect(()=>{
   let midnight=0;
@@ -44,47 +44,58 @@ export function useThreadDay(scroll:RefObject<HTMLDivElement|null>){
    window.removeEventListener('pageshow',refresh);
   };
  },[]);
- const [label,setLabel]=useState('');
- const [visible,show]=useState(false);
  const chip=useRef<HTMLDivElement>(null);
  useEffect(()=>{
-  show(false);
-  const viewport=scroll.current;
-  if(!viewport)return;
+  const viewport=scroll.current,header=chip.current;
+  const pill=header?.querySelector('span');
+  if(!viewport||!header||!pill)return;
   let frame=0,timer=0;
   let lastScrollTop=Math.max(0,viewport.scrollTop);
   let scrollIntentUntil=0;
   let docked:Element|null=null;
-  const undock=()=>{docked?.removeAttribute('data-day-docked');docked=null};
+  const dock=(marker:Element|null)=>{
+   if(marker===docked)return;
+   docked?.removeAttribute('data-day-docked');
+   docked=marker;
+   docked?.setAttribute('data-day-docked','');
+  };
+  const hide=()=>{
+   if(docked)header.setAttribute('data-day-handoff','');
+   header.removeAttribute('data-visible');
+   dock(null);
+  };
   const update=()=>{
    frame=0;
-   undock();
-   const pinTop=viewport.getBoundingClientRect().top+6;
+   window.clearTimeout(timer);
+   const viewportRect=viewport.getBoundingClientRect();
+   const anchor=header.getBoundingClientRect();
+   const pinTop=anchor.top;
    const rows=Array.from(viewport.querySelectorAll<HTMLElement>('[data-message-day]'));
    let index=rows.findIndex(el=>el.getBoundingClientRect().bottom>pinTop);
-   const marker=(index:number)=>rows[index]?.querySelector('.covo-day-divider span')?.getBoundingClientRect();
-   const divider=marker(index);
-   if(divider&&divider.top>pinTop){
-    if(index===0){show(false);return}
-    index--;
-   }
+   const marker=(index:number)=>rows[index]?.querySelector('.covo-day-divider span');
+   if((marker(index)?.getBoundingClientRect().top??-Infinity)>pinTop)index--;
    const day=rows[index]?.dataset.messageDay;
-   if(!day){show(false);return}
-   const currentMarker=marker(index);
-   if(currentMarker&&currentMarker.top<=pinTop&&currentMarker.bottom>pinTop){
-    docked=rows[index].querySelector('.covo-day-divider span');
-    docked?.setAttribute('data-day-docked','');
-   }
+   if(!day){hide();return}
+   let firstOfDay=index;
+   while(firstOfDay>0&&rows[firstOfDay-1].dataset.messageDay===day)firstOfDay--;
+   const current=marker(firstOfDay);
+   const currentBounds=current?.getBoundingClientRect();
    const upcoming=rows.findIndex((row,i)=>i>index&&row.dataset.messageDay!==day);
-   const next=marker(upcoming);
-   // The in-flow date pushes the previous pill under the header and takes
-   // over at the same position, with no independent animation to catch up.
-   const offset=next?Math.min(0,next.top-pinTop-next.height*1.6):0;
-   chip.current?.style.setProperty('--covo-day-offset',offset+'px');
-   setLabel(dayLabel(day));
-   show(true);
-   window.clearTimeout(timer);
-   timer=window.setTimeout(()=>{undock();show(false)},800);
+   const next=marker(upcoming)?.getBoundingClientRect();
+   // Align with the actual divider inside the message list and its padding.
+   const dividerBounds=next??currentBounds;
+   const center=dividerBounds?(dividerBounds.left+dividerBounds.right)/2:
+    viewportRect.left+viewport.clientLeft+viewport.clientWidth/2;
+   const centerShift=center-(anchor.left+anchor.right)/2;
+   const offset=next?Math.min(0,next.top-pinTop-pill.getBoundingClientRect().height):0;
+   header.style.setProperty('--covo-day-center-shift',centerShift+'px');
+   header.style.setProperty('--covo-day-offset',offset+'px');
+   const label=dayLabel(day);
+   if(pill.textContent!==label)pill.textContent=label;
+   dock(currentBounds&&currentBounds.bottom>pinTop?current:null);
+   header.toggleAttribute('data-day-handoff',!!docked);
+   header.setAttribute('data-visible','');
+   timer=window.setTimeout(hide,800);
   };
   const markScrollIntent=()=>{scrollIntentUntil=performance.now()+700};
   const scrollKey=(event:KeyboardEvent)=>{
@@ -103,15 +114,15 @@ export function useThreadDay(scroll:RefObject<HTMLDivElement|null>){
   for(const event of ['wheel','touchmove','pointerdown'])viewport.addEventListener(event,markScrollIntent,{passive:true});
   viewport.addEventListener('keydown',scrollKey);
   return ()=>{
-   undock();
+   hide();
    viewport.removeEventListener('scroll',schedule);
    for(const event of ['wheel','touchmove','pointerdown'])viewport.removeEventListener(event,markScrollIntent);
    viewport.removeEventListener('keydown',scrollKey);
    cancelAnimationFrame(frame);
    window.clearTimeout(timer);
   };
- },[scroll,today]);
- return {label,visible,chip};
+ },[scroll,today,room]);
+ return chip;
 }
 
 type Swipe={id:number;row:HTMLElement;x:number;y:number;accepted:boolean;distance:number};

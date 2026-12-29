@@ -589,7 +589,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
   view.addEventListener('paste',paste,true);
   return ()=>view.removeEventListener('paste',paste,true);
  },[canAttach,batch.add]);
- const dateHeader=useThreadDay(scroll);
+ const dateHeader=useThreadDay(scroll,JSON.stringify([m.uid,m.room]));
  const avatarSize=Math.round(prefs.fontSize*32/15);
  const swipe=useSwipeReply(id=>{answer(id);focusChatComposer(input.current)},!!m.send&&!disabled);
  function authorFor(row:Row){
@@ -738,7 +738,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
     </div>;
    }}/> }
    </List>
-  </div><div className="covo-scroll-day-track" aria-hidden="true"><div className="covo-scroll-day" ref={dateHeader.chip} data-visible={dateHeader.visible||undefined}><span>{dateHeader.label}</span></div></div></div>
+  </div><div className="covo-scroll-day-track" aria-hidden="true"><div className="covo-scroll-day" ref={dateHeader}><span /></div></div></div>
   {typing&&<div className="covo-thread-typing" role="status"><span aria-hidden="true"><i/><i/><i/></span><b>{typing}</b></div>}
   {m.recoveryNote&&<p className="mx-4 my-3 text-sm text-[var(--dc-text-secondary)]" role="status">{m.recoveryNote}</p>}
   {m.retry&&<button type="button" className="covo-secondary self-start mx-4 my-2" onClick={m.retry}>もう一度確認</button>}
