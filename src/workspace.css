@@ -264,8 +264,17 @@
 }
 .covo-thread-surface .covo-history { overflow-x:hidden; }
 .covo-thread-surface [data-chat-row] { padding-block-end:var(--covo-message-gap,16px); }
-.covo-thread-surface:not([data-bubbles]) [data-chat-row]:has([data-own-continuation]) {
-  padding-block-end:min(var(--covo-message-gap,16px), 4px);
+.covo-thread-surface:not([data-bubbles]) [data-chat-row] {
+  padding-block-end:max(var(--covo-message-gap,16px), .75rem);
+}
+.covo-thread-surface:not([data-bubbles])[data-compact-messages] [data-chat-row] {
+  padding-block-end:max(calc(var(--covo-message-gap,16px) * .65), .5rem);
+}
+.covo-thread-surface:not([data-bubbles]) [data-chat-row]:has(> [data-continuation="peer"]) {
+  padding-block-end:min(var(--covo-message-gap,16px), .375rem);
+}
+.covo-thread-surface:not([data-bubbles]) [data-chat-row]:has(> [data-continuation="own"]) {
+  padding-block-end:min(var(--covo-message-gap,16px), .1875rem);
 }
 .covo-member-role-editor { display:grid; gap:8px; }
 .covo-member-role-editor h4 { margin-bottom:4px; color:var(--dc-text-secondary); font-size:11px; font-weight:650; }
@@ -391,6 +400,13 @@ button.covo-reply-reference:focus-visible { outline:2px solid var(--dc-text-link
 .covo-history-start { padding:.6rem .5rem .8rem; text-align:center; color:var(--dc-text-muted); font-size:.72rem; line-height:1.4; }
 .covo-thread-meta .covo-read-label { min-height:0; padding:0 .16rem; line-height:inherit; vertical-align:baseline; font-size:inherit; }
 .covo-thread-meta .covo-read-label svg { width:calc(var(--covo-message-font,15px) * .8); height:calc(var(--covo-message-font,15px) * .8); }
+.covo-thread-surface:not([data-bubbles]) .covo-thread-meta .covo-read-label {
+ padding:.08rem .38rem; gap:.2rem; border-radius:999px;
+ background:var(--dc-bg-modifier-hover); color:var(--dc-text-secondary);
+}
+.covo-thread-surface:not([data-bubbles]) .covo-thread-meta .covo-read-label:is(:hover,:focus-visible) {
+ background:var(--dc-bg-elevated); color:var(--dc-text-primary);
+}
 [data-bubbles] .covo-thread-meta { flex-direction:column; align-items:flex-start; gap:0; align-self:end; padding-bottom:.12rem; }
 [data-bubbles] [data-mine=true] .covo-thread-meta { align-items:flex-end; }
 .covo-thread-surface[data-bubbles] [data-mine=true] .covo-receipted-content { flex-direction:row-reverse; margin-inline-start:auto; }

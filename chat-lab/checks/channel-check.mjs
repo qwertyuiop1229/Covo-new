@@ -366,6 +366,30 @@ await isolated(async(store,mf,restart)=>{
   const stale=await sealPost(child,old.epoch,old.roster,b.keys,b.sign,'古い送信');
   assert.equal((await sendChild(other,'スマホ')).page.length,1);
   assert.equal((await history(a)).page.length,2);
+  {
+   const dm='dm/'+crypto.randomUUID();
+   await run('INSERT INTO rooms(id,epoch) VALUES(?,1)',dm);
+   await run("INSERT INTO members VALUES(?,?,'member',1),(?,?,'member',1)",dm,a.s.uid,dm,b.s.uid);
+   const post=(seq,actor)=>run("INSERT INTO events(room,seq,raw_id,actor,epoch,kind,target,wire) VALUES(?,?,?,?,1,'post','','cipher')",
+    dm,seq,crypto.randomUUID(),actor.s.uid);
+   const dmInbox=async actor=>(await social(actor,'inbox',{details:false})).dms.find(row=>row.room===dm);
+   await post(1,b);await post(2,a);await post(3,b);
+   assert.deepEqual(await dmInbox(a),{room:dm,unread:2,unreadSeq:3});
+   assert.deepEqual(await dmInbox(b),{room:dm,unread:1,unreadSeq:2});
+   await run('INSERT INTO dm_seen VALUES(?,?,?)',dm,a.s.uid,1);
+   assert.deepEqual(await dmInbox(a),{room:dm,unread:1,unreadSeq:3});
+   await run('UPDATE dm_seen SET seq=3 WHERE room=? AND uid=?',dm,a.s.uid);
+   assert.equal(await dmInbox(a),undefined);
+   await post(4,b);
+   assert.deepEqual(await dmInbox(a),{room:dm,unread:1,unreadSeq:4});
+   await run("UPDATE members SET role='out' WHERE room=? AND uid=?",dm,a.s.uid);
+   assert.equal(await dmInbox(a),undefined);
+   await run('DELETE FROM dm_seen WHERE room=?',dm);
+   await run('DELETE FROM events WHERE room=?',dm);
+   await run('DELETE FROM members WHERE room=?',dm);
+   await run('DELETE FROM rooms WHERE id=?',dm);
+   console.log('DM inbox unread count, latest sequence, later arrival and lost access passed');
+  }
   const inboxFor=actor=>social(actor,'inbox',{details:true});
   const measure=async details=>{
    const db=store.db;

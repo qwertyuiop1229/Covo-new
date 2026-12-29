@@ -1,7 +1,7 @@
 import {useLayoutEffect,useState,useRef} from 'react';
 import type {Message,Server} from '../src/types/covo';
 import {nextAction} from './actions';
-type Summary={channels:{room:string;server:string;title:string;unread:number;unreadSeq?:number}[];dms:{room:string;unread:number}[]};
+type Summary={channels:{room:string;server:string;title:string;unread:number;unreadSeq?:number}[];dms:{room:string;unread:number;unreadSeq?:number}[]};
 type View=Summary&{messages:Record<string,Message[]>};
 const blank:View={channels:[],dms:[],messages:{}};
 export function hasRole(text:string,name:string){
@@ -40,6 +40,18 @@ export function useUnread(uid:string,handle:string,active?:string){
   let scrollBox:HTMLElement|null=null;
   let previous:Map<string,number>|undefined;
   const pending=new Set<string>();
+  // Keep confirmed positions while an inbox request may still have an older snapshot.
+  const dmRead=new Map<string,number>();
+  const visibleDms=(rows:Summary['dms'])=>rows.filter(({room,unreadSeq})=>
+   !unreadSeq||unreadSeq>(dmRead.get(room)??0));
+  const confirmDm=(e:Event)=>{
+   const {account,room,seq}=(e as CustomEvent<{account:string;room:string;seq:number}>).detail;
+   if(account!==uid||!Number.isSafeInteger(seq)||seq<=(dmRead.get(room)??0))return;
+   dmRead.delete(room);
+   dmRead.set(room,seq);
+   if(dmRead.size>256)dmRead.delete(dmRead.keys().next().value!);
+   set(old=>({...old,dms:visibleDms(old.dms)}));
+  };
   let resume:(()=>void)|undefined;
   function nextPage(){resume?.()}
   function readFirstPage(){
@@ -94,7 +106,7 @@ export function useUnread(uid:string,handle:string,active?:string){
        timestamp:new Date(p.posted*1000).toISOString(),reactions:[],mentionMe:tags.includes(handle),
        mentionRoleOrEveryone:role||tags.includes('everyone')||tags.includes('here')});
      }
-     set({channels,dms,messages:Object.fromEntries(Object.entries(messages).map(([k,v])=>[k,v.slice()]))});
+     set({channels,dms:visibleDms(dms),messages:Object.fromEntries(Object.entries(messages).map(([k,v])=>[k,v.slice()]))});
      if(!history||!page.before||generation!==id)break;
      // Pause if the user already has a full page of matches.
      await new Promise<void>(resolve=>{
@@ -148,7 +160,7 @@ export function useUnread(uid:string,handle:string,active?:string){
     reconcile.current=()=>{reconcile.current=undefined;refresh()};
    }
   };
-  const bindings:[string,(e:Event)=>void][]=[['next-inbox-more',nextPage],['next-inbox-open',open],['next-inbox-close',close]];
+  const bindings:[string,(e:Event)=>void][]=[['next-inbox-more',nextPage],['next-inbox-open',open],['next-inbox-close',close],['next-dm-read',confirmDm]];
   for(const [event,fn] of bindings)window.addEventListener(event,fn);
   window.addEventListener('next-invalid',invalidate);
   const visibility=()=>{pending.clear();previous=undefined;refresh()};

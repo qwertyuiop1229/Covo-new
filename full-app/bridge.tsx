@@ -205,10 +205,14 @@ export function useCovoSession(){
  },[uid,raw]);
  const active=data.guilds.find(g=>g.room===room)?.selected??room;
  const summary=useUnread(uid,data.name,active);
+ const dmUnread=new Map(summary.dms.map(item=>[item.room,item]));
  const messages={...summary.messages};
  if(inbox?.uid===uid&&inbox.room===active&&!messages[inbox.room])messages[inbox.room]=inbox.messages;
  const hiddenItems=data.hiddenItems??[];
- const state={...ui,...displayPrefs,serverOrderEdit,folders:folders.filter(f=>index.servers.some(g=>f.servers.includes(g.id))),messages,dismissedMentionIds:[...ui.dismissedMentionIds,...hiddenItems.map(h=>h.id).filter(Boolean)],...parseMutes(snapshot),users,friends:index.friends,dmThreads:index.dmThreads.filter(t=>(!closed.has(t.id)&&!hiddenItems.some(h=>!h.id&&h.room===t.id))||room===t.id||summary.dms.some(d=>d.room===t.id&&d.unread>0)).map(t=>({...t,unreadCount:t.id===active?0:summary.dms.find(x=>x.room===t.id)?.unread??0})),servers:servers.map(g=>withUnread({...g,folderId:folders.find(f=>(f as typeof f&{servers:string[]}).servers?.includes(g.id))?.id},summary,active)).map(g=>({...g,categories:g.categories.map(c=>({...c,collapsed:folded.has(g.id+'|'+c.id)}))})),
+ const state={...ui,...displayPrefs,serverOrderEdit,folders:folders.filter(f=>index.servers.some(g=>f.servers.includes(g.id))),messages,dismissedMentionIds:[...ui.dismissedMentionIds,...hiddenItems.map(h=>h.id).filter(Boolean)],...parseMutes(snapshot),users,friends:index.friends,dmThreads:index.dmThreads.filter(t=>(!closed.has(t.id)&&!hiddenItems.some(h=>!h.id&&h.room===t.id))||room===t.id||dmUnread.has(t.id)).map(t=>{
+   const unread=dmUnread.get(t.id);
+   return {...t,unreadCount:t.id===active&&!unread?.unreadSeq?0:unread?.unread??0};
+  }),servers:servers.map(g=>withUnread({...g,folderId:folders.find(f=>(f as typeof f&{servers:string[]}).servers?.includes(g.id))?.id},summary,active)).map(g=>({...g,categories:g.categories.map(c=>({...c,collapsed:folded.has(g.id+'|'+c.id)}))})),
   activeNav:discover?'discover':guild?'server':'dm',activeServerId:guild?.id,activeChannelId:data.guilds.find(g=>g.room===room)?.selected??guild?.id,
   dmReadOnViewOnly:true,dmSubView:!guild&&room?{threadId:room}:'friends'} as typeof ui;
  useLayoutEffect(()=>{
