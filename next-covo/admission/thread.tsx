@@ -21,7 +21,8 @@ import {ChatTimeline,leaveTimeline,type PreviousPage,type TimelineHandle} from '
 import {AvatarWithStatus} from '../../src/components/AvatarWithStatus';
 import {AttachmentBatchDraft,AttachmentBatchPicker} from '../../src/components/DmAttachmentDraft';
 import {AttachmentZoomImage,closePhotoViewer,dismissPhotoBackdrop,useImageZoom} from '../../src/components/AttachmentZoomImage';
-import {attachmentPreviewType} from '../../src/utils/attachmentPreview';
+import {attachmentPreviewType,ATTACHMENT_TEXT_LIMIT,readAttachmentText} from '../../src/utils/attachmentPreview';
+import {SafeTextLinks} from '../../src/components/SafeTextLinks';
 import {useAttachmentSelection} from '../../src/hooks/useAttachmentSelection';
 import {attachmentMediaKind,attachmentOriginalNotice,prepareAttachmentMedia} from '../../src/utils/attachmentMedia';
 import {submitOnComposerEnter} from '../../src/utils/chatComposer';
@@ -103,6 +104,7 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
  const [url,set]=useState(''),[busy,lock]=useState(false),[broken,fail]=useState(false);
  const [thumbnailUrl,setThumbnail]=useState('');
  const [opened,show]=useState(false),[ready,setReady]=useState(false);
+ const [textPreview,setTextPreview]=useState<ReturnType<typeof readAttachmentText>|null>();
  const [awaitingUpload,setAwaitingUpload]=useState(false);
  useEffect(()=>{if(opened&&!dialog.current?.open)dialog.current?.showModal()},[opened]);
  const dialog=useRef<HTMLDialogElement>(null),button=useRef<HTMLButtonElement>(null);
@@ -162,6 +164,11 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
    const cached=image?imageCache.get(row.id,false):undefined;
    const blob=cached??await row.open(controller.signal);
    if(controller.signal.aborted||!button.current?.isConnected)return;
+   if(format?.kind==='text'){
+    const text=await blob.slice(0,ATTACHMENT_TEXT_LIMIT+1).arrayBuffer().then(readAttachmentText).catch(()=>null);
+    if(controller.signal.aborted||!button.current?.isConnected)return;
+    setTextPreview(text);
+   }
    const source=image&&!cached?await decodeSource(blob,false,controller.signal):objectUrl(blob,false);
    if(!source)throw Error('invalid image');
    if(image&&!cached)imageCache.put(row,false,blob);
@@ -253,6 +260,10 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
    }}/>:null}</>:'プレビュー'}
   </button>
   {!image&&<div className="flex items-center gap-2"><span className="truncate">{row.body}</span>{url&&<a href={url} download={row.body} aria-label="保存する"><Download size={16}/></a>}</div>}
+  {url&&format?.kind==='text'&&(textPreview?
+   <div className="mt-1"><pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all text-xs">{textPreview.text}</pre>
+    {textPreview.partial&&<span className="text-xs text-[var(--dc-text-muted)]">先頭128 KiBを表示中</span>}</div>:
+   <p className="text-xs text-[var(--dc-text-muted)]">このファイルは文字として表示できません。</p>)}
   {broken&&<p role="status">{awaitingUpload?'添付の準備ができていません。':'開けませんでした。'}{!url&&<button type="button" onClick={()=>void load()}>再試行</button>}</p>}
   {url&&image&&opened&&<dialog onClose={()=>show(false)} ref={dialog} className="covo-attachment-preview covo-photo-viewer" aria-label={row.body}
     onCancel={e=>{e.preventDefault();closePhotoViewer(e.currentTarget)}} onClick={dismissPhotoBackdrop}>
@@ -636,7 +647,8 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
       </header>}
       <div className="covo-receipted-content" data-image-preview={image||undefined}>
        <MessageContent row={r} observer={m.observer} image={image}>
-        {r.uploading?<span className="covo-thread-attachment-pending">{r.uploading}</span>:r.open?<Media key={r.id} row={r} queuePreview={queuePreview} imageCache={imageCache}/>:<p className="covo-message-body whitespace-pre-wrap break-words">{scope?<ServerExpressionText scope={scope} text={r.body}/>:<ChatEmojiText text={r.body}/>}</p>}
+        {r.uploading?<span className="covo-thread-attachment-pending">{r.uploading}</span>:r.open?<Media key={r.id} row={r} queuePreview={queuePreview} imageCache={imageCache}/>:<p className="covo-message-body whitespace-pre-wrap break-words"><SafeTextLinks text={r.body}
+         renderText={text=>scope?<ServerExpressionText scope={scope} text={text}/>:<ChatEmojiText text={text}/>}/></p>}
        </MessageContent>
        <div className="covo-thread-meta">
         {!r.pending&&r.mine&&<ReadReceipt readers={r.read} profiles={profiles} group={!m.direct}/>}
@@ -672,7 +684,10 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
    }}
    onDrop={event=>{
     const files=Array.from(event.dataTransfer.files);
-    if(!files.length&&!isFileDrag(event.dataTransfer))return;
+    if(!files.length&&!isFileDrag(event.dataTransfer)){
+     if(Array.from(event.dataTransfer.types).some(type=>type==='text/uri-list'||type==='text/html'))event.preventDefault();
+     return;
+    }
     event.preventDefault();clearFileDrag();
     if(canAttach&&files.length)batch.add(files);
    }}>

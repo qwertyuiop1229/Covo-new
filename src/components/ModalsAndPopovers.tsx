@@ -62,6 +62,7 @@ import {
 } from '../services/covoService';
 import { AvatarWithStatus } from './AvatarWithStatus';
 import { LastOnline } from './LastOnline';
+import { SafeTextLinks } from './SafeTextLinks';
 import { Tooltip } from './Tooltip';
 import { useAnimatedValue } from './AnimatedPresence';
 
@@ -1697,7 +1698,7 @@ export const UserProfilePopout: React.FC<{
                 <div className="text-[11px] font-bold text-[var(--dc-text-muted)] mb-0.5">
                   自己紹介
                 </div>
-                <p className="text-[var(--dc-text-secondary)] leading-relaxed">{user.bio}</p>
+                <p className="text-[var(--dc-text-secondary)] leading-relaxed"><SafeTextLinks text={user.bio ?? ''}/></p>
               </div>
               {user.activity && (
                 <div>

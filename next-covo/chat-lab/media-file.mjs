@@ -1,4 +1,4 @@
-import {encryptAttachment,decryptAttachment} from '../../src/crypto/dmAttachment.ts';
+import {encryptAttachment,decryptAttachment,cleanAttachmentName} from '../../src/crypto/dmAttachment.ts';
 import {ATTACHMENT_PREVIEW_MAX_BYTES,ATTACHMENT_TAG_BYTES,CHAT_ATTACHMENT_MAX_BYTES,CHAT_ATTACHMENT_BATCH} from '../../src/security/attachmentLimits.ts';
 const chunk=24*1024*1024;
 const prefix='COVO-LAB-FILE/2\n';
@@ -30,6 +30,7 @@ export function fileInfo(text){
      !Array.isArray(f.meta)||f.meta.length!==Math.ceil(f.total/chunk)||
      typeof f.token!=='string'||typeof f.meta[0].name!=='string'||
      f.meta.some((m,i)=>m.bytes!==Math.min(chunk,f.total-i*chunk)))return;
+  f.meta[0].name=cleanAttachmentName(f.meta[0].name);
   return f;
  }catch{return}
 }

@@ -1,4 +1,5 @@
 export type AttachmentPreview = { kind: 'image' | 'video' | 'audio'; mime: string } | { kind: 'text' };
+export const ATTACHMENT_TEXT_LIMIT = 128 * 1024;
 
 export function attachmentPreviewType(name: string): AttachmentPreview | undefined {
   const extension = name.split('.').at(-1)?.toLowerCase() ?? '';
@@ -29,7 +30,7 @@ export function attachmentPreviewType(name: string): AttachmentPreview | undefin
 }
 
 export function readAttachmentText(data: ArrayBuffer) {
-  const limit = 128 * 1024;
+  const limit = ATTACHMENT_TEXT_LIMIT;
   const bytes = new Uint8Array(data, 0, Math.min(data.byteLength, limit));
   const utf16 = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le'
     : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8';

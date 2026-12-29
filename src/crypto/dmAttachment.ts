@@ -71,14 +71,14 @@ export function parseAttachments(message: string): DmAttachment[] {
     }
     if (cover && position === -1) result[0].compatibilityNotice = cover;
     else if (cover) {
-      if (typeof parsed.albumName !== 'string' || cleanName(parsed.albumName) !== parsed.albumName) return [];
+      if (typeof parsed.albumName !== 'string' || cleanAttachmentName(parsed.albumName) !== parsed.albumName) return [];
       result.splice(position, 0, { ...cover, name: parsed.albumName });
     }
     return result;
   } catch { return []; }
 }
 
-function cleanName(value: string) {
+export function cleanAttachmentName(value: string) {
   return value.replace(/[<>:"/\\|?*\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '_').trim()
     .replace(/^[. ]+|[. ]+$/g, '').slice(0, 140) || 'file';
 }
@@ -90,7 +90,7 @@ export async function encryptAttachment(thread: string, file: File) {
   const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt']);
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: additionalData(thread) }, key, await file.arrayBuffer());
-  const metadata = { name: cleanName(file.name), bytes: file.size, key: encode(await crypto.subtle.exportKey('raw', key)), iv: encode(iv.buffer) };
+  const metadata = { name: cleanAttachmentName(file.name), bytes: file.size, key: encode(await crypto.subtle.exportKey('raw', key)), iv: encode(iv.buffer) };
   return { ciphertext, metadata };
 }
 
@@ -105,7 +105,7 @@ export function parseAttachment(message: string): DmAttachment | undefined {
     if (typeof value !== 'object' || value === null) return;
     const { id, name, bytes, key, iv, expiresAt, erasable } = value as Partial<DmAttachment>;
     if (typeof id !== 'string' || !attachmentIdPattern.test(id)
-      || typeof name !== 'string' || name !== cleanName(name)
+      || typeof name !== 'string' || name !== cleanAttachmentName(name)
       || typeof bytes !== 'number' || !Number.isSafeInteger(bytes) || bytes < 1 || bytes > DM_ATTACHMENT_MAX_BYTES
       || typeof key !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(key)
       || typeof iv !== 'string' || !/^[A-Za-z0-9_-]{16}$/.test(iv)) return;

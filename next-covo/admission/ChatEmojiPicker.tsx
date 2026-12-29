@@ -304,6 +304,11 @@ export function EmojiComposer({ value, setValue, expressionScope, ref, className
     const field = editor.current;
     if (!field) return;
     const remove = (event: InputEvent) => {
+      // Paste and file drop are handled explicitly as plain text or files.
+      if (event.cancelable && /^(?:insertFromPaste|insertFromDrop|insertFromYank)/.test(event.inputType)) {
+        event.preventDefault();
+        return;
+      }
       if (event.cancelable && !event.isComposing && !props.disabled && !props.readOnly
         && ["deleteContentBackward", "deleteContentForward"].includes(event.inputType)
         && removeAdjacentEmoji(field, event.inputType === "deleteContentBackward")) event.preventDefault();
