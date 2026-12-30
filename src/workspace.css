@@ -218,8 +218,10 @@
   margin-bottom:max(6px, calc(var(--covo-bottom-bar-offset) + var(--covo-bottom-adjust, 0px)));
   min-height:var(--covo-bottom-bar-height); padding:4px;
   --covo-composer-control-size:40px;
+  /* Keep the same bottom inset when previews add flex lines. */
+  padding-block:max(4px, calc((var(--covo-bottom-bar-height) - var(--covo-composer-control-size)) / 2 - 1px));
   align-items:flex-end;
-  align-content:center;
+  align-content:flex-end;
   column-gap:4px;
 }
 .covo-thread-surface .covo-composer .covo-message-input {
@@ -649,3 +651,17 @@ dialog.covo-studio{position:fixed;inset:0;margin:0;width:100vw;height:100dvh;max
 .covo-thread-surface .covo-receipted-content:has(.covo-link-card) > [data-id] { min-width:0; max-width:100%; width:fit-content; }
 
 .covo-link-card .covo-link-copy .covo-link-domain { margin:0 0 3px; font-size:.72rem; opacity:.8; }
+
+@keyframes covo-server-arrive {
+  from { opacity:.68; translate:0 3px }
+  to { opacity:1; translate:0 0 }
+}
+@keyframes covo-loading-arrive { from {opacity:0} to {opacity:1} }
+@media (prefers-reduced-motion:no-preference) {
+  .covo-app-shell:not([data-reduce-motion=true]) .covo-conversation .covo-chat-skeleton {
+    animation:covo-loading-arrive 120ms ease-out 75ms backwards;
+  }
+  .covo-thread-surface:not([data-reduce-motion=true])[data-server-thread] > .covo-view {
+    animation:covo-server-arrive 150ms cubic-bezier(.2,.7,.3,1);
+  }
+}

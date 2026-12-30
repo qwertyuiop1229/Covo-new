@@ -14,7 +14,8 @@ const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMwz1sKAAIqA
 const {outputFiles:[fixture]}=await build({
  stdin:{resolveDir:parentDirectory(import.meta.dirname),loader:'tsx',contents:`
   import {renderThread} from '../admission/thread';
-  import {UserProfilePopout} from '../src/components/ModalsAndPopovers';
+  import {recordDmPost} from '../src/utils/recentDm';
+  import {UserSearchModal,UserProfilePopout} from '../src/components/ModalsAndPopovers';
   import {createRoot} from 'react-dom/client';
   const markup=${JSON.stringify(markup)};
   const link=location.origin+'/visited?q=1#target';
@@ -39,6 +40,18 @@ const {outputFiles:[fixture]}=await build({
     ...files.map(([name,file],i)=>({seq:i+3,id:name,name:'peer',body:name,read:[],likes:[],open:async()=>file}))],
   });
   window.draw(true);
+  window.testSearch=()=>{
+   const root=document.body.appendChild(document.createElement('div'));
+   root.id='fixture-search';
+   const ids=['alice','bob','cindy','david','erika','blocked'];
+   const users=Object.fromEntries(ids.map(id=>[id,{...person,id,username:id,displayName:id.toUpperCase()}]));
+   const friends=ids.map(userId=>({userId,type:userId==='blocked'?'blocked':'friend'}));
+   const dmThreads=ids.slice(0,-1).map(userId=>({userId,id:'dm/'+userId}));
+   ids.forEach((id,i)=>recordDmPost('me','dm/'+id,i+1));
+   window.actions=[];
+   createRoot(root).render(<UserSearchModal dispatch={a=>window.actions.push(a)}
+    state={{currentUserId:'me',users,friends,dmThreads,dmReadOnViewOnly:true,appMode:'firebase'}}/>);
+  };
  `},
  bundle:true,format:'iife',jsx:'automatic',write:false,
  define:{LOCAL:'true',__COVO_AUTH__:JSON.stringify({apiKey:'fixture',projectId:'demo-covo-content'}),
@@ -80,6 +93,17 @@ try{
    assert.equal(await popout.locator('[data-draft-proof]').count(),0);
    assert.equal(await popout.getByRole('link').count(),1);
    await page.evaluate(()=>document.querySelector('#profile').remove());
+   await page.setViewportSize({width:320,height:740});
+   await page.evaluate(()=>window.testSearch());
+   const search=page.locator('#fixture-search');
+   await search.getByText('@erika',{exact:true}).waitFor();
+   assert.deepEqual(await search.getByText(/^@[a-z]+$/).allTextContents(),['@erika','@david','@cindy']);
+   await search.getByRole('textbox').fill('@blocked');
+   assert.equal(await search.getByText('@blocked',{exact:true}).count(),0);
+   await search.getByRole('textbox').fill('ALI');
+   await search.getByText('@alice',{exact:true}).click();
+   assert.deepEqual(await page.evaluate(()=>window.actions),[{type:'OPEN_DM_WITH_USER',userId:'alice'},{type:'SET_MODAL',modal:null}]);
+   await page.evaluate(()=>document.querySelector('#fixture-search').remove());
    for(const direct of [true,false]){
     if(!direct)await page.evaluate(()=>window.draw(false));
     const log=page.getByRole('log');
@@ -106,6 +130,26 @@ try{
      await page.setViewportSize({width,height:820});
      await video.evaluate((node,b)=>node.closest('.covo-thread-surface').toggleAttribute('data-bubbles',b),direct);
      assert.ok(await video.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+     const form=page.locator('form.covo-composer');
+     const controls=()=>form.evaluate(node=>Array.from(node.querySelectorAll('.covo-file-picker,.covo-message-input,.covo-composer-expressions,.covo-send'),el=>el.getBoundingClientRect().bottom));
+     const editor=form.locator('textarea.covo-message-input');
+     await editor.fill('入力中');
+     const before=await controls();
+     assert.equal(before.length,4);
+     await video.locator('[aria-label="返信を作成"]').evaluate(button=>button.click());
+     const cancel=form.getByLabel('返信を取り消す');
+     await cancel.waitFor();
+     assert.deepEqual(await controls(),before);
+     await form.locator('input[type=file]').first().setInputFiles({name:'sample.txt',mimeType:'text/plain',buffer:Buffer.from('test')});
+     const remove=form.locator('.covo-draft-attachment-remove');
+     await remove.waitFor();
+     assert.deepEqual(await controls(),before);
+     await cancel.click();
+     assert.deepEqual(await controls(),before);
+     await remove.click();
+     assert.deepEqual(await controls(),before);
+     assert.equal(await editor.inputValue(),'入力中');
+     await editor.fill('');
     }
     const body=row.locator('.covo-message-body');
     assert.ok((await body.textContent()).startsWith(markup));

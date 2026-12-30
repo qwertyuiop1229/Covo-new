@@ -831,7 +831,15 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   await click(mail,'フレンド');
   const marker=mail.getByRole('log').getByText('返信です',{exact:true});
   await marker.waitFor({state:'hidden'});
-  await measureChatOpen(mail,'dm',()=>open(mail,'dev'),marker);
+  await measureChatOpen(mail,'dm',async()=>{
+   await mail.locator('.covo-wide-navigation .covo-directory-search').click();
+   const search=mail.getByRole('dialog',{name:'ユーザーを検索してDMを開始'});
+   await search.getByText('@dev',{exact:true}).waitFor();
+   await search.getByRole('textbox').fill('@dev');
+   await search.getByText('@dev',{exact:true}).click();
+  },marker);
+  assert.equal(await mail.getByText('この機能は移行中です。').count(),0);
+  console.log('DM search opens the selected friend');
  }
  if(process.env.COVO_DM_REOPEN==='1'&&liveTest){
   const home=mail.getByRole('button',{name:'フレンド',exact:true}).first();
@@ -1997,6 +2005,10 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
   for(let i=0;i<5;i++){
    await mail.getByRole('button',{name:'ダイレクトメッセージ',exact:true}).first().click();
    await original.waitFor({state:'hidden'});
+   // Measure a cold directory separately from a return over the same live socket.
+   await mail.getByRole('log').getByText('返信です',{exact:true}).first().waitFor();
+   await mail.reload();
+   await mail.getByRole('log').getByText('返信です',{exact:true}).first().waitFor();
    const openStart=await liveTest.traffic?.();
    const openResult=await measureChatOpen(mail,'server',()=>click(mail,serverTitle),original);
    if(openStart)console.log('open traffic',JSON.stringify(await trafficSince(openStart)));
@@ -2010,7 +2022,7 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
     await mail.waitForTimeout(750);
     const start=await liveTest.traffic();
     const quiet=await measureChatOpen(mail,'settled',()=>click(mail,serverTitle),original);
-    assert.deepEqual(quiet.calls,['guild/show+history']);
+    assert.deepEqual(quiet.calls,['channel/history']);
     console.log('settled traffic',JSON.stringify(await trafficSince(start)));
    }
    await mail.context().setOffline(true);
@@ -2162,7 +2174,7 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
     assert.deepEqual(advanced.sent.receiptSize,first.receiptSize);
     assert.deepEqual(advanced.history.page,[]);
     assert.deepEqual(advanced.history.cursors.find(cursor=>cursor.uid===peer&&cursor.epoch===latest.epoch),
-     {uid:peer,name:'dev',seq:latest.seq,epoch:latest.epoch});
+     {uid:peer,name:'dev',seq:latest.seq,epoch:latest.epoch,readerDevice:await liveTest.db.prepare('SELECT device FROM handles WHERE uid=?').bind(peer).first('device')});
     await checkAuthorReceipt();
     console.log('Browser reused authorized receipt snapshot and applied one changed reader on reconnect');
    }finally{
@@ -2276,6 +2288,9 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
    };
    await mail.getByRole('button',{name:'ダイレクトメッセージ',exact:true}).first().click();
    await original.waitFor({state:'hidden'});
+   await mail.getByRole('log').getByText('返信です',{exact:true}).first().waitFor();
+   await mail.reload();
+   await mail.getByRole('log').getByText('返信です',{exact:true}).first().waitFor();
    await mail.route(endpoint,omitHistory);
    try{
     const legacy=await measureChatOpen(mail,'server',()=>click(mail,serverTitle),original);
@@ -2303,12 +2318,11 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
   const marker=mail.getByRole('log').getByText('サーバーテストB',{exact:true});
   const samples=[];
   for(let i=0;i<7;i++){
-   const response=mail.waitForResponse(r=>r.url().endsWith(':8795/direct')&&r.request().method()==='POST'&&r.request().postDataJSON()?.op==='list');
    await mail.getByRole('button',{name:'ダイレクトメッセージ',exact:true}).first().click();
-   assert.ok((await response).ok());
+   await mail.getByRole('log').getByText('返信です',{exact:true}).first().waitFor();
    await marker.waitFor({state:'hidden'});
    const result=await measureChatOpen(mail,'server',()=>click(mail,serverTitle),marker);
-   assert.deepEqual(result.calls,['guild/show+history']);
+   assert.deepEqual(result.calls,['channel/history']);
    samples.push(result);
   }
   const median=field=>samples.map(sample=>sample[field]).sort((a,b)=>a-b)[3];
@@ -3348,7 +3362,15 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  console.log('channel join ACL, reaction, read-only, BAN, back to DM passed');
 }
 
+async function composerOffsets(page){
+ return page.locator('form.covo-composer').evaluate(form=>{
+  const controls=form.querySelectorAll('.covo-file-picker,.covo-message-input,.covo-composer-expressions,.covo-send');
+  return Array.from(controls,node=>Math.round((form.getBoundingClientRect().bottom-node.getBoundingClientRect().bottom)*10));
+ });
+}
 async function verifySticker(sender,recipient,tap){
+ const offsets=await composerOffsets(sender);
+ assert.equal(offsets.length,4);
  const stickers=recipient.getByRole('log').locator('.covo-sticker-art');
  const before=await stickers.count();
  await sender.getByRole('button',{name:'絵文字とスタンプ',exact:true}).click();
@@ -3356,6 +3378,7 @@ async function verifySticker(sender,recipient,tap){
  await sender.locator('[data-emoji-choice]').first().click();
  const draft=sender.getByRole('button',{name:'選んだスタンプを送信',exact:true});
  await draft.waitFor();
+ assert.deepEqual(await composerOffsets(sender),offsets);
  assert.equal(await stickers.count(),before);
  if(tap)await draft.click();
  else await sender.locator('.covo-send').click();

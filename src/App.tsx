@@ -425,6 +425,7 @@ export default function App({ preview, serverDirectory, pushOffer, FullProfile, 
   return (
     <div
       ref={workspace}
+      data-reduce-motion={String(state.appSettings.reduceMotion)}
       data-theme={state.theme}
       className="covo-app-shell flex flex-col overflow-hidden"
       data-bubbles={state.appSettings.bubbleMessageMode || undefined}

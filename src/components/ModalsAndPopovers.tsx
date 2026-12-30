@@ -1,3 +1,4 @@
+import {recentDmUsers} from '../utils/recentDm';
 import { AvatarEditor } from './AvatarEditor';
 import { ChatEmojiText } from './ChatEmojiPicker';
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
@@ -696,16 +697,30 @@ export const UserSearchModal: React.FC<{
   const text = queryText.trim().replace(/^@+/, '').toLowerCase();
   const handle = text;
   const [retry, setRetry] = useState(0);
-  const online = state.appMode === 'firebase';
+  const secure = state.dmReadOnViewOnly;
+  const online = !secure && state.appMode === 'firebase';
   const lookup = online && !isExiting && isValidHandle(handle);
   const current = lookup && remote?.uid === uid && remote.handle === handle ? remote : undefined;
   const loading = lookup && !current;
   // The public directory is not listable. Only search profiles already in this
   // session for suggestions. Never resolve a new contact from a partial ID.
-  const local = Object.values(state.users).filter((u) => u.id !== uid && (!text
+  const local = !text ? [] : Object.values(state.users).filter((u) => u.id !== uid && (!text
     || u.username.toLowerCase().includes(text) || u.displayName.toLowerCase().includes(text)));
   const suggestions = queryText.trimStart().startsWith('@') ? [] : lookup ? local.filter(user => user.username.toLowerCase() !== handle) : local;
-  const results = current?.failed ? [] : current?.users.length ? current.users : online ? suggestions.slice(0, 15) : local;
+  const relations = new Map(state.friends.map(f=>[f.userId,f.type]));
+  const contacts = local.filter(user=>relations.get(user.id)==='friend');
+  const exact = secure && text ? Object.values(state.users).find(u=>u.username.toLowerCase()===text) : undefined;
+  const exactIndex = exact ? contacts.indexOf(exact) : -1;
+  if (exactIndex > 0) contacts.unshift(...contacts.splice(exactIndex,1));
+  const recent = !text ? recentDmUsers(uid,state.dmThreads) : [];
+  const initial = recent.flatMap(id=>{
+    const user=state.users[id];
+    return user && id!==uid && (!secure || relations.get(id)==='friend') ? [user] : [];
+  });
+  const results = !text ? initial : secure ? contacts : current?.failed ? []
+    : current?.users.length ? current.users : online ? suggestions.slice(0, 15) : local;
+  const relation = exact && relations.get(exact.id);
+  const canRequest = secure && isValidHandle(text) && !relation && exact?.id!==uid && (!contacts.length || queryText.trimStart().startsWith('@'));
 
   useEffect(() => {
     setRemote(undefined);
@@ -746,7 +761,7 @@ export const UserSearchModal: React.FC<{
               新しいダイレクトメッセージ
             </h2>
             <p className="text-xs text-[var(--dc-text-muted)] mt-0.5">
-              候補にいない相手は、ユーザーID（@handle）を最後まで入力してください。
+              {secure ? 'フレンドの表示名・ユーザーIDで検索できます。新しい相手にはIDを入力してフレンド申請できます。' : '候補にいない相手は、ユーザーID（@handle）を最後まで入力してください。'}
             </p>
           </div>
           <button
@@ -778,15 +793,20 @@ export const UserSearchModal: React.FC<{
         </div>
 
         <div className="max-h-72 overflow-y-auto dc-scroll space-y-1">
+          {!text && results.length>0 && <p className="px-3 pb-1 text-xs text-[var(--dc-text-muted)]">最近のダイレクトメッセージ</p>}
+          {canRequest && <button type="button" className="covo-secondary w-full" onClick={()=>{
+            dispatch({type:'ADD_FRIEND_REQUEST',username:text});
+            dispatch({type:'SET_MODAL',modal:null});
+          }}>@{text} にフレンド申請</button>}
           {current?.failed && <p role="alert" className="py-2 text-xs">ユーザーIDを確認できませんでした。<button type="button" className="covo-secondary min-h-11" onClick={() => setRetry((n) => n + 1)}>再試行</button></p>}
           {loading ? (
             <div className="py-8 flex items-center justify-center gap-2 text-xs text-[var(--dc-text-muted)]">
               <Loader2 className="w-4 h-4 animate-spin" />
               <span>ユーザーを検索中...</span>
             </div>
-          ) : results.length === 0 ? current?.failed ? null : (
+          ) : results.length === 0 ? current?.failed || canRequest ? null : (
             <div className="py-8 text-center text-xs text-[var(--dc-text-muted)]">
-              {online && !lookup ? '相手のユーザーIDを最後まで入力してください' : '該当するユーザーが見つかりません'}
+              {!text ? '最近のDMはありません' : relation==='pending_out' ? 'フレンド申請済みです' : relation==='pending_in' ? 'フレンド欄で申請を確認してください' : (online || secure) && !lookup ? '相手のユーザーIDを最後まで入力してください' : '該当するユーザーが見つかりません'}
             </div>
           ) : (
             results.map((u) => (
@@ -794,7 +814,7 @@ export const UserSearchModal: React.FC<{
                 key={u.id}
                 type="button"
                 onClick={() => {
-                  dispatch({ type: 'UPSERT_USERS', users: { [u.id]: u } });
+                  if (!secure) dispatch({ type: 'UPSERT_USERS', users: { [u.id]: u } });
                   dispatch({ type: 'OPEN_DM_WITH_USER', userId: u.id });
                   dispatch({ type: 'SET_MODAL', modal: null });
                 }}

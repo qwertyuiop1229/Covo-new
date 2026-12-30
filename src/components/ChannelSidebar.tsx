@@ -88,6 +88,20 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
   }, []);
 
   const activeServer = state.servers.find((s) => s.id === state.activeServerId);
+  const directory = useRef<HTMLElement>(null);
+  const previousServer = useRef(activeServer?.id);
+  React.useLayoutEffect(() => {
+    const changed = previousServer.current !== activeServer?.id;
+    previousServer.current = activeServer?.id;
+    if (!changed) return;
+    setServerMenuOpen(false);
+    if (!activeServer || state.appSettings.reduceMotion || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const animation = directory.current?.animate(
+      [{ opacity: .72, transform: 'translateX(-4px)' }, { opacity: 1, transform: 'none' }],
+      { duration: 155, easing: 'cubic-bezier(.2,.75,.3,1)' }
+    );
+    return () => animation?.cancel();
+  }, [activeServer?.id, state.appSettings.reduceMotion]);
   const isServerOwner = Boolean(activeServer && activeServer.ownerId === state.currentUserId);
   const canCreateInvites = hasServerPermission(activeServer, state.currentUserId, 'createInvites');
   const canManageRoles = hasServerPermission(activeServer, state.currentUserId, 'manageRoles');
@@ -95,7 +109,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
   const bottomPadding = state.connectedVoiceChannelId ? 'pb-[148px]' : 'pb-[76px]';
 
   return (
-    <aside
+    <aside ref={directory}
       aria-label="チャンネルとダイレクトメッセージ"
       className="dc-theme-surface relative shrink-0 flex flex-col border-t border-l border-r rounded-tl-[12px] overflow-hidden"
       style={{

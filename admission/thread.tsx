@@ -745,7 +745,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
  const destination=m.direct?(m.peer?.profile?.displayName?.trim()||m.title||m.peer?.name):m.title;
  const profiles=Object.fromEntries(rows.flatMap(r=>r.read).map(n=>[n,n===m.peer?.uid&&peerProfile?peerProfile:profile(n)]));
  return <div {...attributes(prefs)} className="covo-app-shell covo-thread-surface dc-theme-surface flex flex-col min-w-0" style={{...attributes(prefs).style,height:'100%'}}
-  data-bubbles={prefs.appSettings.bubbleMessageMode||undefined} data-compact-messages={prefs.appSettings.compactMessageMode||undefined}>
+  data-server-thread={!m.direct||undefined} data-bubbles={prefs.appSettings.bubbleMessageMode||undefined} data-compact-messages={prefs.appSettings.compactMessageMode||undefined}>
   <main ref={threadView} className="relative covo-surface covo-view flex min-h-0 min-w-0 flex-1 flex-col text-[var(--dc-text-primary)]"
    onDragEnter={event=>{
     if(!isFileDrag(event.dataTransfer))return;

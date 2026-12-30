@@ -1,3 +1,4 @@
+import {recordDmPost} from '../src/utils/recentDm.ts';
 import {pausedOperation} from '../src/types/serviceOperations.ts';
 import {unpackReceiptFrame} from './channel-push.mjs';
 import {guildIconTag} from './guild-icons.mjs';
@@ -457,6 +458,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    if(e.message==='access')throw e;
    hint.textContent='履歴の保存が止まりました。次にこの会話を開いたときに再開します。';
   }
+  recordDmPost(uid,room,s.lines?.at(-1)?.posted);
   return s;
  }
  const preparing=new Map(),requested=new Set();
@@ -582,7 +584,8 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    return
   }
   if(data.selected)remember({kind:'channel',server:id,channel:data.selected});
-  guilds=[...(guilds??[]).filter(x=>x.room!==id),{room:id,title:data.title,ownerId:data.ownerId,profiles:data.profiles,events:data.events,power:data.power,channels:data.channels,selected:data.selected,people:data.people,roles:data.roles,grants:data.grants,roleOrder:data.roleOrder,role:data.role,accent:data.accent,icon:data.icon,description:data.description,rev:data.rev}];
+  const entry={room:id,title:data.title,ownerId:data.ownerId,profiles:data.profiles,events:data.events,power:data.power,channels:data.channels,selected:data.selected,people:data.people,roles:data.roles,grants:data.grants,roleOrder:data.roleOrder,role:data.role,accent:data.accent,icon:data.icon,description:data.description,rev:data.rev};
+  guilds=guilds?.some(g=>g.room===id)?guilds.map(g=>g.room===id?entry:g):[...(guilds??[]),entry];
   delete panel.dataset.dmView;
   home.show({...me,guilds},id);
  }
@@ -677,11 +680,12 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   }
   if(a.type==='SELECT_HOME'&&(!a.subView||a.subView==='friends'))return openFriends();
   if(['SELECT_SERVER','SELECT_CHANNEL','SET_MODAL'].includes(a.type)){
-   if(a.type==='SELECT_CHANNEL'&&servers.viewing(a.serverId,a.channelId))return;
+   if(a.serverId&&a.type!=='SET_MODAL'&&servers.viewing(a.serverId,a.channelId??a.serverId))return;
    if(a.serverId||a.modal?.serverId)chat.dataset.nextLoading='';
-   current=roomShown=null;delete panel.dataset.dmView;chat.replaceChildren();dirty=true;
+   current=roomShown=null;delete panel.dataset.dmView;chat.replaceChildren();
+   if(!stream?.ready)dirty=true;
    const id=a.serverId??a.modal?.serverId;
-   try{await servers.open(me,id,a.type!=='SET_MODAL',undefined,a.channelId??id,a.type==='SELECT_CHANNEL',a.type==='SELECT_SERVER'&&!!servers.room&&servers.room!==id)}
+   try{await servers.open(me,id,a.type!=='SET_MODAL',undefined,a.channelId??id,a.type==='SELECT_CHANNEL',a.type==='SELECT_SERVER'&&servers.room!==id)}
    finally{delete chat.dataset.nextLoading}
    if(a.modal?.type==='invite'){const menu=list.querySelector('details[data-invite]');if(menu)menu.open=true}
    return;
@@ -705,7 +709,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   if(a.type==='ACCEPT_FRIEND'&&!peer.accepted&&!peer.outgoing)await accept(peer);
   else if(a.type==='REMOVE_FRIEND_RELATION'&&!peer.accepted)await call('decline',{room:peer.room});
   else if(peer.accepted&&['OPEN_DM_WITH_USER','SELECT_HOME'].includes(a.type)){
-   if(servers.active)servers.exit();
+   if(servers.active)servers.exit(true);
    else if(current===peer.room&&roomShown===current&&log?.isConnected)return;
    current=peer.room;
    list.hidden=false;delete list.dataset.nextServerPanel;
@@ -726,7 +730,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   list.hidden=false;delete list.dataset.nextServerPanel;
   current=roomShown=null;remember(null);
   if(home&&me?.name)home.show({...me,guilds:guilds??[]},undefined,true);
-  servers.exit();
+  servers.exit(true);
   try{await refresh()}
   catch(error){
    if(home&&me?.name)home.show({...me,guilds:guilds??[]});
@@ -1280,6 +1284,8 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
      }
      if(Number.isSafeInteger(event?.dmArrival)&&event.room?.startsWith('dm/')){
       rooms.delete(event);rooms.add(event.room);
+      if(event.room!==current && me?.rows.some(row=>row.accepted&&row.room===event.room))
+       recordDmPost(uid,event.room,Math.floor(Date.now()/1000));
       if(home&&!document.hidden&&document.hasFocus()){
        if(event.dmArrival>(displayedDm.get(event.room)??0)){
         if(displayedDm.size>=256)displayedDm.delete(displayedDm.keys().next().value);
