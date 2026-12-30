@@ -60,6 +60,7 @@ import {
   searchUsersByQuery,
   type InvitePreview,
 } from '../services/covoService';
+import { ProfileBannerPhoto, ProfilePhoto } from './ProfilePhoto';
 import { AvatarWithStatus } from './AvatarWithStatus';
 import { LastOnline } from './LastOnline';
 import { SafeTextLinks } from './SafeTextLinks';
@@ -1613,7 +1614,7 @@ export const UserProfilePopout: React.FC<{
         >
           {/* Banner */}
           <div className="h-[84px] relative covo-profile-banner" style={{ backgroundColor: user.bannerColor }}>
-            {user.bannerUrl && <img src={user.bannerUrl} alt="" />}
+            <ProfileBannerPhoto source={user.bannerUrl} name={displayName} />
             {user.id !== state.currentUserId && state.friends.some(friend => friend.userId === user.id && friend.type === 'friend') && (
               <button type="button" aria-label="ダイレクトメッセージを開く" title="ダイレクトメッセージを開く" style={ProfileMenu ? {right:48} : undefined}
                 className="absolute top-2.5 right-2.5 w-7 h-7 rounded-full bg-black/45 hover:bg-black/65 text-white flex items-center justify-center cursor-pointer"
@@ -1641,12 +1642,9 @@ export const UserProfilePopout: React.FC<{
 
           <div className="px-4 pb-4">
             <div className="flex items-end justify-between -mt-9 mb-2.5">
-              <AvatarWithStatus
-                user={user}
-                size={72}
-                statusSize="lg"
-                ringColor="var(--dc-bg-floating)"
-              />
+              <ProfilePhoto source={user.avatarUrl} label={displayName + 'のアイコン'}>
+                <AvatarWithStatus user={user} size={72} statusSize="lg" ringColor="var(--dc-bg-floating)" />
+              </ProfilePhoto>
 
               {user.badges && user.badges.length > 0 && (
                 <div className="flex items-center gap-1 pt-2">

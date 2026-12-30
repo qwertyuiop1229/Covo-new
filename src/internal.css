@@ -250,6 +250,38 @@
 .covo-photo-viewer-header h2 { opacity: .8; }
 .covo-photo-viewer .covo-icon { color: var(--covo-photo-ink,#f1f3f8); background: var(--covo-photo-control,rgb(255 255 255 / .07)); border-radius: .65rem; }
 .covo-photo-viewer .covo-icon:hover { background: var(--covo-photo-control-hover,rgb(255 255 255 / .16)); }
+.covo-profile-photo-trigger {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  border-radius: 50%;
+  vertical-align: top;
+  cursor: zoom-in;
+}
+.covo-profile-photo-trigger:disabled { cursor: default; }
+.covo-profile-photo-trigger:focus-visible { outline: 2px solid var(--dc-brand); outline-offset: -2px; }
+.covo-profile-banner-trigger {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  border-radius: inherit;
+}
+.covo-profile-banner-trigger > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.covo-profile-banner-trigger:disabled > img { visibility: hidden; }
+.covo-photo-viewer.covo-profile-photo-viewer[open] { animation: none; }
+.covo-profile-photo-viewer[open]:not([data-closing])::backdrop { animation: covo-profile-photo-backdrop 195ms ease-out both; }
+.covo-profile-photo-error { align-self: center; justify-self: center; }
+@keyframes covo-profile-photo-backdrop { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .covo-profile-photo-viewer[open]:not([data-closing])::backdrop { animation: none; }
+}
+[data-reduce-motion="true"] .covo-profile-photo-viewer[open]:not([data-closing])::backdrop { animation: none; }
 @keyframes covo-photo-viewer-open {
   from { opacity: 0; transform: scale(.987); }
   to { opacity: 1; transform: scale(1); }

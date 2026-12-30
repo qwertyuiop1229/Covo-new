@@ -1,6 +1,7 @@
 import {Archive, Ellipsis, MessageCircle, Pencil, Server as ServerIcon, ShieldBan, UserRound, X} from 'lucide-react';
 import {useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type Dispatch} from 'react';
 import {AvatarWithStatus} from '../src/components/AvatarWithStatus';
+import {ProfileBannerPhoto,ProfilePhoto} from '../src/components/ProfilePhoto';
 import {LastOnline} from '../src/components/LastOnline';
 import type {CovoAction, CovoState} from '../src/state/covoReducer';
 import type {User} from '../src/types/covo';
@@ -82,11 +83,13 @@ export function ProfileMenu({user,state,dispatch,onClose,insideDetails}:Controls
 function Identity({user,expanded=false}:Pick<Controls,'user'> & {expanded?:boolean}){
  return <div className="covo-profile-identity">
   <div className="covo-profile-banner" style={{background:user.bannerColor}}>
-   {user.bannerUrl&&<img src={user.bannerUrl} alt="" referrerPolicy="no-referrer"/>}
+   <ProfileBannerPhoto source={user.bannerUrl} name={user.displayName}/>
   </div>
   <div className="covo-profile-identity-body">
    <div className="covo-profile-avatar">
-    <AvatarWithStatus user={user} size={expanded?96:72} statusSize="lg" ringColor="var(--covo-profile-surface)"/>
+    <ProfilePhoto source={user.avatarUrl} label={user.displayName+'のアイコン'}>
+     <AvatarWithStatus user={user} size={expanded?96:72} statusSize="lg" ringColor="var(--covo-profile-surface)"/>
+    </ProfilePhoto>
    </div>
    <div className="covo-profile-title">
     <strong>{user.displayName}</strong><span>@{user.username}</span>

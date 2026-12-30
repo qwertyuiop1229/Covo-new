@@ -37,6 +37,7 @@ import type {
   User,
 } from '../types/covo';
 import type { User as FirebaseUser } from 'firebase/auth';
+import { ProfileBannerPhoto, ProfilePhoto } from './ProfilePhoto';
 import { AvatarWithStatus } from './AvatarWithStatus';
 import { getStatusLabelJa } from '../utils/covoLogic';
 import { AnimatedPresence, useAnimatedValue } from './AnimatedPresence';
@@ -700,16 +701,13 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                   borderColor: 'var(--dc-border-subtle)',
                 }}
               >
-                <div className="h-24 covo-profile-banner" style={{ backgroundColor: me.bannerColor }}>{me.bannerUrl&&<img src={me.bannerUrl} alt="" />}</div>
+                <div className="h-24 covo-profile-banner" style={{ backgroundColor: me.bannerColor }}><ProfileBannerPhoto source={me.bannerUrl} name={me.displayName} /></div>
                 <div className="px-5 pb-5">
                   <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2 -mt-10 mb-4">
                     <div className="flex min-w-0 max-w-full items-end gap-3.5">
-                      <AvatarWithStatus
-                        user={me}
-                        size={80}
-                        statusSize="lg"
-                        ringColor="var(--dc-bg-elevated)"
-                      />
+                      <ProfilePhoto source={me.avatarUrl} label={me.displayName + 'のアイコン'}>
+                        <AvatarWithStatus user={me} size={80} statusSize="lg" ringColor="var(--dc-bg-elevated)" />
+                      </ProfilePhoto>
                       <div className="min-w-0 break-words pb-1">
                         <div className="text-lg font-bold text-[var(--dc-text-primary)] leading-tight">
                           {me.displayName}

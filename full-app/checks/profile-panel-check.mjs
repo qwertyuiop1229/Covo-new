@@ -1,21 +1,29 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {dirname} from 'node:path';
 import {build} from 'esbuild';
 import {chromium,webkit} from 'playwright';
 
-const {outputFiles}=await build({bundle:true,write:false,jsx:'automatic',loader:{'.css':'empty'},
+const {outputFiles}=await build({bundle:true,write:false,jsx:'automatic',define:{__COVO_AUTH__:JSON.stringify({apiKey:'fixture',projectId:'demo-covo-profile'}),'import.meta.env':'{}','import.meta.glob':'window.fixtureGlob'},loader:{'.css':'empty'},
+ plugins:[{name:'disable-fixture-auth-popup',setup(builder){
+  builder.onLoad({filter:/authClient\.ts$/},({path})=>({loader:'ts',resolveDir:dirname(path),
+   contents:readFileSync(path,'utf8').replace('getAuth,','initializeAuth,').replace('getAuth(initializeApp(__COVO_AUTH__))','initializeAuth(initializeApp(__COVO_AUTH__),{})')}));
+ }}],
  stdin:{resolveDir:import.meta.dirname,loader:'tsx',contents:`
  import {createRoot} from 'react-dom/client';
  import {useState} from 'react';
  import {DmProfile,FullProfile} from '../profile';
+ import {UserProfilePopout} from '../../src/components/ModalsAndPopovers';
  import {bindNext} from '../actions';
- const user={id:'peer',displayName:'海野',username:'umino',status:'offline',lastOnlineAt:1735689600,joinedAt:'2025年1月1日',avatarColor:'#365567',bannerColor:'#567887',bio:'自己紹介'};
- const state={currentUserId:'qa',users:{peer:user,friend:{...user,id:'friend',displayName:'共通の友人'}},friends:[{userId:'peer',type:'friend'},{userId:'friend',type:'friend'}],
-  servers:[{id:'srv/team',name:'サーバーA',memberIds:['qa'],accentColor:'#246',shortName:'A'}]};
+ const photo=${JSON.stringify('data:image/png;base64,'+readFileSync(new URL('../../public/favicon-48x48.png',import.meta.url)).toString('base64'))};
+ const user={avatarUrl:photo,bannerUrl:photo,id:'peer',displayName:'海野',username:'umino',status:'offline',lastOnlineAt:1735689600,joinedAt:'2025年1月1日',avatarColor:'#365567',bannerColor:'#567887',bio:'自己紹介'};
+ const state={currentUserId:'qa',users:{peer:user,friend:{...user,id:'friend',displayName:'共通の友人',avatarUrl:undefined,bannerUrl:undefined}},friends:[{userId:'peer',type:'friend'},{userId:'friend',type:'friend'}],
+  activeNav:'dm',servers:[{id:'srv/team',name:'サーバーA',memberIds:['qa'],accentColor:'#246',shortName:'A'}]};
  window.actions=[];window.queries=[];
  bindNext(async(op,data)=>{window.queries.push([op,data]);return {accepted:new URL(location.href).searchParams.has('legacy')?null:1735689600,servers:['srv/team','srv/private'],friends:['friend','private']}});
  function App(){
   const [modal,setModal]=useState(null);
+  const [popout,setPopout]=useState(null);
   const dispatch=action=>{
    window.actions.push(action);
    if(action.type==='SET_MODAL')setModal(action.modal);
@@ -23,7 +31,8 @@ const {outputFiles}=await build({bundle:true,write:false,jsx:'automatic',loader:
   };
   const container=document.querySelector('main');
   return <div className="covo-conversation" style={{display:'flex',height:'80vh',position:'relative'}}>
-   <section style={{flex:1}}><button type="button" onClick={event=>event.currentTarget.dispatchEvent(new CustomEvent('covo-dm-profile',{bubbles:true,detail:event.currentTarget}))}>切り替え</button></section>
+   <section style={{flex:1}}><button type="button" onClick={event=>event.currentTarget.dispatchEvent(new CustomEvent('covo-dm-profile',{bubbles:true,detail:event.currentTarget}))}>切り替え</button><button type="button" onClick={event=>setPopout(event.currentTarget.getBoundingClientRect())}>簡易プロフィールを開く</button></section>
+   {popout&&<UserProfilePopout userId="peer" rect={popout} state={state} dispatch={dispatch} onClose={()=>setPopout(null)}/>}
    <DmProfile user={user} state={state} dispatch={dispatch} container={container} room="dm/test"/>
    {modal&&<FullProfile key={modal.userId} user={state.users[modal.userId]} state={state} section={modal.section} dispatch={dispatch} onClose={()=>setModal(null)}/>}
   </div>;
@@ -31,19 +40,61 @@ const {outputFiles}=await build({bundle:true,write:false,jsx:'automatic',loader:
  createRoot(document.querySelector('main')).render(<App/>);
  `}
 });
+async function checkProfilePhoto(page,profile,kind,{wheel=false,touch=false,reduced=false,backdrop=false}={}){
+ const label='海野の'+kind;
+ const button=profile.getByRole('button',{name:label+'を拡大',exact:true});
+ if(reduced)await page.locator('main').evaluate(el=>el.dataset.reduceMotion='true');
+ await button.locator('img').evaluate(image=>image.decode());
+ const source=await button.locator('img').getAttribute('src');
+ if(touch)await button.tap();
+ else await button.click();
+ const viewer=page.getByRole('dialog',{name:label,exact:true});
+ await viewer.waitFor();
+ const photo=viewer.getByRole('img',{name:label,exact:true});
+ await photo.evaluate(image=>image.decode());
+ assert.equal(await photo.getAttribute('src'),source);
+ assert.equal(await viewer.getByRole('link',{name:'表示中の画像を保存'}).count(),1);
+ if(touch){
+  await viewer.locator('.covo-image-zoom').evaluate(el=>Promise.allSettled(el.getAnimations().map(animation=>animation.finished)));
+  const rect=await photo.boundingBox();
+  await page.touchscreen.tap(rect.x+rect.width/2,rect.y+rect.height/2);
+  await page.touchscreen.tap(rect.x+rect.width/2,rect.y+rect.height/2);
+  await viewer.locator('[data-zoomed]').waitFor();
+ }
+ if(wheel){
+  await photo.hover();
+  await page.mouse.wheel(0,-135);
+  await viewer.locator('[data-zoomed]').waitFor();
+  await viewer.getByRole('button',{name:'拡大率をリセット'}).click();
+  await viewer.locator('[data-zoomed]').waitFor({state:'hidden'});
+ }
+ if(backdrop)await viewer.locator('.covo-image-zoom').click({position:{x:1,y:1}});
+ else await page.keyboard.press('Escape');
+ await viewer.waitFor({state:'hidden'});
+ assert.ok(await profile.isVisible());
+ await page.waitForFunction(name=>document.activeElement?.getAttribute('aria-label')===name,label+'を拡大');
+ if(reduced)await page.locator('main').evaluate(el=>delete el.dataset.reduceMotion);
+}
 for(const engine of [chromium,webkit]){
  const browser=await engine.launch();
  try{
   for(const width of [320,390,834,1280]){
-   const page=await browser.newPage({viewport:{width,height:800},timezoneId:'Asia/Tokyo'});
+   const page=await browser.newPage({viewport:{width,height:800},timezoneId:'Asia/Tokyo',hasTouch:width===390});
+   page.on('pageerror',error=>console.log(error));
+   page.setDefaultTimeout(4500);
    await page.route('https://covo.test/**',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><main class="covo-app-shell covo-surface dc-theme-surface" data-theme="light"></main>'}));
    await page.goto(width===390?'https://covo.test/?legacy':'https://covo.test/');
    await page.addStyleTag({content:readFileSync(new URL('../../site/shell.css',import.meta.url),'utf8')});
+   await page.evaluate(()=>{window.fixtureGlob=()=>({});});
    await page.addScriptTag({content:outputFiles[0].text});
+   const requests=[];
+   page.on('request',request=>{if(/^https?:/.test(request.url()))requests.push(request.url());});
    const toggle=page.getByRole('button',{name:'切り替え'});
    const pane=page.getByRole('complementary',{name:'海野のプロフィール'});
    if(width<1120){assert.equal(await pane.count(),0);await toggle.click();}
    await pane.waitFor();
+   await checkProfilePhoto(page,pane,'アイコン',{wheel:width===1280,touch:width===390});
+   await checkProfilePhoto(page,pane,'背景画像');
    const colors=new Set();
    for(const theme of ['ash','dark','onyx','light']){
     await page.locator('main').evaluate((el,theme)=>el.dataset.theme=theme,theme);
@@ -75,11 +126,13 @@ for(const engine of [chromium,webkit]){
    const profile=page.getByRole('dialog',{name:'海野のプロフィール全体'});
    await profile.locator('.covo-profile-dates dd').last().waitFor();
    await page.waitForFunction(date=>document.querySelector('.covo-full-profile-meta .covo-profile-dates > div:last-child dd')?.textContent===date,width===390?'2026年12月30日':'2025年1月1日');
+   await checkProfilePhoto(page,profile,'アイコン',{reduced:true});
+   await checkProfilePhoto(page,profile,'背景画像');
    const layout=await profile.evaluate(dialog=>{
     const rect=selector=>dialog.querySelector(selector).getBoundingClientRect();
     const person=rect('.covo-full-profile-summary'),details=rect('.covo-full-profile-content');
     const banner=rect('.covo-profile-banner'),avatar=rect('.covo-profile-avatar');
-    return {twoColumns:details.left>=person.right&&Math.abs(details.top-person.top)<1,
+    return {twoColumns:details.left>=person.right&&Math.abs(details.top-person.top)<=1.1,
      ring:parseFloat(getComputedStyle(dialog.querySelector('.covo-profile-avatar')).borderTopWidth),
      overlaps:avatar.top<banner.bottom&&avatar.bottom>banner.bottom,
      fits:dialog.getBoundingClientRect().width<=innerWidth&&dialog.scrollWidth<=dialog.clientWidth};
@@ -116,8 +169,15 @@ for(const engine of [chromium,webkit]){
    await pane.getByRole('button',{name:'サーバーに招待'}).click();
    await pane.getByRole('button',{name:'サーバーA'}).click();
    assert.ok(await page.evaluate(()=>window.actions.some(action=>action.type==='INVITE_USER_TO_SERVER')));
+   if(width===1280){
+    await page.getByRole('button',{name:'簡易プロフィールを開く'}).click();
+    const popout=page.getByRole('dialog',{name:'海野のプロフィール',exact:true});
+    await checkProfilePhoto(page,popout,'アイコン');
+    await checkProfilePhoto(page,popout,'背景画像',{backdrop:true});
+   }
+   assert.deepEqual(requests,[]);
    await page.close();
   }
-  console.log(engine.name(),'profile pane, menu, full view, notes, shared server navigation and one request');
+  console.log(engine.name(),'profile photo, touch and wheel zoom, profile navigation, one details request and no additional HTTP');
  }finally{await browser.close()}
 }

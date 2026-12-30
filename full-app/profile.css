@@ -27,8 +27,8 @@
   background: linear-gradient(115deg,var(--dc-bg-elevated),var(--dc-bg-floating));
   position: relative;
 }
-.covo-profile-identity .covo-profile-banner img { display:block; width:100%; height:100%; object-fit:cover; }
-.covo-profile-identity-body { position:relative; padding:0 18px 14px; margin-top:-37px; }
+.covo-profile-identity-body { position:relative; padding:0 18px 14px; margin-top:-37px; pointer-events:none; }
+.covo-profile-identity-body > * { pointer-events:auto; }
 .covo-profile-avatar { display:inline-flex; vertical-align:top; border:4px solid var(--covo-profile-surface); border-radius:50%; background:var(--covo-profile-surface); }
 .covo-profile-title { display:grid; gap:2px; margin-top:8px; overflow-wrap:anywhere; }
 .covo-profile-title strong { font-size:1.14rem; }
