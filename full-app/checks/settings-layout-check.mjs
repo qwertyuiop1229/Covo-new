@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {chromium,webkit} from "playwright";
 import {bundle,styles} from "../build.mjs";
+const {version}=JSON.parse(readFileSync(new URL("../../package.json",import.meta.url),"utf8"));
 const [{code},css]=await Promise.all([bundle(true),styles()]);
 for(const engine of (process.argv.includes('--webkit')?[webkit]:[chromium,webkit])){
  const browser=await engine.launch(engine===chromium?{ignoreDefaultArgs:["--hide-scrollbars"]}:{});
@@ -15,6 +16,7 @@ for(const engine of (process.argv.includes('--webkit')?[webkit]:[chromium,webkit
     if(protocol==="blob:"&&origin==="https://covo.test")return route.continue();
     if(origin!=="https://covo.test")return route.abort();
     if(pathname==="/")return route.fulfill({contentType:"text/html",body:"<!doctype html><html lang=ja><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><link rel=stylesheet href=/app.css><div id=root></div><script type=module src=/app.js></script></html>"});
+    if(pathname==="/release.json")return route.fulfill({json:{version,revision:"a".repeat(64)}});
     if(pathname==="/app.css")return route.fulfill({contentType:"text/css",body:css});
     if(pathname==="/app.js")return route.fulfill({contentType:"text/javascript",body:code});
     if(pathname==="/covo-splash-mark.png")return route.fulfill({contentType:"image/png",body:readFileSync(new URL("../../public"+pathname,import.meta.url))});
@@ -33,6 +35,15 @@ for(const engine of (process.argv.includes('--webkit')?[webkit]:[chromium,webkit
     assert.ok(overflow<=1,engine.name()+" "+width+" "+name+" overflow="+overflow);
    }
    for(const tab of ["マイアカウント","プロフィール","セキュリティセンター","プライバシー・安全","アクセシビリティ","メッセージ","通知","キーボード操作","アプリ情報","診断情報","外観"])await open(tab);
+   if(width===320||width===1280){
+    await open("アプリ情報");
+    await body.getByRole("button",{name:"更新を確認する"}).click();
+    const latest=body.getByRole("status").filter({hasText:"最新バージョンです。"});
+    await latest.waitFor();
+    assert.equal(await latest.getAttribute("data-state"),"latest");
+    assert.equal(await latest.locator("svg").count(),1);
+    assert.ok(await body.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+   }
    await open("プロフィール");
    const preview=body.locator(".covo-profile-preview-avatar");
    const dimensions=()=>preview.evaluate(el=>{

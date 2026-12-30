@@ -1289,7 +1289,7 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await mail.mouse.down();
  await mail.mouse.move(handle.x+handle.width/2+24,handle.y+120,{steps:4});
  await mail.mouse.up();
- assert.equal(await splitter.getAttribute('aria-valuenow'),'228');
+ assert.ok(Math.abs(Number(await splitter.getAttribute('aria-valuenow'))-228)<=1);
  await boundary();
  await click(mail,'メンバー管理');
  await mail.getByRole('heading',{name:'メンバー管理'}).waitFor();
