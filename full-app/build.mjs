@@ -28,6 +28,9 @@ export function options(next,admitted=false,release=false){
   plugins:[{name:'separate-app',setup(b){
    b.onLoad({filter:/contactSigners\.ts$/},()=>({contents:'export const contactSigners=[]'}));
    b.onLoad({filter:/\.css$/},()=>({contents:'',loader:'empty'}));
+   if(admitted)b.onResolve({filter:/^firebase\/auth$/},a=>{
+     if(!/[\\/](google-auth|auth-bridge)\.ts$/.test(a.importer))return {path:resolve(here,'google-auth.ts')};
+   });
    if(release){
     b.onResolve({filter:/\/LegacyChannelExport$/},()=>({path:'export-ui-disabled',namespace:'release-stub'}));
     b.onResolve({filter:/\/legacyChannelExport$/},()=>({path:'export-data-disabled',namespace:'release-stub'}));

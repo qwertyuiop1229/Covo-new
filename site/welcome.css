@@ -17,3 +17,7 @@ small {font-size:.78rem}
 #go[hidden]{display:none}
 #go:disabled{opacity:.65}
 #check{letter-spacing:.06em}
+.covo-google-wait{margin:auto;padding:24px;max-width:min(360px,86vw);background:#19293b;color:#f5f8ff;border:1px solid #40566c;border-radius:18px;font:15px/1.6 system-ui;box-shadow:0 14px 48px #0005}
+.covo-google-wait::backdrop{background:#050d1b99}
+.covo-google-wait p{margin:0 0 16px}
+.covo-google-wait button{display:block;margin-left:auto;border:0;border-radius:10px;background:#c1dafe;color:#172338;font:inherit;font-weight:600;padding:7px 16px;cursor:pointer}

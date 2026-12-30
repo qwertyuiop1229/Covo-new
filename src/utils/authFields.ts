@@ -33,6 +33,12 @@ export function formatFirebaseAuthErrorJa(code: string): string {
     case 'auth/wrong-password':
     case 'auth/user-not-found':
       return 'メールアドレスまたはパスワードが正しくありません。';
+    case 'auth/cancelled-popup-request':
+      return 'ログインをキャンセルしました。';
+    case 'auth/desktop-google-unconfigured':
+      return 'この Windows 版では Google ログインの準備ができていません。Web 版をご利用ください。';
+    case 'auth/desktop-google-unavailable':
+      return 'Google ログインを完了できませんでした。既定のブラウザーと通信をご確認ください。';
     case 'auth/popup-closed-by-user':
       return 'ログインウィンドウが閉じられました。もう一度お試しください。';
     case 'auth/unauthorized-domain':

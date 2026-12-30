@@ -70,7 +70,7 @@ pub fn hidden(app: AppHandle) {
             return;
         }
         if let Some(win) = app.get_webview_window("main") {
-            if !win.is_visible().unwrap_or(true) && app.get_webview_window("signin").is_none() {
+            if !win.is_visible().unwrap_or(true) && !super::google::busy() {
                 let _ = win.eval("window.dispatchEvent(new Event('covo-idle-update'))");
             }
         }
@@ -78,7 +78,7 @@ pub fn hidden(app: AppHandle) {
 }
 pub fn idle(win: &tauri::WebviewWindow) -> bool {
     let visible = win.is_visible().unwrap_or(true);
-    let signin = win.app_handle().get_webview_window("signin").is_some();
+    let signin = super::google::busy();
     if !pending(true)
         || !IDLE.lock().ok().is_some_and(|timer| {
             timer

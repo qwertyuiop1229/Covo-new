@@ -8,6 +8,10 @@ publish = false
 tauri-build = "=2.7.4"
 
 [dependencies]
+base64 = "0.23"
+sha2 = "0.10"
+getrandom = "0.4"
+reqwest = {version = "0.13",default-features=false,features=["blocking","form","native-tls"]}
 winreg = "=0.56.0"
 tauri = { version = "=2.12.5", features = ["tray-icon","custom-protocol"] }
 tauri-plugin-single-instance = "=2.5.4"

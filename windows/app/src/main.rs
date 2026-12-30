@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod google;
 mod notification;
 mod pairing;
 mod resident;
@@ -22,16 +23,6 @@ fn account_link(url: &Url) -> bool {
         && url
             .query_pairs()
             .any(|(key, value)| key == "accountSlot" && matches!(value.as_ref(), "0" | "1" | "2"))
-}
-fn auth_page(url: &Url) -> bool {
-    url.scheme() == "https"
-        && url.port().is_none()
-        && url.username().is_empty()
-        && url.password().is_none()
-        && matches!(
-            url.host_str(),
-            Some("accounts.google.com" | "covo-talk.firebaseapp.com")
-        )
 }
 fn smoke() -> bool {
     std::env::args().nth(1).as_deref() == Some("--verify-login-screen")
@@ -69,6 +60,9 @@ fn desktop_window(window: WebviewWindow, action: String) -> Result<bool, String>
     outcome.map(|_| true).map_err(|e| e.to_string())
 }
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--check-google-client") {
+        std::process::exit(if google::client_id().is_some() { 0 } else { 3 });
+    }
     let check = smoke();
     let verify_tray = std::env::args().nth(1).as_deref() == Some("--verify-resident");
     let mut builder = tauri::Builder::default().manage(pairing::Pending::default());
@@ -110,6 +104,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            google::desktop_google,
             pairing::desktop_pair,
             pairing::desktop_activation,
             desktop_window,
@@ -137,30 +132,14 @@ fn main() {
                                 && url.host_str() == Some("tauri.localhost")
                                 && matches!(url.path(), "/" | "/index.html"))
                     })
-                    .on_new_window(move |url, features| {
+                    .on_new_window(move |url, _features| {
                         if !check && account_link(&url) {
                             if let Some(main) = handle.get_webview_window("main") {
                                 let _ = main.navigate(url);
                             }
                             return NewWindowResponse::Deny;
                         }
-                        if !auth_page(&url) || check {
-                            return NewWindowResponse::Deny;
-                        }
-                        match WebviewWindowBuilder::new(
-                            &handle,
-                            "signin",
-                            WebviewUrl::External(url),
-                        )
-                        .window_features(features)
-                        .title("Covo • ログイン")
-                        .on_navigation(auth_page)
-                        .on_new_window(|_, _| NewWindowResponse::Deny)
-                        .build()
-                        {
-                            Ok(window) => NewWindowResponse::Create { window },
-                            Err(_) => NewWindowResponse::Deny,
-                        }
+                        NewWindowResponse::Deny
                     });
             if verify_tray {
                 if !tray {
@@ -241,11 +220,5 @@ mod tests {
         ] {
             assert!(!trusted(&Url::parse(url).unwrap()), "{url}");
         }
-        assert!(auth_page(
-            &Url::parse("https://covo-talk.firebaseapp.com/__/auth/handler").unwrap()
-        ));
-        assert!(!auth_page(
-            &Url::parse("https://accounts.google.com.example.org").unwrap()
-        ));
     }
 }

@@ -1,4 +1,4 @@
-param([switch]$Reserve,[string]$Candidate,[switch]$Public)
+param([switch]$Reserve,[string]$Candidate,[switch]$Public,[switch]$RequireGoogle)
 $ErrorActionPreference='Stop'
 $dir=Join-Path $env:LOCALAPPDATA 'Covo-dev-tools/windows54-setup/package'
 $installer=Join-Path $dir 'CovoSetup.exe'
@@ -48,6 +48,11 @@ if($Candidate){
         $expected=(Get-FileHash -LiteralPath (Join-Path $dir $name)).Hash
         if((Get-FileHash -LiteralPath (Join-Path $Candidate $name)).Hash -ne $expected){throw "candidate mismatch: $name"}
     }
+}
+if($RequireGoogle -or $Public){
+    $native=Join-Path $env:LOCALAPPDATA 'Covo-dev-tools/windows54-target/release/covo-desktop.exe'
+    $check=Start-Process -FilePath $native -ArgumentList '--check-google-client' -WindowStyle Hidden -PassThru
+    if(!$check.WaitForExit(5000) -or $check.ExitCode -ne 0){throw 'Google desktop client missing from release build'}
 }
 if($Public){
     if(!$Candidate){throw 'Specify the verified candidate directory'}

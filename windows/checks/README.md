@@ -62,12 +62,27 @@ $env:COVO_BASELINE='1'
 
 更新の署名は Windows の発行元署名とは別に検証する。公開候補を作る際は `./windows/setup/build.ps1` の後に `./windows/checks/package.ps1` を使う。予備鍵での検証は両方に `-Reserve` を指定する。再ビルドすると署名やハッシュが変わるため、公開直前に同じ一式を照合する。公開対象は CovoSetup.exe、Covo.exe、app.gz、windows.release の 4 件。公開リンクの取得と再照合が成功するまで Web の公開バージョン欄を空に保つ。
 
+## Google の本人確認
+
+Windows では既定のブラウザーで [Google のデスクトップ向け OAuth](https://developers.google.com/identity/protocols/oauth2/native-app) を開く。登録した Desktop app のクライアント ID をビルド時の COVO_GOOGLE_DESKTOP_ID に設定する。必要な場合のみ同じデスクトップ用の COVO_GOOGLE_DESKTOP_SECRET をビルド時に設定する。インストール版に含めた値は利用者から読み取れる。Web 用シークレット、管理鍵、認証情報ファイルを入れない。設定変更後は本体とインストーラーを再ビルドする。
+
+```powershell
+./windows/checks/build-candidate.ps1 -ClientFile $desktopJson -ValidateOnly
+./windows/checks/build-candidate.ps1 -ClientFile $desktopJson
+node windows/checks/google.mjs
+firebase emulators:exec --config admission/firebase.json --project demo-covo-40b --only auth "node windows/checks/google-emulator.mjs"
+```
+
+$desktopJson はリポジトリ外のデスクトップ用設定 JSON のパス。最初のコマンドは種類とプロジェクトだけを検査する。次のコマンドは Windows PowerShell 5.1 で実行し、本体、隔離インストール試験、署名、配布候補の分離と照合まで行う。設定値はコマンド引数や出力に記載しない。
+
+模擬試験と設定の有無の検査だけでは、実際の Google ログインは確認できない。公開前に対象プロジェクトと Windows の組み合わせで、ログイン、再認証、別アカウントの拒否、連携、取り消し、復帰を確認する。確認中に表示された認証コードやブラウザーの戻り先 URL は記録しない。
+
 ## 配布候補と公開後の照合
 
 ビルドした package フォルダーはコンパイラーの出力も含むため、そのまま配布しない。上記 4 ファイルだけを空のフォルダーにコピーし、そのパスを $candidate に指定する。
 
 ```powershell
-./windows/checks/package.ps1 -Candidate $candidate
+./windows/checks/package.ps1 -Candidate $candidate -RequireGoogle
 ```
 
 必須の OS 別試験と公開前確認がすべて通ったら、照合済みの 4 件を windows-v<版番号> のリリースに添付する。公開後、再ビルドする前に次を実行する。公開先への書き込みは行わない。
