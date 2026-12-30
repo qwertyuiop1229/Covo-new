@@ -8,7 +8,10 @@ function imageSource(src,base){
  if(url.origin===new URL(base).origin||cdns.some(host=>url.hostname===host||url.hostname.endsWith('.'+host)))return url.href;
 }
 async function read(url,max,type,signal,send,redirect=true){
- const response=await send(url,{signal,redirect:'manual',credentials:'omit',referrerPolicy:'no-referrer'});
+ const host=new URL(url).hostname;
+ const headers=host.endsWith('.wikipedia.org')||host.endsWith('.wikimedia.org')
+  ?{'User-Agent':'CovoLinkPreview/1.0 (+https://covo-talk.web.app/)'}:undefined;
+ const response=await send(url,{signal,headers,redirect:'manual',credentials:'omit',referrerPolicy:'no-referrer'});
  // Short links such as TikTok can resolve once within their own site.
  if(redirect&&[301,302,303,307,308].includes(response.status)&&response.headers.get('location')){
   await response.body?.cancel();

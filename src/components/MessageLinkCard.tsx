@@ -32,9 +32,9 @@ export function MessageLinkCard({href,load}:{href:URL;load?:FetchCard}){
     <ArrowUpRight size={15} aria-hidden="true"/>
    </div>
   </a>
-  {source&&load&&!info&&<button type="button" disabled={busy} onClick={request}
+  {source&&load&&!info?.image&&<button type="button" disabled={busy} onClick={request}
     title="Covo経由でリンク先から画像と説明を取得します">
-    <Picture size={14}/>{busy?'取得中…':'サムネイルを取得'}</button>}
-  {info&&!info.image&&<small>画像を取得できませんでした</small>}
+    <Picture size={14}/>{busy?'取得中…':info?'再試行':'サムネイルを取得'}</button>}
+  {info&&!info.image&&!busy&&<small>画像を取得できませんでした</small>}
  </div>;
 }

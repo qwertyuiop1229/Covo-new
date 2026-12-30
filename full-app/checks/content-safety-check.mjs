@@ -31,7 +31,7 @@ const {outputFiles:[fixture]}=await build({
   window.blobTypes=new Map();
   URL.createObjectURL=blob=>{const url=createObjectURL(blob);window.blobTypes.set(url,blob.type);return url};
   window.cardRequests=[];window.draw=direct=>renderThread(document.querySelector('#chat'),{
-   linkCard:async url=>{window.cardRequests.push(url);return {image:'data:image/png;base64,${png}',title:markup,description:'紹介'}},
+   linkCard:async url=>{window.cardRequests.push(url);if(window.failCard)return {};return {image:'data:image/png;base64,${png}',title:markup,description:'紹介'}},
    direct,me:'me',uid:'me',title:'会話',room:String(direct),waiting:false,locked:false,
    observer:new IntersectionObserver(()=>{}), send:async text=>{window.sent=text;return true},
    rows:[{seq:1,id:'raw',name:markup,body:text,read:[],likes:[]},
@@ -88,9 +88,17 @@ try{
     const cards=video.locator('.covo-link-card');
     await cards.first().waitFor();
     assert.equal(await cards.count(),2);
-    assert.equal(await page.evaluate(()=>window.cardRequests.length),direct?0:1);
+    assert.equal(await page.evaluate(()=>window.cardRequests.length),direct?0:3);
     assert.equal(await cards.first().locator('a').getAttribute('target'),'_blank');
-    await cards.first().getByRole('button').click();
+    await page.setViewportSize({width:390,height:820});
+    const activate=async button=>engine===webkit?button.tap():button.click();
+    await page.evaluate(()=>window.failCard=true);
+    await activate(cards.last().getByRole('button'));
+    await cards.last().getByText('画像を取得できませんでした').waitFor();
+    await page.evaluate(()=>window.failCard=false);
+    await activate(cards.last().getByRole('button',{name:'再試行'}));
+    await cards.last().locator('img').waitFor();
+    await activate(cards.first().getByRole('button'));
     await cards.first().locator('img').waitFor();
     assert.equal(await cards.first().locator('[data-draft-proof]').count(),0);
     assert.equal(await page.evaluate(()=>window.cardRequests.at(-1)),'https://www.youtube.com/watch?v=abcdefghijk');
