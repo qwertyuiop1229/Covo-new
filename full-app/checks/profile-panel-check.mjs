@@ -12,7 +12,7 @@ const {outputFiles}=await build({bundle:true,write:false,jsx:'automatic',define:
  stdin:{resolveDir:import.meta.dirname,loader:'tsx',contents:`
  import {createRoot} from 'react-dom/client';
  import {useState} from 'react';
- import {DmProfile,FullProfile} from '../profile';
+ import {DmProfile,FullProfile,ProfileMenu} from '../profile';
  import {SecureMessageSearch} from '../../admission/SecureMessageSearch';
  import {createPortal} from 'react-dom';
  import {UserProfilePopout} from '../../src/components/ModalsAndPopovers';
@@ -49,7 +49,7 @@ const {outputFiles}=await build({bundle:true,write:false,jsx:'automatic',define:
   const container=document.querySelector('main');
   return <div className="covo-conversation" style={{display:'flex',height:'80vh',position:'relative'}}>
    <section style={{flex:1}}><button type="button" onClick={event=>event.currentTarget.dispatchEvent(new CustomEvent('covo-dm-profile',{bubbles:true,detail:event.currentTarget}))}>切り替え</button><button type="button" onClick={event=>setPopout(event.currentTarget.getBoundingClientRect())}>簡易プロフィールを開く</button></section>
-   {popout&&<UserProfilePopout userId="peer" rect={popout} state={state} dispatch={dispatch} onClose={()=>setPopout(null)}/>}
+   {popout&&<UserProfilePopout ProfileMenu={ProfileMenu} userId="peer" rect={popout} state={state} dispatch={dispatch} onClose={()=>setPopout(null)}/>}
    <DmProfile user={user} state={state} dispatch={dispatch} container={container} room="dm/test"/>
    {dock&&createPortal(<SecureMessageSearch docked messages={[{id:'1',text:'履歴のテスト'}]} author={()=>user.displayName} authorProfile={()=>user} jump={id=>{window.jump=id}}/>,dock)}
    {modal&&<FullProfile key={modal.userId} user={state.users[modal.userId]} state={state} section={modal.section} dispatch={dispatch} onClose={()=>setModal(null)}/>}
@@ -229,8 +229,18 @@ for(const engine of [chromium,webkit]){
    if(width===1280){
     await page.getByRole('button',{name:'簡易プロフィールを開く'}).click();
     const popout=page.getByRole('dialog',{name:'海野のプロフィール',exact:true});
+    const tools=await popout.locator('.covo-popout-profile-tools .covo-icon').evaluateAll(nodes=>nodes.map(node=>{
+     const {offsetWidth:width,offsetHeight:height}=node;const top=node.getBoundingClientRect().top;
+     const {backgroundColor,borderRadius}=getComputedStyle(node);
+     return {width,height,top,backgroundColor,borderRadius};
+    }));
+    assert.equal(tools.length,2);
+    assert.deepEqual(tools[0],tools[1]);
+    assert.notEqual(tools[0].backgroundColor,'rgba(0, 0, 0, 0)');
     await checkProfilePhoto(page,popout,'アイコン');
     await checkProfilePhoto(page,popout,'背景画像',{backdrop:true});
+    await popout.getByLabel('ダイレクトメッセージを開く').click();
+    assert.ok(await page.evaluate(()=>window.actions.some(action=>action.type==='OPEN_DM_WITH_USER'&&action.userId==='peer')));
    }
    if(width===390&&engine===chromium){
     await pane.getByRole('button',{name:'プロフィール全体を表示'}).click();

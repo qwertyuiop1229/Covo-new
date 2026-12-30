@@ -1605,6 +1605,13 @@ export const UserProfilePopout: React.FC<{
     activeServer ? user.serverNicknames?.[activeServer.id] || user.displayName : user.displayName;
   const serverRoles = getMemberServerRoles(activeServer, user.id);
   const roleColor = serverRoles[0]?.color;
+  const dmButton = user.id !== state.currentUserId && state.friends.some(friend => friend.userId === user.id && friend.type === 'friend') && (
+        <button type="button" aria-label="ダイレクトメッセージを開く" title="ダイレクトメッセージを開く"
+          className={ProfileMenu ? "covo-icon" : "absolute top-2.5 right-2.5 w-7 h-7 rounded-full bg-black/45 hover:bg-black/65 text-white flex items-center justify-center cursor-pointer"}
+          onClick={() => { onClose(); dispatch({type:'OPEN_DM_WITH_USER',userId:user.id}); }}>
+          <MessageCircle size={ProfileMenu ? 18 : 16} />
+        </button>
+      );
 
   return (
     <div className="fixed inset-0 z-40" onPointerDown={onClose}>
@@ -1626,6 +1633,7 @@ export const UserProfilePopout: React.FC<{
         }}
       >
         {ProfileMenu && <div className="covo-popout-profile-tools">
+          {dmButton}
           <ProfileMenu user={user} state={state} dispatch={dispatch} onClose={onClose} />
         </div>}
         <div
@@ -1635,13 +1643,7 @@ export const UserProfilePopout: React.FC<{
           {/* Banner */}
           <div className="h-[84px] relative covo-profile-banner" style={{ backgroundColor: user.bannerColor }}>
             <ProfileBannerPhoto source={user.bannerUrl} name={displayName} />
-            {user.id !== state.currentUserId && state.friends.some(friend => friend.userId === user.id && friend.type === 'friend') && (
-              <button type="button" aria-label="ダイレクトメッセージを開く" title="ダイレクトメッセージを開く" style={ProfileMenu ? {right:48} : undefined}
-                className="absolute top-2.5 right-2.5 w-7 h-7 rounded-full bg-black/45 hover:bg-black/65 text-white flex items-center justify-center cursor-pointer"
-                onClick={() => { onClose(); dispatch({type:'OPEN_DM_WITH_USER',userId:user.id}); }}>
-                <MessageCircle size={16} />
-              </button>
-            )}
+            {!ProfileMenu && dmButton}
             {user.id === state.currentUserId && (
               <Tooltip label="プロフィールを編集" side="left">
                 <button
