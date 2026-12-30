@@ -1,4 +1,4 @@
-param([switch]$Reserve)
+param([switch]$Reserve,[string]$Candidate,[switch]$Public)
 $ErrorActionPreference='Stop'
 $dir=Join-Path $env:LOCALAPPDATA 'Covo-dev-tools/windows54-setup/package'
 $installer=Join-Path $dir 'CovoSetup.exe'
@@ -28,5 +28,40 @@ try{
 }finally{$rsa.Dispose();$key.Dispose()}
 if($lines[5] -ne (Get-CovoDigest (Read-CovoResource 'app')) -or $lines[8] -ne (Get-CovoDigest (Read-CovoResource 'launcher'))){throw 'signed hashes'}
 if($lines[6] -ne (Get-FileHash (Join-Path $env:LOCALAPPDATA 'Covo-dev-tools/windows54-target/release/covo-desktop.exe')).Hash){throw 'app mismatch'}
+if($lines.Count -ne 9 -or $lines[1] -cne 'covo.windows.x64.v1' -or $lines[7] -ne '1' -or
+   [version]$lines[3] -gt [version]$version -or $raw.Length -gt 4096){throw 'manifest format'}
+$packed=Read-CovoResource 'app'
+if($packed.Length -ne [int]$lines[4] -or $packed.Length -gt 64000000 -or
+   (Get-Item (Join-Path $dir 'Covo.exe')).Length -gt 4000000){throw 'update size'}
+if((Get-CovoDigest (Read-CovoResource 'trust')) -ne (Get-FileHash (Join-Path $PSScriptRoot '../setup/update-public.txt')).Hash){throw 'trust mismatch'}
+$source=[IO.MemoryStream]::new($packed)
+$gzip=[IO.Compression.GZipStream]::new($source,[IO.Compression.CompressionMode]::Decompress)
+$hash=[Security.Cryptography.SHA256]::Create()
+try{
+    if([BitConverter]::ToString($hash.ComputeHash($gzip)).Replace('-','') -ne $lines[6]){throw 'expanded binary'}
+}finally{$hash.Dispose();$gzip.Dispose();$source.Dispose()}
+$files='CovoSetup.exe','Covo.exe','app.gz','windows.release'
+if($Candidate){
+    $items=@(Get-ChildItem -LiteralPath $Candidate -Force)
+    if($items.Count -ne $files.Count){throw 'unexpected release contents'}
+    foreach($name in $files){
+        $expected=(Get-FileHash -LiteralPath (Join-Path $dir $name)).Hash
+        if((Get-FileHash -LiteralPath (Join-Path $Candidate $name)).Hash -ne $expected){throw "candidate mismatch: $name"}
+    }
+}
+if($Public){
+    if(!$Candidate){throw 'Specify the verified candidate directory'}
+    $url='https://github.com/qwertyuiop1229/Covo-new/releases/'
+    $client=[Net.WebClient]::new()
+    try{
+        $client.Headers['User-Agent']='Covo-Release-Check'
+        foreach($route in @('latest/download/windows.release')+@($files|ForEach-Object{"download/windows-v$version/$_"})){
+            $name=$route.Split('/')[-1]
+            $bytes=$client.DownloadData($url+$route)
+            if((Get-CovoDigest $bytes) -ne (Get-FileHash -LiteralPath (Join-Path $Candidate $name)).Hash){throw "public mismatch: $route"}
+            Write-Output "Verified $route"
+        }
+    }finally{$client.Dispose()}
+}
 Write-Output "Verified embedded files and release signature for $version"
 Get-FileHash $installer | Select-Object -ExpandProperty Hash
