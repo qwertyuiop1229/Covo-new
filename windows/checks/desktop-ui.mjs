@@ -98,6 +98,13 @@ try{
       await input.press('Enter');
       await page.locator('output').getByText('b',{exact:true}).waitFor();
       assert.equal(await tabs.count(),2);
+      const order=await tabs.allTextContents();
+      await tabs.first().dragTo(tabs.last());
+      assert.deepEqual(await tabs.allTextContents(),[...order].reverse());
+      assert.equal(await tabs.first().getAttribute('aria-selected'),'true');
+      await tabs.last().dragTo(tabs.first());
+      assert.deepEqual(await tabs.allTextContents(),order);
+      assert.equal(await tabs.last().getAttribute('aria-selected'),'true');
       await tabs.nth(1).click({button:'right'});
       await button('タブを固定').click();
       await button('会話を検索').click();

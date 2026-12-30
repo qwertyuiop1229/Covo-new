@@ -1,0 +1,55 @@
+# Windows 版の回帰試験
+
+Windows 10 22H2 x64 と Windows 11 x64 で個別に実行し、OS の完全なビルド番号、WebView2 の版、対象コミットと試験結果を記録する。未実施の試験は合格に含めない。
+
+## 開発機での準備
+
+リポジトリのルートから 64 ビットの PowerShell で実行する。Rust と MSVC、Windows SDK、WebView2 およびプロジェクトの Node 依存関係を使う。
+
+```powershell
+$env:CARGO_TARGET_DIR=Join-Path $env:LOCALAPPDATA 'Covo-dev-tools/windows54-target'
+cargo test --manifest-path windows/app/Cargo.toml --locked --release
+cargo build --manifest-path windows/app/Cargo.toml --locked --release
+./windows/setup/build.ps1 -Lab
+./windows/checks/pack-platform.ps1
+```
+
+各コマンドの終了コードが 0 であることを確認する。最後のコマンドが表示したフォルダーと同名の ZIP が検証用。テスト鍵で署名した架空の更新版を含むため配布には使わない。開発機の署名用秘密鍵とユーザーのデータは ZIP に含めない。
+
+## OS 別の確認
+
+検証用 ZIP を展開し、そのフォルダーで以下を実行する。テスト用のプロファイルと登録先を使う。ログイン画面は実際の Web 版から取得する。通知センターに無音の試験通知を登録し、1 件ずつ消去する。通常利用中のテストアプリが開いている場合は実行を中止する。
+
+```powershell
+./platform.ps1 -SoakSeconds 900
+```
+
+インストール先と登録の競合、全起動方法、更新中の強制終了、容量不足の模擬、署名拒否、更新ツール破損、修正版優先、切り戻し、失効版拒否、復旧停止、通知履歴、トレイ復帰と完全終了を検査する。復旧の分岐試験では起動結果を模擬する。子プロセスの異常終了・起動応答の有無は別に検査する。メモリ計測はネイティブプロセス単体。
+
+## Web との結合
+
+- `node windows/checks/slow-login.mjs` はビルド済みのログイン画面を通常条件と遅延 350 ms、gzip 換算 64 KB/秒、CPU 4 倍減速の模擬条件で開く。実際の認証情報は使わない。
+- `node windows/checks/profiles.mjs` は Chrome と Edge の各 2 プロファイルを分離して連携、解除、別アカウントを確認する。通知先 API は模擬する。
+- `node windows/checks/desktop-ui.mjs` はタブ、検索、ドラッグ、通知からの選択、画面の一時停止と復帰、未送信入力の保護を確認する。
+- `node windows/checks/drafts.mjs` は暗号化保存、再読み込み、参加状態の変更、同時編集、削除を確認する。
+- `node windows/checks/desktop-notices.mjs` は部分既読、投稿削除、競合、コールド起動を確認する。
+- `node windows/checks/download.mjs` は未公開と公開の 2 条件で紹介画面を確認する。検証時だけ公開版の番号を差し込み、外部からファイルを取得しない。
+
+```powershell
+$env:COVO_COLD_CLICK='1'
+$env:COVO_DESKTOP_CHECK='1'
+$env:COVO_DESKTOP_NINE='1'
+$env:COVO_TRAFFIC_CHECK='1'
+$env:COVO_CHAT_OPEN='1'
+$env:COVO_RESUME='1'
+$env:COVO_BASELINE='1'
+./admission/try-friends.ps1 -Develop -Check
+```
+
+新しい PowerShell で環境変数を引き継がずに Web 単独の `npm run build` と引数なしの `./publish.ps1` も実行する。
+
+## 別途必要な確認
+
+インストール版で実際の通知バナーをクリックし、該当アカウントの個チャ・チャンネル・9 タブ時の選択先を確認する。実際のスリープと回線変更、別 PC との同時受信、Google ログイン、更新後の初回起動、実際のサインイン時の起動を確認する。テスト用に送った投稿が別端末で既読または削除された場合、該当通知だけが消えることを確認する。
+
+更新の署名は Windows の発行元署名とは別に検証する。公開候補を作る際は `./windows/setup/build.ps1` の後に `./windows/checks/package.ps1` を使う。予備鍵での検証は両方に `-Reserve` を指定する。再ビルドすると署名やハッシュが変わるため、公開直前に同じ一式を照合する。公開対象は CovoSetup.exe、Covo.exe、app.gz、windows.release の 4 件。公開リンクの取得と再照合が成功するまで Web の公開バージョン欄を空に保つ。
