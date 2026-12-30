@@ -59,11 +59,13 @@ export function desktopDelivery({uid,host,live,current,resolve,report,acknowledg
 
 export function desktopRouting({uid,live,call,ledger,host}){
  const routes=ledger.routes;
- let generation=0;
+ let generation=0,opening;
  const activate=async({detail:tag})=>{
   const route=routes.get(tag);
   if(!live()||!route)return;
   const ticket=++generation;
+  const attempt={tag,held:false};
+  opening=attempt;
   const valid=()=>ticket===generation&&live()&&routes.get(tag)===route;
   const check=async()=>{
    if(!valid())return false;
@@ -72,11 +74,19 @@ export function desktopRouting({uid,live,call,ledger,host}){
     return valid()&&answer?.ok===true;
    }catch{return false}
   };
-  if(!await check())return;
-  const key=(route.room.startsWith('dm/')?'dm:':'c:')+route.room;
-  window.dispatchEvent(new CustomEvent('covo-desktop-destination',{detail:{
-   uid,key,server:route.server,newTab:desktopPrefs(uid).newTab,check,valid
-  }}));
+  try{
+   if(!await check()||!valid())return;
+   const key=(route.room.startsWith('dm/')?'dm:':'c:')+route.room;
+   const hold=()=>{
+    attempt.held=true;
+    return ()=>{if(opening===attempt)opening=undefined};
+   };
+   window.dispatchEvent(new CustomEvent('covo-desktop-destination',{detail:{
+    uid,key,server:route.server,newTab:desktopPrefs(uid).newTab,check,valid,hold
+   }}));
+  }finally{
+   if(opening===attempt&&!attempt.held)opening=undefined;
+  }
  };
  // A protocol click can launch a cold process. The OS may already have
  // removed the clicked toast, before the encrypted route table is restored.
@@ -104,7 +114,7 @@ export function desktopRouting({uid,live,call,ledger,host}){
  window.addEventListener('covo-native-activation',activate);
  return {async reconcile(){
   const tag=await take();
-  if(!disposed&&live())await ledger.reconcile(tag||queued);
+  if(!disposed&&live())await ledger.reconcile(tag,()=>queued||opening?.tag);
  },dispose(){
   disposed=true;
   window.removeEventListener('covo-activation-pending',take);
@@ -179,20 +189,21 @@ export function noticeLedger({local,host,call,live}){
   for(const [tag,route] of entries)if(routes.get(tag)===route)retire(tag);
   await save();
  }
- async function reconcile(clicked){
+ async function reconcile(clicked,pending){
   await ready;
   if(!host?.history||!routes.size||closed||!live())return;
   const snapshot=[...routes];
   const visible=new Set(await host.history());
   if(closed||!live())return;
   const check=[];
+  let changed=false;
   for(const [tag,route] of snapshot){
    if(routes.get(tag)!==route)continue;
-   if(tag===clicked)continue;
-   if(!visible.has(tag))retire(tag);
+   if(tag===clicked||tag===pending?.())continue;
+   if(!visible.has(tag)){retire(tag);changed=true}
    else check.push([tag,route]);
   }
-  if(check.length!==snapshot.length)await save();
+  if(changed)await save();
   for(let i=0;i<check.length;i+=64){
    if(!live()||closed)return;
    const page=check.slice(i,i+64);

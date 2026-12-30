@@ -130,7 +130,8 @@ try{
       assert.ok(await bar.evaluate(el=>el.scrollWidth<=el.clientWidth));
       const notify=(key,newTab=true,uid='test',allowed=true)=>page.evaluate(({key,newTab,uid,allowed})=>{
         window.dispatchEvent(new CustomEvent('covo-desktop-destination',{detail:{
-          uid,key,server:'s',newTab,valid:()=>true,check:async()=>allowed
+          uid,key,server:'s',newTab,valid:()=>true,check:async()=>allowed,
+          hold:()=>{window.held=true;return ()=>{window.held=false}}
         }}));
       },{key,newTab,uid,allowed});
       const choose=page.getByRole('dialog',{name:'通知を開くタブを選択'});
@@ -140,13 +141,17 @@ try{
       await notify('c:c',false,'other');
       assert.equal(await choose.count(),0);
       await notify('c:c',false);
+      await choose.waitFor();
+      assert.equal(await page.evaluate(()=>window.held),true);
       await choose.getByText('キャンセル').click();
       await choose.waitFor({state:'hidden'});
+      assert.equal(await page.evaluate(()=>window.held),false);
       assert.equal(await tabs.count(),9);
       assert.equal(await page.locator('output').innerText(),'dm');
       await notify('c:c',true,'test',false);
       await choose.getByRole('button').nth(7).click();
       await choose.waitFor({state:'hidden'});
+      assert.equal(await page.evaluate(()=>window.held),false);
       assert.equal(await tabs.count(),9);
       assert.equal(await page.locator('output').innerText(),'dm');
       assert.equal(await tabs.first().getAttribute('aria-selected'),'true');
@@ -154,6 +159,7 @@ try{
       await choose.getByRole('button').nth(8).click();
       await page.locator('output').getByText('c',{exact:true}).waitFor();
       assert.equal(await tabs.nth(8).getAttribute('aria-selected'),'true');
+      assert.equal(await page.evaluate(()=>window.held),false);
       await notify('dm:dm');
       await page.locator('output').getByText('dm',{exact:true}).waitFor();
       await tabs.first().click({button:'right'});

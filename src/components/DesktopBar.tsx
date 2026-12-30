@@ -49,7 +49,7 @@ function current(s:CovoState){
   return s.activeChannelId ? 'c:'+s.activeChannelId : 's:'+s.activeServerId;
 }
 type Props={state:CovoState;dispatch:React.Dispatch<CovoAction>;title:string;icon:React.ReactNode};
-type NoticeRoute={uid:string;key:string;server:string;newTab:boolean;valid:()=>boolean;check:()=>Promise<boolean>};
+type NoticeRoute={uid:string;key:string;server:string;newTab:boolean;valid:()=>boolean;check:()=>Promise<boolean>;hold?:()=>()=>void};
 type Tab = {id:string;keys:string[];at:number;pinned:boolean};
 const latest=(t:Tab)=>t.keys[t.at];
 const fresh=(key:string):Tab=>({id:crypto.randomUUID(),keys:[key],at:0,pinned:false});
@@ -137,7 +137,11 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
   const awaiting=useRef<NoticeRoute|undefined>(undefined);
   const choosing=useRef(false);
   const pendingOpen=useRef<NoticeRoute|undefined>(undefined);
+  const releaseChoice=useRef<(()=>void)|undefined>(undefined);
+  useEffect(()=>()=>releaseChoice.current?.(),[]);
   function dismissChoice(){
+    releaseChoice.current?.();
+    releaseChoice.current=undefined;
     awaiting.current=undefined;
     choosing.current=false;
     setChoice(undefined);
@@ -152,6 +156,8 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
     setQuery(null);
     const existing=latest(tab)===key?selected:tabs.findIndex(t=>latest(t)===key);
     if(existing<0&&tabs.length===9&&index===undefined){
+      releaseChoice.current?.();
+      releaseChoice.current=route.hold?.();
       awaiting.current=route;
       choosing.current=false;
       setChoice(route);

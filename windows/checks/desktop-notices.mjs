@@ -236,3 +236,54 @@ console.log('Only successful native or in-app handling acknowledges a Web Push r
  routing.dispose();
  console.log('Cold notification click waits for encrypted storage and mounted tabs, consumed once');
 }
+
+{
+ let token='activate-during-reconnect',approve;
+ const tag=token;
+ const host={activation:async()=>{const t=token;token=null;return t},history:async()=>[]};
+ const ledger=noticeLedger({host,live:()=>true});
+ await ledger.remember(tag,fixture);
+ const routing=desktopRouting({uid,ledger,host,live:()=>true,call:async(op,{data})=>{
+  assert.equal(data.op,'desktopDestination');
+  return new Promise(resolve=>{approve=resolve});
+ }});
+ const before=opened.length;
+ window.dispatchEvent(new Event('covo-desktop-mounted'));
+ window.dispatchEvent(new Event('covo-activation-pending'));
+ await settle();
+ await routing.reconcile();
+ approve({ok:true});
+ await settle();
+ assert.equal(opened.length,before+1,'reconnect must preserve the click during permission validation');
+ await routing.reconcile();
+ assert.equal(ledger.routes.size,0);
+ routing.dispose();
+ console.log('Reconnect during native activation preserved the authorized destination exactly once');
+}
+
+for(const change of ['cancel','withdraw','read','revoke']){
+ const tag='picker-'+change;
+ let release,checks=0;
+ const host={history:async()=>[]};
+ const ledger=noticeLedger({host,live:()=>true});
+ await ledger.remember(tag,fixture);
+ const routing=desktopRouting({uid,ledger,host,live:()=>true,call:async()=>{
+  checks++;
+  return {ok:change!=='revoke'||checks===1};
+ }});
+ window.addEventListener('covo-desktop-destination',event=>{release=event.detail.hold()},{once:true});
+ activate(tag);
+ await settle();
+ const choice=opened.at(-1);
+ await routing.reconcile();
+ assert.equal(choice.valid(),true);
+ assert.equal(checks,1);
+ if(change==='withdraw')await ledger.withdraw(fixture);
+ if(change==='read')await ledger.read([fixture]);
+ if(change!=='cancel')assert.equal(await choice.check(),false);
+ release();
+ await routing.reconcile();
+ assert.equal(ledger.routes.size,0);
+ routing.dispose();
+}
+console.log('Picker survives reconnect and respects dismissal, read, withdrawal and access revocation');
