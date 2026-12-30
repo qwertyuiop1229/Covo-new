@@ -45,7 +45,7 @@ namespace Covo {
             Check(Active()==old&&!File.Exists(Pending),"disk pressure");
             calls=0;
             Check(Stage(false,feed,log)&&Active()==old&&calls==2,"stage");
-            Check(!Stage(false,feed,log)&&calls==2,"cache");
+            Check(ReadyOffline()&&!Stage(false,feed,log)&&calls==2,"cache");
             File.WriteAllText(Payload(Installed(Pending).Hash),"bad");
             try{ApplyPending();throw new Exception("corrupt");}catch(InvalidDataException){}
             Check(Active()==old&&Stage(true,feed,log),"retry");
@@ -102,6 +102,7 @@ namespace Covo {
             Stage(true,hot,log);
             var manager=Manager(Installed(Pending).Hash);
             File.WriteAllText(manager,"partial");
+            Check(!ReadyOffline(),"manager damaged");
             try{ApplyPending();throw new Exception("manager accepted");}catch(InvalidDataException){}
             Check(Installed(Pointer).Number.Build==1,"previous manager retained");
             Stage(true,hot,log);

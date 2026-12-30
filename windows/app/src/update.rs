@@ -1,13 +1,32 @@
 use crate::resident::launcher;
 use std::{
     process::Command,
-    sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
-    time::Duration,
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc::{self, Sender},
+        Mutex,
+    },
+    time::{Duration, Instant},
 };
 use tauri::{AppHandle, Manager};
 
 static LAST_CHECK: AtomicU64 = AtomicU64::new(0);
-static IDLE: AtomicUsize = AtomicUsize::new(0);
+struct IdleTimer {
+    since: Instant,
+    _cancel: Sender<()>,
+}
+static IDLE: Mutex<Option<IdleTimer>> = Mutex::new(None);
+const WAIT: Duration = Duration::from_secs(900);
+fn due(elapsed: Duration, visible: bool, signin: bool) -> bool {
+    elapsed >= WAIT && !visible && !signin
+}
+#[test]
+fn idle_requires_full_delay_and_no_ui() {
+    assert!(!due(WAIT - Duration::from_millis(1), false, false));
+    assert!(due(WAIT, false, false));
+    assert!(!due(WAIT, true, false));
+    assert!(!due(WAIT, false, true));
+}
 static REOPEN: AtomicBool = AtomicBool::new(false);
 
 pub fn open() -> Result<bool, String> {
@@ -30,16 +49,24 @@ fn pending(idle: bool) -> bool {
         .unwrap_or(false)
 }
 pub fn active() {
-    IDLE.fetch_add(1, Ordering::SeqCst);
+    if let Ok(mut timer) = IDLE.lock() {
+        *timer = None;
+    }
 }
 pub fn hidden(app: AppHandle) {
-    let ticket = IDLE.fetch_add(1, Ordering::SeqCst) + 1;
     if !pending(true) {
         return;
     }
+    let (tx, rx) = mpsc::channel();
+    let since = Instant::now();
+    if let Ok(mut timer) = IDLE.lock() {
+        *timer = Some(IdleTimer { since, _cancel: tx });
+    } else {
+        return;
+    }
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(900));
-        if IDLE.load(Ordering::SeqCst) != ticket || !pending(true) {
+        if !matches!(rx.recv_timeout(WAIT), Err(mpsc::RecvTimeoutError::Timeout)) || !pending(true)
+        {
             return;
         }
         if let Some(win) = app.get_webview_window("main") {
@@ -50,12 +77,18 @@ pub fn hidden(app: AppHandle) {
     });
 }
 pub fn idle(win: &tauri::WebviewWindow) -> bool {
+    let visible = win.is_visible().unwrap_or(true);
+    let signin = win.app_handle().get_webview_window("signin").is_some();
     if !pending(true)
-        || win.is_visible().unwrap_or(true)
-        || win.app_handle().get_webview_window("signin").is_some()
+        || !IDLE.lock().ok().is_some_and(|timer| {
+            timer
+                .as_ref()
+                .is_some_and(|entry| due(entry.since.elapsed(), visible, signin))
+        })
     {
         return false;
     }
+    active();
     REOPEN.store(true, Ordering::SeqCst);
     win.app_handle().exit(0);
     true
@@ -75,6 +108,10 @@ pub fn check(app: AppHandle) {
     }
     if let Some(path) = launcher() {
         std::thread::spawn(move || {
+            // Spread background checks on shared networks. Manual checks remain immediate.
+            std::thread::sleep(Duration::from_secs(
+                2 + u64::from(std::process::id() / 4) % 29,
+            ));
             let _ = Command::new(path).arg("--check").status();
             if let Some(win) = app.get_webview_window("main") {
                 if !win.is_visible().unwrap_or(true) {

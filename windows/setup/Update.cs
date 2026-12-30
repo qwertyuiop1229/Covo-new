@@ -174,16 +174,29 @@ namespace Covo {
                 ui.Page("更新を完了できませんでした",Reason(e),"再試行",RestartNow);
             }
         }
+        static bool ReadyOffline(){
+            if(!File.Exists(Pending))return false;
+            try{
+                var staged=Installed(Pending);
+                return !Rejected(staged)&&staged.Number>Installed(Pointer).Number&&
+                    Digest(File.ReadAllBytes(Payload(staged.Hash)))==staged.Hash&&
+                    (Digest(File.ReadAllBytes(Launcher))==staged.Shell||Digest(File.ReadAllBytes(Manager(staged.Hash)))==staged.Shell);
+            }catch(IOException){return false;}catch(InvalidDataException){return false;}catch(FormatException){return false;}
+        }
+        static void PresentReady(){
+            Exclusive(ApplyPending);
+            if(Running())ui.Page("更新の準備ができました","送信中の操作や未保存の入力を確認してください。\n後で更新する場合は、トレイから終了したときに適用します。","再起動して更新",RestartNow,-1,"後で");
+            else ui.Page("更新しました","新しいバージョンを起動できます。","Covo を開く",RestartNow,-1,"閉じる");
+        }
         static async void CheckNow(){
             try{
                 var mode=ui.Startup;
                 if(mode>=0)Atomic(Mode,Encoding.ASCII.GetBytes(mode.ToString()));
                 ui.Progress("更新を確認中",1);
+                if(await Task.Run(()=>ReadyOffline())){PresentReady();return;}
                 bool ready=await Task.Run(()=>Stage(true,Download,ui.Progress));
                 if(ready||File.Exists(Pending)){
-                    Exclusive(ApplyPending);
-                    if(Running())ui.Page("更新の準備ができました","送信中の操作や未保存の入力を確認してください。\n後で更新する場合は、トレイから終了したときに適用します。","再起動して更新",RestartNow,-1,"後で");
-                    else ui.Page("更新しました","新しいバージョンを起動できます。","Covo を開く",RestartNow,-1,"閉じる");
+                    PresentReady();
                 }else{
                     Active();
                     ui.Page("最新のバージョンです","Windows 版 "+Installed(Pointer).Number,"閉じる",()=>ui.Close(),-1,null);
