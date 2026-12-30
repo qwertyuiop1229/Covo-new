@@ -525,6 +525,9 @@ export class DirectSignals{
    for(const ws of sockets){
     if(ws.readyState!==1)continue;
     const a=ws.deserializeAttachment();
+    if(data.desktopWithdraw&&a?.desktop&&targets.has(a.uid)){
+     try{ws.send(JSON.stringify({desktopWithdraw:data.desktopWithdraw}))}catch{}
+    }
     if(bind&&a?.uid===bind.uid&&a.device===bind.device&&a.client===bind.client&&a.push){
      // Publishing or advancing a receipt already verifies this device. Never switch rooms or cross
      // a generation change while renewing an existing subscription.
@@ -756,7 +759,7 @@ export default {
      const result=['messageDelete','serverEdit'].includes(p.cmd)?await moderate(env.DIRECT,actor,p,flags):await administer(store,actor,p,flags,(...args)=>notices.push(args));
      if(p.cmd==='messageDelete')for(const {uid} of await store.run("SELECT uid FROM members WHERE room=? AND role NOT IN ('ban','out')",p.data.channel))notices.push([uid,'edit/'+p.data.channel]);
      if(p.cmd==='serverEdit')for(const {uid} of await store.run("SELECT uid FROM members WHERE room=? AND role NOT IN ('ban','out')",p.uid))notices.push([uid,'guild']);
-     if(notices.length)ctx.waitUntil(signals.fetch('https://signals.internal/',{method:'POST',body:JSON.stringify({notices})}));
+     if(notices.length)ctx.waitUntil(signals.fetch('https://signals.internal/',{method:'POST',body:JSON.stringify({notices,desktopWithdraw:p.cmd==='messageDelete'&&result.ok?{room:p.data.channel,id:p.data.target}:undefined})}));
      if(env.CHANNEL_MEDIA&&(p.cmd==='messageDelete'||result.stage==='complete'||p.data?.operation?.op==='deleteChannel'))ctx.waitUntil(channelFiles(store,env.CHANNEL_MEDIA,false).then(files=>files.sweep()));
      return Response.json(result,{headers});
     }
@@ -968,12 +971,15 @@ export default {
    const read=packet?.change??packet?.row;
    const rows=p.op==='readServer'&&!result.error?result.rows:
     (read?.actorUid??read?.uid)===s.uid&&Number.isSafeInteger(read.seen)?[{room:packet.room,seq:read.seen}]:undefined;
+   const desktopWithdraw=result.error?undefined:
+    p.op==='send'&&p.event.kind==='remove'&&result.seq?{room:p.room,id:p.event.target}:
+    p.op==='channel'&&p.cmd==='remove'&&result.page?{room:p.room,id:p.id}:undefined;
    const desktopRead=rows?.length?{uid:s.uid,rows}:undefined;
    const seq=p.op==='send'&&p.event.kind==='post'?result.seq:packet&&!packet.change?packet.row?.seq:0;
    const alert=seq?{room:p.room,seq,author:s.uid}:undefined;
    const reminder=p.op==='guild'&&(result.room===p.room||result.removed?.includes(p.room))&&!result.error&&['eventAdd','eventDrop','destroy'].includes(p.cmd)?
     {room:p.room,id:p.cmd==='destroy'?'':p.id,start:p.cmd==='eventAdd'?Date.parse(p.startAt):0}:undefined;
-   if(notices.length||bind||reminder||desktopRead)ctx.waitUntil(signals.fetch('https://signals.internal/',{method:'POST',body:JSON.stringify({notices:notices.map(n=>n.slice(0,3)),ack,bind,packet,alert,reminder,desktopRead,token:packet?token:undefined})}));
+   if(notices.length||bind||reminder||desktopRead)ctx.waitUntil(signals.fetch('https://signals.internal/',{method:'POST',body:JSON.stringify({notices:notices.map(n=>n.slice(0,3)),ack,bind,packet,alert,reminder,desktopRead,desktopWithdraw,token:packet?token:undefined})}));
    return Response.json(result,{headers});
   }catch(e){if(e.message?.includes('feature restricted'))return Response.json({error:e.service?.maintenance.all?'maintenance':'limited',...(e.service?.maintenance.all?{service:e.service}:{})},{headers});return reject(e.message==='reauth'?428:e.message==='grant-target-missing'?404:e.message==='grant-target-offline'?503:e.message==='diagnostic-changed'?409:['media-limit','diagnostic-limit'].includes(e.message)?429:e.message?.startsWith('D1_')?503:403)}
  }

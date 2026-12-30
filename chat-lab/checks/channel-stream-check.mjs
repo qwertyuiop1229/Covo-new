@@ -74,6 +74,18 @@ try{
   assert.deepEqual(reports,[{desktopRead:rows}]);
   console.log('Only the reader desktop receives batched cursors, other account and Web untouched');
  }
+ {
+  const frames=[[],[],[]];
+  const capture=frames.map(row=>e=>row.push(JSON.parse(e.data)));
+  sockets.slice(0,3).forEach((ws,i)=>ws.addEventListener('message',capture[i]));
+  const desktopWithdraw={room,id:crypto.randomUUID()};
+  await post({notices:[['u0','edit/'+room]],desktopWithdraw});
+  const end=Date.now()+2000;
+  while((frames[0].length<2||!frames[1].length)&&Date.now()<end)await new Promise(r=>setTimeout(r,10));
+  sockets.slice(0,3).forEach((ws,i)=>ws.removeEventListener('message',capture[i]));
+  assert.deepEqual(frames,[[{desktopWithdraw},'edit/'+room],['edit/'+room],[]]);
+  console.log('Withdrawal ID only to eligible desktop sockets, unchanged browser edit hint');
+ }
  const expired=next(sockets[1]);
  await post({notices:[],token:'2026-12-21T12:00:00.000001Z',packet:{
   room,boxes:{d1:true},revision:1,row:{epoch:4},change:{seen:1,actor:'reader'}

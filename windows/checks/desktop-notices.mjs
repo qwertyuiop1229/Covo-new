@@ -171,3 +171,37 @@ activeTags.add('dm/1-2');
 await readLedger.remember('dm/1-2',{room:'dm/1',seq:2});
 assert.deepEqual([...activeTags],['dm/1-3']);
 console.log('Partial reads, delayed lower cursor, batch read, read during decryption and submission passed');
+
+for(const room of ['dm/1','chn/1']){
+ const shown=new Set(),delivered=[];
+ const history=async tags=>{for(const tag of tags)shown.delete(tag);return [...shown]};
+ const routes=noticeLedger({host:{history},live:()=>true});
+ const group=[...('ABCD')].map((id,index)=>({room:id==='D'?'other':room,id,seq:index+1,epoch:1,actor:'peer'}));
+ const tags=await Promise.all(group.map(e=>noticeTag(uid,e)));
+ const check=expected=>assert.deepEqual(tags.flatMap((tag,i)=>shown.has(tag)?[group[i].id]:[]).join(''),expected);
+ const make=resolve=>desktopDelivery({uid,live:()=>true,resolve,current:()=>false,known:routes.known,covered:routes.covered,
+  remember:routes.remember,report:()=>{},host:{notify:async({tag})=>{shown.add(tag);delivered.push(tag);return 'submitted'}}});
+ const send=make(async()=>preview);
+ for(const event of group)await send(event);
+ check('ABCD');
+ await routes.withdraw(group[1]);
+ check('ACD');
+ await routes.withdraw(group[1]);
+ await make(async()=>preview)(group[1]);
+ check('ACD');
+ await routes.read([{room,seq:1}]);
+ check('CD');
+ await routes.read([{room,seq:3}]);
+ check('D');
+ assert.equal(delivered.length,4);
+ const late={...group[0],seq:5,id:'late'};
+ await make(async()=>{await routes.withdraw(late);return preview})(late);
+ assert.equal(delivered.length,4);
+ const pending={...group[0],seq:6,id:'inflight'};
+ const tag=await noticeTag(uid,pending);
+ await routes.withdraw(pending);
+ shown.add(tag);
+ await routes.remember(tag,pending);
+ assert.deepEqual([...shown],[tags[3]]);
+ console.log(room,'ABCD → ACD → CD → D and deletion before decrypt or registration passed');
+}

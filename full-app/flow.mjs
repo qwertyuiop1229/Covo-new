@@ -36,7 +36,18 @@ async function measureWithdrawal(liveTest, sender, recipient, kind, publish){
  const action=direct?'送信を取り消す':'メッセージを削除';
  const text='本人取り消し試験 '+kind;
  const message=page=>page.getByRole('log').getByText(text,{exact:true});
+ const desktop=process.env.COVO_DESKTOP_CHECK==='1'&&await recipient.evaluate(()=>!!window.__COVO_DESKTOP__);
+ if(desktop)await recipient.evaluate(()=>{
+  Object.defineProperty(document,'hasFocus',{value:()=>false,configurable:true});
+  window.dispatchEvent(new Event('blur'));
+ });
  await publish(text);
+ let tag;
+ if(desktop){
+  await recipient.waitForFunction(text=>window.testNotices?.some(n=>n.text===text),text,{timeout:8000});
+  tag=await recipient.evaluate(text=>window.testNotices.find(n=>n.text===text).tag,text);
+  assert.ok(await recipient.evaluate(tag=>JSON.parse(sessionStorage.getItem('mock-native-notices')).includes(tag),tag));
+ }
  for(const page of [sender,recipient])await message(page).waitFor();
  await message(sender).click({button:'right'});
  await sender.getByLabel('メッセージの操作').getByRole('button',{name:action,exact:true}).click();
@@ -46,6 +57,11 @@ async function measureWithdrawal(liveTest, sender, recipient, kind, publish){
  await confirm.click();
  await Promise.all([sender,recipient].map(page=>message(page).waitFor({state:'hidden',timeout:8000})));
  await finish();
+ if(desktop){
+  await recipient.waitForFunction(tag=>!JSON.parse(sessionStorage.getItem('mock-native-notices')).includes(tag),tag,{timeout:6000});
+  await recipient.evaluate(()=>{delete document.hasFocus;window.dispatchEvent(new Event('focus'))});
+  console.log(kind,'withdrawal removed the exact unread notification without focus');
+ }
 }
 
 async function measureChatOpen(page,kind,open,marker){
@@ -1303,7 +1319,8 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   console.log('published 7 argument contract DM roundtrip passed');
  }
  if(process.env.COVO_BASELINE==='1'){
-  await measureWithdrawal(liveTest,mail,g,'dm',text=>send(mail,g,text));
+  if(process.env.COVO_DESKTOP_CHECK==='1')await measureWithdrawal(liveTest,g,mail,'dm',text=>send(g,mail,text));
+  else await measureWithdrawal(liveTest,mail,g,'dm',text=>send(mail,g,text));
  }
  if(liveTest)return guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,count,reviewer,password,email,selectGoogle});
  await host.block();
@@ -1915,7 +1932,8 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  console.log('admin removal on both clients passed');
  await moderatorDeleteEnd?.();
  if(process.env.COVO_BASELINE==='1'){
-  await measureWithdrawal(liveTest,mail,g,'channel',text=>post(mail,text));
+  if(process.env.COVO_DESKTOP_CHECK==='1')await measureWithdrawal(liveTest,g,mail,'channel',text=>post(g,text));
+  else await measureWithdrawal(liveTest,mail,g,'channel',text=>post(mail,text));
  }
  await mail.locator('.covo-server-title').click();await click(mail,'サーバー設定');
  await mail.getByLabel(/^親チャンネル/).selectOption({label:'#部室'},{timeout:5000});

@@ -1323,6 +1323,11 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
      }
      if(event?.change?.actorUid===uid&&servers.active)servers.confirmSibling(event);
      if(event?.service){rooms.delete(event);applyService(event.service);continue}
+     if(event?.desktopWithdraw){
+      rooms.delete(event);
+      if(desktop)void ledger.withdraw(event.desktopWithdraw).catch(()=>{});
+      continue;
+     }
      if(Array.isArray(event?.desktopRead)){
       rooms.delete(event);
       if(desktop)void ledger.read(event.desktopRead).catch(()=>{});

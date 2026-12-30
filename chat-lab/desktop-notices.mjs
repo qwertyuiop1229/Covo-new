@@ -107,8 +107,18 @@ export function noticeLedger({local,host,call,live}){
   dismissed.add(tag);
   if(dismissed.size>1024)dismissed.delete(dismissed.values().next().value);
  }
+ const deleted=new Set();
+ const postKey=(room,id)=>JSON.stringify([room,id]);
+ async function withdraw({room,id}){
+  if(closed||!live()||typeof room!=='string'||typeof id!=='string')return;
+  deleted.add(postKey(room,id));
+  if(deleted.size>1024)deleted.delete(deleted.values().next().value);
+  await ready;
+  await remove([...routes].filter(([,route])=>route.room===room&&route.id===id));
+ }
  const readThrough=new Map();
- function covered({room,seq}){
+ function covered({room,seq,id}){
+  if(deleted.has(postKey(room,id)))return true;
   return seq<=(readThrough.get(room)??0);
  }
  async function read(rows){
@@ -125,7 +135,7 @@ export function noticeLedger({local,host,call,live}){
  }
  async function remember(tag,{room,seq,id,epoch,server,since}){
   await ready;
-  if(closed||covered({room,seq})||dismissed.has(tag)){
+  if(closed||covered({room,seq,id})||dismissed.has(tag)){
    await host?.history?.([tag]).catch(()=>{});
    return;
   }
@@ -167,6 +177,6 @@ export function noticeLedger({local,host,call,live}){
   dismissed.clear();
   await save();
  }
- return {ready,routes,remember,reconcile,clear,remove,read,covered,
+ return {ready,routes,remember,reconcile,clear,remove,read,covered,withdraw,
   known:tag=>dismissed.has(tag)||routes.has(tag)};
 }
