@@ -47,6 +47,37 @@ async function checkJumps(page,log,width){
    await page.getByRole('button',{name:/相手.*投稿 45/}).click({timeout:4000});
    await atMessage(45);
    assert.deepEqual(await page.evaluate(()=>window.lookups),['jump-20','scan']);
+   const thumb=page.locator('.covo-thread-scrollbar-thumb');
+   await thumb.waitFor();
+   const thumbBox=await thumb.boundingBox();
+   const scrollStart=await log.evaluate(el=>el.scrollTop);
+   const x=thumbBox.x+thumbBox.width/2, y=thumbBox.y+thumbBox.height/2;
+   await page.mouse.move(x,y);
+   assert.equal(await thumb.evaluate(el=>getComputedStyle(el).cursor),'grab');
+   await page.mouse.down();
+   assert.equal(await thumb.evaluate(el=>getComputedStyle(el).cursor),'grabbing');
+   await page.mouse.move(x-30,y-50,{steps:4});
+   assert.ok(await log.evaluate((el,start)=>el.scrollTop<start-20,scrollStart));
+   await page.mouse.up();
+   assert.equal(await thumb.getAttribute('data-dragging'),null);
+   await log.evaluate((el,top)=>{el.scrollTop=top},scrollStart);
+   if(width===1280&&page.context().browser()?.browserType().name()==='chromium'){
+    await page.mouse.move(x-40,y);
+    await page.waitForFunction(y=>{
+     const thumb=document.querySelector('[data-timeline]').shadowRoot.querySelector('.covo-thread-scrollbar-thumb');
+     return Math.abs(y-thumb.getBoundingClientRect().top-thumb.getBoundingClientRect().height/2)<2;
+    },y);
+    const touch=await page.context().newCDPSession(page);
+    try {
+     await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+     assert.equal(await thumb.getAttribute('data-dragging'),'');
+     await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x-30,y:y-45}]});
+     assert.ok(await log.evaluate((el,start)=>el.scrollTop<start-20,scrollStart));
+     await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+     assert.equal(await thumb.getAttribute('data-dragging'),null);
+    } finally {await touch.detach()}
+    await log.evaluate((el,top)=>{el.scrollTop=top},scrollStart);
+   }
    const goTo=async n=>{
     await page.getByRole('button',{name:'復号済みメッセージを検索'}).click();
     await search.fill('投稿 '+n);
@@ -140,7 +171,7 @@ for(const engine of [chromium,webkit]){
    const actionButtons=page.locator('.covo-composer :is(.covo-file-picker,.covo-composer-expressions,.covo-send)');
    const measureComposer=()=>actionButtons.evaluateAll(items=>items.map(item=>{
     const form=item.closest('form').getBoundingClientRect(),box=item.getBoundingClientRect();
-    return {gap:form.bottom-box.bottom, height:form.height, x:(box.left-form.left)/form.width};
+    return {gap:form.bottom-box.bottom, top:box.top-form.top, height:form.height, x:(box.left-form.left)/form.width};
    }));
    const short=await measureComposer();
    const send=page.locator('.covo-composer .covo-send');
@@ -149,7 +180,8 @@ for(const engine of [chromium,webkit]){
    await composer.fill('折り返しの確認\n'.repeat(12));
    const tall=await measureComposer();
    assert.ok(tall[0].height>short[0].height,JSON.stringify({short,tall}));
-   assert.ok(tall.every(({gap,x},i)=>Math.abs(gap-short[i].gap)<1&&Math.abs(x-short[i].x)<.004),JSON.stringify({short,tall}));
+   assert.ok(short.every(({gap,top})=>Math.abs(gap-top)<1),JSON.stringify(short));
+   assert.ok(tall.every(({gap,x},i)=>Math.abs(gap-tall[0].gap)<.2&&gap<short[i].gap+1&&Math.abs(x-short[i].x)<.004),JSON.stringify({short,tall}));
    assert.notEqual(await sendBackground(),'rgba(0, 0, 0, 0)');
    await composer.fill('');
    const view=page.locator('.covo-thread-surface > .covo-view');

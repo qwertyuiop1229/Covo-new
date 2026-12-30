@@ -4,6 +4,7 @@ import {nextChatDraftNamespace} from '../src/utils/localChatState';
 import {CornerUpLeft,Sticker} from 'lucide-react';
 import {releaseAsset} from '../src/utils/appRelease';
 import {LegacyHistoryView,type LegacyHistorySource} from '../full-app/legacy-history-view';
+import {ThreadScrollbar} from './ThreadScrollbar';
 import {ChatLoading} from './ChatLoading';
 import {showMentions} from '../full-app/mentions';
 import {ServerExpressionsSettings,ServerExpressionText} from './ServerExpressions';
@@ -795,7 +796,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
     </div>;
    }}/> }
    </List>
-  </div><div className="covo-scroll-day-track" aria-hidden="true"><div className="covo-scroll-day" ref={dateHeader}><span /></div></div></div>
+  </div><ThreadScrollbar viewport={scroll} hasTimeline={showTimeline}/><div className="covo-scroll-day-track" aria-hidden="true"><div className="covo-scroll-day" ref={dateHeader}><span /></div></div></div>
   {typing&&<div className="covo-thread-typing" role="status"><span aria-hidden="true"><i/><i/><i/></span><b>{typing}</b></div>}
   {m.recoveryNote&&<p className="mx-4 my-3 text-sm text-[var(--dc-text-secondary)]" role="status">{m.recoveryNote}</p>}
   {m.retry&&<button type="button" className="covo-secondary self-start mx-4 my-2" onClick={m.retry}>もう一度確認</button>}

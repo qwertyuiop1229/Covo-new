@@ -152,21 +152,25 @@ export function DmProfile({user,state,dispatch,container,room}:Controls & {conta
     }
    }}>
     {wide&&shown&&<div {...separator} aria-label="個チャのプロフィールの幅" className="covo-right-pane-resizer"/>}
-    <div className="covo-profile-sidebar-tools">
-     <ProfileMenu user={user} state={state} dispatch={dispatch}/>
-     <button ref={closeButton} type="button" className="covo-icon" title="閉じる" aria-label="プロフィール欄を閉じる" onClick={close}><X size={18}/></button>
+    <div className="covo-dm-profile-card">
+     <div className="covo-profile-sidebar-tools">
+      <ProfileMenu user={user} state={state} dispatch={dispatch}/>
+      <button ref={closeButton} type="button" className="covo-icon" title="閉じる" aria-label="プロフィール欄を閉じる" onClick={close}><X size={18}/></button>
+     </div>
+     <div className="covo-profile-sidebar-scroll dc-scroll">
+      <Identity user={user}/>
+      <div className="covo-profile-sidebar-content">
+       <button type="button" className="covo-profile-related" onClick={()=>{if(!wide)close();showProfile(dispatch,user.id,'servers')}}>
+        <ServerIcon size={17}/>共通のサーバーを見る
+       </button>
+       {user.joinedAt&&<dl className="covo-profile-dates"><dt>Covo参加日</dt><dd>{user.joinedAt}</dd></dl>}
+       {user.bio&&<p className="covo-profile-about">{user.bio}</p>}
+      </div>
+     </div>
+     <footer><button type="button" className="covo-secondary" onClick={()=>{if(!wide)close();showProfile(dispatch,user.id)}}>
+      プロフィール全体を表示
+     </button></footer>
     </div>
-    <Identity user={user}/>
-    <div className="covo-profile-sidebar-content">
-     {user.bio&&<p className="covo-profile-about">{user.bio}</p>}
-     {user.joinedAt&&<dl className="covo-profile-dates"><dt>Covo参加日</dt><dd>{user.joinedAt}</dd></dl>}
-     <button type="button" className="covo-profile-related" onClick={()=>{if(!wide)close();showProfile(dispatch,user.id,'servers')}}>
-      <ServerIcon size={17}/>共通のサーバーを見る
-     </button>
-    </div>
-    <footer><button type="button" className="covo-secondary" onClick={()=>{if(!wide)close();showProfile(dispatch,user.id)}}>
-     プロフィール全体を表示
-    </button></footer>
    </aside>
   </div>
  </>;

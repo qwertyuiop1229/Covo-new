@@ -106,10 +106,19 @@ for(const engine of [chromium,webkit]){
    await pane.waitFor();
    await checkProfilePhoto(page,pane,'アイコン',{wheel:width===1280,touch:width===390});
    await checkProfilePhoto(page,pane,'背景画像');
+   const card=pane.locator('.covo-dm-profile-card');
+   assert.ok(await card.evaluate(el=>{
+    const bounds=el.getBoundingClientRect(), pane=el.parentElement.getBoundingClientRect();
+    const banner=el.querySelector('.covo-profile-banner').getBoundingClientRect();
+    const avatar=el.querySelector('.covo-profile-avatar').getBoundingClientRect();
+    const footer=el.querySelector('footer').getBoundingClientRect();
+    return bounds.left>pane.left&&bounds.right<pane.right&&bounds.bottom<=pane.bottom&&
+      Math.abs((avatar.top+avatar.bottom)/2-banner.bottom)<2&&Math.abs(footer.bottom-bounds.bottom)<2;
+   }));
    const colors=new Set();
    for(const theme of ['ash','dark','onyx','light']){
     await page.locator('main').evaluate((el,theme)=>el.dataset.theme=theme,theme);
-    colors.add(await pane.evaluate(el=>getComputedStyle(el).backgroundColor));
+    colors.add(await card.evaluate(el=>getComputedStyle(el).backgroundColor));
    }
    assert.equal(colors.size,4);
    assert.deepEqual(await page.evaluate(()=>window.queries),[]);
