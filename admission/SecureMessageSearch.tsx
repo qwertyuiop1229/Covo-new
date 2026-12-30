@@ -1,6 +1,8 @@
 import { Search, X } from 'lucide-react';
 import { useEffect, useMemo, useId, useRef, useState } from 'react';
 import { ChatEmojiText, stickerEmoji } from './ChatEmojiPicker';
+import { AvatarWithStatus } from '../src/components/AvatarWithStatus';
+import type { User } from '../src/types/covo';
 import { searchMessagePage } from '../src/utils/messageSearch';
 
 interface Message {
@@ -20,13 +22,14 @@ interface Props<T extends Message> {
   history?: HistorySource;
   messages: readonly T[];
   author: (message: T) => string;
+  authorProfile?: (message:T)=>User;
   messageText?: (message:T)=>string;
   jump: (id: string) => void;
 }
 
 const defaultText=(message:Message)=>message.text??'';
 
-export function SecureMessageSearch<T extends Message>({ messages, author, jump, history, docked, messageText=defaultText }: Props<T>) {
+export function SecureMessageSearch<T extends Message>({ messages, author, authorProfile, jump, history, docked, messageText=defaultText }: Props<T>) {
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -38,10 +41,10 @@ export function SecureMessageSearch<T extends Message>({ messages, author, jump,
   const [settled, setSettled] = useState('');
   const [composing,setComposing] = useState(false);
   const hasQuery = Boolean(query.normalize('NFKC').trim());
-  const {count,matches}=useMemo(()=>searchMessagePage(messages,query,limit,message=>{
+  const {count,matches}=useMemo(()=>open?searchMessagePage(messages,query,limit,message=>{
     const text=messageText(message);
     return stickerEmoji(text)||text;
-  }),[messages,query,limit,messageText]);
+  }):{count:0,matches:[]},[open,messages,query,limit,messageText]);
 
   useEffect(() => {
     setFailed(false);
@@ -119,15 +122,21 @@ export function SecureMessageSearch<T extends Message>({ messages, author, jump,
                 const el = event.currentTarget;
                 if ((limit < count || history && !more) && el.scrollHeight - el.scrollTop - el.clientHeight < 160) setLimit(limit + 20);
               }}>
-                {matches.map((message) => (
+                {matches.map((message) => {
+                  const person=authorProfile?.(message);
+                  return (
                   <li key={message.id}>
                     <button type="button" onClick={() => { close(); jump(message.id); }}
-                      className="block w-full min-w-0 rounded-lg px-3 py-2 text-left hover:bg-[var(--dc-bg-modifier-hover)]">
-                      <span className="block truncate text-xs font-semibold"><ChatEmojiText text={author(message)} inline /></span>
-                      <span className="line-clamp-3 break-words text-sm"><ChatEmojiText text={messageText(message)} inline /></span>
+                      className="covo-search-result w-full min-w-0 rounded-lg px-2 py-2 text-left hover:bg-[var(--dc-bg-modifier-hover)]">
+                      {person&&<span aria-hidden="true" className="shrink-0"><AvatarWithStatus user={person} size={28} showStatus={false}/></span>}
+                      <span className="min-w-0">
+                        <span className="block truncate text-xs font-semibold"><ChatEmojiText text={author(message)} inline /></span>
+                        <span className="line-clamp-3 break-words text-sm"><ChatEmojiText text={messageText(message)} inline /></span>
+                      </span>
                     </button>
                   </li>
-                ))}
+                  );
+                })}
                 {(limit < count || history && !more) && <li><button type="button" className="covo-secondary min-h-11 w-full"
                   onClick={() => setLimit(limit + 20)}>さらに表示</button></li>}
               </ul>

@@ -33,7 +33,7 @@
 .covo-dm-profile > .covo-right-pane-resizer { inset-block-start:calc(3rem + 6px); }
 .covo-dm-search-dock {
   position:relative; z-index:5; display:flex; flex:none; align-items:center; justify-content:flex-end;
-  height:3rem; width:var(--covo-profile-layout-width); padding-inline:8px;
+  height:3rem; width:var(--covo-profile-layout-width); padding-inline:2px 8px;
 }
 .covo-docked-search {
   position:relative; display:flex; align-items:center; width:100%; min-width:0;

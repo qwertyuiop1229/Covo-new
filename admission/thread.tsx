@@ -437,12 +437,14 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
  const attachmentDraft=useAttachmentSelection(()=>!hold.current&&!m.waiting&&!m.locked,setAttachmentError,()=>setAttachmentNotice(''),id=>prepared.current.delete(id));
  const {files,original}=attachmentDraft;
  useEffect(()=>()=>abort.current.abort(),[]);
- const canonical=new Set(m.rows.map(row=>row.id));
  const openingRead=useRef(m.readThrough);
- const rows=[...m.rows,...outgoing.filter(row=>!canonical.has(row.id))].filter(row=>!retracted.has(row.id)).map(row=>{
-  const a=m.direct&&!row.open?decodeSecureMessageAction(row.body):undefined;
-  return a?.type==='reply'?{...row,reply:a.target,body:a.text}:row;
- });
+ const rows=useMemo(()=>{
+  const canonical=new Set(m.rows.map(row=>row.id));
+  return [...m.rows,...outgoing.filter(row=>!canonical.has(row.id))].filter(row=>!retracted.has(row.id)).map(row=>{
+   const a=m.direct&&!row.open?decodeSecureMessageAction(row.body):undefined;
+   return a?.type==='reply'?{...row,reply:a.target,body:a.text}:row;
+  });
+ },[m.rows,m.direct,outgoing,retracted]);
  useEffect(()=>{
   if(!m.direct&&m.me)return showMentions(m.uid,m.room,m.me,m.rows);
  },[m.rows,m.direct,m.uid,m.me,m.room]);
@@ -643,6 +645,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
   const id=row.mine?m.uid:row.actor??row.name;
   return {...profile(row.name,id),...m.profiles?.[id]};
  }
+ const searchAuthor=(row:Row)=>m.direct?authorFor(row).displayName:row.name;
  function renderRow(r:Row,tile=false,grouped=false):React.ReactElement{
     const reacts=new Map<string,Set<string>>();
     reactionChoices.forEach((emoji,i)=>{
@@ -782,8 +785,8 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
     load={m.loadPins} canJump={id=>byId.has(id)||!!m.history} jump={jump}/>}
    {m.direct&&m.peer&&<button type="button" className="covo-icon" aria-label="プロフィール表示を切り替える" aria-expanded={profileShown}
     onClick={event=>event.currentTarget.dispatchEvent(new CustomEvent('covo-dm-profile',{bubbles:true,composed:true,detail:event.currentTarget}))}><Users size={18}/></button>}
-   {searchDock?createPortal(<SecureMessageSearch docked history={m.history} messages={rows} messageText={searchText} author={r=>r.name} jump={jump}/>,searchDock):
-    <SecureMessageSearch history={m.history} messages={rows} messageText={searchText} author={r=>r.name} jump={jump}/>}
+   {searchDock?createPortal(<SecureMessageSearch docked history={m.history} messages={rows} messageText={searchText} author={searchAuthor} authorProfile={authorFor} jump={jump}/>,searchDock):
+    <SecureMessageSearch history={m.history} messages={rows} messageText={searchText} author={searchAuthor} authorProfile={authorFor} jump={jump}/>}
   </header>
   <div className="relative min-h-0 flex-1"><div ref={scroll} {...swipe} tabIndex={-1} role="log" className={m.direct?"covo-history covo-message-list flex h-full w-full flex-col overflow-y-auto p-4":"covo-history h-full overflow-y-auto px-4 py-5 sm:px-7"}>
    <List {...(m.direct?{}:{className:"covo-message-list flex flex-col"})}>

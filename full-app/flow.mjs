@@ -181,7 +181,11 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
  await dialog.getByRole("button",{name:"セキュリティセンター",exact:true}).click();
  await dialog.getByRole("button",{name:"端末の操作を開く",exact:true}).click();
  const deviceTools=mail.getByRole("dialog",{name:"この端末",exact:true});
- await deviceTools.getByRole("button",{name:"ログアウト",exact:true}).waitFor();
+ const signOutButton=deviceTools.getByRole("button",{name:"ログアウト",exact:true});
+ await signOutButton.waitFor();
+ const reviewButton=deviceTools.getByRole('button',{name:'端末の申請を確認',exact:true});
+ const [reviewBox,signOutBox]=await Promise.all([reviewButton.boundingBox(),signOutButton.boundingBox()]);
+ assert.ok(signOutBox.y-reviewBox.y-reviewBox.height>=8);
  await deviceTools.getByRole("button",{name:"閉じる",exact:true}).click();
  await dialog.getByRole("button",{name:"プロフィール",exact:true}).click();
  const avatar=dialog.getByRole('button',{name:'プロフィール画像を変更'});
@@ -255,7 +259,19 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   const stored=async()=>JSON.parse((await liveTest.db.prepare("SELECT profile FROM next_profiles WHERE uid=(SELECT uid FROM handles WHERE name='sora')").first()).profile);
   assert.match((await stored()).bannerUrl,/^data:image\/(webp|jpeg);base64,/);
   assert.ok((await stored()).bannerUrl.length<=32000);
-  assert.ok((await stored()).avatarUrl.length<=8192);
+  const oldAvatar=(await stored()).avatarUrl;
+  assert.ok(oldAvatar.length<=8192);
+  const [replacement]=await Promise.all([mail.waitForEvent('filechooser'),avatar.click()]);
+  await replacement.setFiles({name:'replacement.png',mimeType:'image/png',buffer:readFileSync(new URL('../public/favicon-48x48.png',import.meta.url))});
+  await dialog.locator('[data-image-kind=avatar]').getByRole('button',{name:'適用',exact:true}).click();
+  await dialog.getByRole('button',{name:'変更を保存',exact:true}).click();
+  await dialog.getByRole('button',{name:'保存中…',exact:true}).waitFor({state:'hidden'});
+  await dialog.getByRole('button',{name:'変更を保存',exact:true}).waitFor({state:'hidden'});
+  const current=await stored();
+  assert.notEqual(current.avatarUrl,oldAvatar);
+  assert.equal(await avatar.locator('img').getAttribute('src'),current.avatarUrl);
+  assert.equal((await liveTest.db.prepare("SELECT count(*) n FROM next_profiles WHERE uid=(SELECT uid FROM handles WHERE name='sora')").first()).n,1);
+  assert.ok(!JSON.stringify(current).includes(oldAvatar)||current.bannerUrl===oldAvatar);
   const previewCard=dialog.locator('.covo-profile-preview');
   const resetAvatar=previewCard.getByRole('button',{name:'プロフィール画像を初期状態に戻す'});
   const resetBanner=previewCard.getByRole('button',{name:'背景画像を初期状態に戻す'});
@@ -267,6 +283,7 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   }
   await mail.setViewportSize({width:1280,height:800});
   await resetBanner.click();
+  await banner.click();
   await dialog.getByRole('button',{name:'変更を保存',exact:true}).click();
   await dialog.getByRole('button',{name:'保存中…',exact:true}).waitFor({state:'hidden'});
   await dialog.getByRole('button',{name:'変更を保存',exact:true}).waitFor({state:'hidden'});
@@ -933,6 +950,8 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
    if(payload?.op==='profileNote')noteRequests.push({operation:payload.data?.body===undefined?'read':'save',bytes:Buffer.byteLength(request.postData())});
   };
   g.on('request',trackProfile);
+  const originalViewport=g.viewportSize();
+  if(originalViewport.width<1120)await g.setViewportSize({width:1280,height:800});
   const toggle=g.getByRole('button',{name:'プロフィール表示を切り替える'});
   if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
   const profilePane=g.locator('.covo-dm-profile');
@@ -968,8 +987,27 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   }
   if(await resize.isVisible()){
    const search=g.locator('.covo-dm-search-dock input');
-   await search.fill('プロフィールテスト');
-   await g.getByRole('region',{name:'メッセージ検索'}).waitFor();
+   const calls=[];
+   const collect=request=>{
+    if(request.method()==='POST'&&new URL(request.url()).port==='8795')calls.push(request.postDataJSON());
+   };
+   g.on('request',collect);
+   try{
+    for(const query of ['復帰後に確認','同時送信A','実際には存在しない文字列']){
+     await search.fill(query);
+     const results=g.getByRole('region',{name:'メッセージ検索'});
+     if(query.startsWith('実際')){
+      await results.getByText('0件',{exact:true}).waitFor();
+     }else{
+      const hit=results.getByRole('button',{name:new RegExp(query)});
+      await hit.getByText('sora',{exact:true}).waitFor();
+      await hit.locator('img').waitFor();
+     }
+     await g.waitForTimeout(370);
+    }
+    assert.ok(calls.every(call=>call.op!=='pull'&&!JSON.stringify(call).includes('実際には存在しない文字列')));
+    console.log('loaded DM searches triggered no history requests');
+   }finally{g.off('request',collect)}
    await search.press('Escape');
    await g.getByRole('region',{name:'メッセージ検索'}).waitFor({state:'hidden'});
    const input=await composer.boundingBox(),card=await profilePane.locator('.covo-dm-profile-card').boundingBox();
@@ -1002,6 +1040,7 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   await profile.waitFor({state:'hidden'});
   if(await toggle.getAttribute('aria-expanded')==='true')await toggle.click();
   g.off('request',trackProfile);
+  await g.setViewportSize(originalViewport);
   assert.deepEqual(noteRequests.map(row=>row.operation),['read','save','read']);
   console.log('Profile note request bodies',JSON.stringify(noteRequests));
   console.log('DM sidebar and full profile reused their shared details lookup');

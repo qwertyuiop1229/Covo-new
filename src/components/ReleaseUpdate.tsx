@@ -1,3 +1,4 @@
+import { ArrowUpCircle, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { registerSW } from 'virtual:pwa-register';
 import { recordDiagnostic } from '../security/diagnostics';
@@ -12,6 +13,7 @@ export function ReleaseUpdate() {
   const [status, setStatus] = useState<'idle' | 'waiting' | 'ready' | 'applying'>('idle');
   const [failed, setFailed] = useState(false);
   const [offline, setOffline] = useState(false);
+  const [offeredVersion, setOfferedVersion] = useState<string>();
   const attempt = useRef<AbortController | null>(null);
   const changed = useRef(false);
   const offered = useRef<Awaited<ReturnType<typeof readRelease>> | undefined>(undefined);
@@ -21,6 +23,7 @@ export function ReleaseUpdate() {
       const release = (event as CustomEvent<Awaited<ReturnType<typeof readRelease>>>).detail;
       const available = hasNewRelease(release, version);
       offered.current = available ? release : undefined;
+      setOfferedVersion(available ? release.version : undefined);
       setFailed(false);
       setStatus(value => value === 'applying' ? value : available ? 'ready' : 'idle');
     };
@@ -49,10 +52,12 @@ export function ReleaseUpdate() {
         if (subscriptions.signal.aborted || attempt.current) return;
         if (hasNewRelease(release, version)) {
           offered.current = release;
+          setOfferedVersion(release.version);
           setFailed(false);
           setStatus('ready');
         } else {
           offered.current = undefined;
+          setOfferedVersion(undefined);
           setFailed(false);
           setStatus('idle');
           if (registration?.waiting === candidate) candidate.postMessage({ type: 'SKIP_WAITING' });
@@ -139,6 +144,7 @@ export function ReleaseUpdate() {
           controller.abort();
           attempt.current = null;
           offered.current = undefined;
+          setOfferedVersion(undefined);
           setStatus('idle');
           return;
         }
@@ -186,14 +192,20 @@ export function ReleaseUpdate() {
   }, [visible]);
 
   if (!visible) return null;
-  return <aside aria-label="Covo の更新" className="fixed inset-x-3 top-[calc(env(safe-area-inset-top)+0.75rem)] z-[100] mx-auto flex max-w-md flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--dc-border-subtle)] bg-[var(--dc-bg-elevated)] p-3 text-[var(--dc-text-primary)] shadow-lg sm:inset-x-auto sm:right-4">
-    <div role="status" className="min-w-0 flex-1 basis-44">
-      <p className="text-sm font-semibold">{status === 'applying' ? 'Covo を更新しています' : 'Covo の更新があります'}</p>
-      {offline ? <p role="alert" className="mt-1 text-xs">オフラインです。接続が戻ってから更新してください。</p>
-        : failed && <p role="alert" className="mt-1 text-xs">更新を確認できませんでした。接続を確認してもう一度お試しください。</p>}
-      <p className="mt-1 text-xs text-[var(--dc-text-secondary)]">更新すると画面を再読み込みします。入力中の内容をご確認ください。</p>
+  return <aside aria-label="Covo の更新" className="covo-release-notice">
+    <div className="covo-release-notice-heading">
+      <span className="covo-release-notice-icon" aria-hidden="true"><ArrowUpCircle size={20}/></span>
+      <div role="status" className="min-w-0">
+        <p className="font-semibold">{status === 'applying' ? 'Covo を更新しています' : 'Covo の更新があります'}</p>
+        {offeredVersion&&<p className="covo-release-version">バージョン {offeredVersion}</p>}
+      </div>
+      <button type="button" className="covo-icon" aria-label="更新通知を閉じる" disabled={status === 'applying'} onClick={() => setStatus('idle')}><X size={17}/></button>
     </div>
-    <button type="button" className="covo-icon shrink-0" aria-label="更新通知を閉じる" disabled={status === 'applying'} onClick={() => setStatus('idle')}>×</button>
-    <button type="button" className="covo-primary shrink-0" disabled={offline || status === 'applying'} onClick={update}>今すぐ更新</button>
+    <p className="covo-release-notice-message">更新すると画面を再読み込みします。</p>
+    {offline ? <p role="alert" className="covo-release-notice-message">オフラインです。接続が戻ってから更新してください。</p>
+      : failed && <p role="alert" className="covo-release-notice-message">更新を確認できませんでした。接続を確認してもう一度お試しください。</p>}
+    <div className="covo-release-notice-actions">
+      <button type="button" className="covo-primary" disabled={offline || status === 'applying'} onClick={update}>今すぐ更新</button>
+    </div>
   </aside>;
 }

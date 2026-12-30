@@ -51,7 +51,7 @@ const {outputFiles}=await build({bundle:true,write:false,jsx:'automatic',define:
    <section style={{flex:1}}><button type="button" onClick={event=>event.currentTarget.dispatchEvent(new CustomEvent('covo-dm-profile',{bubbles:true,detail:event.currentTarget}))}>切り替え</button><button type="button" onClick={event=>setPopout(event.currentTarget.getBoundingClientRect())}>簡易プロフィールを開く</button></section>
    {popout&&<UserProfilePopout userId="peer" rect={popout} state={state} dispatch={dispatch} onClose={()=>setPopout(null)}/>}
    <DmProfile user={user} state={state} dispatch={dispatch} container={container} room="dm/test"/>
-   {dock&&createPortal(<SecureMessageSearch docked messages={[{id:'1',text:'履歴のテスト'}]} author={()=>'海野'} jump={id=>{window.jump=id}}/>,dock)}
+   {dock&&createPortal(<SecureMessageSearch docked messages={[{id:'1',text:'履歴のテスト'}]} author={()=>user.displayName} authorProfile={()=>user} jump={id=>{window.jump=id}}/>,dock)}
    {modal&&<FullProfile key={modal.userId} user={state.users[modal.userId]} state={state} section={modal.section} dispatch={dispatch} onClose={()=>setModal(null)}/>}
   </div>;
  }
@@ -136,7 +136,10 @@ for(const engine of [chromium,webkit]){
     const searchBox=await search.boundingBox(),cardBox=await card.boundingBox();
     assert.ok(searchBox.x>=cardBox.x&&searchBox.y+searchBox.height<cardBox.y);
     await search.fill('履歴のテスト');
-    await page.getByRole('button',{name:/履歴のテスト/}).click();
+    const hit=page.getByRole('button',{name:/海野.*履歴のテスト/});
+    await hit.locator('img').waitFor();
+    assert.equal(await hit.getByText('umino',{exact:true}).count(),0);
+    await hit.click();
     assert.equal(await page.evaluate(()=>window.jump),'1');
     await search.focus();
     await search.press('Escape');

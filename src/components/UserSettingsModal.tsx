@@ -25,7 +25,9 @@ import {
   EyeOff,
   Lock,
   AlertTriangle,
-  Activity,
+  Info,
+  Stethoscope,
+  RefreshCw,
   Palette,
 } from 'lucide-react';
 import type { CovoAction, CovoState } from '../state/covoReducer';
@@ -104,8 +106,8 @@ const NAV_ITEMS: Array<{
   { id: 'text_images', label: 'メッセージ', section: 'app', icon: <MessageSquare className="w-4 h-4" /> },
   { id: 'notifications', label: '通知', section: 'app', icon: <Bell className="w-4 h-4" /> },
   { id: 'keybinds', label: 'キーボード操作', section: 'app', icon: <Keyboard className="w-4 h-4" /> },
-  { id: 'about', label: 'アプリ情報', section: 'app', icon: <Activity className="w-4 h-4" /> },
-  { id: 'diagnostics', label: '診断情報', section: 'app', icon: <Activity className="w-4 h-4" /> },
+  { id: 'about', label: 'アプリ情報', section: 'app', icon: <Info className="w-4 h-4" /> },
+  { id: 'diagnostics', label: '診断情報', section: 'app', icon: <Stethoscope className="w-4 h-4" /> },
 ];
 
 const THEMES: Array<{
@@ -270,6 +272,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
   const licenses = useRef<HTMLDialogElement>(null);
   const closeSettings = useRef<() => void>(() => {});
   const [updateStatus, setUpdateStatus] = useState<'idle' | 'checking' | 'latest' | 'available' | 'failed'>('idle');
+  const [updateVersion,setUpdateVersion]=useState<string>();
   const updateRequest = useRef<AbortController | null>(null);
   useEffect(() => () => updateRequest.current?.abort(), []);
 
@@ -277,12 +280,14 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
     if (updateRequest.current) return;
     const controller = new AbortController();
     updateRequest.current = controller;
+    setUpdateVersion(undefined);
     setUpdateStatus('checking');
     try {
       const release = await readRelease(AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]));
       if (controller.signal.aborted) return;
       const available = hasNewRelease(release, version);
       window.dispatchEvent(new CustomEvent(releaseAvailableEvent, { detail: release }));
+      if (available) setUpdateVersion(release.version);
       setUpdateStatus(available ? 'available' : 'latest');
     } catch {
       if (!controller.signal.aborted) setUpdateStatus('failed');
@@ -660,7 +665,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
             {groups.map(({ heading, items }) => items.length > 0 && (
               <section key={heading} aria-label={heading}>
                 <h2 className="mb-1.5 px-3 text-xs font-semibold text-[var(--dc-text-muted)]">{heading}</h2>
-                <ul className="space-y-0.5">
+                <ul>
                   {items.map((item) => (
                     <li key={item.id}>
                       <button type="button" aria-current={tab === item.id ? 'page' : undefined}
@@ -1320,17 +1325,26 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
             </section>
           )}
 
-          {tab === 'about' && <section className="covo-section max-w-xl space-y-4">
+          {tab === 'about' && <section className="covo-section covo-settings-about max-w-xl">
             <div className="flex items-center gap-4"><img src="/pwa-192x192.png" alt="" className="size-12 rounded-xl"/>
               <div><h2 className="font-semibold">Covo</h2><p className="text-sm text-[var(--dc-text-secondary)]">バージョン {version}</p></div>
             </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <button type="button" className="covo-primary" disabled={updateStatus === 'checking'} onClick={() => void checkForUpdate()}>更新を確認する</button>
-              <p role="status" className="text-sm text-[var(--dc-text-secondary)]">
-                {updateStatus === 'checking' ? '確認しています…' : updateStatus === 'latest' ? '最新バージョンです。' : updateStatus === 'available' ? '利用できる更新があります。' : updateStatus === 'failed' ? '更新を確認できませんでした。通信状況を確認してください。' : ''}
-              </p>
+            <div className="covo-settings-release">
+              <button type="button" className="covo-secondary" disabled={updateStatus === 'checking'} onClick={() => void checkForUpdate()}>
+                <RefreshCw size={15} aria-hidden="true"/>更新を確認する
+              </button>
+              <div role="status" className="covo-settings-release-status" data-state={updateStatus}>
+                {updateStatus === 'latest' && <Check size={16} aria-hidden="true"/>}
+                {updateStatus === 'failed' && <AlertTriangle size={16} aria-hidden="true"/>}
+                <div>
+                  {updateStatus === 'checking' && '確認しています…'}
+                  {updateStatus === 'latest' && '最新バージョンです。'}
+                  {updateStatus === 'available' && <><strong>利用できる更新があります。</strong><span>バージョン {updateVersion}</span></>}
+                  {updateStatus === 'failed' && '更新を確認できませんでした。通信状況を確認してください。'}
+                </div>
+              </div>
             </div>
-            <div className="border-t border-[var(--dc-border-subtle)] pt-4">
+            <div className="covo-settings-about-footer">
               <button type="button" className="covo-secondary" onClick={() => licenses.current?.showModal()}>素材とライセンス</button>
             </div>
             <dialog ref={licenses} className="covo-history-dialog" aria-label="素材とライセンス">

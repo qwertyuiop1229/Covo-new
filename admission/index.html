@@ -107,8 +107,9 @@ nav:not([hidden]){display:flex;gap:6px;margin-top:18px}nav i{height:4px;border-r
 .covo-device-dialog .covo-device-tools-header .covo-utility-close{position:static;flex:none;min-height:36px;padding:6px 12px;margin:0}
 .covo-device-dialog[data-device-tools] > p{margin:10px 0 14px;line-height:1.55}
 .covo-device-dialog [data-device-feedback]:empty{display:none}
-.covo-device-dialog .covo-device-tool-options{display:grid;gap:8px;margin:0;border:0;background:none}
-.covo-device-dialog .covo-device-tool-options > button{margin:0;min-height:42px}
+.covo-device-dialog .covo-device-tool-options{margin:0;border:0;background:none}
+.covo-device-dialog .covo-device-tool-options > button{display:block;width:100%;margin:0;min-height:44px}
+.covo-device-dialog .covo-device-tool-options > button + button{margin-block-start:10px}
 .covo-device-dialog[data-device-approval] h2{padding:0}
 .covo-device-dialog-actions{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .covo-device-dialog-actions button{min-width:0;width:100%;margin:0}
