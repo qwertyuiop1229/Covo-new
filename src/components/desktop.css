@@ -41,3 +41,18 @@
 .covo-tab-strip:has(.covo-tab-slot:nth-child(6)) .covo-chat-tab+button{position:absolute;right:0;width:14px;margin-right:1px;background:var(--dc-bg-elevated,#202124)}
 .covo-tab-strip:has(.covo-tab-slot:nth-child(6)) .covo-chat-tab{overflow:hidden}
 .covo-chat-tab svg{flex-shrink:0}
+
+.covo-win-download{padding:0;border:none;border-radius:20px;margin:auto;width:min(440px,94vw);max-height:90dvh;overflow:auto;color:var(--dc-text-primary,#fff);background:var(--dc-bg-elevated,#202124);box-shadow:0 18px 70px #0006;text-align:left;white-space:normal}
+.covo-win-download::backdrop{background:#070918ad}
+.covo-win-sky{height:134px;position:relative;display:grid;place-items:center;background:linear-gradient(150deg,#263565,#526bd3)}
+.covo-win-sky img{margin-bottom:18px;object-fit:contain}
+.covo-win-sky>svg{position:absolute;bottom:-1px;width:100%;height:40px}
+.covo-win-sky button{position:absolute;right:14px;top:14px;padding:6px;color:white;background:#10163855;border-radius:50%;cursor:pointer}
+.covo-win-info{padding:0 clamp(16px,6vw,34px) 24px;font-size:14px;line-height:1.6}
+.covo-win-info h2{font-size:24px;font-weight:750;letter-spacing:-.03em}
+.covo-win-info small{display:block;color:var(--dc-text-secondary,#ccd1e1);font-size:12px}
+.covo-win-info p,.covo-win-info a{display:flex;gap:12px;align-items:center;margin-top:16px}
+.covo-win-info svg{flex-shrink:0}
+.covo-win-info p svg{color:var(--dc-text-secondary,#ccd1e1)}
+.covo-win-info a{background:#4859ce;color:white;padding:12px;border-radius:10px;justify-content:center;font-weight:650;margin:22px 0 10px}
+.covo-win-info a:hover{background:#394ab5}

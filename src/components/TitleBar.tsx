@@ -14,6 +14,7 @@ import { InboxPopover } from './InboxPopover';
 import { Tooltip } from './Tooltip';
 import { AnimatedPresence } from './AnimatedPresence';
 
+import {WindowsDownload} from './WindowsDownload';
 import {CaptionControls,DesktopBar,desktopHost} from './DesktopBar';
 
 interface TitleBarProps {
@@ -105,8 +106,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({ state, dispatch }) => {
       </>}
       {/* Right: PWA Install + Inbox & Help */}
       <div className={desktop?"flex items-center gap-1 shrink-0":"flex items-center justify-end gap-1 md:w-44 shrink-0"} ref={popoverRef}>
-        <div className="hidden sm:flex">
-        </div>
+        {!desktop && state.currentUserId && state.users[state.currentUserId] && <WindowsDownload key={state.currentUserId} onOpen={()=>{setInboxOpen(false);setHelpOpen(false)}}/>}
         <Tooltip label="受信ボックス" side="bottom">
           <button
             type="button"

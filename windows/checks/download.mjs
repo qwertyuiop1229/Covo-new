@@ -1,0 +1,60 @@
+import {build} from 'esbuild';
+import {readFile} from 'node:fs/promises';
+import {chromium} from 'playwright';
+import assert from 'node:assert/strict';
+import {styles} from '../../full-app/build.mjs';
+
+const browser=await chromium.launch();
+const css=await styles();
+const icon=await readFile('public/covo-splash-mark.png');
+try{
+  for(const published of [false,true]){
+    const bundle=await build({stdin:{resolveDir:process.cwd(),loader:'tsx',contents:`
+      import React from 'react';
+      import {createRoot} from 'react-dom/client';
+      import {TitleBar} from './src/components/TitleBar';
+      const root=createRoot(document.querySelector('main'));
+      window.render=(currentUserId)=>root.render(<TitleBar state={{currentUserId,users:{me:{id:'me'}},servers:[],friends:[],dmThreads:[],activeNav:'dm',dmSubView:'friends',appSettings:{}}} dispatch={()=>{}}/>);
+      window.render('');
+    `},bundle:true,write:false,define:{'process.env.NODE_ENV':'"production"'},plugins:[{name:'fixture',setup(b){
+      b.onLoad({filter:/WindowsDownload\.tsx$/},async a=>({loader:'tsx',contents:(await readFile(a.path,'utf8')).replace(/publishedWindowsVersion: string = '[^']*'/,"publishedWindowsVersion: string = '"+(published?'0.1.0':'')+"'")}));
+    }}]});
+    const page=await browser.newPage();
+    page.setDefaultTimeout(4000);
+    const requests=[];
+    await page.route('**/*',r=>{
+      const url=new URL(r.request().url());requests.push(url.hostname);
+      return url.pathname==='/'?r.fulfill({contentType:'text/html',body:'<!doctype html><meta charset=utf-8><main></main>'}):r.fulfill({contentType:'image/png',body:icon});
+    });
+    await page.goto('https://local.test/');
+    await page.addStyleTag({content:css});
+    await page.addScriptTag({content:bundle.outputFiles[0].text});
+    const button=page.getByRole('button',{name:'Windows 版をダウンロード'});
+    await page.getByLabel('受信ボックス').first().waitFor();
+    assert.equal(await button.count(),0);
+    await page.evaluate(()=>window.render('me'));
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    assert.equal(await button.count(),Number(published));
+    if(published){
+      for(const width of [1280,375,320]){
+        await page.setViewportSize({width,height:660});
+        await button.click();
+        const modal=page.getByRole('dialog');
+        await modal.waitFor();
+        assert.ok(await modal.evaluate(d=>d.scrollWidth<=d.clientWidth));
+        assert.equal(await modal.locator('a').getAttribute('href'),'https://github.com/qwertyuiop1229/Covo-new/releases/download/windows-v0.1.0/CovoSetup.exe');
+        await modal.locator('img').evaluate(i=>i.decode());
+        await page.screenshot({path:'full-app/results/w54-download-'+width+'.png'});
+        await page.keyboard.press('Escape');
+        await modal.waitFor({state:'hidden'});
+      }
+      await button.click();
+      await page.evaluate(()=>window.render(''));
+      await page.getByRole('dialog').waitFor({state:'detached'});
+      assert.equal(await button.count(),0);
+    }
+    assert.ok(requests.every(h=>h==='local.test'));
+    await page.close();
+  }
+  console.log('Release gate, login, logout, Escape, public URL and widths passed');
+}finally{await browser.close()}
