@@ -1,5 +1,6 @@
 import {receiptCovered} from './channel-activity.mjs';
 import {profileImage} from './profile-image.mjs';
+import {profileNote} from './profile-note.mjs';
 import {profileDetails} from './profile-details.mjs';
 const invalid={error:'invalid'};
 const color=s=>typeof s==='string'&&/^#[a-f0-9]{6}$/i.test(s);
@@ -24,6 +25,7 @@ function clean(input){
 export async function social(store,notify,s,p){
  const {uid,device,pub}=s,{client,data}=p;
  const run=(...args)=>store.run(...args);
+ if(p.op==='profileNote')return profileNote(store,uid,data);
  if(p.op==='profileDetails')return profileDetails(store,uid,data?.peer);
  if(p.op==='serverOrder'){
   const order=data?.order;

@@ -69,7 +69,7 @@ export async function friendsHost(origin,pin){
    await db.run('DROP TRIGGER lost_device');
    await db.run("CREATE TRIGGER lost_device AFTER UPDATE OF revoked ON devices WHEN NEW.revoked=1 BEGIN UPDATE rooms SET frozen=1 WHERE id IN (SELECT room FROM links WHERE device=NEW.id) OR id IN (SELECT room FROM members WHERE uid=NEW.uid AND EXISTS(SELECT 1 FROM handles WHERE device=NEW.id)); END");
    const fs=await import('node:fs');
-   const history=['direct-history.sql','direct-archive.sql','guild.sql','profile-details.sql','channel.sql','channel-retention.sql','channel-replies.sql','channel-activity.sql','reaction-mask.sql','channel-receipt-version.sql','channel-receipt-dedup.sql','channel-receipt-delta.sql','channel-mls.sql'].map(f=>fs.readFileSync(new URL(f,import.meta.url),'utf8').replace(/^\uFEFF/,'')).join('\n').replace(/^--.*$/gm,'');
+   const history=['direct-history.sql','direct-archive.sql','guild.sql','profile-details.sql','profile-notes.sql','channel.sql','channel-retention.sql','channel-replies.sql','channel-activity.sql','reaction-mask.sql','channel-receipt-version.sql','channel-receipt-dedup.sql','channel-receipt-delta.sql','channel-mls.sql'].map(f=>fs.readFileSync(new URL(f,import.meta.url),'utf8').replace(/^\uFEFF/,'')).join('\n').replace(/^--.*$/gm,'');
    for(const q of history.split(/;\s*(?=ALTER |CREATE |DROP |$)/).filter(q=>q.trim()))await db.run(q);
    restart=async()=>{store=await boot()};
    ready(db);await done;

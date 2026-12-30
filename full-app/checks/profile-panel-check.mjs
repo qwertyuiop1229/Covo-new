@@ -20,7 +20,17 @@ const {outputFiles}=await build({bundle:true,write:false,jsx:'automatic',define:
  const state={currentUserId:'qa',users:{peer:user,friend:{...user,id:'friend',displayName:'共通の友人',avatarUrl:undefined,bannerUrl:undefined}},friends:[{userId:'peer',type:'friend'},{userId:'friend',type:'friend'}],
   activeNav:'dm',servers:[{id:'srv/team',name:'サーバーA',memberIds:['qa'],accentColor:'#246',shortName:'A'}]};
  window.actions=[];window.queries=[];
- bindNext(async(op,data)=>{window.queries.push([op,data]);return {accepted:new URL(location.href).searchParams.has('legacy')?null:1735689600,servers:['srv/team','srv/private'],friends:['friend','private']}});
+ let stored={body:'',revision:0};
+ bindNext(async(op,data)=>{
+  window.queries.push([op,data]);
+  if(op==='profileNote'){
+   if(data.body!==undefined){
+    if(data.revision!==stored.revision)return {error:'changed'};
+    stored={body:data.body,revision:stored.revision+1};
+   }
+   return stored;
+  }
+  return {accepted:new URL(location.href).searchParams.has('legacy')?null:1735689600,servers:['srv/team','srv/private'],friends:['friend','private']};},'qa');
  function App(){
   const [modal,setModal]=useState(null);
   const [popout,setPopout]=useState(null);
@@ -86,6 +96,7 @@ for(const engine of [chromium,webkit]){
    await page.goto(width===390?'https://covo.test/?legacy':'https://covo.test/');
    await page.addStyleTag({content:readFileSync(new URL('../../site/shell.css',import.meta.url),'utf8')});
    await page.evaluate(()=>{window.fixtureGlob=()=>({});});
+   if(width===390)await page.evaluate(()=>localStorage.setItem('covo-profile/'+JSON.stringify(['qa','peer','note']),'古いメモ'));
    await page.addScriptTag({content:outputFiles[0].text});
    const requests=[];
    page.on('request',request=>{if(/^https?:/.test(request.url()))requests.push(request.url());});
@@ -161,10 +172,18 @@ for(const engine of [chromium,webkit]){
    assert.equal(await profile.getByText('srv/private').count(),0);
    assert.equal(await page.evaluate(()=>window.queries.length),1);
    await profile.getByRole('button',{name:'プロフィール',exact:true}).click();
-   await profile.getByText(/^メモこの端末/).click();
-   await profile.getByLabel('メモ（この端末の自分だけに表示）').fill('個人メモ');
+   await profile.getByText(/^メモ自分だけ/).click();
+   const memo=profile.getByLabel('メモ（自分だけに表示）');
+   if(width===390){
+    await profile.getByText(/保存するとアカウントに引き継がれます/).waitFor();
+    assert.equal(await memo.inputValue(),'古いメモ');
+   }
+   await memo.fill('個人メモ');
    await profile.getByRole('button',{name:'メモを保存'}).click();
+   await profile.getByText('メモを保存しました。').waitFor();
    assert.ok(await profile.getByRole('button',{name:'メモを保存'}).isDisabled());
+   assert.deepEqual(await page.evaluate(()=>window.queries.map(([op])=>op)),['profileDetails','profileNote','profileNote']);
+   if(width===390)assert.equal(await page.evaluate(()=>localStorage.getItem('covo-profile/'+JSON.stringify(['qa','peer','note']))),null);
    await profile.getByRole('button',{name:'共通のサーバー 1'}).click();
    await profile.getByRole('button',{name:/サーバーA/}).click();
    await profile.waitFor({state:'hidden'});

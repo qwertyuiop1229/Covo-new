@@ -16,7 +16,7 @@ import {attachTouchMenus} from './touchMenus';
 import {attachQuietScrollbars} from '../src/utils/quietScrollbars';
 import {useLayoutEffect,useRef,useState,useEffect} from 'react';
 import {createRoot} from 'react-dom/client';
-import {Send,X,Download,Paperclip} from 'lucide-react';
+import {SendHorizontal,X,Download,Paperclip} from 'lucide-react';
 import {ChatTimeline,leaveTimeline,type PreviousPage,type TimelineHandle} from './ChatTimeline';
 import {AvatarWithStatus} from '../src/components/AvatarWithStatus';
 import {AttachmentBatchDraft,AttachmentBatchPicker} from '../src/components/DmAttachmentDraft';
@@ -798,7 +798,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
     }}>入力欄に戻す</button>
    <button type="button" className="covo-secondary" onClick={()=>setFailed(items=>items.slice(1))}>破棄</button>
   </div>}
-  {m.send&&<form className="relative covo-composer mx-4 my-4 flex flex-wrap items-center gap-2 sm:mx-6" onSubmit={e=>{e.preventDefault();void submit()}}>
+  {m.send&&<form className="relative covo-composer mx-4 my-4 flex flex-wrap items-end gap-1 sm:mx-6" onSubmit={e=>{e.preventDefault();void submit()}}>
    {reply&&<SecureReplyDraft name={target?.name} cancel={()=>answer(undefined)}/>}
    {stickerDraft()}
    {waitingAttachmentDraft()}
@@ -807,7 +807,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
    <EmojiComposer expressionScope={scope} ref={input} setValue={setDraft} rows={1} enterKeyHint={prefs.appSettings.enterToSend?"send":"enter"} aria-label={m.direct?'メッセージ':'一般のメッセージ'} className="covo-field covo-message-input min-w-0 flex-1" maxLength={reply||files.length?1900:2000}
     onKeyDown={e=>submitOnComposerEnter(e,prefs.appSettings.enterToSend||!!sticker)} value={draft} onChange={e=>setDraft(e.target.value)} disabled={disabled} placeholder={destination ? `${destination} にメッセージ` : 'メッセージを入力'}/>
    <ChatEmojiPicker expressionScope={scope} disabled={disabled} onSticker={chooseSticker} selectedSticker={sticker??null} onEmoji={value=>!!input.current&&insertChatEmoji(input.current,value)}/>
-   <button className="covo-primary covo-send" aria-label="送信" disabled={disabled||(!files.length&&!draft.trim()&&!sticker&&!m.waiting)||!!reply&&!target}><Send size={17}/></button>
+   <button type="submit" className="covo-primary covo-send" aria-label="送信" disabled={disabled||(!files.length&&!draft.trim()&&!sticker&&!m.waiting)||!!reply&&!target}><SendHorizontal size={19} fill="currentColor" aria-hidden="true"/></button>
   </form>}
   </main>
  </div>

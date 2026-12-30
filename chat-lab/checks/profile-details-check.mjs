@@ -6,7 +6,7 @@ import {dispatch} from '../direct-core.mjs';
 const file=name=>readFileSync(new URL('../'+name,import.meta.url),'utf8');
 await isolated(async store=>{
  const direct=file('direct.sql');
- const schema=direct.slice(direct.indexOf('CREATE TABLE handles'))+file('guild.sql')+file('profile-details.sql');
+ const schema=direct.slice(direct.indexOf('CREATE TABLE handles'))+file('guild.sql')+file('profile-details.sql')+file('profile-notes.sql');
  for(const sql of schema.split(/;\s*(?=CREATE |$)/).filter(x=>x.trim()))await store.run(sql);
  const run=(...args)=>store.run(...args);
  for(const id of ['a','b','c','x','y']){
@@ -30,6 +30,27 @@ await isolated(async store=>{
  await run("UPDATE friends SET welcome='rekeyed' WHERE room='dm/ab'");
  assert.equal((await lookup('b')).accepted,accepted);
  assert.deepEqual((await lookup('b')).friends,['c']);
+ const note=(peer,fields={},who='a',session={})=>dispatch(store,()=>assert.fail('Private notes must not send notifications'),
+  {uid:who,device:who,pub:who,parent:who,parentPub:who,at:1,...session},{op:'profileNote',data:{peer,...fields}});
+ assert.deepEqual(await note('b'),{body:'',revision:0});
+ assert.deepEqual(await note('b',{body:'<b>private</b>\nメモ',revision:0,owner:'x'}),{body:'<b>private</b>\nメモ',revision:1});
+ assert.deepEqual(await note('a',{},'b'),{body:'',revision:0});
+ assert.deepEqual(await note('b',{},'x'),{body:'',revision:0});
+ assert.deepEqual(await note('y',{body:' private ',revision:0}),{error:'unavailable'});
+ assert.deepEqual(await note('b',{body:'x'.repeat(501),revision:1}),{error:'invalid'});
+ assert.deepEqual(await note('b',{body:'newer',revision:1}),{body:'newer',revision:2});
+ assert.deepEqual(await note('b',{body:'changed from stale tab',revision:1}),{error:'changed'});
+ assert.deepEqual(await note('b',{body:'newer',revision:1}),{body:'newer',revision:2});
+ assert.deepEqual(await note('b',{body:'',revision:2}),{body:'',revision:3});
+ assert.deepEqual(await note('b',{body:'old browser note',revision:0}),{error:'changed'});
+ await run("INSERT INTO devices(id,uid,pub) VALUES('second','a','second')");
+ const second={device:'second',pub:'second',link:'second'};
+ assert.deepEqual(await note('b',{},'a',second),{body:'',revision:3});
+ await run("UPDATE devices SET revoked=1 WHERE id='second'");
+ await assert.rejects(note('b',{body:'blocked device',revision:3},'a',second));
+ await run("UPDATE users SET disabled=3 WHERE uid='b'");
+ assert.equal((await run("SELECT count(*) n FROM next_profile_notes WHERE peer='b'"))[0].n,0);
+ await run("UPDATE users SET disabled=0 WHERE uid='b'");
  await assert.rejects(lookup('b','a','a','wrong key'));
  async function guild(room,second){
   await run('INSERT INTO servers(id,owner) VALUES(?,?)',room,'a');

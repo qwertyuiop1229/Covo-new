@@ -158,6 +158,12 @@
 .covo-full-profile-about { padding: 15px; border: 1px solid var(--dc-border-subtle); border-radius: 13px; }
 .covo-full-profile-about h3 { margin: 0 0 6px; font-size: .86rem; font-weight: 650; }
 .covo-full-profile-about p { margin: 0; }
+.covo-profile-empty-state {
+  display:grid; justify-items:center; align-content:center; gap:10px;
+  min-height:clamp(128px, 32vh, 300px); padding:16px; text-align:center;
+  color:var(--dc-text-secondary); font-size:.88rem;
+}
+.covo-profile-empty-state p { margin:0; }
 .covo-profile-empty { color: var(--dc-text-secondary); font-size: .86rem; }
 .covo-profile-note summary { cursor: pointer; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: .85rem; list-style: none; }
 .covo-profile-note summary::-webkit-details-marker { display: none; }
@@ -165,6 +171,7 @@
 .covo-profile-note form { margin-top: 8px; }
 .covo-profile-note textarea { width: 100%; color: var(--dc-text-primary); }
 .covo-profile-note button { margin-top: 6px; }
+.covo-profile-note p { margin:8px 0 0; color:var(--dc-text-secondary); font-size:.8rem; }
 
 .covo-mobile-shared-servers { display: none; }
 

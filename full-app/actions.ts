@@ -1,7 +1,9 @@
 import {diagnosticTransportReport,type DiagnosticSubmission} from '../src/security/diagnosticSchema';
 let send:((op:string,data:object,signal?:AbortSignal)=>Promise<any>)|undefined;
-export function bindNext(action:typeof send,_uid?:string){
+let boundAccount:string|undefined;
+export function bindNext(action:typeof send,uid?:string){
  send=action;
+ boundAccount=uid;
  return ()=>{if(action===send)bindNext(undefined)};
 }
 export async function submitNextReport(data:DiagnosticSubmission,signal:AbortSignal){
@@ -18,8 +20,8 @@ export async function sendPush(data:object){
  return send('push',data);
 }
 
-export async function nextAction(op:string,data:object,signal?:AbortSignal){
- if(!send)throw Error('login');
+export async function nextAction(op:string,data:object,signal?:AbortSignal,account?:string){
+ if(!send||account!==undefined&&boundAccount!==account)throw Error('login');
  return send(op,data,signal);
 }
 

@@ -137,6 +137,21 @@ for(const engine of [chromium,webkit]){
    }));
    assert.equal(composerActions.length,3);
    assert.ok(composerActions.every(([w,h])=>Math.abs(w-h)<.1&&Math.abs(w-composerActions[0][0])<.1),JSON.stringify(composerActions));
+   const actionButtons=page.locator('.covo-composer :is(.covo-file-picker,.covo-composer-expressions,.covo-send)');
+   const measureComposer=()=>actionButtons.evaluateAll(items=>items.map(item=>{
+    const form=item.closest('form').getBoundingClientRect(),box=item.getBoundingClientRect();
+    return {gap:form.bottom-box.bottom, height:form.height, x:(box.left-form.left)/form.width};
+   }));
+   const short=await measureComposer();
+   const send=page.locator('.covo-composer .covo-send');
+   const sendBackground=()=>send.evaluate(el=>getComputedStyle(el).backgroundColor);
+   assert.notEqual(await sendBackground(),'rgba(0, 0, 0, 0)');
+   await composer.fill('折り返しの確認\n'.repeat(12));
+   const tall=await measureComposer();
+   assert.ok(tall[0].height>short[0].height,JSON.stringify({short,tall}));
+   assert.ok(tall.every(({gap,x},i)=>Math.abs(gap-short[i].gap)<1&&Math.abs(x-short[i].x)<.004),JSON.stringify({short,tall}));
+   assert.notEqual(await sendBackground(),'rgba(0, 0, 0, 0)');
+   await composer.fill('');
    const view=page.locator('.covo-thread-surface > .covo-view');
    await view.evaluate(element=>{
     const dataTransfer=new DataTransfer();

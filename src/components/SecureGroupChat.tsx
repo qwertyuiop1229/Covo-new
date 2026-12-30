@@ -23,7 +23,7 @@ import type { User as CovoProfile, Server } from '../types/covo';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import type { User } from 'firebase/auth';
 import { collection, documentId, query, where, limit, doc, getDocFromServer, onSnapshot, type DocumentData, type Firestore } from 'firebase/firestore';
-import { Send, Hash, LockKeyhole, ArrowLeft, ShieldOff, UsersRound, MessageSquareMore } from 'lucide-react';
+import { SendHorizontal, Hash, LockKeyhole, ArrowLeft, ShieldOff, UsersRound, MessageSquareMore } from 'lucide-react';
 import { auth, firebaseConfig } from '../firebase';
 import { openDeviceVaultStore } from '../crypto/deviceStore';
 import { MLS_SEND_QUEUE_LIMIT, openMlsRoom, type LiveSignal } from '../crypto/mlsRoomClient';
@@ -1024,7 +1024,7 @@ export function SecureGroupChat({ server, channel, serverName, name, user, profi
               setMembers(false);
             }}>確定</button>
           </section>}
-          <form className="relative covo-composer mx-4 my-4 flex flex-wrap items-center gap-2 sm:mx-6" onSubmit={send}>
+          <form className="relative covo-composer mx-4 my-4 flex flex-wrap items-end gap-1 sm:mx-6" onSubmit={send}>
             {replyId && <SecureReplyDraft name={reply && displayName(reply.author)} cancel={() => { setReplyId(undefined); messageInput.current?.focus(); }} />}
             <AttachmentBatchDraft draft={fileDraft} disabled={!!fileDraft.processing} />
             {attachmentUploadEnabled && !attachmentRestricted &&
@@ -1037,7 +1037,7 @@ export function SecureGroupChat({ server, channel, serverName, name, user, profi
             {maySend && <ChatEmojiPicker expressionScope={{ server, uid: user.uid }} disabled={busy || savingText || !!fileDraft.processing} onSticker={(value) => submitMessage(value, false, true)} onEmoji={(value) => {
               return messageInput.current ? insertChatEmoji(messageInput.current, value) : false;
             }} />}
-            <button className="covo-primary covo-send" aria-label="グループメッセージを送信" disabled={!maySend || busy || savingText || !!fileDraft.processing || (!fileDraft.files.length && (!draft.trim() || Boolean(replyId && !reply)))}><Send size={17} /></button>
+            <button className="covo-primary covo-send" aria-label="グループメッセージを送信" disabled={!maySend || busy || savingText || !!fileDraft.processing || (!fileDraft.files.length && (!draft.trim() || Boolean(replyId && !reply)))}><SendHorizontal size={19} fill="currentColor" aria-hidden="true" /></button>
             {membership && !queueSending && (outgoing.waiting.length > 0 || outgoing.uncertain) && <button type="button"
               className="covo-secondary" disabled={!maySend || busy || savingText} onClick={() => void drainQueue()}>送信を再確認</button>}
           </form>

@@ -9,7 +9,7 @@ export async function dispatch(store,notify,s,p){
   const {uid,device,pub}=s;
   const one=async(q,...args)=>(await store.run(q,...args))[0];
   const child=device!==s.parent;
-  const extra=['relation','rename','moveFolder','serverOrder','folder','visibility','inbox','nickname','profile','profileDetails','typing','mute','readServer'].includes(p.op);
+  const extra=['relation','rename','moveFolder','serverOrder','folder','visibility','inbox','nickname','profile','profileDetails','profileNote','typing','mute','readServer'].includes(p.op);
   if(child&&!extra)requireOk(['rotate','peerTransition','dmAction','channel','guild','list','join','pull','send','restored','restore'].includes(p.op));
   if(p.op==='register'){
    requireOk(typeof p.name==='string'&&/^[a-z0-9_]{3,24}$/.test(p.name));

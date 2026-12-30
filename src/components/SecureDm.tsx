@@ -24,7 +24,7 @@ import { ChatTimeline, type TimelineHandle } from './ChatTimeline';
 import { SecureMessageSearch } from './SecureMessageSearch';
 import { AvatarWithStatus } from './AvatarWithStatus';
 import type { User as CovoProfile } from '../types/covo';
-import { AtSign, ArrowLeft, Send, ShieldCheck, ShieldAlert } from 'lucide-react';
+import { AtSign, ArrowLeft, SendHorizontal, ShieldCheck, ShieldAlert } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import type { User } from 'firebase/auth';
 import { auth, db, firebaseConfig } from '../firebase';
@@ -927,7 +927,7 @@ export function SecureDm({ user, peerId, thread, name, profiles, legacy, blocked
         {optimisticReaction ? 'リアクションを確認中…' : '履歴の更新を確認中…'}
       </p>}
       {confirmed && !blocked && !sendRestricted && (
-        <form className="relative covo-composer mx-4 my-4 flex flex-wrap items-center gap-2 sm:mx-6" onSubmit={send}>
+        <form className="relative covo-composer mx-4 my-4 flex flex-wrap items-end gap-1 sm:mx-6" onSubmit={send}>
           {replyId && <SecureReplyDraft name={reply && displayName(reply.sender)} cancel={() => { setReplyId(undefined); messageInput.current?.focus(); }} />}
           <AttachmentBatchDraft draft={fileDraft} disabled={busy || savingText} />
           {attachmentUploadEnabled && !attachmentRestricted &&
@@ -940,7 +940,7 @@ export function SecureDm({ user, peerId, thread, name, profiles, legacy, blocked
             const input = messageInput.current;
             return input ? insertChatEmoji(input, value) : false;
           }} />
-          <button className="covo-primary covo-send" aria-label="暗号化して送信" disabled={busy || rosterRefreshing || savingText || (!fileDraft.files.length && (!draft.trim() || Boolean(replyId && !reply)))}><Send size={17} /></button>
+          <button className="covo-primary covo-send" aria-label="暗号化して送信" disabled={busy || rosterRefreshing || savingText || (!fileDraft.files.length && (!draft.trim() || Boolean(replyId && !reply)))}><SendHorizontal size={19} fill="currentColor" aria-hidden="true" /></button>
           {!queueSending && waiting.length > 0 && <button type="button" className={button} disabled={busy || savingText}
             onClick={() => { resumeQueued.current = true; void drainQueue(); }}>送信を再確認</button>}
         </form>

@@ -45,13 +45,14 @@ export function useProfilePreference(account: string, peer: string, kind: 'ignor
   }, () => '');
 }
 
-export function saveProfilePreference(account: string, peer: string, kind: 'ignore' | 'note', value: string) {
+export function saveProfilePreference(account: string, peer: string, kind: 'ignore' | 'note', value: string, previous?: string) {
   try {
     if(kind==='ignore'){
       const ids=new Set(parseIgnored(localStorage.getItem(ignoreKey(account))??'[]'));
       if(value)ids.add(peer);else ids.delete(peer);
       localStorage.setItem(ignoreKey(account),JSON.stringify([...ids]));
-    } else if (value) localStorage.setItem(key(account, peer, kind), value);
+    } else if (previous!==undefined&&localStorage.getItem(key(account,peer,kind))!==previous) return false;
+    else if (value) localStorage.setItem(key(account, peer, kind), value);
     else localStorage.removeItem(key(account, peer, kind));
   } catch { return false; }
   window.dispatchEvent(new Event(changed));

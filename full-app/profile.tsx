@@ -6,6 +6,7 @@ import {LastOnline} from '../src/components/LastOnline';
 import type {CovoAction, CovoState} from '../src/state/covoReducer';
 import type {User} from '../src/types/covo';
 import {dmProfileOnDesktop,saveDmProfileOnDesktop,saveProfilePreference,useProfilePreference} from '../src/utils/profilePreferences';
+import {ProfileNote} from './profile-note';
 import {nextAction} from './actions';
 import {useRightPaneWidth} from './right-pane-width';
 import './profile.css';
@@ -180,8 +181,6 @@ export function FullProfile({user,state,dispatch,onClose,section,isExiting}:Cont
  const [failed,setFailed]=useState(false);
  const [retry,reload]=useState(0);
  const [requested,setRequested]=useState(!!section);
- const note=useProfilePreference(state.currentUserId,user.id,'note');
- const [draft,setDraft]=useState(note);
  const self=user.id===state.currentUserId;
  const relation=state.friends.find(item=>item.userId===user.id);
  const blocked=relation?.type==='blocked';
@@ -254,18 +253,7 @@ export function FullProfile({user,state,dispatch,onClose,section,isExiting}:Cont
        {user.joinedAt&&<div><dt>Covo参加日</dt><dd>{user.joinedAt}</dd></div>}
        {relation?.type==='friend'&&<div><dt>フレンドになった日</dt><dd>{acceptedDate}</dd></div>}
       </dl>}
-      {!self&&<details className="covo-profile-note">
-       <summary><Pencil size={14}/>メモ<span>この端末で自分だけに表示</span></summary>
-       <form onSubmit={event=>{
-        event.preventDefault();
-        const ok=saveProfilePreference(state.currentUserId,user.id,'note',draft.trim());
-        if(ok)setDraft(draft.trim());
-        else dispatch({type:'SHOW_TOAST',message:'メモを保存できませんでした。'});
-       }}>
-        <textarea className="covo-field" aria-label="メモ（この端末の自分だけに表示）" maxLength={500} rows={3} value={draft} onChange={event=>setDraft(event.target.value)}/>
-        <button className="covo-secondary" type="submit" disabled={draft===note}>メモを保存</button>
-       </form>
-      </details>}
+      {!self&&<ProfileNote key={JSON.stringify([state.currentUserId,user.id])} account={state.currentUserId} peer={user.id}/>}
       {failed&&relation?.type==='friend'&&tab==='overview'&&<button className="covo-secondary" type="button" onClick={()=>reload(value=>value+1)}>再試行</button>}
      </div>
     </div>
@@ -292,7 +280,7 @@ export function FullProfile({user,state,dispatch,onClose,section,isExiting}:Cont
        <button type="button" onClick={()=>showProfile(dispatch,friend.id)}>
         <AvatarWithStatus user={friend} size={30}/>{friend.displayName}
        </button>
-      </li>)}</ul>:<p>共通のフレンドはいません。</p>)}
+      </li>)}</ul>:<div className="covo-profile-empty-state"><UserRound size={21} aria-hidden="true"/><p>共通のフレンドはいません。</p></div>)}
      </div>
     </section>
    </div>
