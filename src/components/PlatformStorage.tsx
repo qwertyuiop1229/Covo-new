@@ -1,4 +1,4 @@
-import { HardDrive } from 'lucide-react';
+import { HardDrive,Image as ImageIcon,Lock } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { PlatformControlError, requestPlatformWithTimeout as requestPlatform } from '../services/platformControlClient';
@@ -22,9 +22,36 @@ const categories: Record<StorageKind, string> = {
   attachment: 'チャット添付',
 };
 type Filter = StorageKind | 'all';
-type SelectedFile = { entry: StorageEntry; mode: 'open' | 'delete' };
+type SelectedFile = { preview?:{url:string;extension:string}; entry: StorageEntry; mode: 'open' | 'delete' };
+
+function ImageTile({entry,user,show}:{entry:StorageEntry;user:User;show:(file:SelectedFile)=>void}){
+ const [image,save]=useState<SelectedFile['preview']>();
+ const [failed,fail]=useState(false);
+ const ref=useRef<HTMLButtonElement>(null);
+ const reference=entry.actions!.reference;
+ useEffect(()=>{
+  const controller=new AbortController();
+  let url:string|undefined;
+  const observer=new IntersectionObserver(([item])=>{
+   if(!item.isIntersecting||controller.signal.aborted)return;
+   observer.disconnect();
+   void requestPlatform<{mime:string;base64:string}>(user,'storage',controller.signal,{op:'open',reference}).then(({mime,base64})=>{
+    if(controller.signal.aborted)return;
+    if(!['image/webp','image/png','image/jpeg'].includes(mime))throw Error('format');
+    url=URL.createObjectURL(new Blob([Uint8Array.from(atob(base64),c=>c.charCodeAt(0))],{type:mime}));
+    save({url,extension:mime.split('/')[1]});
+   }).catch(()=>{if(!controller.signal.aborted)fail(true)});
+  });
+  observer.observe(ref.current!);
+  return ()=>{observer.disconnect();controller.abort();if(url)URL.revokeObjectURL(url)};
+ },[reference,user]);
+ return <button ref={ref} className="ops-thumb" aria-label="画像を拡大" disabled={!image&&!failed}
+  onClick={()=>show({entry,mode:'open',preview:image})}>{image?<img alt="" src={image.url}/>:failed?'再試行':<ImageIcon size={18}/>}</button>;
+}
 
 export function PlatformStorage({ user, categorized = false }: { user: User; categorized?: boolean }) {
+  const [preview,showPreview]=useState(false);
+  const [previous,track]=useState<(string|undefined)[]>([]);
   const [query, setQuery] = useState<{ kind: Filter; cursor?: string }>({ kind: 'all' });
   const [page, setPage] = useState<StoragePage>();
   const [seen, setSeen] = useState<Map<string, StorageEntry>>(new Map());
@@ -62,7 +89,7 @@ export function PlatformStorage({ user, categorized = false }: { user: User; cat
 
   function load(cursor?: string, kind = query.kind) {
     setRetryPage(false);
-    if (!cursor) setSeen(new Map());
+    if (!cursor){setSeen(new Map());track([])}
     setError('');
     setPage(undefined);
     setQuery({ kind, cursor });
@@ -110,24 +137,29 @@ export function PlatformStorage({ user, categorized = false }: { user: User; cat
         <div><dt className="text-xs text-[var(--dc-text-secondary)]">容量未記録</dt><dd className="font-semibold">{number.format(unknownCount)} 件</dd></div>
       </dl>
       <p className="text-xs text-[var(--dc-text-secondary)]">読み込み済みページの集計 · 取得時刻 {date.format(page.observedAt)}</p>
+      {categorized&&page.entries.some(e=>e.actions?.open)&&<label className="flex gap-2 text-sm"><input type="checkbox" checked={preview} onChange={e=>showPreview(e.target.checked)}/>表示中の画像をプレビュー</label>}
       {groups.size ? Array.from(groups, ([kind, entries]) => <section key={kind} className="rounded-xl border border-[var(--dc-border-subtle)] px-3 py-2">
         <h3 className="font-semibold">{categories[kind]} <span className="ml-1 text-xs text-[var(--dc-text-secondary)]">{entries.length} 件</span></h3>
-        <ul className="divide-y divide-[var(--dc-border-subtle)]">{entries.map((entry) => <li key={entry.id} className="grid gap-2 py-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+        <ul className="divide-y divide-[var(--dc-border-subtle)]">{entries.map((entry) => <li key={entry.id} className="ops-file">
+          {preview&&entry.actions?.open?<ImageTile user={user} entry={entry} key={entry.actions.reference} show={setSelected}/>:<span className="ops-thumb">{entry.format==='image'?<ImageIcon size={18}/>:<Lock size={16}/>}</span>}
           <div className="min-w-0">
-            <p className="break-all text-sm font-medium">{entry.id}</p>
-            <p className="text-xs text-[var(--dc-text-secondary)]">{entry.format === 'image' ? '画像' : entry.format === 'aes-gcm-v1' ? '暗号化済み' : 'チャット添付'}</p>
+            <p className="break-all text-sm font-medium">{categories[kind]} · {entry.id.slice(0,8)}</p>
+            <p className="text-xs text-[var(--dc-text-secondary)]">{entry.format==='image'?entry.id:'暗号化済み · 会話内で表示'}</p>
           </div>
           <div className="text-xs text-[var(--dc-text-secondary)] sm:text-right">
             <p>{entry.bytes === null ? '容量未記録' : size(entry.bytes)}{entry.storedAt !== null && ' · 保存 ' + date.format(entry.storedAt)}</p>
             {entry.expiresAt !== null && <p>期限 {date.format(entry.expiresAt)}</p>}
             {categorized && entry.actions && <div className="mt-2 flex flex-wrap justify-end gap-2">
-              {entry.actions.open && <button type="button" className="covo-secondary min-h-11" onClick={() => setSelected({ entry, mode: 'open' })}>プレビュー・保存</button>}
+              {entry.actions.open && !preview && <button type="button" className="covo-secondary min-h-11" onClick={() => setSelected({ entry, mode: 'open' })}>プレビュー・保存</button>}
               {entry.actions.remove && <button type="button" className="covo-secondary min-h-11 text-[var(--dc-red)]" onClick={() => setSelected({ entry, mode: 'delete' })}>削除</button>}
             </div>}
           </div>
         </li>)}
       </ul></section>) : <p role="status" className="next-control-empty text-sm">{page.next ? 'このページに表示できるファイルはありません。' : '表示できるファイルはありません。'}</p>}
-      {page.next && <button type="button" className="covo-secondary min-h-11" onClick={() => load(page.next!)}>次のページ</button>}
+      <div className="flex gap-2 items-center text-sm">
+      {!!previous.length&&<button className="covo-secondary" onClick={()=>{load(previous.at(-1));track(previous.slice(0,-1))}}>前のページ</button>}
+      {previous.length+1} ページ
+      {page.next && <button type="button" className="covo-secondary min-h-11" onClick={() => {track([...previous,query.cursor]);load(page.next!)}}>次のページ</button>}</div>
     </>}
     {selected && <StorageFileDialog user={user} selected={selected} close={() => setSelected(undefined)} removed={() => {
       setSelected(undefined);
@@ -141,7 +173,7 @@ function StorageFileDialog({ user, selected, close, removed }: {
   user: User; selected: SelectedFile; close: () => void; removed: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [image, setImage] = useState<{ url: string; extension: string }>();
+  const [image, setImage] = useState<SelectedFile["preview"]>(selected.preview);
   const [error, setError] = useState('');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
@@ -153,7 +185,7 @@ function StorageFileDialog({ user, selected, close, removed }: {
 
   useEffect(() => { dialog.current?.showModal(); }, []);
   useEffect(() => {
-    if (deleting) return;
+    if (deleting||selected.preview) return;
     const controller = new AbortController();
     let url: string | undefined;
     void requestPlatform<{ mime: string; base64: string }>(user, 'storage', controller.signal, { op: 'open', reference })

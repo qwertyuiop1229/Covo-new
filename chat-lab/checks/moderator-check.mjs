@@ -1,3 +1,4 @@
+import {control} from '../control.mjs';
 import {extraMaintenance} from '../../src/types/serviceOperations.ts';
 import {syncAdmission} from '../admission-sync.mjs';
 import {finishSession} from '../session-finish.mjs';
@@ -61,6 +62,13 @@ await isolated(async store=>{
  assert.equal((await run('recovery',{uid:'a',...request()})).backup,'configured');
  await assert.rejects(run('recovery',{uid:'missing',...request()}));
  record('mixed');
+ await store.run("INSERT INTO handles VALUES('a','dev','aa'),('b','tester','bb')");
+ await store.run("INSERT INTO next_profiles VALUES('a',1,?)",JSON.stringify({displayName:'開発',avatarUrl:'data:image/png;base64,YWJjZA==',bio:'private'}));
+ const names=await control(db,'admin',{cmd:'people',data:{prefix:'@de',scope:'accounts'}});
+ assert.deepEqual(names,[{uid:'a',name:'dev'}]);record('one handle prefix');
+ const rows=await control(db,'admin',{cmd:'accounts',uid:'a'});
+ assert.equal(rows[0].displayName,'開発');assert.ok(rows[0].avatarUrl);assert.equal(rows[0].bio,undefined);
+ record('one account with avatar');
  const settings=await config(db);record('no policy');
  assert.deepEqual(await run('operations',{op:'tester',id:'a'}),{uid:'a'});
  record('one tester lookup');
@@ -122,13 +130,14 @@ await isolated(async store=>{
  for(const audience of ['only','except']){
   const before=await config(db);
   const next={...before,maintenance:{...before.maintenance,all:true},maintenanceUntil:null,
-   maintenanceAudience:audience,testers:['a']};
+   maintenanceAudience:audience,maintenanceUsers:['a'],testers:['b']};
   await run('operations',{op:'save',settings:next,maintenanceIntent:audience==='only'?'start':'edit',...request()});
   const saved=await config(db),stopped=audience==='only'?'a':'b',allowed=stopped==='a'?'b':'a';
   for(const op of ['app','register','file','channel']){
    assert.equal(permitted(saved,stopped,{op}),false);
    assert.equal(permitted(saved,allowed,{op}),true);
   }
+  assert.equal(statusFor(saved,'b').tester,true);assert.equal(statusFor(saved,'a').tester,false);
   assert.equal(statusFor(saved,stopped).maintenance.all,true);
   assert.equal(statusFor(saved,allowed).maintenance.all,false);
   await syncAdmission(store.db,{fetch:async(_,o)=>{
@@ -136,7 +145,7 @@ await isolated(async store=>{
    return new Response();
   }});
  }
- const clear=await config(db);clear.maintenance.all=false;clear.maintenance.send=false;clear.rollout.dm='except';
+ const clear=await config(db);clear.maintenance.all=false;clear.maintenance.send=false;clear.testers=['a'];clear.rollout.dm='except';
  await run('operations',{op:'save',settings:clear,maintenanceIntent:'release',...request()});
  const rollout=await config(db);
  assert.equal(permitted(rollout,'a',{op:'pull'}),false);
@@ -186,5 +195,20 @@ await isolated(async store=>{
  assert.equal(n,2);
  assert.equal(await finishSession(ok,fail,'a',at),false);
  assert.equal(await finishSession(fail,ok,'a',at),false);
+ const extra=Array.from({length:28},(_,i)=>'zz'+String(i).padStart(2,'0'));
+ await store.run("INSERT INTO users(uid) VALUES "+extra.map(id=>"('"+id+"')").join(','));
+ await store.run("INSERT INTO devices(id,uid,pub) VALUES "+extra.map(id=>"('"+id+"','"+id+"','x')").join(','));
+ await store.run("INSERT INTO handles VALUES "+extra.map(id=>"('"+id+"','"+id+"','"+id+"')").join(','));
+ const accountPage=()=>control(db,'admin',{cmd:'accounts'});
+ const exact=await accountPage();
+ assert.equal(exact.length,30);
+ assert.ok(!exact.at(-1).hasNext);
+ await store.run("INSERT INTO users(uid) VALUES('zzz')");
+ await store.run("INSERT INTO devices(id,uid,pub) VALUES('zzz','zzz','x')");
+ await store.run("INSERT INTO handles VALUES('zzz','zzz','zzz')");
+ const first=await accountPage();
+ assert.equal(first.length,30);
+ assert.ok(first.at(-1).hasNext);
+ assert.deepEqual((await control(db,'admin',{cmd:'accounts',after:first.at(-1).name})).map(row=>row.uid),['zzz']);
  console.log('moderator tests passed');
 });

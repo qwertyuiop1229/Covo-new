@@ -2981,8 +2981,8 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  const tester=operations.getByPlaceholder('@ユーザーID または アカウントID');
  await tester.fill('invalid!');
  await operations.getByText(/半角英数字と/).waitFor({timeout:3000});
- await tester.fill('@dev');
- await operations.getByRole('button',{name:'リストに追加',disabled:false}).click({timeout:8000});
+ await tester.fill('@de');
+ await operations.getByRole('option',{name:/@dev/}).click({timeout:8000});
  await operations.locator('button').filter({hasText:/×$/}).last().click();
  await operations.getByLabel('アプリ全体を停止').check();
  await operations.getByLabel('解除時刻を設定する').check();
@@ -3105,7 +3105,8 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  console.log('operations on and off passed');
  await click(reviewer,'復旧支援');
  const target=await liveTest.db.prepare('SELECT uid FROM handles LIMIT 1').first('uid');
- await reviewer.locator('input[name=uid]').first().fill(target);
+ await reviewer.getByRole('combobox',{name:'対象のアカウント'}).fill(target);
+ await reviewer.getByRole('option',{name:new RegExp(target)}).first().click();
  await reviewer.locator('input[name=reason]').first().fill('qa recovery');
  await selectGoogle(reviewer,'本人確認して状態を表示','reviewer@example.com');
  await reviewer.getByText('端末登録',{exact:true}).waitFor({timeout:8000});
@@ -3142,14 +3143,25 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
   await file.delete();
   await viewer.getByRole('button',{name:'閉じる',exact:true}).click();
   assert.equal(downloads,1);
+  await storage.getByLabel('表示中の画像をプレビュー').check();
+  const tile=row.getByRole('button',{name:'画像を拡大'});
+  await tile.locator('img').waitFor();
+  const countBefore=downloads;
+  await tile.click();
+  await viewer.getByRole('img',{name:'保存された画像'}).waitFor();
+  await viewer.getByRole('button',{name:'閉じる',exact:true}).click();
+  assert.equal(downloads,countBefore);
   reviewer.off('request',logOpen);
   console.log('console preview fetched once and save reused the file');
  }
  console.log('storage filters and refresh after image addition and reset passed');
  await click(reviewer,'診断情報');
  await reviewer.locator('.control-diagnostic').first().waitFor();
+ await reviewer.locator('.diag-open').first().click();
  await reviewer.getByRole('button',{name:'確認済みにする'}).first().click();
+ await reviewer.locator('.diag-open').first().click();
  await reviewer.getByRole('button',{name:'未確認に戻す'}).first().waitFor();
+ await reviewer.locator('.diag-modal').getByRole('button',{name:'閉じる'}).click();
  const download=reviewer.waitForEvent('download',{timeout:15000}).then(file=>({file}),error=>({error}));
  const exportResponse=reviewer.waitForResponse(r=>r.request().postData()?.includes('"cmd":"diagnostics"')&&r.request().postData()?.includes('"op":"export"'),{timeout:12000})
   .then(r=>r.status(),()=>null);
@@ -3186,12 +3198,15 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await reviewer.getByText('利用制限・お知らせの変更',{exact:false}).first().waitFor({timeout:6000});
  await click(reviewer,'運営権限');
  const permissions=reviewer.locator('[aria-labelledby=platform-grants-heading]');
- const grantLookup=permissions.getByRole('textbox',{name:'CovoのユーザーIDまたはFirebase UID'});
+ const grantLookup=permissions.getByRole('combobox',{name:'運営者を検索'});
  await grantLookup.fill('@dev');
+ await permissions.getByRole('option',{name:/@dev/}).click();
  await click(reviewer,'権限を確認');
  await permissions.getByRole('heading',{name:'@dev'}).waitFor({timeout:8000});
  for(const revoke of [false,true]){
+  await permissions.locator('.ops-choice').click();
   await grantLookup.fill('qaDelegate');
+  await permissions.getByRole('button',{name:/未登録の運営者として照合/}).click();
   await click(reviewer,'権限を確認');
   await permissions.getByLabel(revoke?'運営権限を失効する':'ストレージ使用状況の閲覧').check({timeout:8000});
   if(!revoke)await permissions.getByLabel('登録申請の承認・却下').check({timeout:4000});

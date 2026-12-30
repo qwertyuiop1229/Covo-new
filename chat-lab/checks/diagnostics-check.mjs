@@ -65,5 +65,37 @@ await isolated(async ({db})=>{
  assert.equal((await send({op:'export',targets:[{uid,id:other.id,expiresAt:due}]})).entries.length,0);
  await pruneDiagnostics(db);
  assert.deepEqual((await db.prepare('SELECT id FROM next_reports').all()).results,[{id:submission.id}]);
+ const errors=['Failed to fetch','HTTP 403 Forbidden','TypeError: Cannot read properties of undefined'].map(message=>({...entry,source:'console',code:'error',detail:{message}}));
+ const manual={id:crypto.randomUUID(),report:submission.report,includeErrors:true};
+ assert.equal(parseDiagnosticSubmission({...manual,automatic:true}),undefined);
+ const consent=await report(db,'manual',manual);
+ const manualRows=await send({op:'list',filters:{uid:'manual'}});
+ assert.equal(manualRows.entries[0].report.errors[0].detail.message,entry.detail.message);
+ assert.equal(manualRows.entries[0].report.logs,undefined);
+ await send({op:'delete',target:{uid:'manual',id:manual.id,expiresAt:consent.expires}});
+ const experiment={...submission,report:{...submission.report,errors}};
+ const targets=[];
+ for(const uid of ['one','two']){
+  const id=crypto.randomUUID();
+  const {expires}=await report(db,uid,{...experiment,id});
+  targets.push({uid,id,expiresAt:expires,expected:'new'});
+ }
+ assert.deepEqual((await send({op:'list',filters:{source:'console',code:'error'}})).entries[0].report.errors,errors);
+ assert.equal((await send({op:'list',filters:{source:'console',code:'warn'}})).entries.length,0);
+ assert.deepEqual(await send({op:'versions'}),['0.0.0']);
+ assert.equal((await send({op:'export',targets})).entries.length,2);
+ assert.equal((await send({op:'status',status:'reviewed',targets})).changed,2);
+ assert.equal((await send({op:'delete',targets})).changed,0);
+ assert.equal((await send({op:'delete',targets:targets.map(t=>({...t,expected:'reviewed'}))})).changed,2);
+ await assert.rejects(send({op:'delete',targets:Array(31).fill(targets[0])}));
+ await assert.rejects(authorize(db,'operator',now,claims,{cmd:'people',data:{scope:'grants'}}));
+ await authorize(db,'operator',now,claims,{cmd:'people',data:{scope:'diagnostics'}});
+ await db.prepare('CREATE TABLE handles(uid TEXT PRIMARY KEY, name TEXT UNIQUE)').run();
+ await db.prepare("INSERT INTO handles VALUES ('user1','abc'),('user2','abcd'),('user3','xyz')").run();
+ const search=prefix=>control(db,'operator',{cmd:'people',data:{prefix,scope:'diagnostics'}});
+ assert.deepEqual((await search('@AB')).map(r=>r.uid),['user1','user2']);
+ assert.deepEqual((await search('user3')).map(r=>r.name),['xyz']);
+ await assert.rejects(search(''));
+ console.log('Recognized errors, bulk changes, stale selections and prefix lookup passed');
  console.log('diagnostic details, idempotence, export, redacted deletion and expiry cleanup passed');
 });

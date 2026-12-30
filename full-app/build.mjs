@@ -91,7 +91,7 @@ function mountUpdates(){
 `+read(a.path).replace(' const [box,uid,perform,hint,presence]=args;', ' mountUpdates();const [box,uid,perform,hint,presence]=args;')}));
     b.onLoad({filter:/PlatformRecoverySupport\.tsx$/},a=>({loader:'tsx',contents:read(a.path).replace('復旧設定</dt>','個チャの暗号化履歴</dt>').replace('バックアップ設定あり','保存あり（復号は未確認）').replace("absent: '未設定'","absent: '保存なし'")}));
     b.onLoad({filter:/PlatformServerAdministration\.tsx$/},a=>({loader:'tsx',contents:read(a.path).replace('filter((entry) => !entry.parentId || (op', "filter((entry) => entry.id.startsWith('srv/') ? op==='createThread' : !entry.parentId || (op")}));
-    b.onResolve({filter:/platformControlClient$/},a=>/Platform(Diagnostics|Storage|Management|Operations|Reports|RecoverySupport|ServerAdministration|ServerDeletion)\.tsx$/.test(a.importer)?{path:resolve(here,'control.tsx')}:undefined);
+    b.onResolve({filter:/platformControlClient$/},a=>/(?:AccountPicker|Platform(Diagnostics|Storage|Management|Operations|Reports|RecoverySupport|ServerAdministration|ServerDeletion))\.tsx$/.test(a.importer)?{path:resolve(here,'control.tsx')}:undefined);
     b.onLoad({filter:/[\\/]src[\\/]App\.tsx$/},a=>({loader:'tsx',contents:read(a.path).replace('!demoMode && serviceStatus?.notice','serviceStatus?.notice').replace("{renderedModal?.type === 'server_settings' && modalServer && (", "{false && renderedModal?.type === 'server_settings' && modalServer && (")}));
     b.onLoad({filter:/ServiceStatus\.tsx$/},a=>({loader:'tsx',contents:read(a.path)
      .replace("import { loadServiceNotice } from '../services/serviceStatusClient';","")

@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
 import {noticeContent} from '../../admission/noticeContent';
-import { Wrench } from 'lucide-react';
+import { Wrench,X } from 'lucide-react';
 import { loadServiceNotice } from '../services/serviceStatusClient';
 import {useThreadPolicy} from '../../admission/useThreadPolicy';
 import {maintenanceLabels,type MaintenanceKey} from '../types/serviceOperations';
@@ -84,7 +84,7 @@ export function ServiceAnnouncement({ status }: { status: EffectiveServiceStatus
   },[detail?.title,detail?.text]);
   if (dismissed || !detail) return null;
   return <dialog ref={node=>{if(node&&!node.open)node.showModal()}} className="covo-news" aria-label="運営のお知らせ" onClose={()=>setDismissed(true)}>
-    <header><strong>Covo　お知らせ</strong><button type="button" aria-label="閉じる" className="covo-icon" onClick={()=>setDismissed(true)}>×</button></header>
+    <header><strong>Covo　お知らせ</strong><button type="button" aria-label="閉じる" className="covo-icon" onClick={()=>setDismissed(true)}><X size={18}/></button></header>
     <section ref={renderNotice}/>
   </dialog>;
 }

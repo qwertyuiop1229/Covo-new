@@ -5,7 +5,7 @@ export async function syncAdmission(db,service,pending){
  if(!service)throw Error('offline');
  const {revision,paused,config}=pending;
  const policy=config?JSON.parse(config):null;
- const scope=paused&&['only','except'].includes(policy?.maintenanceAudience)?{audience:policy.maintenanceAudience,accounts:policy.testers}:undefined;
+ const scope=paused&&['only','except'].includes(policy?.maintenanceAudience)?{audience:policy.maintenanceAudience,accounts:policy.maintenanceUsers??policy.testers}:undefined;
  const r=await service.fetch('https://auth.internal/admission',{method:'POST',body:JSON.stringify({revision,paused:!!paused,until:paused>1?paused:null,scope}),signal:AbortSignal.timeout(5500)})
   .catch(()=>{throw Error('offline')});
  if(!r.ok)throw Error('offline');

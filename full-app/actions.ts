@@ -9,7 +9,7 @@ export function bindNext(action:typeof send,uid?:string){
 export async function submitNextReport(data:DiagnosticSubmission,signal:AbortSignal){
  signal.throwIfAborted();
  if(!send)throw Error('login');
- const result=await send('diagnostic',{...data,report:diagnosticTransportReport(data.report)},signal);
+ const result=await send('diagnostic',{...data,report:diagnosticTransportReport(data.report,data.includeErrors===true&&!data.automatic)},signal);
  signal.throwIfAborted();
  if(result?.ok!==true||!Number.isFinite(result.expires)||result.expires<=Date.now())throw Error('diagnostic response');
  return result.expires;

@@ -1,3 +1,4 @@
+import {AccountPicker} from './AccountPicker';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { User } from 'firebase/auth';
 import { confirmPlatformUser, PlatformControlError, platformReauthentication, requestPlatformWithTimeout as requestPlatform } from '../services/platformControlClient';
@@ -46,9 +47,7 @@ export function PlatformRecoverySupport({ user }: { user: User }) {
     <h2 id="platform-recovery" className="font-bold">復旧支援</h2>
     <p className="text-sm text-[var(--dc-text-secondary)]">本人から依頼を受けたアカウントの登録端末と復旧設定を確認できます。閲覧は監査ログに残ります。</p>
     <form className="space-y-3" onSubmit={(event) => void lookup(event)}>
-      <label className="grid gap-1 text-sm">アカウントID
-        <input name="uid" onChange={() => { setStatus(undefined); setError(''); }} required pattern="[A-Za-z0-9_\-]{1,128}" maxLength={128} autoComplete="off" className="covo-field w-full" disabled={busy} />
-      </label>
+      <AccountPicker user={user} scope="recovery" required label="対象のアカウント" disabled={busy} onPick={()=>{setStatus(undefined);setError('')}}/>
       <label className="grid gap-1 text-sm">確認理由
         <input name="reason" required maxLength={200} className="covo-field w-full" disabled={busy} />
         <span className="text-xs text-[var(--dc-text-secondary)]">鍵・回復コード・パスフレーズの記入は不要です。</span>

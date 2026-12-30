@@ -36,7 +36,7 @@ export type ServicePolicy = {
   rollout: Record<RolloutKey, Release>;
 };
 export type ServiceStatus = ServicePolicy & { notice: NoticeWindow | null };
-export type ServiceOperations = ServicePolicy & { testers: string[]; maintenanceAudience?: MaintenanceAudience; admissionSyncPending?: boolean; notice: ServiceNotice | null };
+export type ServiceOperations = ServicePolicy & { testers: string[]; maintenanceUsers?:string[]; maintenanceAudience?: MaintenanceAudience; admissionSyncPending?: boolean; notice: ServiceNotice | null };
 export type EffectiveServiceStatus = ServiceStatus & { tester: boolean };
 
 export function defaultServiceStatus(): ServiceStatus {

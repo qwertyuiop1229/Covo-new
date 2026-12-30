@@ -578,10 +578,12 @@ dialog.covo-news{margin:auto;width:min(480px,92vw);max-height:85dvh;border-radiu
 .covo-news::backdrop,.covo-studio::backdrop{background:#050811aa}
 .covo-news:before{content:"";position:absolute;inset:0;background:url('/covo-splash-mark.png') right 10% center/46% auto no-repeat;opacity:.055;pointer-events:none}
 .covo-news header{display:flex;align-items:center;justify-content:space-between;font-size:13px;color:var(--dc-text-secondary)}
-.covo-news header button{font-size:22px}
+dialog.covo-news header button.covo-icon{display:grid;place-items:center;flex:0 0 34px;width:34px;height:34px;min-height:34px;min-width:34px;padding:0;line-height:1;border-radius:50%;background:var(--dc-bg-modifier-hover)}
+dialog.covo-news header{margin:-5px -5px 14px 0}
+dialog.covo-news section>button{margin-top:4px}
 .covo-news section,.covo-news section :is(h2,p,a){user-select:text;-webkit-user-select:text;-webkit-touch-callout:default;overflow-wrap:anywhere}
-.covo-news h2{font-weight:700;font-size:21px;margin:12px 0}
-.covo-news p{line-height:1.8;white-space:pre-wrap;margin-bottom:24px}
+.covo-news h2{font-weight:700;font-size:20px;line-height:1.4;margin:0 0 10px}
+.covo-news p{line-height:1.7;white-space:pre-wrap;margin-bottom:16px}
 .covo-news a{color:var(--dc-text-link)}
 .covo-news p button,.covo-news span{font-size:12px;margin-inline:6px}
 

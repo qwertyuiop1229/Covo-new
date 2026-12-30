@@ -1,6 +1,6 @@
 import { withRequestDeadline } from '../services/requestDeadline';
 import { createDiagnosticReport, observeDiagnostics } from './diagnostics';
-import { DIAGNOSTIC_RETENTION_MS,diagnosticTransportReport,limitDiagnosticReport,parseDiagnosticSubmission,type DiagnosticEntry, type DiagnosticSubmission } from './diagnosticSchema';
+import { DIAGNOSTIC_RETENTION_MS,diagnosticKey,diagnosticTransportReport,limitDiagnosticReport,parseDiagnosticSubmission,type DiagnosticEntry, type DiagnosticSubmission } from './diagnosticSchema';
 
 const key = (uid:string) => 'covo:auto-diagnostic:' + uid;
 const changed = 'covo:diagnostic-preference';
@@ -74,13 +74,13 @@ export function watchReports(uid:string, send:(value:DiagnosticSubmission, signa
     };
     if(retry?.report.errors.some(expired)) retry=undefined;
     for(const [type,entry] of pending) if(expired(entry)) {
-      const recent=createDiagnosticReport().errors.find(e=>e.source===entry.source && e.code===entry.code);
+      const recent=createDiagnosticReport().errors.find(e=>diagnosticKey(e.source,e.code,e.detail)===type);
       if(recent) pending.set(type,recent);
       else pending.delete(type);
     }
     if(!retry && !pending.size){persist(undefined);return}
     const batch=retry ?? batchFromPending();
-    if(!retry)for(const entry of batch.report.errors)pending.delete(entry.source+':'+entry.code);
+    if(!retry)for(const entry of batch.report.errors)pending.delete(diagnosticKey(entry.source,entry.code,entry.detail));
     retry=undefined;
     const controller=new AbortController();
     active=controller;
@@ -103,20 +103,21 @@ export function watchReports(uid:string, send:(value:DiagnosticSubmission, signa
     if((retry&&outbox&&failures<4&&!document.hidden)||(!retry&&pending.size))schedule(delay());
   }
   function delay(){
-    for(const type of pending.keys()) if(!seen.has(type)) return 1000;
+    for(const e of pending.values()) if(!seen.has(e.source+':'+e.code)) return 1000;
     return Math.max(1000,lastSent+300000-Date.now());
   }
   function resume(){
     if(!sharing()) { reset(); return; }
     if(!active && !pending.size && !retry && !seen.size) {
       const current=createDiagnosticReport();
-      for(const e of current.errors) pending.set(e.source+':'+e.code,e);
+      for(const e of current.errors) pending.set(diagnosticKey(e.source,e.code,e.detail),e);
     }
     schedule(delay());
   }
   const stop=observeDiagnostics((source,code,minute,detail)=>{
     if(!sharing()) return;
-    const type=source+':'+code;
+    const type=diagnosticKey(source,code,detail);
+    if(!pending.has(type)&&pending.size>=60)return;
     const time=new Date(minute*60000).toISOString().slice(0,16)+'Z';
     const current=pending.get(type);
     if(current && minute*60000-Date.parse(current.firstMinute)<1800000 && time>=current.lastMinute) {

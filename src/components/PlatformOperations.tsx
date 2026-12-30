@@ -1,3 +1,4 @@
+import {AccountPicker} from './AccountPicker';
 import { LoadingStatus } from './LoadingStatus';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { User } from 'firebase/auth';
@@ -21,40 +22,18 @@ const groups = {
  'サーバー管理':['serverCreate','invitations','joining','channels','roles','events','overview','folders','audit','memberAdmin','invitePreview','inviteDecline','leave','destroy']
 } as const;
 
-function Testers({user,ids,change,locked}:{user:User;ids:string[];change:(next:string[])=>void;locked:boolean}){
- const [input,setInput]=useState('');
- const [result,setResult]=useState<{id:string;uid?:string|null;failed?:boolean}>();
- const id=input.trim().startsWith('@')?input.trim().slice(1).toLowerCase():input.trim();
- const valid=/^[A-Za-z0-9_-]{1,128}$/.test(id);
- useEffect(()=>{
-  if(!valid||locked||ids.includes(id))return;
-  const controller=new AbortController();
-  const timer=setTimeout(()=>{
-   void requestPlatform<{uid:string|null}>(user,'operations',controller.signal,{op:'tester',id})
-    .then(value=>{if(!controller.signal.aborted)setResult({id,uid:value.uid})})
-    .catch(()=>{if(!controller.signal.aborted)setResult({id,failed:true})});
-  },550);
-  return ()=>{clearTimeout(timer);controller.abort()};
- },[id,ids,locked,user,valid]);
- const found=result?.id===id?result:undefined;
- const message=!input?'':!valid?'半角英数字と _ または - で入力してください。':
-  ids.includes(id)||found?.uid&&ids.includes(found.uid)?'追加済みです。':!found?'確認中…':found.failed?'確認できません。入力し直してください。':!found.uid?'該当するアカウントがありません。':ids.length>=64?'64件まで登録できます。':'';
- const add=()=>{if(!message&&found?.uid){change([...ids,found.uid]);setInput('');setResult(undefined)}};
+function Testers({user,ids,change,maintenance=false,initial}:{initial:Record<string,string>;user:User;ids:string[];change:(next:string[])=>void;maintenance?:boolean}){
+ const [names,setNames]=useState(initial);
  return <div className="grid gap-2 text-sm">
-  <input type="hidden" name="testers" value={ids.join(' ')}/>
-  <label>テストユーザーのアカウントID
-   <input className="covo-field w-full" placeholder="@ユーザーID または アカウントID" value={input} maxLength={129} disabled={locked}
-    onChange={e=>setInput(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();add()}}}
-    ref={node=>{node?.setCustomValidity(input?'追加するか入力を消してください。':'')}}/>
-  </label>
-  <span role="status">{message||found?.uid}</span>
-  <button className="covo-secondary" type="button" disabled={locked||!!message||!found?.uid} onClick={add}>リストに追加</button>
-  <div className="flex flex-wrap gap-2">{ids.map(uid=><button type="button" key={uid} disabled={locked} className="covo-secondary max-w-full break-all" onClick={()=>change(ids.filter(i=>i!==uid))}>{uid}　×</button>)}</div>
+  <AccountPicker user={user} scope="operations" multiple label={maintenance?'停止対象のリスト':'テストユーザー'} exclude={ids}
+   disabled={ids.length>=64} onPick={p=>{if(p){setNames({...names,[p.uid]:p.name});change([...ids,p.uid])}}}/>
+  <div className="flex flex-wrap gap-2">{ids.map(uid=><button type="button" key={uid} className="covo-secondary max-w-full break-all" onClick={()=>change(ids.filter(i=>i!==uid))}>{Object.hasOwn(names,uid)?'@'+names[uid]+' · ':''}{uid}　×</button>)}</div>
  </div>;
 }
 
 export function PlatformOperations({ user, notify }: { user: User; notify?: (message: string) => void }) {
   const [current, setCurrent] = useState<ServiceOperations>();
+  const [handles,setHandles]=useState<Record<string,string>>({});
   const [draft, setDraft] = useState<ServiceOperations>();
   const [pending, setPending] = useState<{ id: string; data: ServiceOperations; intent?: 'start' | 'edit' | 'release' }>();
   const [editingMaintenance, editMaintenance] = useState(false);
@@ -80,11 +59,11 @@ export function PlatformOperations({ user, notify }: { user: User; notify?: (mes
   }, [current, active, pending, editingMaintenance]);
   useEffect(() => {
     const controller = new AbortController();
-    void requestPlatform<ServiceOperations>(user, 'operations', controller.signal, { op: 'read' }).then((state) => {
+    void requestPlatform<ServiceOperations&{names?:Record<string,string>}>(user, 'operations', controller.signal, { op: 'read' }).then(({names,...state}) => {
       if (controller.signal.aborted) return;
       setError('');
-      setCurrent(state);
-      setDraft(state);
+      setHandles(names??{});setCurrent(state);
+      setDraft({...state,maintenanceUsers:state.maintenanceUsers??state.testers});
       editMaintenance(false);
       setTimed(!!state.maintenanceUntil&&Object.values(state.maintenance).some(Boolean));
       setLoading(false);
@@ -122,15 +101,15 @@ export function PlatformOperations({ user, notify }: { user: User; notify?: (mes
     event.preventDefault();
     if (!draft || !current || pending || busy || loading) return;
     const data = new FormData(event.currentTarget);
-    const testers = String(data.get('testers') ?? '').trim().split(/\s+/).filter(Boolean);
-    if (testers.length > 64 || testers.join(',').length > 3000 || new Set(testers).size !== testers.length || testers.some((uid) => !/^[A-Za-z0-9_-]{1,128}$/.test(uid))) {
-      setError('テストユーザーは半角のアカウントIDを1行に1件ずつ、重複なしで64件、合計3,000文字まで入力してください。');
+    const {testers,maintenanceUsers=[]}=draft;
+    if (maintenanceUsers.length>64||maintenanceUsers.join(",").length>3000||testers.length > 64 || testers.join(',').length > 3000 || new Set(testers).size !== testers.length || testers.some((uid) => !/^[A-Za-z0-9_-]{1,128}$/.test(uid))) {
+      setError('各リストは64人、IDの合計は3,000文字までです。');
       return;
     }
     const maintenanceUntil = timed && Object.values(draft.maintenance).some(Boolean) ? (active && current.maintenanceUntil && localTime(current.maintenanceUntil) === data.get('maintenanceUntil') ? current.maintenanceUntil : Date.parse(String(data.get('maintenanceUntil') ?? ''))) : null;
     const next = { ...draft, testers, maintenanceUntil: active && !editingMaintenance ? current.maintenanceUntil ?? null : maintenanceUntil };
-    if (Object.values(next.maintenance).some(Boolean) && (next.maintenanceAudience ?? 'all') !== 'all' && testers.length === 0) {
-      setError('停止対象をリストで指定する場合は、アカウントIDを1件以上入力してください。');
+    if (Object.values(next.maintenance).some(Boolean) && (next.maintenanceAudience ?? 'all') !== 'all' && maintenanceUsers.length === 0) {
+      setError('停止対象をリストで指定する場合は、アカウントを1件以上選択してください。');
       return;
     }
     if (next.maintenanceUntil !== null && (!Number.isFinite(next.maintenanceUntil) || next.maintenanceUntil <= (current.serverNow ?? Date.now()))) {
@@ -157,6 +136,7 @@ export function PlatformOperations({ user, notify }: { user: User; notify?: (mes
     if ((next.maintenanceUntil ?? null) === (current.maintenanceUntil ?? null) && Object.entries(next.maintenance).every(([key, value]) => !!current.maintenance[key as keyof typeof maintenanceLabels] === value)
       && (next.maintenanceAudience ?? 'all') === (current.maintenanceAudience ?? 'all')
       && Object.entries(next.rollout).every(([key, value]) => current.rollout[key as keyof typeof rolloutLabels] === value)
+      && JSON.stringify(maintenanceUsers)===JSON.stringify(current.maintenanceUsers??current.testers)
       && testers.length === current.testers.length && testers.every((uid) => current.testers.includes(uid))
       && next.notice?.title === current.notice?.title && next.notice?.text === current.notice?.text
       && next.notice?.start === current.notice?.start && next.notice?.end === current.notice?.end
@@ -232,11 +212,12 @@ export function PlatformOperations({ user, notify }: { user: User; notify?: (mes
   const now = clock||current?.serverNow||Date.now();
   return <section className="covo-section min-w-0 space-y-4" aria-labelledby="platform-operations">
     <h2 className="font-bold" id="platform-operations">サービス運用</h2>
+    <nav className="ops-nav">{['メンテナンス','機能の公開範囲','お知らせ配信'].map((name,i)=><button type="button" key={name} onClick={()=>document.getElementById('ops-'+i)?.scrollIntoView({block:'start'})}>{name}</button>)}</nav>
     {loading && <LoadingStatus>運用設定を確認中…</LoadingStatus>}
     {notice && <p role="status" className="text-sm">{notice}</p>}
     {error && <p role="alert" className="text-sm">{error}</p>}
     {!loading && !draft && <button type="button" className="covo-secondary min-h-11" onClick={reload}>再読み込み</button>}
-    {current && <section className="space-y-2 rounded-xl border border-[var(--dc-border-subtle)] p-3" aria-label="施行中の制限">
+    {current && <section className="space-y-2 rounded-xl border border-[var(--dc-border-subtle)] p-3" id="ops-0" aria-label="施行中の制限">
       <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">施行中の制限</h3>
         <button type="button" className="covo-secondary" onClick={reload} disabled={loading||busy||!!pending}>更新</button></div>
       {current.admissionSyncPending&&<p className="text-sm text-[var(--dc-text-secondary)]">新規申請の受付は同期待ちです。</p>}
@@ -256,15 +237,10 @@ export function PlatformOperations({ user, notify }: { user: User; notify?: (mes
         })}
       </ul>}
     </section>}
-    {current?.notice&&<section className="operations-live">
-      <strong>{current.notice.start>now?'配信予約中':current.notice.end<=now?'配信終了':'配信中'} ・ {current.notice.audience==='test'?'テストユーザー':'全利用者'}</strong>
-      <h3>{current.notice.title}</h3><p className="whitespace-pre-wrap">{current.notice.text}</p>
-      <small>{new Date(current.notice.start).toLocaleString('ja-JP')} ～ {new Date(current.notice.end).toLocaleString('ja-JP')}</small>
-      {current.notice.end>now&&<button type="button" className="covo-secondary" disabled={busy||loading||!!pending} onClick={()=>setPending({id:crypto.randomUUID(),data:{...current,notice:null}})}>配信を停止する</button>}
-    </section>}
-    {draft && current && <form onChange={() => { setNotice(''); setError(''); }} key={current.revision} onSubmit={preview} className="operations-editor space-y-5">
+        {draft && current && <form onChange={() => { setNotice(''); setError(''); }} key={current.revision} onSubmit={preview} className="operations-editor space-y-5">
       {(!active || editingMaintenance) && <fieldset disabled={loading || busy || !!pending} className="space-y-2">
         <legend className="mb-1 font-semibold">メンテナンス</legend>
+        <p className="control-help">作業中だけ機能を一時停止します。解除すると通常の公開範囲に戻ります。</p>
         {Object.entries(groups).map(([heading,keys])=><section key={heading}>
           <h4>{heading}</h4><div className="grid gap-2 sm:grid-cols-2">{keys.map(key => {
           const label=maintenanceLabels[key];
@@ -280,6 +256,7 @@ export function PlatformOperations({ user, notify }: { user: User; notify?: (mes
               {Object.entries(maintenanceAudienceLabels).map(([value,label])=><option key={value} value={value}>{label}</option>)}
             </select>
           </label>
+          {draft.maintenanceAudience&&draft.maintenanceAudience!=='all'&&<Testers maintenance initial={handles} user={user} ids={draft.maintenanceUsers??[]} change={maintenanceUsers=>setDraft({...draft,maintenanceUsers})}/>}
           <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={timed} onChange={event=>setTimed(event.target.checked)}/>解除時刻を設定する</label>
           {timed && <label className="grid max-w-xs gap-1 text-sm">解除予定（この端末のタイムゾーン）
             <input type="datetime-local" name="maintenanceUntil" required defaultValue={localTime(current.maintenanceUntil&&active?current.maintenanceUntil:now+3_600_000)} className="covo-field min-w-0" />
@@ -287,7 +264,8 @@ export function PlatformOperations({ user, notify }: { user: User; notify?: (mes
         </div>}
       </fieldset>}
       <fieldset disabled={loading || busy || !!pending} className="space-y-3">
-        <legend className="mb-1 font-semibold">機能の公開範囲</legend>
+        <legend className="mb-1 font-semibold" id="ops-1">機能の公開範囲</legend>
+        <p className="control-help">通常時に機能を使える人を決めます。メンテナンス中は停止設定が優先されます。</p>
         <div className="grid gap-2 sm:grid-cols-2">
           {Object.entries(rolloutLabels).map(([key, label]) => {
             const feature = key as keyof ServiceOperations['rollout'];
@@ -300,11 +278,18 @@ export function PlatformOperations({ user, notify }: { user: User; notify?: (mes
             </label>;
           })}
         </div>
-        <Testers user={user} ids={draft.testers} change={testers=>setDraft({...draft,testers})} locked={active&&!editingMaintenance&&(current.maintenanceAudience??'all')!=='all'}/>
-        {current.serverNow!==undefined&&<p className="text-sm text-[var(--dc-text-secondary)]">メンテナンスと機能の公開範囲で「リスト内」「リスト外」を選ぶと、この一覧を使います。</p>}
+        <Testers initial={handles} user={user} ids={draft.testers} change={testers=>setDraft({...draft,testers})}/>
+        {current.serverNow!==undefined&&<p className="text-sm text-[var(--dc-text-secondary)]">公開範囲とテスト配信に使用します。停止対象はメンテナンスで別に指定できます。</p>}
       </fieldset>
       <fieldset disabled={loading || busy || !!pending} className="space-y-3">
-        <legend className="mb-1 font-semibold">お知らせ</legend>
+        <legend className="mb-1 font-semibold" id="ops-2">お知らせ配信</legend>
+        {current?.notice&&<section className="operations-live">
+      <strong>{current.notice.start>now?'配信予約中':current.notice.end<=now?'配信終了':'配信中'} ・ {current.notice.audience==='test'?'テストユーザー':'全利用者'}</strong>
+      <h3>{current.notice.title}</h3><p className="whitespace-pre-wrap">{current.notice.text}</p>
+      <small>{new Date(current.notice.start).toLocaleString('ja-JP')} ～ {new Date(current.notice.end).toLocaleString('ja-JP')}</small>
+      {current.notice.end>now&&<button type="button" className="covo-secondary" disabled={busy||loading||!!pending} onClick={()=>setPending({id:crypto.randomUUID(),data:{...current,notice:null}})}>配信を停止する</button>}
+    </section>}
+        <p className="control-help">配信期間中はアプリを開いたときと、設定のアプリ情報から確認できます。</p>
         <label className="flex min-h-11 items-center gap-2 text-sm">
           <input type="checkbox" checked={!!draft.notice} onChange={(event) => setDraft({
             ...draft, notice: event.target.checked ? current.notice ?? { title: '', text: '', start: now, end: now + 86_400_000, audience: 'all' } : null,
@@ -332,7 +317,7 @@ export function PlatformOperations({ user, notify }: { user: User; notify?: (mes
         {label} · {releaseLabels[pending.data.rollout[key as keyof ServiceOperations['rollout']]]}
       </li>)}</ul>
       <p className="text-sm">テスト対象　{pending.data.testers.length}アカウント</p>
-      {!!previewMaintenance?.length&&<p className="text-sm">{maintenanceAudienceLabels[pending.data.maintenanceAudience??'all']}</p>}
+      {!!previewMaintenance?.length&&<p className="text-sm">{maintenanceAudienceLabels[pending.data.maintenanceAudience??'all']} · リスト {(pending.data.maintenanceUsers??pending.data.testers).length}人</p>}
       {current?.notice&&!pending.data.notice&&<p>お知らせの配信を停止します。</p>}
       {pending.data.notice && <div className="rounded-lg border border-[var(--dc-border-subtle)] p-2 text-sm">
         <p className="text-xs">掲載対象　{pending.data.notice.audience === 'test' ? 'テストユーザーのみ' : '全利用者'}</p>

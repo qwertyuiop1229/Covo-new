@@ -1,3 +1,6 @@
+import {DiagnosticRows} from './DiagnosticRows';
+import {diagnosticCodes} from '../security/diagnosticSchema';
+import {AccountPicker} from './AccountPicker';
 import {LoadingRows} from './LoadingSkeleton';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { User } from 'firebase/auth';
@@ -39,6 +42,18 @@ function readFilters(element: HTMLFormElement) {
 }
 
 export function PlatformDiagnostics({ user, canExport, canManage, canDelete=false, notify }: { user: User; canExport: boolean; canManage: boolean; canDelete?:boolean; notify?: (message:string)=>void }) {
+  const [history,back]=useState<Query[]>([]);
+  const [choices,versionsLoaded]=useState<string[]>();
+  const [source,setSource]=useState('');
+  const versionRequest=useRef<AbortController|null>(null);
+  useEffect(()=>()=>versionRequest.current?.abort(),[]);
+  async function loadVersions(){
+   if(choices||versionRequest.current)return;
+   const c=versionRequest.current=new AbortController();
+   try{const data=await withDiagnosticDeadline(c.signal,signal=>requestPlatform<string[]>(user,'diagnostics',signal,{op:'versions'}));if(!c.signal.aborted)versionsLoaded(data)}
+   catch{if(!c.signal.aborted)setFailure('バージョン一覧を取得できませんでした。')}
+   finally{versionRequest.current=null}
+  }
   const [query, setQuery] = useState<Query>({ filters: {} });
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [clock, setClock] = useState(0);
@@ -111,7 +126,7 @@ export function PlatformDiagnostics({ user, canExport, canManage, canDelete=fals
   function filter(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || loading || (!dirty && snapshot && !query.after)) return;
-    setDirty(false);
+    setDirty(false);back([]);
     navigate({ filters: readFilters(event.currentTarget) });
   }
 
@@ -131,8 +146,8 @@ export function PlatformDiagnostics({ user, canExport, canManage, canDelete=fals
           const reports=result.entries.filter(entry=>entry.expiresAt>result.asOf+elapsed(started));
           if(!reports.length)throw Error('empty-diagnostics');
           if(output!=='text')return JSON.stringify({entries:reports},null,2);
-          return reports.map(({report,expiresAt,status})=>[
-            'Covo 診断 · '+labels[status], '閲覧期限 '+format.format(expiresAt),
+          return reports.map(({report,expiresAt,status,uid})=>[
+            'Covo 診断 · '+labels[status], 'ID '+uid, '閲覧期限 '+format.format(expiresAt),
             'バージョン '+report.appVersion, '環境 '+JSON.stringify(report.environment),
             ...report.errors.map(error=>[
               diagnosticSourceLabels[error.source], diagnosticCodeLabels[error.code]??error.code,
@@ -162,11 +177,12 @@ export function PlatformDiagnostics({ user, canExport, canManage, canDelete=fals
         window.setTimeout(() => URL.revokeObjectURL(file), 30_000);
         report('診断レポートを出力しました。');
       } else {
-        await withDiagnosticDeadline(controller.signal, (signal) =>
-          requestPlatform<void>(user, 'diagnostics', signal, action));
+        const result=await withDiagnosticDeadline(controller.signal, (signal) =>
+          requestPlatform<{changed?:number}>(user, 'diagnostics', signal, action));
         if (controller.signal.aborted) return;
         navigate({ ...query });
-        report(action.op==='delete'?'確認済みとして削除しました。':'対応状況を更新しました。');
+        versionsLoaded(undefined);
+        report('targets' in action?(result.changed??0)+' / '+action.targets.length+(action.op==='delete'?' 件を削除しました。':' 件を確認済みにしました。')+(result.changed===action.targets.length?'':'変更済みまたは期限切れの項目があります。'):action.op==='delete'?'削除しました。':'対応状況を更新しました。');
       }
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -210,29 +226,44 @@ export function PlatformDiagnostics({ user, canExport, canManage, canDelete=fals
     </div>;
   }
 
+  function bulk(reports:PlatformDiagnostic[]){
+    const targets=reports.map(({uid,id,expiresAt,status:expected})=>({uid,id,expiresAt,expected}));
+    const fresh=targets.filter(t=>t.expected==='new');
+    return <>
+      {canManage&&<button type="button" className="covo-secondary" disabled={busy||dirty||!fresh.length} onClick={()=>void perform({op:'status',status:'reviewed',targets:fresh})}>確認済みにする</button>}
+      {canDelete&&<button type="button" className="covo-secondary" disabled={busy||dirty} onClick={()=>{if(confirm(targets.length+' 件のレポート全体を削除します。他のエラー情報も削除され、元に戻せません。'))void perform({op:'delete',targets})}}>選択を削除</button>}
+      {exportButtons(reports,'選択分')}
+    </>;
+  }
   return <section className="covo-section min-w-0 space-y-4" aria-labelledby="platform-diagnostics">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div>
         <h2 id="platform-diagnostics" className="font-bold">診断情報</h2>
         <p className="control-help">利用者が送信した診断レポート。アカウントIDで絞り込めます。</p>
       </div>
-      <button type="button" className="covo-secondary min-h-11" disabled={busy || loading || dirty} onClick={() => { setDenied(false); navigate({ ...query }); }}>更新</button>
+      <button type="button" className="covo-secondary min-h-11" disabled={busy || loading || dirty} onClick={() => { setDenied(false); versionsLoaded(undefined);navigate({ ...query }); }}>更新</button>
     </div>
     {!denied && <form onSubmit={filter} onChange={(event) => {
       setDirty(JSON.stringify(readFilters(event.currentTarget)) !== JSON.stringify(query.filters));
     }} className="grid gap-3 sm:grid-cols-2">
       <label className="grid gap-1 text-sm">エラー種別
-        <select name="source" defaultValue={query.filters.source ?? ''} className="covo-field min-w-0 min-h-11 w-full">
+        <select name="source" onChange={e=>setSource(e.target.value)} defaultValue={query.filters.source ?? ''} className="covo-field min-w-0 min-h-11 w-full">
           <option value="">すべて</option>
           {Object.entries(diagnosticSourceLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
         </select>
       </label>
       <label className="grid gap-1 text-sm">アプリのバージョン
-        <input name="version" defaultValue={query.filters.version ?? ''} className="covo-field min-w-0 min-h-11 w-full" maxLength={11} pattern="[0-9]{1,3}[.][0-9]{1,3}[.][0-9]{1,3}" placeholder="0.0.0" />
+        <select name="version" className="covo-field w-full" onFocus={()=>void loadVersions()} onPointerDown={()=>void loadVersions()}>
+          <option value="">すべて</option>
+          {[...new Set([...(choices??[]),...versions.map(v=>v.version),query.filters.version].filter(Boolean))].sort((a,b)=>b!.localeCompare(a!,undefined,{numeric:true})).map(v=><option key={v} value={v}>{v}</option>)}
+        </select>
       </label>
-      <label className="grid gap-1 text-sm">アカウントID
-        <input name="uid" defaultValue={query.filters.uid ?? ''} className="covo-field min-w-0 min-h-11 w-full"
-          maxLength={128} pattern="[A-Za-z0-9_\-]{1,128}" autoComplete="off" spellCheck={false} />
+      <AccountPicker user={user} scope="diagnostics" label="アカウント" disabled={busy} onPick={()=>setDirty(true)}/>
+      <label className="grid gap-1 text-sm">エラーの内容
+        <select className="covo-field w-full" name="code" key={source}>
+         <option value="">すべて</option>
+         {[...new Set(Object.entries(diagnosticCodes).filter(([s])=>!source||source===s).flatMap(([,c])=>[...c]))].map(k=><option key={k} value={k}>{diagnosticCodeLabels[k]??k}</option>)}
+        </select>
       </label>
       <label className="grid gap-1 text-sm">対応状況
         <select name="status" defaultValue={query.filters.status ?? ''} className="covo-field min-w-0 min-h-11 w-full">
@@ -254,8 +285,8 @@ export function PlatformDiagnostics({ user, canExport, canManage, canDelete=fals
           {entry.version} · 診断 {entry.reports.toLocaleString('ja-JP')} 件 · 発生 {entry.occurrences.toLocaleString('ja-JP')} 回
         </li>)}</ul>
       </details>}
-      {entries.length ? <ul className="grid gap-3">
-        {entries.map((entry) => <li key={entry.uid + ':' + entry.id} className="control-diagnostic space-y-2">
+      {entries.length ? <DiagnosticRows entries={entries} filters={query.filters} labels={diagnosticCodeLabels} actions={bulk} busy={busy||dirty}
+        render={(entry) => <li key={entry.uid + ':' + entry.id} className="control-diagnostic space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <span className="control-tag" data-tone={entry.status === 'new' ? 'warning' : undefined}>{labels[entry.status]}</span>
@@ -276,10 +307,10 @@ export function PlatformDiagnostics({ user, canExport, canManage, canDelete=fals
             :<button type="button" className="covo-secondary min-h-11" disabled={busy||dirty} onClick={()=>setConfirmDelete(entry.uid+':'+entry.id)}>確認済みにして削除</button>)}
           <p className="break-all text-sm text-[var(--dc-text-secondary)]">アカウント {entry.uid} · バージョン {entry.report.appVersion} · {entry.report.environment.browser}</p>
           <p className="text-xs text-[var(--dc-text-secondary)]">閲覧期限 {format.format(entry.expiresAt)}</p>
-          <details>
+          <details open>
             <summary className="cursor-pointer text-sm">エラーの内訳（{entry.report.errors.length}種類）</summary>
             {entry.report.errors.length ? <ul className="ml-3 mt-2 space-y-2 text-sm">
-              {entry.report.errors.map((error) => <li key={error.source + ':' + error.code}>
+              {entry.report.errors.map((error,i) => <li key={i}>
                 <p className="break-words">{diagnosticSourceLabels[error.source]} · {diagnosticCodeLabels[error.code] ?? error.code} · {error.count.toLocaleString('ja-JP')} 回</p>
                 <p className="text-xs text-[var(--dc-text-secondary)]">{format.format(Date.parse(error.firstMinute))}
                   {error.firstMinute !== error.lastMinute && ' 〜 ' + format.format(Date.parse(error.lastMinute))}</p>
@@ -294,13 +325,14 @@ export function PlatformDiagnostics({ user, canExport, canManage, canDelete=fals
             </ol>
           </details>}
           {exportButtons([entry],'この診断')}
-        </li>)}
-      </ul> : <p className="next-control-empty text-sm">このページに閲覧できる診断はありません。</p>}
+        </li>} /> : <p className="next-control-empty text-sm">このページに閲覧できる診断はありません。</p>}
       <div className="flex flex-wrap gap-2">
         {query.after && <button type="button" className="covo-secondary min-h-11" disabled={busy || dirty}
-          onClick={() => navigate({ filters: query.filters })}>最初のページ</button>}
+          onClick={() => {back([]);navigate({ filters: query.filters })}}>最初のページ</button>}
+        {!!history.length&&<button className="covo-secondary" disabled={busy||dirty} onClick={()=>{navigate(history.at(-1)!);back(history.slice(0,-1))}}>前のページ</button>}
+        <span className="self-center">{history.length+1} ページ</span>
         {snapshot.page.next && <button type="button" className="covo-secondary min-h-11" disabled={busy || dirty}
-          onClick={() => navigate({ filters: query.filters, after: snapshot.page.next! })}>次のページ</button>}
+          onClick={() => {back([...history,query]);navigate({ filters: query.filters, after: snapshot.page.next! })}}>次のページ</button>}
         {exportButtons(entries,'このページ')}
       </div>
     </>}
