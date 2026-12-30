@@ -123,7 +123,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  function isPaused(op,fields={}){
   const policy=me?.serviceStatus;
   if(!policy||policy.maintenanceUntil&&policy.maintenanceUntil<=(policy.serverNow??Date.now())+performance.now()-policyReceived)return false;
-  return pausedOperation(policy.maintenance,op,fields.cmd,fields.event?.kind,fields.forumTopic,fields.data);
+  return pausedOperation(policy.maintenance,op,fields.cmd,fields.event?.kind,fields.forumTopic,fields.data,fields.action);
  }
  async function call(op,fields={},signal,binary){
   if(isPaused(op,fields)){
@@ -534,7 +534,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   if(!/^[a-z0-9_]{3,24}$/.test(name))throw Error('name');
   return name;
  };
- const servers=guildUI({secondary:!!parent,profiles:()=>me.profiles,local,leave:()=>{if(socket?.readyState===1)socket.send("leave")},uid,client,call,keys,agreement,sign,live,run,action,form,header,list,chat,hint,back:refresh,navigate:showServer,
+ const servers=guildUI({receiptPaused:()=>isPaused('channel',{cmd:'seen'}),secondary:!!parent,profiles:()=>me.profiles,local,leave:()=>{if(socket?.readyState===1)socket.send("leave")},uid,client,call,keys,agreement,sign,live,run,action,form,header,list,chat,hint,back:refresh,navigate:showServer,
   connection:()=>stream?.ready&&!document.hidden&&navigator.onLine?stream:undefined});
  let serverButton,registeredForChannels=false;
  const entry=()=>{serverButton=action(list,'サーバー',()=>servers.open(me));};
@@ -1039,7 +1039,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   }
   const seen=id=>s.reads?.find(r=>r.uid===id)?.seq??0;
   reader=new IntersectionObserver(entries=>{
-   if(document.hidden||!document.hasFocus()||current!==peer.room||!live())return;
+   if(isPaused('dmAction',{cmd:'seen'})||document.hidden||!document.hasFocus()||current!==peer.room||!live())return;
    const item=entries.filter(e=>e.isIntersecting&&e.target.isConnected).sort((a,b)=>b.target.dataset.seq-a.target.dataset.seq)[0]?.target;
    if(!item)return;
    const active=dm,seq=Number(item.dataset.seq);
@@ -1048,7 +1048,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    clearTimeout(ackTimer);
    const sendAck=()=>void run(async()=>{
     try{
-     if(active!==dm||active.epoch!==s.epoch||!item.isConnected||current!==peer.room||document.hidden||!document.hasFocus()||!live()||seq<=(active.confirmed??0)||seq!==active.ackQueued)return;
+     if(isPaused('dmAction',{cmd:'seen'})||active!==dm||active.epoch!==s.epoch||!item.isConnected||current!==peer.room||document.hidden||!document.hasFocus()||!live()||seq<=(active.confirmed??0)||seq!==active.ackQueued)return;
      const result=await call('dmAction',{room:peer.room,client,epoch:s.epoch,cmd:'seen',id:item.dataset.id});
      if(Number.isSafeInteger(result.cursor)){
       if(active.epoch===s.epoch)active.confirmed=Math.max(active.confirmed??0,result.cursor);
@@ -1200,7 +1200,26 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    }
   });return chain;
  }
+ let receiptDeadline,receiptsPaused=0;
  function publishPolicy(service){
+  clearTimeout(receiptDeadline);
+  const resume=()=>{
+   if(!live())return;
+   if(servers.active)servers.resumeReceipts();
+   else checkDmReceipt();
+  };
+  const paused=(service?.maintenance?.dmSeen?1:0)|(service?.maintenance?.channelSeen?2:0);
+  if(receiptsPaused & ~paused & (servers.active?2:1))queueMicrotask(resume);
+  receiptsPaused=paused;
+  if(paused&&service.maintenanceUntil){
+   const until=performance.now()+service.maintenanceUntil-(service.serverNow??Date.now());
+   const wake=()=>{
+    const remaining=until-performance.now();
+    if(remaining>0)receiptDeadline=setTimeout(wake,Math.min(remaining+10,2147483647));
+    else{const shouldResume=receiptsPaused & (servers.active?2:1);receiptsPaused=0;if(shouldResume)resume()}
+   };
+   wake();
+  }
   policyReceived=performance.now();
   window.covoThreadPolicy={uid,service:service&&{
    maintenance:service.maintenance,maintenanceUntil:service.maintenanceUntil,serverNow:service.serverNow
@@ -1394,6 +1413,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  const activityOptions={passive:true,capture:true};
  for(const type of activityEvents)window.addEventListener(type,activity,activityOptions);
  const dispose=()=>{
+  clearTimeout(receiptDeadline);
   if(window.covoThreadPolicy?.uid===uid&&window.covoThreadPolicy.received===policyReceived)delete window.covoThreadPolicy;
   clearTimeout(startupRestoreTimer);clearTimeout(presenceTimeout);for(const type of activityEvents)window.removeEventListener(type,activity,activityOptions);window.removeEventListener('focus',syncFocus);window.removeEventListener('blur',syncFocus);window.removeEventListener('next-notice',onNotice);window.removeEventListener('next-input',typing);unbind?.();home?.dispose();stop();observer.disconnect();document.removeEventListener('visibilitychange',visibility);window.removeEventListener('offline',stop);window.removeEventListener('online',online);window.removeEventListener('pagehide',stop);window.removeEventListener('pageshow',resume)};
  const observer=new MutationObserver(()=>{if(!live())dispose()});observer.observe(box,{childList:true});

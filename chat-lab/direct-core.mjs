@@ -31,6 +31,11 @@ export async function dispatch(store,notify,s,p){
   if(me.serviceConfig){
    const service=store.checkPolicy(JSON.parse(me.serviceConfig),uid,p);
    if(p.op==='list')me.serviceStatus=service;
+   // Receipts can travel with a publish, history, reaction or guild snapshot.
+   if(service?.maintenance?.channelSeen){
+    if(p.op==='channel')p={...p,seen:undefined};
+    if(p.op==='guild'&&p.history)p={...p,history:{...p.history,seen:undefined}};
+   }
   }
   delete me.serviceConfig;
   if(p.op==='channel'){

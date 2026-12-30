@@ -12,7 +12,7 @@ const code=await build({
  "const me={displayName:'テスト',avatarColor:'#314969'};",
  "const root=createRoot(document.querySelector('main'));",
  "const notice={title:'配信テスト',text:'<b>本文</b> https://example.org/abc。'+'長文'.repeat(220),start:0,end:Date.now()+60000,audience:'all'};",
- "window.show=show=>root.render(<><MaintenanceSummary uid='self' features={['roles','channels']}/><DisplayStudio state={{appSettings:INITIAL_APP_SETTINGS,fontSize:15}} me={me} peer={me} dispatch={()=>{}}/>{show&&<ServiceAnnouncement status={{revision:1,notice}}/>}</>);window.show(true);"
+ "window.show=show=>root.render(<><MaintenanceSummary uid='self' features={['roles','channels','dmSeen','backup','pushSave','artRead']}/><DisplayStudio state={{appSettings:INITIAL_APP_SETTINGS,fontSize:15}} me={me} peer={me} dispatch={()=>{}}/>{show&&<ServiceAnnouncement status={{revision:1,notice}}/>}</>);window.show(true);"
  ].join('')},
  bundle:true,write:false,jsx:'automatic',format:'iife',define:{'import.meta.env.PROD':'false'},
  plugins:[{name:'notice',setup(b){
@@ -41,7 +41,7 @@ for(const engine of [chromium,webkit]){
    await page.evaluate(()=>window.show(false));
    await dialog.waitFor({state:'detached'});
    const update=uid=>page.evaluate(uid=>{
-    window.covoThreadPolicy={uid,received:performance.now(),service:{maintenance:{channels:true},serverNow:1000,maintenanceUntil:2000}};
+    window.covoThreadPolicy={uid,received:performance.now(),service:{maintenance:{channels:true,dmSeen:true,backup:true,pushSave:true,artRead:true},serverNow:1000,maintenanceUntil:2000}};
     window.dispatchEvent(new Event('covo-thread-policy'));
    },uid);
    const summary=page.locator('.covo-maintenance-summary');
@@ -49,7 +49,8 @@ for(const engine of [chromium,webkit]){
    assert.equal(await summary.count(),0);
    await update('self');
    await summary.waitFor();
-   assert.match(await summary.textContent(),/チャンネルの作成/);
+   assert.match(await summary.textContent(),/チャンネルの作成.*個チャの既読送信.*回復コードの作成.*プッシュ通知の新規登録.*サーバー素材/);
+   assert.ok(await summary.evaluate(e=>e.scrollWidth<=e.clientWidth));
    await summary.waitFor({state:'detached'});
    await page.getByRole('button',{name:'プレビューを拡大'}).click();
    assert.equal(await page.getByRole('slider').count(),4);

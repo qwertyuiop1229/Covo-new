@@ -1,3 +1,4 @@
+import {MaintenanceSummary} from './ServiceStatus';
 import { ColorPaletteButton } from './RoleColorPalette';
 import { MemberRoleEditor } from './MemberRoleEditor';
 import { AvatarEditor } from './AvatarEditor';
@@ -456,6 +457,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
         </div>}
 
         <div className={`max-w-4xl mx-auto px-5 space-y-8 ${embedded ? 'py-5 lg:px-8' : 'py-7 md:py-12 md:pr-24'}`}>
+          <MaintenanceSummary uid={myUid} features={activeTab==='overview'?['overview','audit','destroy','invitations','invitePreview','channels']:activeTab==='members'?['memberAdmin','roles']:activeTab==='roles'?['roles']:activeTab==='channels'?['channels']:['art','artRead']}/>
           {firebaseMode && (activeTab === 'emoji' || activeTab === 'sticker') && (canCreateExpressions || canManageExpressions) &&
             <ServerExpressionsSettings key={server.id + activeTab} scope={{ server: server.id, uid: myUid }} kind={activeTab}
               canCreate={canCreateExpressions} canManage={canManageExpressions} />}

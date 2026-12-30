@@ -8,11 +8,16 @@ const state={room:'r',roster:Array.from({length:180},(_,i)=>({uid:i%30,device:i}
 let now=10000;
 const timers=new Map(), calls=[],doc={hidden:false},network={onLine:true};
 let disconnectOnSend=false;
-const env={state,receiptInterval,receiptOffset,keys:{uid:0,deviceId:0},client:'test',secondary:false,
+let paused=false;
+const env={receiptPaused:()=>paused,state,receiptInterval,receiptOffset,keys:{uid:0,deviceId:0},client:'test',secondary:false,
  setTimeout(fn,ms){timers.set(fn,now+ms);return fn},clearTimeout(fn){timers.delete(fn)},
  run:fn=>fn(),live:()=>true,document:doc,navigator:network,Date:{now:()=>now},
  call:async(_,p)=>{calls.push(carry(state,p,now));if(disconnectOnSend){network.onLine=false;throw new TypeError('Failed to fetch')}return {ok:true}}};
 const {mark,pauseReceipts,pending,scheduleReceipt}=new Function(...Object.keys(env),code+';return {mark,pauseReceipts,pending,scheduleReceipt}')(...Object.values(env));
+paused=true;
+assert.equal(pending({...state,seen:3,sent:0}),undefined);
+paused=false;
+assert.equal(pending({...state,seen:3,sent:0}),3);
 async function advance(end){
  while(timers.size){
   const [fn,at]=[...timers].sort((a,b)=>a[1]-b[1])[0];
@@ -87,3 +92,24 @@ mark(state,8);
 await advance(now+900);
 assert.equal(calls.at(-1).seen,8);
 console.log('Brief offline interval keeps the cursor for history and avoids an extra receipt');
+
+const friends=readFileSync(new URL('../friends.mjs',import.meta.url),'utf8');
+const policy=friends.slice(friends.indexOf(' let receiptDeadline'),friends.indexOf(' function applyService(service)'));
+let dmResumes=0,channelResumes=0;
+const servers={active:false,resumeReceipts:()=>channelResumes++};
+const update=new Function('servers','checkDmReceipt','window','live','performance','setTimeout','clearTimeout',
+ "let policyReceived,uid='self';"+policy+';return publishPolicy')(servers,()=>dmResumes++,new EventTarget(),()=>true,{now:()=>now},env.setTimeout,env.clearTimeout);
+const pause=(dmSeen,channelSeen)=>update({maintenance:{dmSeen,channelSeen},serverNow:2000,maintenanceUntil:3000});
+pause(true,true);pause(true,true);pause(true,false);
+await Promise.resolve();
+assert.equal(dmResumes,0);
+pause(false,true);
+await Promise.resolve();
+assert.equal(dmResumes,1);
+servers.active=true;
+await advance(now+1100);
+assert.equal(channelResumes,1);
+pause(false,false);
+await Promise.resolve();
+assert.equal(channelResumes,1);
+console.log('Only the active receipt stream resumes, once at release or deadline');

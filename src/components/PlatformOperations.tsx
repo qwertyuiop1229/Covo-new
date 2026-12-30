@@ -12,10 +12,13 @@ const localTime = (at: number) => {
 const groups = {
  'サービス全体':['all','registration'],
  'チャット':['send','dmSend','channelSend','dmReaction','reaction','dmPins','pins','typing','readServer'],
+ '既読・履歴':['dmSeen','channelSeen','dmRemove','channelRemove','pinList','activity','visibility'],
+ '通知・端末':['pushSave','pushUpdate','pushTest','backup'],
+ 'サーバー素材':['art','artRead'],
  'ファイル・通知':['attachment','fileGet','inbox','mute'],
  'プロフィール':['profile','profileNote','profileDetails','nickname','rename'],
- 'フレンド・安全':['friendRequests','friendAccept','reports','diagnostics'],
- 'サーバー管理':['serverCreate','invitations','joining','channels','roles','events','overview','folders','audit']
+ 'フレンド・安全':['friendRequests','friendAccept','decline','friendRemove','reports','diagnostics'],
+ 'サーバー管理':['serverCreate','invitations','joining','channels','roles','events','overview','folders','audit','memberAdmin','invitePreview','inviteDecline','leave','destroy']
 } as const;
 
 function Testers({user,ids,change,locked}:{user:User;ids:string[];change:(next:string[])=>void;locked:boolean}){

@@ -1,3 +1,4 @@
+import {extraMaintenance} from '../../src/types/serviceOperations.ts';
 import {syncAdmission} from '../admission-sync.mjs';
 import {finishSession} from '../session-finish.mjs';
 import {moderate,submitCase,config,permitted,statusFor} from '../moderator.mjs';
@@ -143,6 +144,16 @@ await isolated(async store=>{
  clear.rollout.dm='all';
  await run('operations',{op:'save',settings:{...clear,revision:rollout.revision},...request()});
  console.log('maintenance allowlist and blocklist, admission sync, and rollout exclusion passed');
+ const base=await config(db);
+ const switches=Object.fromEntries(Object.keys(extraMaintenance).map(k=>[k,true]));
+ const start={...base,maintenance:{...base.maintenance,...switches}};
+ await run('operations',{op:'save',settings:start,maintenanceIntent:'start',...request()});
+ const savedFeatures=await run('operations',{op:'read'});
+ assert.deepEqual(savedFeatures.maintenance,start.maintenance);
+ await assert.rejects(run('operations',{op:'save',settings:{...savedFeatures,maintenance:{...start.maintenance,invalid:true}},maintenanceIntent:'edit',...request()}),/operations-invalid/);
+ await run('operations',{op:'save',settings:{...base,revision:savedFeatures.revision},maintenanceIntent:'release',...request()});
+ assert.deepEqual((await config(db)).maintenance,base.maintenance);
+ console.log('Granular switches round-trip, validation and release passed');
  const yes={booleanValue:true};
  for(const cmd of ['reports','recovery','operations','serverEdit','servers'])await assert.rejects(authorize(db,'a',at,{active:yes,manageAccounts:yes},{cmd}));
  await assert.rejects(authorize(db,'a',at,{active:yes,readReports:yes},{cmd:'reports',data:update}));

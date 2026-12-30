@@ -1,5 +1,10 @@
 export const operationsPermission = 'global.operations.manage';
 export const extraMaintenance = {
+ dmSeen:'個チャの既読送信',channelSeen:'チャンネルの既読送信',dmRemove:'個チャの送信取り消し',channelRemove:'チャンネルの投稿削除',
+ pinList:'チャンネルの固定一覧',activity:'投稿の反応詳細',art:'絵文字・スタンプ管理',artRead:'サーバー素材の取得',
+ memberAdmin:'メンバー管理・タイムアウト',destroy:'サーバー削除',leave:'サーバー退出',invitePreview:'招待リンクの確認',
+ inviteDecline:'サーバー招待の辞退',friendRemove:'フレンド解除',decline:'フレンド申請の辞退',visibility:'非表示設定の同期',
+ pushSave:'プッシュ通知の新規登録',pushUpdate:'プッシュ通知設定の変更',pushTest:'テスト通知',backup:'回復コードの作成',
  dmSend:'個チャの投稿', channelSend:'チャンネルの投稿', reaction:'チャンネルのリアクション', pins:'チャンネルの固定・解除',
  friendRequests:'フレンド申請', friendAccept:'フレンド承認', invitations:'サーバー招待の発行', joining:'サーバーへの参加',
  channels:'チャンネルの作成・編集・削除', roles:'ロール設定・付与', events:'イベント管理・回答', overview:'サーバー概要の編集',
@@ -47,7 +52,30 @@ export function isFeatureReleased(status: EffectiveServiceStatus | undefined, fe
   return mode === 'all' || (mode === 'test' && status?.tester === true) || (mode === 'except' && status?.tester === false);
 }
 
-export function pausedOperation(m: ServicePolicy['maintenance'],op:string,cmd?:string,kind?:string,topic?:boolean,data?:{body?:unknown}){
+export function pausedOperation(m: ServicePolicy['maintenance'],op:string,cmd?:string,kind?:string,topic?:boolean,data?:{body?:unknown;op?:string;action?:string},action?:string){
+ if(op==='send'&&kind==='remove')return m.dmRemove;
+ if(op==='channel'){
+  if(cmd==='seen')return m.channelSeen;
+  if(cmd==='remove')return m.channelRemove;
+  if(cmd==='pins')return m.pinList;
+  if(cmd==='activity')return m.activity;
+  if(cmd==='art')return action==='get'||action==='list'?m.artRead:m.art;
+ }
+ if(op==='guild'){
+  if(cmd==='decline')return m.inviteDecline;
+  if(cmd==='kick'||cmd==='ban'||cmd==='unban'||cmd==='timeout')return m.memberAdmin;
+  if(cmd==='destroy'||cmd==='leave')return m[cmd];
+  if(cmd==='sharePreview'||cmd==='shareGet')return m.invitePreview;
+ }
+ if(op==='dmAction'&&cmd==='seen')return m.dmSeen;
+ if(op==='relation'&&data?.action==='remove')return m.friendRemove;
+ if(op==='decline'||op==='visibility')return m[op];
+ if(op==='push'){
+  if(data?.op==='key'||data?.op==='save')return m.pushSave;
+  if(data?.op==='update')return m.pushUpdate;
+  if(data?.op==='test')return m.pushTest;
+ }
+ if(op==='keyBackup')return m.backup;
  switch(op){
   case 'profile':case 'profileDetails':case 'rename':case 'nickname':case 'inbox':case 'mute':case 'readServer':case 'typing':return m[op];
   case 'profileNote':return data?.body!==undefined&&m.profileNote;

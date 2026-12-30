@@ -1,3 +1,4 @@
+import {useThreadPolicy} from '../admission/useThreadPolicy';
 import {prepareHistory,rememberHistory} from './history-key';
 import {getFirestore,getDocFromServer,doc} from 'firebase/firestore';
 import {useEffect,useState,type FormEvent} from 'react';
@@ -113,6 +114,7 @@ export function KeyBackup(){
  const [busy,setBusy]=useState(false),[code,setCode]=useState(''),[note,setNote]=useState('');
  const [pending,stage]=useState<{uid:string,device:string,history:CryptoKey,previous:string|null,backup:Awaited<ReturnType<typeof createRecoveryBackup>>['backup']}>();
  const user=auth.currentUser;
+ const paused=useThreadPolicy(user?.uid??'')?.backup;
  if(!user)return null;
  async function save(){
   if(!user||busy||auth.currentUser!==user)return;
@@ -155,9 +157,9 @@ export function KeyBackup(){
    <p>保存後、この端末で開いた個チャを最大200件ずつ暗号化して保存します。以前に別のコードで保存した会話には、そのコードが必要です。</p><p>自分だけが見られる場所に保管してください。保存を確認すると、前のコードが使えなくなります。</p>
    <textarea aria-label="新しい回復コード" className={field} readOnly value={code} spellCheck={false}/>
    <button className="covo-secondary min-h-11" onClick={()=>navigator.clipboard.writeText(code).then(()=>{setNote('');notify('回復コードをコピーしました。')},()=>setNote('コードを選択してコピーしてください。'))}>回復コードをコピー</button>
-   <button className={primaryButton} disabled={busy} onClick={commit}>回復コードを保存しました</button>
+   <button className={primaryButton} disabled={busy||paused} onClick={commit}>回復コードを保存しました</button>
      <button className="covo-secondary min-h-11" disabled={busy} onClick={()=>{stage(undefined);setCode('');setNote('');}}>キャンセル</button>
-  </div>:<button className={primaryButton} disabled={busy||!primary} onClick={save}>{busy?'コードを準備しています…':'回復コードを作成'}</button>}
+  </div>:<button className={primaryButton} disabled={busy||!primary||paused} onClick={save}>{busy?'コードを準備しています…':'回復コードを作成'}</button>}
   {note&&<p role="status">{note}</p>}
  </section></>
 }

@@ -377,7 +377,9 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
  },[imageCache]);
  useLayoutEffect(painted,[painted]);
  useEffect(attachTouchMenus,[]);
- const scope=useMemo<ExpressionScope|undefined>(()=>m.art?{server:m.room,uid:m.uid,images:new Map(),call:m.art}:undefined,[m.room,m.uid,m.epoch,m.manage]);
+ const policy=useThreadPolicy(m.uid);
+ const removePaused=m.direct?policy?.dmRemove:policy?.channelRemove;
+ const scope=useMemo<ExpressionScope|undefined>(()=>m.art&&!policy?.artRead?{server:m.room,uid:m.uid,images:new Map(),call:m.art}:undefined,[m.room,m.uid,m.epoch,m.manage,policy?.artRead]);
  useEffect(()=>()=>{if(scope){scope.closed=true;for(const value of scope.images.values())void value.then(url=>{if(url)URL.revokeObjectURL(url)});scope.images.clear()}},[scope]);
  const editor=useRef<HTMLDialogElement>(null);
  const [kind,edit]=useState<'emoji'|'sticker'>();
@@ -401,9 +403,9 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
   window.addEventListener('next-signal',show);
   return ()=>{for(const p of people.values())clearTimeout(p.timer);window.removeEventListener('next-signal',show)};
  },[m.room,m.uid]);
- const policy=useThreadPolicy(m.uid);
+
  const paused=policy?.send||(m.direct?policy?.dmSend:policy?.channelSend);
- const unavailable=[paused&&'メッセージ送信',policy?.attachment&&'添付',(m.direct?policy?.dmReaction:policy?.reaction)&&'リアクション',(m.direct?policy?.dmPins:policy?.pins)&&'固定',policy?.fileGet&&'添付ファイルの取得'].filter(Boolean);
+ const unavailable=[(m.direct?policy?.dmSeen:policy?.channelSeen)&&'既読送信',removePaused&&'投稿の削除',!m.direct&&policy?.pinList&&'固定一覧',!m.direct&&policy?.activity&&'投稿の反応詳細',!m.direct&&policy?.artRead&&'サーバー素材',m.manage&&policy?.art&&'素材管理',paused&&'メッセージ送信',policy?.attachment&&'添付',(m.direct?policy?.dmReaction:policy?.reaction)&&'リアクション',(m.direct?policy?.dmPins:policy?.pins)&&'固定',policy?.fileGet&&'添付ファイルの取得'].filter(Boolean);
  const [draft,setDraft,draftStorageFailed,beginDraftSend,draftLoading]=useLocalChatDraft(nextChatDraftNamespace,m.uid,m.room,!!m.send&&!m.locked);
  const [reply,answer]=useState<string>(),[busy,setBusy]=useState(false);
  const warn=(message:string)=>{if(message)window.dispatchEvent(new CustomEvent('next-system-notice',{detail:{uid:m.uid,message}}));};
@@ -735,7 +737,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
      </div>
      <span className="covo-swipe-reply" aria-hidden="true"><CornerUpLeft size={21}/></span>
      {!r.pending&&(m.send||r.remove)&&<SecureMessageControls reactionPaused={m.direct?policy?.dmReaction:policy?.reaction} busy={busy||m.locked||draftLoading} direct={m.direct} readOnly={!m.send} pinned={!!r.pinned} onPin={(m.direct?policy?.dmPins:policy?.pins)?undefined:r.pin}
-      attachmentRemoval={r.open?'storage':undefined} onRetract={r.remove?()=>void retract(r):undefined}
+      attachmentRemoval={r.open?'storage':undefined} onRetract={!removePaused&&r.remove?()=>void retract(r):undefined}
       onReply={()=>{answer(r.id);focusChatComposer(input.current)}} onReact={react}/>}
     </article>;
  }
@@ -773,7 +775,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
   {m.manage&&scope&&kind&&<dialog ref={editor} onClose={()=>edit(undefined)} aria-label="サーバーの絵文字とスタンプ" className="covo-section m-auto w-full max-w-xl max-h-[85dvh] overflow-auto text-[var(--dc-text-primary)]">
     <div className="flex gap-2 mb-3"><button className="covo-secondary" aria-pressed={kind==='emoji'} onClick={()=>edit('emoji')}>絵文字</button><button className="covo-secondary" aria-pressed={kind==='sticker'} onClick={()=>edit('sticker')}>スタンプ</button>
     <button className="covo-icon ml-auto" aria-label="閉じる" onClick={()=>editor.current?.close()}><X size={18}/></button></div>
-    <ServerExpressionsSettings scope={scope} key={kind} kind={kind} canCreate={!!((m.rights??3)&1)} canManage={!!((m.rights??3)&2)}/>
+    <ServerExpressionsSettings scope={scope} key={kind} kind={kind} canCreate={!policy?.art&&!!((m.rights??3)&1)} canManage={!policy?.art&&!!((m.rights??3)&2)}/>
   </dialog>}
   <header className="covo-chat-header covo-channel-head flex h-12 shrink-0 items-center gap-2 px-3 md:px-4">
    <button type="button" className="covo-icon" aria-label="フレンドに戻る" onClick={()=>m.nav?.('フレンドに戻る')}><ArrowLeft size={m.direct?21:18}/></button>
@@ -784,8 +786,8 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
    {m.backup&&<button type="button" className="covo-icon" aria-label="履歴のバックアップ" onClick={m.backup}><Archive size={18}/></button>}
    {!m.direct&&!m.send&&<span className="covo-chip">閲覧のみ</span>}
    {!m.direct&&<button className="covo-icon" aria-label="メンバー管理" onClick={()=>m.nav?.('メンバー管理')}><Settings2 size={18}/></button>}
-   {m.manage&&<button className="covo-icon" aria-label="サーバーの絵文字とスタンプ" onClick={()=>edit("emoji")}><SmilePlus size={18}/></button>}
-   {(m.direct||m.loadPins)&&<SecurePins pins={rows.filter(r=>r.pinned).reverse().map(r=>({id:r.id,label:r.name+' · '+r.body}))}
+   {m.manage&&<button disabled={policy?.art||policy?.artRead} className="covo-icon" aria-label="サーバーの絵文字とスタンプ" onClick={()=>edit("emoji")}><SmilePlus size={18}/></button>}
+   {(m.direct||m.loadPins&&!policy?.pinList)&&<SecurePins pins={rows.filter(r=>r.pinned).reverse().map(r=>({id:r.id,label:r.name+' · '+r.body}))}
     load={m.loadPins} canJump={id=>byId.has(id)||!!m.history} jump={jump}/>}
    {!m.direct&&<button type="button" aria-label="メンバーリストを表示または非表示" className="covo-icon" aria-expanded={profileShown} onClick={e=>e.currentTarget.dispatchEvent(new CustomEvent('covo-members',{bubbles:true,composed:true}))}><Users size={20}/></button>}
    {m.direct&&m.peer&&<button type="button" className="covo-icon" aria-label="プロフィール表示を切り替える" aria-expanded={profileShown}

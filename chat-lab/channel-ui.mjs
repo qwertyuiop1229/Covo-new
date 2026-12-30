@@ -31,7 +31,7 @@ export function coverHistory(gaps,start,end){
   ...(hi>end?[[end,hi]]:[]),...(start>lo?[[lo,start]]:[])
  ]);
 }
-export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=()=>({}),notify=message=>{hint.textContent=message},local,leave,call:request,client,keys,agreement,sign,live,run,chat,hint,form,action}){
+export function channelUI({receiptPaused=()=>false,secondary,profiles,nickname=()=>undefined,nameColors=()=>({}),notify=message=>{hint.textContent=message},local,leave,call:request,client,keys,agreement,sign,live,run,chat,hint,form,action}){
  let state;
  const call=(op,p,...args)=>request(op,op==="channel"?carry(state,p,Date.now()):p,...args);
  const queue=changes(run,()=>state&&live()&&!document.hidden?load(state.room):undefined);
@@ -149,6 +149,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
   s.siblingSeen=Math.max(s.siblingSeen??0,c.seen);
  }
  function pending(s){
+  if(receiptPaused())return;
   if(s.seen<=s.sent)return;
   if(s.seen<=(s.siblingSeen??0)&&s.lines.some(line=>line.seq===s.seen&&line.epoch===s.epoch))return;
   return s.seen;

@@ -802,6 +802,10 @@ export default {
     const done=await signals.fetch('https://signals.internal/',{method:'POST',body:JSON.stringify({retired:{uid,device:old},notices})});
     return done.ok?Response.json({ok:true},{headers}):reject(503);
    }
+   if(p.op==='keyBackup'||p.op==='push'&&['key','save','update','test'].includes(p.data?.op)){
+    const state=await config(env.DIRECT);
+    if(!permitted(state,s.uid,p))return Response.json({error:'limited'},{headers});
+   }
    if(p.op==='keyBackup'){
     if(!env.NEXT_AUTH_ADMIN||s.parent!==s.device||fileHeader||await blocked(env.DIRECT,s.uid,s.at))return reject();
     const b=p.backup,encoded=x=>typeof x==='string'&&/^[A-Za-z0-9_-]+$/.test(x);

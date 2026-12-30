@@ -435,9 +435,9 @@ export default function App({ preview, serverDirectory, pushOffer, FullProfile, 
       {!compact && <TitleBar state={state} dispatch={dispatch} />}
       {pushOffer}
       {serviceStatus&&<MaintenanceSummary uid={state.currentUserId} features={[
-       'inbox','serverCreate','joining','reports','folders','mute','typing',
-       ...(state.activeNav==='server'?['channels','events','overview','audit','roles','nickname','readServer','invitations'] as const:
-         ['friendRequests','friendAccept','invitations'] as const)
+       'inbox','serverCreate','joining','reports','folders','mute','typing','visibility','invitePreview','inviteDecline','friendRemove',
+       ...(state.activeNav==='server'?['channels','events','overview','audit','roles','nickname','readServer','invitations','memberAdmin','destroy','leave'] as const:
+         ['friendRequests','friendAccept','decline','invitations'] as const)
       ]}/>}
       {!demoMode && serviceStatus?.notice && <ServiceAnnouncement key={firebaseUser?.uid + ':' + serviceStatus.revision} status={serviceStatus} />}
       {!demoMode && serviceStatus?.maintenance.send && <p role="status" className="px-4 py-2 text-sm">メンテナンスのため送信を停止しています。</p>}

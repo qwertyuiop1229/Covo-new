@@ -430,6 +430,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
   }, [tab, firebaseUser, pushChanged]);
 
   async function changePush(action:'enable'|'disable'|'test'|'update', next=choices) {
+    if(action==='update'&&policy?.pushUpdate||action==='enable'&&policy?.pushSave||action==='test'&&policy?.pushTest)return;
     if (!firebaseUser || checkingPush || pushBusy || !isFirebaseMode) return;
     ++pushVersion.current;
     setPushBusy(true);
@@ -701,7 +702,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
           className={`${mobileSection ? 'block' : 'hidden md:block'} covo-settings-content dc-scroll relative min-w-0 flex-1 overflow-y-auto overscroll-contain`}>
         <div className="covo-settings-content-inner mx-auto max-w-3xl space-y-7">
           {/* 1. MY ACCOUNT */}
-          <MaintenanceSummary uid={state.currentUserId} features={tab==='account'?['rename']:tab==='profile'?['profile','nickname']:tab==='notifications'?['mute']:tab==='diagnostics'?['diagnostics']:[]}/>
+          <MaintenanceSummary uid={state.currentUserId} features={tab==='account'?['rename']:tab==='profile'?['profile','nickname']:tab==='security'?['backup']:tab==='notifications'?['mute','pushSave','pushUpdate','pushTest']:tab==='diagnostics'?['diagnostics']:[]}/>
           {tab === 'account' && (
             <>
               <h2 className="text-xl font-bold text-[var(--dc-text-primary)]">マイアカウント</h2>
@@ -1739,13 +1740,13 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                   <p className="text-sm">対応ブラウザーで開いてください。iPhoneではホーム画面に追加したCovoから設定できます。</p> :
                   <fieldset disabled={pushBusy || checkingPush} className="grid gap-3 min-w-0 disabled:opacity-70">
                     {pushSubscribed ? <>
-                      <SettingsSwitchRow label="ダイレクトメッセージ" description="個人宛の新着をお知らせします。" checked={choices.dm} onChange={dm=>void changePush('update',{...choices,dm})} />
-                      <SettingsSwitchRow label="サーバー" description="参加中のチャンネルが対象です。ミュート中の通知は届きません。" checked={choices.group} onChange={group=>void changePush('update',{...choices,group})} />
+                      <fieldset disabled={policy?.pushUpdate} className="grid gap-3 disabled:opacity-60"><SettingsSwitchRow label="ダイレクトメッセージ" description="個人宛の新着をお知らせします。" checked={choices.dm} onChange={dm=>void changePush('update',{...choices,dm})} />
+                      <SettingsSwitchRow label="サーバー" description="参加中のチャンネルが対象です。ミュート中の通知は届きません。" checked={choices.group} onChange={group=>void changePush('update',{...choices,group})} /></fieldset>
                       <div className="flex flex-wrap gap-2">
-                        <button className="covo-primary" type="button" onClick={()=>void changePush('test')}>テスト通知を送る</button>
+                        <button className="covo-primary" type="button" disabled={policy?.pushTest} onClick={()=>void changePush('test')}>テスト通知を送る</button>
                         <button className="covo-secondary" type="button" onClick={()=>void changePush('disable')}>この端末の通知を解除</button>
                       </div>
-                    </> : <button className="covo-primary justify-self-start" type="button" onClick={()=>void changePush('enable')}>通知を有効にする</button>}
+                    </> : <button className="covo-primary justify-self-start" type="button" disabled={policy?.pushSave} onClick={()=>void changePush('enable')}>通知を有効にする</button>}
                   </fieldset>}
                 {(pushBusy || checkingPush) && <p className="covo-loading" role="status"><span className="covo-spinner" />{checkingPush?'通知の登録を確認中…':'処理中…'}</p>}
                 {pushStatusNote && <p role="status" className="text-sm">{pushStatusNote}</p>}

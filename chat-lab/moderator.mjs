@@ -52,7 +52,7 @@ function appliesTo(c,tester){
 export function permitted(c,user,p){
  const tester=c.testers.includes(user),m=appliesTo(c,tester)?activeMaintenance(c):defaultServiceStatus().maintenance;
  const feature=p.op==='file'?'attachments':p.op==='reports'?'reports':p.op==='channel'?'groups':['send','pull','dmAction','restore','restored'].includes(p.op)?'dm':null;
- return !m.all&&!(m.registration&&p.op==='register')&&!pausedOperation(m,p.op,p.cmd,p.event?.kind,p.forumTopic,p.data)&&(!feature||isFeatureReleased({rollout:c.rollout,tester},feature));
+ return !m.all&&!(m.registration&&p.op==='register')&&!pausedOperation(m,p.op,p.cmd,p.event?.kind,p.forumTopic,p.data,p.action)&&(!feature||isFeatureReleased({rollout:c.rollout,tester},feature));
 }
 export async function moderate(db,actor,p,flags,onPending){
  const q=(sql,...args)=>db.prepare(sql).bind(...args);
