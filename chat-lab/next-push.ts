@@ -21,14 +21,15 @@ const appAvailable = `NOT EXISTS(SELECT 1 FROM next_ops WHERE id=1 AND json_extr
     WHEN 'except' THEN a.uid NOT IN (SELECT value FROM json_each(coalesce(json_extract(config,'$.maintenanceUsers'),json_extract(config,'$.testers'))))
     ELSE 1 END)`;
 
-export async function unread(db:any,room:string,seq:number,targets:string[],allowRead=false,desktop=false){
- const sql=unreadSql(room.startsWith('dm/'),allowRead,desktop);
- return (await db.prepare(sql).bind(seq,room,JSON.stringify(targets)).all()).results;
+export async function unread(db:any,room:string,seq:number,targets:string[],allowRead=false,desktop=false,device?:string){
+ const single=targets.length===1;
+ const sql=unreadSql(room.startsWith('dm/'),allowRead,desktop,false,single)+(device?' AND a.device=?':'');
+ return (await db.prepare(sql).bind(seq,room,single?targets[0]:JSON.stringify(targets),...(device?[device]:[])).all()).results;
 }
-function unreadSql(dm:boolean,allowRead:boolean,desktop:boolean,batch=false){
+function unreadSql(dm:boolean,allowRead:boolean,desktop:boolean,batch=false,single=false){
  const seq=batch?"json_extract(q.value,'$.seq')":"?";
- const target=batch?"a.room=json_extract(q.value,'$.room')":"a.room=? AND a.uid IN (SELECT value FROM json_each(?))";
- const session=desktop?',(SELECT cutoff FROM users WHERE uid=a.uid AND disabled=0) cutoff':'';
+ const target=single?'a.room=? AND a.uid=?':batch?"a.room=json_extract(q.value,'$.room')":"a.room=? AND a.uid IN (SELECT value FROM json_each(?))";
+ const session=desktop&&dm?',a.cutoff':desktop?',(SELECT cutoff FROM users WHERE uid=a.uid AND disabled=0) cutoff':'';
  const sql=dm?`SELECT a.uid,a.device,a.room server${desktop?',e.id,e.epoch,e.actor':''}${session} FROM access a
  JOIN events e ON e.room=a.room AND e.seq=${seq} AND e.kind='post' AND e.wire<>'' AND e.actor<>a.uid
  WHERE ${target} AND a.frozen=0
@@ -65,7 +66,7 @@ export async function desktopDestination(db:any,session:{uid:string;device:strin
  if(typeof room!=='string'||room.length>256||typeof id!=='string'||id.length>128||
    !Number.isSafeInteger(seq)||seq<=0||!Number.isSafeInteger(epoch))return {};
  const {uid,device,at}=session;
- const rows=await unread(db,room,seq,[uid],true,true);
+ const rows=await unread(db,room,seq,[uid],true,true,device);
  const valid=rows.some((r:any)=>r.uid===uid&&r.device===device&&r.cutoff!=null&&at>r.cutoff&&
   r.id===id&&r.epoch===epoch&&r.server===server&&r.since===since);
  return valid?{ok:true}:{};
@@ -87,7 +88,12 @@ export async function desktopArrivals(db:any,sockets:Iterable<any>,room:string,s
   active.set(a.uid,devices);
  }
  if(!active.size)return;
- const rows=await unread(db,room,seq,[...active.keys()],false,true);
+ // One connected desktop can be looked up directly by its device key.
+ // For group fanout retain the indexed membership query and check each socket below.
+ const users=[...active.keys()];
+ const devices=users.length===1?active.get(users[0]):undefined;
+ const device=devices?.size===1?devices.keys().next().value:undefined;
+ const rows=await unread(db,room,seq,users,false,true,device);
  for(const {uid,device,server,id,epoch,actor,since,cutoff} of rows){
   for(const {socket,client} of active.get(uid)?.get(device)??[]){
    try{
@@ -210,7 +216,7 @@ export class NextPush {
     const pos=event.lastIndexOf('/'),seq=Number(event.slice(pos+1));
     if(pos<1||!Number.isSafeInteger(seq)||seq<1)return {};
     room=event.slice(0,pos);
-    const match=(await unread(this.db,room,seq,[uid],true)).find((x:any)=>x.device===device&&x.uid===uid);
+    const match=(await unread(this.db,room,seq,[uid],true,false,device)).find((x:any)=>x.device===device&&x.uid===uid);
     if(!match)return {};
     server=match.server;
    }
@@ -338,7 +344,19 @@ export class NextPush {
   return issue;
  }
  async flush(room:string,seq:number,targets:string[],accepted?:Set<string>){
-  const candidates=await unread(this.db,room,seq,targets);
+  let onlyDevice:string|undefined;
+  if(targets.length===1||accepted?.size){
+   // Re-read links locally so unlinking during the coalescing window takes
+   // effect immediately. Never suppress another profile of the same user.
+   const profiles=this.sql.exec<Row & {device:string;desktop?:string}>(
+    "SELECT uid,device,json_extract(prefs,'$.link.device') desktop FROM subscribers WHERE uid IN (SELECT value FROM json_each(?))",
+    JSON.stringify(targets)).toArray();
+   const remaining=profiles.filter(p=>!p.desktop||!accepted?.has(JSON.stringify([p.uid,p.desktop,seq])));
+   if(remaining.length===1)onlyDevice=remaining[0].device;
+   targets=[...new Set(remaining.map(p=>p.uid))];
+   if(!targets.length)return;
+  }
+  const candidates=await unread(this.db,room,seq,targets,false,false,onlyDevice);
   const now=Date.now(),event=room+'/'+seq;
   const work:Promise<boolean>[]=[];
   for(const {uid,device,server} of candidates){

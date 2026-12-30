@@ -502,11 +502,12 @@ export class DirectSignals{
    }
    if(data.reminder)await this.inbox.plan(data.reminder);
    const sockets=this.state.getWebSockets();
+   let sendDesktop;
    if(data.alert){
     const {room,seq,author}=data.alert;
     const recipients=[...targets.keys()].filter(id=>id!==author);
     const receipt=this.inbox.schedule(room,seq,recipients);
-    if(recipients.length)this.state.waitUntil(desktopArrivals(this.env.DIRECT,sockets,room,seq,recipients,receipt));
+    if(recipients.length)sendDesktop=()=>this.state.waitUntil(desktopArrivals(this.env.DIRECT,sockets,room,seq,recipients,receipt));
    }
    if(packet){
     // Recheck after commit. A stale publish or failed check can only trigger
@@ -572,6 +573,9 @@ export class DirectSignals{
      }catch{}
     }
    }
+   // Send the chat delta first so an open conversation can share the
+   // verified, decrypted row with its notification. Never delay the delta.
+   sendDesktop?.();
    return new Response(null,{status:204});
   }
   const [client,server]=Object.values(new WebSocketPair());

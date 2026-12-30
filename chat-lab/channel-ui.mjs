@@ -31,7 +31,7 @@ export function coverHistory(gaps,start,end){
   ...(hi>end?[[end,hi]]:[]),...(start>lo?[[lo,start]]:[])
  ]);
 }
-export function channelUI({receiptPaused=()=>false,secondary,profiles,nickname=()=>undefined,nameColors=()=>({}),notify=message=>{hint.textContent=message},local,leave,call:request,client,keys,agreement,sign,live,run,chat,hint,form,action}){
+export function channelUI({desktop=false,receiptPaused=()=>false,secondary,profiles,nickname=()=>undefined,nameColors=()=>({}),notify=message=>{hint.textContent=message},local,leave,call:request,client,keys,agreement,sign,live,run,chat,hint,form,action}){
  let state;
  const call=(op,p,...args)=>request(op,op==="channel"?carry(state,p,Date.now()):p,...args);
  const queue=changes(run,()=>state&&live()&&!document.hidden?load(state.room):undefined);
@@ -127,6 +127,13 @@ export function channelUI({receiptPaused=()=>false,secondary,profiles,nickname=(
   // above even in that interval, without marking any new message as seen.
   if(document.hidden){
    if(delta.resync||delta.row)s.refreshOnFocus=true;
+   // A hidden tray window must not advance the timeline or its read cursor.
+   // Keep only recent recipient ciphertext until the authorized notice arrives.
+   if(desktop&&delta.row&&delta.revision===s.revision&&delta.row.epoch===s.epoch){
+    const cache=s.previewRows??=new Map();
+    cache.set(delta.row.id,{row:delta.row,revision:s.revision,at:Date.now()});
+    if(cache.size>8)cache.delete(cache.keys().next().value);
+   }
    return;
   }
   if(delta.row&&delta.revision===s.revision&&delta.row.epoch===s.epoch){
@@ -305,7 +312,7 @@ export function channelUI({receiptPaused=()=>false,secondary,profiles,nickname=(
    }
   }
   if(result.rights!==undefined)s.rights=result.rights;
-  if(s.revision!==result.revision||s.epoch!==result.epoch||s.since!==result.since)s.siblingSeen=0;
+  if(s.revision!==result.revision||s.epoch!==result.epoch||s.since!==result.since){s.siblingSeen=0;s.previewRows?.clear()}
   s.revision=result.revision;
   if(result.reset)before=undefined;
   if(result.reset||s.since!==result.since){
@@ -579,6 +586,17 @@ export function channelUI({receiptPaused=()=>false,secondary,profiles,nickname=(
  async desktopPost({room,id,seq,epoch,actor,since}){
   const existing=state?.room===room&&state.lines.find(l=>l.id===id&&l.seq===seq&&l.actor===actor&&l.epoch===epoch&&l.valid);
   if(existing)return existing;
+  const s=state;
+  const match=s?.room===room&&s.previewRows?.get(id);
+  if(match){
+   s.previewRows.delete(id);
+   const {row,revision,at}=match;
+   if(Date.now()-at<15000&&s.since===since&&s.revision===revision&&s.epoch===epoch&&row.seq===seq&&row.uid===actor&&row.epoch===epoch){
+    const body=await openPost(room,row,keys,agreement);
+    if(live()&&state===s&&s.revision===revision&&s.epoch===epoch)return {name:row.name,body:label(body)};
+    return null;
+   }
+  }
   // Keep this lookup independent of the visible room, receipt queue and push binding.
   const result=await request('channel',{cmd:'history',client,room,since,before:seq+1,floor:seq,scan:true});
   const row=result.page?.find(r=>r.id===id&&r.seq===seq&&r.epoch===epoch&&r.uid===actor);

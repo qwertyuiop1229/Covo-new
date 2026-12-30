@@ -19,6 +19,10 @@ for(const file of files){
  assert.match(log,/Script exited successfully \(code 0\)/);
  const records=log.split(/\r?\n/).filter(line=>line.startsWith('desktop baseline '))
   .map(line=>JSON.parse(line.slice('desktop baseline '.length)));
+ if(file===files[0]&&records.some(record=>record.scenario==='dm-concurrent')){
+  scenarios['dm-concurrent']=1;
+  series.set('dm-concurrent',[]);
+ }
  for(const [name,count] of Object.entries(scenarios)){
   const samples=records.filter(record=>record.scenario===name);
   assert.equal(samples.length,count,name+' sample count');

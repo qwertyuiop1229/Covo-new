@@ -82,6 +82,9 @@ db.exec(`
   db.exec('SAVEPOINT desktop;'+change);
   received.length=0;
   await dm();await channel();
+  for(const route of [dmRoute,channelRoute]){
+   await desktopArrivals(push.db,[socket(pc)],route.room,route.seq,['u']);
+  }
   assert.deepEqual(received,[],change);
   assert.deepEqual(await snapshot(),{keep:[]},change);
   const read=change.startsWith('INSERT INTO dm_seen');
@@ -89,6 +92,16 @@ db.exec(`
   assert.equal(await verify(channelRoute),read,change);
   db.exec('ROLLBACK TO desktop; RELEASE desktop');
  }
+ // A different device of the same account can still be eligible.
+ db.exec("SAVEPOINT one_device;UPDATE devices SET revoked=1 WHERE id='phone'");
+ assert.ok(!await verify(dmRoute,pc),'DM is frozen until rotation completes');
+ db.exec("UPDATE rooms SET frozen=0 WHERE id='dm/1'");
+ for(const route of [dmRoute,channelRoute]){
+  await desktopArrivals(push.db,[socket({...pc,device:'phone'})],route.room,route.seq,['u']);
+  assert.deepEqual(received,[]);
+  assert.ok(await verify(route,pc));
+ }
+ db.exec("ROLLBACK TO one_device;RELEASE one_device");
  afterLookup=()=>{pc.client='another'};
  await dm();
  assert.equal(received.length,1);

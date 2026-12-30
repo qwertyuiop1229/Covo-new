@@ -27,6 +27,13 @@ async function startSample(liveTest, pages, scenario){
    if(sizes?.responseBodySize>=0)responseBytes+=sizes.responseBodySize;
    else unknown++;
   }));
+  if(['dm-delivery','dm-concurrent','first-shell','restore'].includes(scenario)){
+   const operations=requests.filter(r=>r.method()==='POST'&&r.url().endsWith(':8795/direct')).map(r=>{
+    const {op,cmd}=r.postDataJSON();
+    return [op,cmd].filter(part=>typeof part==='string'&&/^[a-zA-Z]+$/.test(part)).join('/');
+   });
+   console.log('baseline operations',scenario,JSON.stringify(operations));
+  }
   console.log('desktop baseline',JSON.stringify({scenario,elapsedMs,requests:requests.length,requestBytes,responseBytes,unknown,...delta}));
  };
 }
@@ -1025,7 +1032,27 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   Object.defineProperty(document,'hasFocus',{value:()=>false,configurable:true});
   window.dispatchEvent(new Event('blur'));
  });
+ const nine=liveTest&&process.env.COVO_DESKTOP_NINE==='1'&&process.env.COVO_DESKTOP_CHECK==='1';
+ const slots=mail.getByRole('tablist',{name:'会話タブ'}).getByRole('tab');
+ const subscriptions=[];
+ const socketWatch=()=>subscriptions.push('socket');
+ if(nine){
+  mail.on('websocket',socketWatch);
+  for(let i=1;i<9;i++){
+   await mail.evaluate(()=>window.dispatchEvent(new CustomEvent('covo-background-tab',{cancelable:true,detail:{key:'home'}})));
+   await slots.nth(i).waitFor({timeout:4000});
+  }
+ }
+ const concurrentEnd=await startSample(liveTest,[mail,g],'dm-concurrent');
  await Promise.all([send(mail,g,'同時送信A'),send(g,mail,'同時送信B')]);
+ await concurrentEnd?.();
+ if(nine){
+  assert.equal(await slots.count(),9);
+  for(let i=8;i>0;i--)await slots.nth(i).click({button:'middle'});
+  mail.off('websocket',socketWatch);
+  assert.deepEqual(subscriptions,[]);
+  console.log('Nine conversation tabs shared the existing socket during simultaneous delivery');
+ }
  if(process.env.COVO_DESKTOP_CHECK==='1'&&liveTest){
   await mail.waitForFunction(()=>window.testNotices?.some(n=>n.text==='同時送信B'),null,{timeout:6000});
   const incoming=await mail.evaluate(()=>window.testNotices.filter(n=>n.text==='同時送信B'));
@@ -2001,7 +2028,7 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  const calls=new Map();
  const channelDeliveryReadEnd=await startSample(liveTest,[mail,g],'channel-delivery-read');
  const baselineTraffic=await liveTest?.traffic?.();
- const deliveryTimes=[],keyRequests=[];
+ const deliveryTimes=[],keyRequests=[],previewScans=[];
  const trafficSince=async start=>{
   const end=await liveTest.traffic();
   const delta=Object.fromEntries(Object.keys(end).filter(k=>k!=='tables').map(k=>[k,end[k]-start[k]]));
@@ -2018,6 +2045,7 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
   bytes+=r.postDataBuffer()?.length??0;
   try{const {op,cmd}=r.postDataJSON();const key=[op,cmd].filter(Boolean).join('/');
    if(/^[a-zA-Z/]+$/.test(key))calls.set(key,(calls.get(key)??0)+1);
+   if(key==='channel/history'&&r.postDataJSON().scan)previewScans.push(phase);
    if(baselineTraffic&&key==='channel/keys'){
     const {kind,pool}=r.postDataJSON();
     keyRequests.push({phase,side:both.indexOf(r.frame().page()),kind:['join','pool','recover','commit','welcome'].includes(kind)?kind:'other',pool:!!pool});
@@ -2079,7 +2107,8 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
   assert.equal(arrivals[0].current,true);
   assert.ok(arrivals[0].sender);
   assert.ok(arrivals[0].room);
-  console.log('desktop channel arrival decrypted once and reached native bridge');
+  assert.deepEqual(previewScans,[],'Visible channel notifications must reuse the timeline row');
+  console.log('desktop channel arrival reached native bridge without a separate history scan');
  }
  await sentForPin.click({button:'right'});
  await mail.getByLabel('メッセージの操作').getByRole('button',{name:'ピン留め',exact:true}).click();
@@ -2571,6 +2600,30 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  console.log('server roundtrip POST including receipt',count()-before);
  for(const p of both)p.off('request',collect);
  console.log('server request bodies',bytes,JSON.stringify(Object.fromEntries(calls)));
+ if(process.env.COVO_DESKTOP_CHECK==='1'&&liveTest){
+  const text='常駐中のチャンネル通知';
+  const extra=[];
+  const capture=r=>{
+   if(r.method()!=='POST'||!r.url().endsWith(':8795/direct'))return;
+   const p=r.postDataJSON();
+   if(p.op==='channel'&&(p.cmd==='seen'||p.cmd==='history'&&p.scan))extra.push(p.cmd);
+  };
+  await mail.evaluate(()=>{
+   Object.defineProperty(document,'hidden',{configurable:true,value:true});
+   document.dispatchEvent(new Event('visibilitychange'));
+  });
+  mail.on('request',capture);
+  try{
+   await post(g,text);
+   await mail.waitForFunction(text=>window.testNotices?.some(n=>n.text===text),text,{timeout:8000});
+   assert.deepEqual(extra,[]);
+  }finally{
+   mail.off('request',capture);
+   await mail.evaluate(()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))});
+  }
+  await see(mail,text);
+  console.log('Tray channel preview used authorized ciphertext, no extra scan or premature read, restored on focus');
+ }
  await verifySticker(g,mail,false);
  if(process.env.COVO_ATTACHMENT_CHECK==='1')await verifyMediaTransport(g,mail,liveTest, process.env.COVO_STORAGE_ACTIONS==='1'?reviewer:undefined);
  const alias=async value=>{
@@ -2771,8 +2824,8 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await g.getByRole('log').waitFor({state:'detached'});
  assert.equal(await g.getByText('サーバーテストA',{exact:true}).count(),0);
  const posts=(await liveTest.db.prepare("SELECT * FROM channel_posts WHERE room LIKE 'srv/%'").all()).results;
- assert.equal(posts.length,(process.env.COVO_SETTINGS_TEST?6:4)+1+(process.env.COVO_EPOCH_RACE==='1'?1:0)+(process.env.COVO_ATTACHMENT_CHECK==='1'?7:0)+(process.env.COVO_UPLOAD_RESUME==='1'?3:0)+(process.env.COVO_ROLE_COLOR_TEST==='1'?1:0)+(process.env.COVO_GUILD_HISTORY_TEST==='1'?(process.env.COVO_GUILD_HISTORY_BASELINE==='1'?5:9):0)+(liveTest.mixedLoad?6:0));
- assert.doesNotMatch(JSON.stringify(posts),/サーバーテスト|参加前の本文|@sora|の未読確認|のEnter送信|ロール色の確認|再認可の新着/);
+ assert.equal(posts.length,(process.env.COVO_SETTINGS_TEST?6:4)+1+(process.env.COVO_DESKTOP_CHECK==='1'?1:0)+(process.env.COVO_EPOCH_RACE==='1'?1:0)+(process.env.COVO_ATTACHMENT_CHECK==='1'?7:0)+(process.env.COVO_UPLOAD_RESUME==='1'?3:0)+(process.env.COVO_ROLE_COLOR_TEST==='1'?1:0)+(process.env.COVO_GUILD_HISTORY_TEST==='1'?(process.env.COVO_GUILD_HISTORY_BASELINE==='1'?5:9):0)+(liveTest.mixedLoad?6:0));
+ assert.doesNotMatch(JSON.stringify(posts),/常駐中のチャンネル通知|サーバーテスト|参加前の本文|@sora|の未読確認|のEnter送信|ロール色の確認|再認可の新着/);
  await click(mail,'ダイレクトメッセージ');
  await see(mail,'返信です');
  console.log('Last accepted DM restored from the server rail');

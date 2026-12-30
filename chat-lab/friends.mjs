@@ -544,7 +544,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   if(!/^[a-z0-9_]{3,24}$/.test(name))throw Error('name');
   return name;
  };
- const servers=guildUI({receiptPaused:()=>isPaused('channel',{cmd:'seen'}),secondary:!!parent,profiles:()=>me.profiles,local,leave:()=>{if(socket?.readyState===1)socket.send("leave")},uid,client,call,keys,agreement,sign,live,run,action,form,header,list,chat,hint,back:refresh,navigate:showServer,
+ const servers=guildUI({desktop,receiptPaused:()=>isPaused('channel',{cmd:'seen'}),secondary:!!parent,profiles:()=>me.profiles,local,leave:()=>{if(socket?.readyState===1)socket.send("leave")},uid,client,call,keys,agreement,sign,live,run,action,form,header,list,chat,hint,back:refresh,navigate:showServer,
   connection:()=>stream?.ready&&!document.hidden&&navigator.onLine?stream:undefined});
  let serverButton,registeredForChannels=false;
  const entry=()=>{serverButton=action(list,'サーバー',()=>servers.open(me));};
@@ -1336,7 +1336,11 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
      }
      if(event?.desktopArrival){
       rooms.delete(event);
-      if(deliver)void run(()=>deliver(event.desktopArrival),false);
+      // The same stream chunk may also contain the timeline delta.
+      // Let invalidate() enqueue it first, without a timer or an extra pull.
+      if(deliver)queueMicrotask(()=>{
+       if(live()&&stream===c)void run(()=>deliver(event.desktopArrival),false);
+      });
       continue;
      }
      if(event?.ownRead){
