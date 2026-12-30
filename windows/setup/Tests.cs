@@ -25,6 +25,25 @@ namespace Covo {
                 Check(p.WaitForExit(50000)&&p.ExitCode==0,option);
             }
         }
+        static void TestResidentLink(bool pending){
+            var path=Active();
+            Check(Process.GetProcessesByName("CovoDesktop").Length==0&&Process.GetProcessesByName("covo-desktop").Length==0,"Close Covo before testing");
+            var info=new ProcessStartInfo(path,"--verify-resident"){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=Path.GetDirectoryName(path)};
+            using(var first=Process.Start(info)){
+                try{
+                    System.Threading.Thread.Sleep(4000);
+                    Check(!first.HasExited&&Running(),"installed resident");
+                    RunInstalled("--link \"covo://notice/CovoTest12345678\"");
+                    Check(!first.HasExited&&Active()==path&&File.Exists(Pending)==pending,"resident version retained");
+                    using(var probe=Process.Start(info))Check(probe.WaitForExit(8000)&&probe.ExitCode==0,"resident probe");
+                    Check(first.WaitForExit(12000)&&first.ExitCode==10,"installed notification dispatch");
+                    Check(!Running()&&Active()==path&&File.Exists(Pending)==pending,"resident exit");
+                    Console.WriteLine("Installed notification route passed, pending="+pending);
+                }finally{
+                    if(!first.HasExited){first.Kill();first.WaitForExit(5000);}
+                }
+            }
+        }
         static void TestUpdate(Action<string,int> log){
             var dir=AppDomain.CurrentDomain.BaseDirectory;
             int calls=0;
@@ -46,6 +65,7 @@ namespace Covo {
             calls=0;
             Check(Stage(false,feed,log)&&Active()==old&&calls==2,"stage");
             Check(ReadyOffline()&&!Stage(false,feed,log)&&calls==2,"cache");
+            TestResidentLink(true);
             File.WriteAllText(Payload(Installed(Pending).Hash),"bad");
             try{ApplyPending();throw new Exception("corrupt");}catch(InvalidDataException){}
             Check(Active()==old&&Stage(true,feed,log),"retry");
@@ -108,6 +128,7 @@ namespace Covo {
             Stage(true,hot,log);
             ApplyPending();
             Check(Installed(Pointer).Number.Build==2&&File.ReadAllText(marker)=="persist","manager recovery and user state");
+            TestResidentLink(false);
             File.Delete(marker);
             Console.WriteLine("Hotfix, rollback, blocked version, no loop, offline, missing app, manager interruption passed");
         }
