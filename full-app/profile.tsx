@@ -17,6 +17,8 @@ const showProfile=(dispatch:Controls['dispatch'],userId:string,section?:'servers
  dispatch({type:'SET_MODAL',modal:{type:'full_profile',userId,section}});
 const statusLabels={online:'オンライン',idle:'離席中',dnd:'取り込み中',offline:'オフライン'};
 const friendDate = new Intl.DateTimeFormat('ja-JP',{dateStyle:'long'});
+// Display a fixed date on all devices for friendships predating the record.
+const legacyFriendDate = '2026年12月30日';
 
 export function ProfileMenu({user,state,dispatch,onClose,insideDetails}:Controls & {insideDetails?:boolean}){
  const menu=useRef<HTMLDetailsElement>(null);
@@ -77,13 +79,15 @@ export function ProfileMenu({user,state,dispatch,onClose,insideDetails}:Controls
  </details>;
 }
 
-function Identity({user}:Pick<Controls,'user'>){
+function Identity({user,expanded=false}:Pick<Controls,'user'> & {expanded?:boolean}){
  return <div className="covo-profile-identity">
   <div className="covo-profile-banner" style={{background:user.bannerColor}}>
-   {user.bannerUrl&&<img src={user.bannerUrl} alt="" />}
+   {user.bannerUrl&&<img src={user.bannerUrl} alt="" referrerPolicy="no-referrer"/>}
   </div>
   <div className="covo-profile-identity-body">
-   <AvatarWithStatus user={user} size={64} statusSize="lg" ringColor="var(--dc-bg-floating)"/>
+   <div className="covo-profile-avatar">
+    <AvatarWithStatus user={user} size={expanded?96:72} statusSize="lg" ringColor="var(--covo-profile-surface)"/>
+   </div>
    <div className="covo-profile-title">
     <strong>{user.displayName}</strong><span>@{user.username}</span>
    </div>
@@ -195,6 +199,8 @@ export function FullProfile({user,state,dispatch,onClose,section,isExiting}:Cont
   }).catch(()=>{if(!request.signal.aborted)setFailed(true)});
   return ()=>request.abort();
  },[state.currentUserId,user.id,shouldLoad,retry,membershipKey,relation?.type]);
+ const acceptedDate=details?.accepted?friendDate.format(details.accepted*1000)
+  :details?legacyFriendDate:failed?'取得できませんでした':'確認中…';
  const close=()=>onClose?.();
  const send=()=>{close();dispatch({type:'OPEN_DM_WITH_USER',userId:user.id})};
  const serverRows=state.servers.filter(server=>details?.servers.includes(server.id));
@@ -202,52 +208,67 @@ export function FullProfile({user,state,dispatch,onClose,section,isExiting}:Cont
  return <dialog ref={dialog} className="covo-full-profile" aria-label={user.displayName+'のプロフィール全体'} data-exiting={isExiting||undefined}
    onCancel={event=>{event.preventDefault();close()}} onClick={event=>{if(event.target===event.currentTarget)close()}}>
   <article className="covo-full-profile-sheet">
-   <Identity user={user}/>
-   <button autoFocus type="button" className="covo-full-profile-close covo-icon" aria-label="詳細プロフィールを閉じる" onClick={close}><X size={20}/></button>
-   <div className="covo-full-profile-actions">
-    {relation?.type==='friend'&&<button className="covo-primary" type="button" onClick={send}><MessageCircle size={16}/>メッセージ</button>}
-    {!self&&!relation&&<button className="covo-primary" type="button" onClick={()=>dispatch({type:'ADD_FRIEND_REQUEST',username:user.username})}><UserRound size={16}/>フレンド申請</button>}
-    {relation?.type==='pending_in'&&<button className="covo-primary" type="button" onClick={()=>dispatch({type:'ACCEPT_FRIEND',userId:user.id})}>フレンド申請を承認</button>}
-    <ProfileMenu user={user} state={state} dispatch={dispatch} onClose={close} insideDetails />
-   </div>
-   <nav className="covo-profile-tabs" aria-label="プロフィールの表示内容">
-    <button type="button" aria-pressed={tab==='overview'} onClick={()=>setTab('overview')}>プロフィール</button>
-    {!self&&!blocked&&<>
-     <button type="button" aria-pressed={tab==='servers'} onClick={()=>{setRequested(true);setTab('servers')}}>共通のサーバー{details&&' '+serverRows.length}</button>
-     <button type="button" aria-pressed={tab==='friends'} onClick={()=>{setRequested(true);setTab('friends')}}>共通のフレンド{details&&' '+commonFriends.length}</button>
-    </>}
-   </nav>
-   <div className="covo-full-profile-body">
-    {tab==='overview'?<>
-     {user.bio&&<section><h2>自己紹介</h2><p className="covo-profile-about">{user.bio}</p></section>}
-     <dl className="covo-profile-dates">
-      {user.joinedAt&&<><dt>Covo参加日</dt><dd>{user.joinedAt}</dd></>}
-      {relation?.type==='friend'&&<><dt>フレンドになった日</dt><dd>{details?.accepted?friendDate.format(details.accepted*1000):details?'記録なし':failed?'取得できませんでした':'確認中…'}</dd></>}
-     </dl>
-     {!self&&<form className="covo-profile-note" onSubmit={event=>{
-      event.preventDefault();
-      const ok=saveProfilePreference(state.currentUserId,user.id,'note',draft.trim());
-      if(ok)setDraft(draft.trim());
-      else dispatch({type:'SHOW_TOAST',message:'メモを保存できませんでした。'});
-     }}>
-      <label>メモ（この端末の自分だけに表示）
-       <textarea className="covo-field" maxLength={500} rows={3} value={draft} onChange={event=>setDraft(event.target.value)}/>
-      </label>
-      <button className="covo-secondary" type="submit" disabled={draft===note}>メモを保存</button>
-     </form>}
-     {failed&&relation?.type==='friend'&&<button className="covo-secondary" type="button" onClick={()=>reload(value=>value+1)}>再試行</button>}
-    </>:failed?<div role="status"><p>共通の情報を取得できませんでした。</p><button className="covo-secondary" type="button" onClick={()=>reload(value=>value+1)}>再試行</button></div>
-    :!details?<span role="status">読み込み中…</span>
-    :tab==='servers'?(serverRows.length?<ul className="covo-profile-links">{serverRows.map(server=><li key={server.id}>
-     <button type="button" onClick={()=>{close();dispatch({type:'SELECT_SERVER',serverId:server.id})}}>
-      <span style={{backgroundColor:server.accentColor}}>{server.iconUrl?<img src={server.iconUrl} alt=""/>:server.shortName}</span>{server.name}
-     </button>
-    </li>)}</ul>:<p>共通のサーバーはありません。</p>)
-    :(commonFriends.length?<ul className="covo-profile-links">{commonFriends.map(friend=><li key={friend.id}>
-     <button type="button" onClick={()=>showProfile(dispatch,friend.id)}>
-      <AvatarWithStatus user={friend} size={30}/>{friend.displayName}
-     </button>
-    </li>)}</ul>:<p>共通のフレンドはいません。</p>)}
+   <header className="covo-full-profile-header">
+    <h2>プロフィール</h2>
+    <button autoFocus type="button" className="covo-icon" aria-label="詳細プロフィールを閉じる" onClick={close}><X size={19}/></button>
+   </header>
+   <div className="covo-full-profile-layout">
+    <div className="covo-full-profile-person">
+     <div className="covo-full-profile-summary">
+      <Identity user={user} expanded/>
+      <div className="covo-full-profile-actions">
+       {relation?.type==='friend'&&<button className="covo-primary" type="button" onClick={send}><MessageCircle size={16}/>メッセージ</button>}
+       {!self&&!relation&&<button className="covo-primary" type="button" onClick={()=>dispatch({type:'ADD_FRIEND_REQUEST',username:user.username})}><UserRound size={16}/>フレンド申請</button>}
+       {relation?.type==='pending_in'&&<button className="covo-primary" type="button" onClick={()=>dispatch({type:'ACCEPT_FRIEND',userId:user.id})}>フレンド申請を承認</button>}
+       <ProfileMenu user={user} state={state} dispatch={dispatch} onClose={close} insideDetails/>
+      </div>
+     </div>
+     <div className="covo-full-profile-meta">
+      {(user.joinedAt||relation?.type==='friend')&&<dl className="covo-profile-dates">
+       {user.joinedAt&&<div><dt>Covo参加日</dt><dd>{user.joinedAt}</dd></div>}
+       {relation?.type==='friend'&&<div><dt>フレンドになった日</dt><dd>{acceptedDate}</dd></div>}
+      </dl>}
+      {!self&&<details className="covo-profile-note">
+       <summary><Pencil size={14}/>メモ<span>この端末で自分だけに表示</span></summary>
+       <form onSubmit={event=>{
+        event.preventDefault();
+        const ok=saveProfilePreference(state.currentUserId,user.id,'note',draft.trim());
+        if(ok)setDraft(draft.trim());
+        else dispatch({type:'SHOW_TOAST',message:'メモを保存できませんでした。'});
+       }}>
+        <textarea className="covo-field" aria-label="メモ（この端末の自分だけに表示）" maxLength={500} rows={3} value={draft} onChange={event=>setDraft(event.target.value)}/>
+        <button className="covo-secondary" type="submit" disabled={draft===note}>メモを保存</button>
+       </form>
+      </details>}
+      {failed&&relation?.type==='friend'&&tab==='overview'&&<button className="covo-secondary" type="button" onClick={()=>reload(value=>value+1)}>再試行</button>}
+     </div>
+    </div>
+    <section className="covo-full-profile-content" aria-label="プロフィールの詳細">
+     <nav className="covo-profile-tabs" aria-label="プロフィールの表示内容">
+      <button type="button" aria-pressed={tab==='overview'} onClick={()=>setTab('overview')}>プロフィール</button>
+      {!self&&!blocked&&<>
+       <button type="button" aria-pressed={tab==='servers'} onClick={()=>{setRequested(true);setTab('servers')}}>共通のサーバー{details&&' '+serverRows.length}</button>
+       <button type="button" aria-pressed={tab==='friends'} onClick={()=>{setRequested(true);setTab('friends')}}>共通のフレンド{details&&' '+commonFriends.length}</button>
+      </>}
+     </nav>
+     <div className="covo-full-profile-body" key={tab}>
+      {tab==='overview'?<div className="covo-full-profile-about">
+       <h3>自己紹介</h3>
+       {user.bio?<p className="covo-profile-about">{user.bio}</p>:<p className="covo-profile-empty">自己紹介はまだありません。</p>}
+      </div>:failed?<div role="status"><p>共通の情報を取得できませんでした。</p><button className="covo-secondary" type="button" onClick={()=>reload(value=>value+1)}>再試行</button></div>
+      :!details?<span role="status">読み込み中…</span>
+      :tab==='servers'?(serverRows.length?<ul className="covo-profile-links">{serverRows.map(server=><li key={server.id}>
+       <button type="button" onClick={()=>{close();dispatch({type:'SELECT_SERVER',serverId:server.id})}}>
+        <span style={{backgroundColor:server.accentColor}}>{server.iconUrl?<img src={server.iconUrl} alt=""/>:server.shortName}</span>{server.name}
+       </button>
+      </li>)}</ul>:<p>共通のサーバーはありません。</p>)
+      :(commonFriends.length?<ul className="covo-profile-links">{commonFriends.map(friend=><li key={friend.id}>
+       <button type="button" onClick={()=>showProfile(dispatch,friend.id)}>
+        <AvatarWithStatus user={friend} size={30}/>{friend.displayName}
+       </button>
+      </li>)}</ul>:<p>共通のフレンドはいません。</p>)}
+     </div>
+    </section>
    </div>
   </article>
  </dialog>;

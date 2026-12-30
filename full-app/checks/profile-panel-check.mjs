@@ -13,7 +13,7 @@ const {outputFiles}=await build({bundle:true,write:false,jsx:'automatic',loader:
  const state={currentUserId:'qa',users:{peer:user,friend:{...user,id:'friend',displayName:'共通の友人'}},friends:[{userId:'peer',type:'friend'},{userId:'friend',type:'friend'}],
   servers:[{id:'srv/team',name:'サーバーA',memberIds:['qa'],accentColor:'#246',shortName:'A'}]};
  window.actions=[];window.queries=[];
- bindNext(async(op,data)=>{window.queries.push([op,data]);return {accepted:1735689600,servers:['srv/team','srv/private'],friends:['friend','private']}});
+ bindNext(async(op,data)=>{window.queries.push([op,data]);return {accepted:new URL(location.href).searchParams.has('legacy')?null:1735689600,servers:['srv/team','srv/private'],friends:['friend','private']}});
  function App(){
   const [modal,setModal]=useState(null);
   const dispatch=action=>{
@@ -34,10 +34,10 @@ const {outputFiles}=await build({bundle:true,write:false,jsx:'automatic',loader:
 for(const engine of [chromium,webkit]){
  const browser=await engine.launch();
  try{
-  for(const width of [390,1280]){
-   const page=await browser.newPage({viewport:{width,height:800}});
-   await page.route('https://covo.test/',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><main class="covo-app-shell covo-surface dc-theme-surface" data-theme="light"></main>'}));
-   await page.goto('https://covo.test/');
+  for(const width of [320,390,834,1280]){
+   const page=await browser.newPage({viewport:{width,height:800},timezoneId:'Asia/Tokyo'});
+   await page.route('https://covo.test/**',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><main class="covo-app-shell covo-surface dc-theme-surface" data-theme="light"></main>'}));
+   await page.goto(width===390?'https://covo.test/?legacy':'https://covo.test/');
    await page.addStyleTag({content:readFileSync(new URL('../../site/shell.css',import.meta.url),'utf8')});
    await page.addScriptTag({content:outputFiles[0].text});
    const toggle=page.getByRole('button',{name:'切り替え'});
@@ -73,14 +73,34 @@ for(const engine of [chromium,webkit]){
    }
    await pane.getByRole('button',{name:'プロフィール全体を表示'}).click();
    const profile=page.getByRole('dialog',{name:'海野のプロフィール全体'});
-   await profile.getByText('フレンドになった日').waitFor();
+   await profile.locator('.covo-profile-dates dd').last().waitFor();
+   await page.waitForFunction(date=>document.querySelector('.covo-full-profile-meta .covo-profile-dates > div:last-child dd')?.textContent===date,width===390?'2026年12月30日':'2025年1月1日');
+   const layout=await profile.evaluate(dialog=>{
+    const rect=selector=>dialog.querySelector(selector).getBoundingClientRect();
+    const person=rect('.covo-full-profile-summary'),details=rect('.covo-full-profile-content');
+    const banner=rect('.covo-profile-banner'),avatar=rect('.covo-profile-avatar');
+    return {twoColumns:details.left>=person.right&&Math.abs(details.top-person.top)<1,
+     ring:parseFloat(getComputedStyle(dialog.querySelector('.covo-profile-avatar')).borderTopWidth),
+     overlaps:avatar.top<banner.bottom&&avatar.bottom>banner.bottom,
+     fits:dialog.getBoundingClientRect().width<=innerWidth&&dialog.scrollWidth<=dialog.clientWidth};
+   });
+   assert.deepEqual(layout,{twoColumns:width>720,ring:5,overlaps:true,fits:true});
+   const surfaces=new Set();
+   for(const theme of ['ash','dark','onyx','light']){
+    await page.locator('main').evaluate((el,theme)=>el.dataset.theme=theme,theme);
+    surfaces.add(await profile.locator('.covo-full-profile-person').evaluate(el=>getComputedStyle(el).backgroundColor));
+   }
+   assert.equal(surfaces.size,4);
+   assert.notEqual(await profile.getByRole('button',{name:'メッセージ',exact:true}).evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)');
    await profile.getByRole('button',{name:'共通のフレンド 1'}).click();
+   await profile.getByText('フレンドになった日').waitFor();
    await profile.getByRole('button',{name:'共通の友人'}).waitFor();
    await profile.getByRole('button',{name:'共通のサーバー 1'}).click();
    await profile.getByRole('button',{name:/サーバーA/}).waitFor();
    assert.equal(await profile.getByText('srv/private').count(),0);
    assert.equal(await page.evaluate(()=>window.queries.length),1);
    await profile.getByRole('button',{name:'プロフィール',exact:true}).click();
+   await profile.getByText(/^メモこの端末/).click();
    await profile.getByLabel('メモ（この端末の自分だけに表示）').fill('個人メモ');
    await profile.getByRole('button',{name:'メモを保存'}).click();
    assert.ok(await profile.getByRole('button',{name:'メモを保存'}).isDisabled());
