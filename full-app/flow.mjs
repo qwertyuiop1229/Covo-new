@@ -850,13 +850,18 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   await click(g,'一覧に戻る');
   await draftMark.waitFor();
   await g.locator('.covo-mobile-workspace .covo-dm-item .covo-directory-row').first().click();
-  await editor.fill('');
+  await editor.fill('同時送信B');
   await click(g,'一覧に戻る');
-  await draftMark.waitFor({state:'hidden'});
+  await draftMark.waitFor();
   await g.locator('.covo-mobile-workspace .covo-dm-item .covo-directory-row').first().click();
-  console.log('DM draft survives navigation and reload, and the mobile draft mark clears');
  }
  await Promise.all([send(mail,g,'同時送信A'),send(g,mail,'同時送信B')]);
+ if(liveTest){
+  await click(g,'一覧に戻る');
+  await g.locator('.covo-mobile-workspace .covo-dm-item').getByRole('img',{name:'下書きあり'}).waitFor({state:'hidden'});
+  await g.locator('.covo-mobile-workspace .covo-dm-item .covo-directory-row').first().click();
+  console.log('DM draft survives navigation and reload, and its pencil clears after successful send');
+ }
  await g.context().setOffline(true);
  await mail.getByLabel('メッセージ',{exact:true}).fill('復帰後に確認');
  await click(mail,'暗号化して送信');
@@ -894,7 +899,13 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
  }
  if(liveTest){
   let profileRequests=0;
-  const trackProfile=request=>{if(request.method()==='POST'&&new URL(request.url()).port==='8795'&&request.postDataJSON()?.op==='profileDetails')profileRequests++};
+  const noteRequests=[];
+  const trackProfile=request=>{
+   if(request.method()!=='POST'||new URL(request.url()).port!=='8795')return;
+   const payload=request.postDataJSON();
+   if(payload?.op==='profileDetails')profileRequests++;
+   if(payload?.op==='profileNote')noteRequests.push({operation:payload.data?.body===undefined?'read':'save',bytes:Buffer.byteLength(request.postData())});
+  };
   g.on('request',trackProfile);
   const toggle=g.getByRole('button',{name:'プロフィール表示を切り替える'});
   if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
@@ -937,6 +948,7 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   await profile.getByRole('button',{name:'共通のサーバー 0'}).click();
   await profile.getByText('共通のサーバーはありません。').waitFor();
   assert.equal(profileRequests,1);
+  assert.deepEqual(noteRequests,[]);
   await profile.getByRole('button',{name:'プロフィール',exact:true}).click();
   await profile.locator('.covo-profile-note summary').click();
   const memo=profile.getByRole('textbox',{name:'メモ（自分だけに表示）'});
@@ -955,6 +967,8 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   await profile.waitFor({state:'hidden'});
   if(await toggle.getAttribute('aria-expanded')==='true')await toggle.click();
   g.off('request',trackProfile);
+  assert.deepEqual(noteRequests.map(row=>row.operation),['read','save','read']);
+  console.log('Profile note request bodies',JSON.stringify(noteRequests));
   console.log('DM profile panel used zero requests, details used one and showed the recorded acceptance date');
  }
  if(process.env.COVO_ATTACHMENT_CHECK==='1')await verifyMediaTransport(g,mail,liveTest, process.env.COVO_STORAGE_ACTIONS==='1'?reviewer:undefined);
