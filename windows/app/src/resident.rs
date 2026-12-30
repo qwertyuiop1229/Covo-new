@@ -38,8 +38,25 @@ fn startup() -> usize {
         Err(_) => 0,
     }
 }
+pub fn launcher() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let versions = exe.parent()?.parent()?;
+    if versions.file_name()? != "versions" {
+        return None;
+    }
+    let path = versions.parent()?.join("Covo.exe");
+    if !path.is_file() {
+        return None;
+    }
+    let registered: String = RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(r"Software\Classes\covo")
+        .ok()?
+        .get_value("CovoOwner")
+        .ok()?;
+    (Path::new(&registered) == path).then_some(path)
+}
 fn set_startup(mode: &str) -> io::Result<()> {
-    let line = command(&std::env::current_exe()?, mode)?;
+    let line = command(&launcher().unwrap_or(std::env::current_exe()?), mode)?;
     let run = RegKey::predef(HKEY_CURRENT_USER)
         .create_subkey_with_flags(RUN, KEY_SET_VALUE)?
         .0;

@@ -213,3 +213,26 @@ for(const status of ['submitted','reading','in-app','excluded','os-error']){
  assert.deepEqual(receipts,['submitted','reading','in-app'].includes(status)?['single']:[]);
 }
 console.log('Only successful native or in-app handling acknowledges a Web Push replacement');
+
+{
+ let token='click-after-exit';
+ const host={activation:async()=>{const t=token;token=null;return t},history:async()=>[]};
+ const ledger=noticeLedger({host,live:()=>true,local:{get:async()=>({routes:[[token,fixture]],dismissed:[]}),save:async()=>{}}});
+ const routing=desktopRouting({uid,ledger,host,live:()=>true,call:async(op,{data})=>{
+  assert.equal(data.op,'desktopDestination');
+  return {ok:true};
+ }});
+ const before=opened.length;
+ await routing.reconcile();
+ assert.equal(opened.length,before);
+ window.dispatchEvent(new Event('covo-desktop-mounted'));
+ await settle();
+ assert.equal(opened.length,before+1);
+ assert.equal(opened.at(-1).key,'c:channel/1');
+ window.dispatchEvent(new Event('covo-desktop-mounted'));
+ await routing.reconcile();
+ assert.equal(ledger.routes.size,0);
+ assert.equal(opened.length,before+1);
+ routing.dispose();
+ console.log('Cold notification click waits for encrypted storage and mounted tabs, consumed once');
+}

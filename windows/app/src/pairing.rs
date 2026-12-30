@@ -20,7 +20,32 @@ fn parse(arg: &str) -> Option<String> {
     }
     Some(token.to_owned())
 }
+#[derive(Default)]
+pub struct Activation(Mutex<Option<(String, Instant)>>);
+#[tauri::command]
+pub fn desktop_activation(
+    window: WebviewWindow,
+    state: tauri::State<'_, Activation>,
+) -> Option<String> {
+    if window.label() != "main" || !super::trusted(&window.url().ok()?) {
+        return None;
+    }
+    let (tag, time) = state.0.lock().ok()?.take()?;
+    (time.elapsed().as_secs() < 300).then_some(tag)
+}
 pub fn receive(app: &tauri::AppHandle, arg: Option<&str>) {
+    if let Some(tag) = arg
+        .and_then(|v| v.strip_prefix("covo://notice/"))
+        .filter(|tag| crate::notification::valid_tag(tag))
+    {
+        if let Ok(mut pending) = app.state::<Activation>().0.lock() {
+            *pending = Some((tag.to_owned(), Instant::now()));
+        }
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.eval("window.dispatchEvent(new Event('covo-activation-pending'))");
+        }
+        return;
+    }
     let Some(token) = arg.and_then(parse) else {
         return;
     };
@@ -38,6 +63,15 @@ pub fn desktop_pair(window: WebviewWindow, state: tauri::State<'_, Pending>) -> 
     }
     let (token, time) = state.0.lock().ok()?.take()?;
     (time.elapsed().as_secs() < 120).then_some(token)
+}
+
+pub fn verify_notice(app: &tauri::AppHandle) -> bool {
+    app.state::<Activation>()
+        .0
+        .lock()
+        .ok()
+        .and_then(|mut v| v.take())
+        .is_some_and(|(tag, _)| tag == "CovoTest12345678")
 }
 
 #[test]

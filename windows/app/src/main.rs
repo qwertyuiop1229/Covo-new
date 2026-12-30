@@ -73,17 +73,24 @@ fn main() {
         builder = builder.plugin(tauri_plugin_single_instance::init(move |app, args, _| {
             if args.iter().any(|s| s == "--verify-resident") {
                 if verify_tray {
-                    resident::verify(app.clone());
+                    if pairing::verify_notice(app) {
+                        resident::verify(app.clone());
+                    } else {
+                        app.exit(11);
+                    }
                 }
                 return;
             }
             if !args.iter().any(|s| s == "--tray") {
                 pairing::receive(app, args.get(1).map(String::as_str));
-                resident::restore(app)
+                if !verify_tray {
+                    resident::restore(app)
+                }
             }
         }));
     }
     builder
+        .manage(pairing::Activation::default())
         .manage(notification::ActiveToasts::default())
         .on_window_event(|win, event| {
             if win.label() == "main" {
@@ -96,6 +103,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             pairing::desktop_pair,
+            pairing::desktop_activation,
             desktop_window,
             notification::desktop_notice,
             notification::desktop_history

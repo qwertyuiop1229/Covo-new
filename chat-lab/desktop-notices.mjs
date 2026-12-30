@@ -57,7 +57,7 @@ export function desktopDelivery({uid,host,live,current,resolve,report,acknowledg
  };
 }
 
-export function desktopRouting({uid,live,call,ledger}){
+export function desktopRouting({uid,live,call,ledger,host}){
  const routes=ledger.routes;
  let generation=0;
  const activate=async({detail:tag})=>{
@@ -78,8 +78,37 @@ export function desktopRouting({uid,live,call,ledger}){
    uid,key,server:route.server,newTab:desktopPrefs(uid).newTab,check,valid
   }}));
  };
+ // A protocol click can launch a cold process. The OS may already have
+ // removed the clicked toast, before the encrypted route table is restored.
+ let queued,disposed=false,ready=false,chain=Promise.resolve();
+ const dispatch=()=>{
+  if(!ready||disposed||!live()||!queued)return;
+  const tag=queued;
+  queued=undefined;
+  void activate({detail:tag});
+ };
+ const mounted=()=>{ready=true;dispatch()};
+ const take=()=>{
+  if(!host?.activation)return;
+  chain=chain.then(async()=>{
+   await ledger.ready;
+   if(disposed||!live())return;
+   const tag=await host.activation();
+   if(!disposed&&tag&&routes.has(tag)){queued=tag;dispatch()}
+   return tag;
+  }).catch(()=>{});
+  return chain;
+ };
+ window.addEventListener('covo-activation-pending',take);
+ window.addEventListener('covo-desktop-mounted',mounted);
  window.addEventListener('covo-native-activation',activate);
- return {dispose(){
+ return {async reconcile(){
+  const tag=await take();
+  if(!disposed&&live())await ledger.reconcile(tag||queued);
+ },dispose(){
+  disposed=true;
+  window.removeEventListener('covo-activation-pending',take);
+  window.removeEventListener('covo-desktop-mounted',mounted);
   window.removeEventListener('covo-native-activation',activate);
   generation++;
  }};
@@ -150,7 +179,7 @@ export function noticeLedger({local,host,call,live}){
   for(const [tag,route] of entries)if(routes.get(tag)===route)retire(tag);
   await save();
  }
- async function reconcile(){
+ async function reconcile(clicked){
   await ready;
   if(!host?.history||!routes.size||closed||!live())return;
   const snapshot=[...routes];
@@ -159,6 +188,7 @@ export function noticeLedger({local,host,call,live}){
   const check=[];
   for(const [tag,route] of snapshot){
    if(routes.get(tag)!==route)continue;
+   if(tag===clicked)continue;
    if(!visible.has(tag))retire(tag);
    else check.push([tag,route]);
   }

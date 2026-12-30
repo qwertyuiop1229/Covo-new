@@ -127,7 +127,7 @@ pub struct Notice {
     text: String,
 }
 
-fn valid_tag(tag: &str) -> bool {
+pub fn valid_tag(tag: &str) -> bool {
     tag.len() == 16
         && tag
             .bytes()
@@ -231,6 +231,22 @@ pub fn desktop_notice(
     }
 }
 
+fn protocol_xml(xml: &str, tag: &str) -> String {
+    if !valid_tag(tag) {
+        return xml.to_owned();
+    }
+    xml.replacen(
+        "<toast>",
+        &format!(r#"<toast activationType="protocol" launch="covo://notice/{tag}">"#),
+        1,
+    )
+}
+#[test]
+fn protocol_uses_only_opaque_tags() {
+    let source = "<toast></toast>";
+    assert!(protocol_xml(source, "1234567890abcdef").contains("covo://notice/1234567890abcdef"));
+    assert_eq!(protocol_xml(source, "bad"), source);
+}
 const APP_ID: &str = "dev.covo.windows";
 fn submit(
     app: &str,
@@ -250,15 +266,21 @@ fn submit(
         Err(error) if error.code().0 as u32 != 0x80070490 => return Err(error),
         _ => {}
     }
+    let protocol = main.is_some() && crate::resident::launcher().is_some();
+    let xml = if protocol {
+        protocol_xml(xml, tag)
+    } else {
+        xml.to_string()
+    };
     let doc = XmlDocument::new()?;
-    doc.LoadXml(&xml.into())?;
+    doc.LoadXml(&xml.as_str().into())?;
     let toast = ToastNotification::CreateToastNotification(&doc)?;
     toast.SetTag(&tag.into())?;
     toast.SetGroup(&"messages".into())?;
     if silent {
         toast.SetSuppressPopup(true)?;
     }
-    if let Some(win) = main {
+    if let Some(win) = main.filter(|_| !protocol) {
         use windows::{core::IInspectable, Foundation::TypedEventHandler};
         let target = win.clone();
         let key = tag.to_owned();
@@ -322,7 +344,8 @@ mod tests {
             let Decision::Toast(xml) = decide_with(&msg, preview, false, false, || open) else {
                 panic!()
             };
-            let quiet = xml.replace("</toast>", r#"<audio silent="true"/></toast>"#);
+            let quiet =
+                protocol_xml(&xml, &tag).replace("</toast>", r#"<audio silent="true"/></toast>"#);
             assert_eq!(submit(app, &tag, &quiet, true, None)?, "submitted");
             let mut content = None;
             for _ in 0..50 {
@@ -342,6 +365,7 @@ mod tests {
 
             assert!(tags(app)?.contains(&tag));
             let value = content.expect("notification missing in Windows history");
+            assert!(value.contains(&format!("covo://notice/{tag}")));
             assert_eq!(value.contains("Alice"), i <= 1);
             assert_eq!(value.contains("Club"), i <= 1);
             assert_eq!(value.contains("private"), i == 0);

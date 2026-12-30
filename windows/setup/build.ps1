@@ -1,0 +1,40 @@
+param([switch]$Lab)
+$ErrorActionPreference='Stop'
+$compiler=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+$workspace=(Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+$native=Join-Path $env:LOCALAPPDATA 'Covo-dev-tools/windows54-target/release/covo-desktop.exe'
+$dir=Join-Path $env:LOCALAPPDATA 'Covo-dev-tools/windows54-setup'
+if($Lab){$dir=Join-Path $dir 'lab'}else{$dir=Join-Path $dir 'package'}
+[IO.Directory]::CreateDirectory($dir) | Out-Null
+$version=(Get-Content (Join-Path $PSScriptRoot '../app/tauri.conf.json') -Raw|ConvertFrom-Json).version
+if ($version -notmatch '^\d+\.\d+\.\d+$'){throw 'version'}
+$code='[assembly:System.Reflection.AssemblyVersion("'+$version+'.0")] namespace Covo { static class Build { public const string Version="'+$version+'"; } }'
+[IO.File]::WriteAllText((Join-Path $dir 'Version.cs'),$code)
+$payload=Join-Path $dir 'app.gz'
+$stream=[IO.File]::Create($payload)
+try {
+ $gzip=[IO.Compression.GZipStream]::new($stream,[IO.Compression.CompressionLevel]::Optimal)
+ try {
+  $src=[IO.File]::OpenRead($native)
+  try {$src.CopyTo($gzip)} finally {$src.Dispose()}
+ } finally {$gzip.Dispose()}
+}finally{$stream.Dispose()}
+$assets=Join-Path $workspace 'public'
+$common=@('/nologo','/codepage:65001','/platform:x64','/optimize+','/warnaserror+',"/win32manifest:$PSScriptRoot\manifest.xml","/win32icon:$assets\favicon.ico","/resource:$assets\covo-splash-mark.png,mark","/resource:$assets\apple-touch-icon.png,icon",'/reference:Microsoft.CSharp.dll','/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll')
+$files=@("$dir\Version.cs","$PSScriptRoot\Program.cs","$PSScriptRoot\Window.cs","$PSScriptRoot\Install.cs")
+if($Lab){
+ $common+=@('/define:LAB','/target:exe')
+ $files+="$PSScriptRoot\Tests.cs"
+}else{$common+='/target:winexe'}
+& $compiler @common "/out:$dir\Covo.exe" @files
+if($LASTEXITCODE){throw 'Launcher compilation failed'}
+& $compiler @common '/define:SETUP' "/resource:$payload,app" "/resource:$dir\Covo.exe,launcher" "/out:$dir\CovoSetup.exe" @files
+if($LASTEXITCODE){throw 'Installer compilation failed'}
+Get-Item "$dir\CovoSetup.exe" | Select-Object FullName,Length
+if($Lab){
+ $env:COVO_SETUP_LAB=[Guid]::NewGuid().ToString('N')
+ try{
+  & "$dir\CovoSetup.exe" --test
+  if($LASTEXITCODE){throw 'Setup test failed'}
+ }finally{Remove-Item Env:\COVO_SETUP_LAB}
+}

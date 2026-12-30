@@ -1273,7 +1273,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  }
  const canNotify=()=>live()&&!accessDenied&&user.auth.currentUser===user;
  const ledger=desktop?noticeLedger({local,host,call,live:canNotify}):null;
- const routing=desktop?desktopRouting({uid,call,ledger,live:canNotify}):null;
+ const routing=desktop?desktopRouting({uid,call,ledger,host,live:canNotify}):null;
  const clearNotices=()=>{void ledger?.clear().catch(()=>{})};
  const stopNoticeAuth=desktop?user.auth.onAuthStateChanged(next=>{
   if(next?.uid!==uid)clearNotices();
@@ -1311,7 +1311,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    let carry='';const decoder=new TextDecoder();
    for(;;){
     const {done,value}=await r.read();if(done)break;
-    if(!c.ready){if(desktop)void ledger.reconcile().catch(()=>{});c.ready=true;c.opened=Date.now();sentStatus=undefined;syncFocus()}
+    if(!c.ready){if(desktop)void routing.reconcile().catch(()=>{});c.ready=true;c.opened=Date.now();sentStatus=undefined;syncFocus()}
     if(Date.now()-c.opened>=15000)failures=0;
     carry+=decoder.decode(value,{stream:true});
     const lines=carry.split('\n');carry=lines.pop();

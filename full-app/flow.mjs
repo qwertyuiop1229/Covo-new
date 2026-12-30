@@ -878,7 +878,12 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
      sessionStorage.setItem(historyKey,JSON.stringify(tags));
      return tags;
     };
-    window.__COVO_DESKTOP__={version:1,pair:async()=>{
+    window.__COVO_DESKTOP__={version:1,activation:async()=>{
+     const tag=sessionStorage.getItem('test-activation');
+     sessionStorage.removeItem('test-activation');
+     if(tag)window.activationConsumed=true;
+     return tag;
+    },pair:async()=>{
      const token=sessionStorage.getItem('test-pair');
      sessionStorage.removeItem('test-pair');
      return token;
@@ -1062,7 +1067,12 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   await click(mail,'フレンド');
   await mail.getByRole('log').getByText('同時送信B',{exact:true}).waitFor({state:'hidden'});
   await mail.evaluate(()=>{delete document.hasFocus;window.dispatchEvent(new Event('focus'))});
-  await mail.evaluate(tag=>window.dispatchEvent(new CustomEvent('covo-native-activation',{detail:tag})),incoming[0].tag);
+  if(process.env.COVO_COLD_CLICK==='1'){
+   await mail.evaluate(tag=>sessionStorage.setItem('test-activation',tag),incoming[0].tag);
+   await mail.reload();
+   await mail.waitForFunction(()=>window.activationConsumed===true,null,{timeout:12000});
+   console.log('Protocol activation consumed after cold reload');
+  }else await mail.evaluate(tag=>window.dispatchEvent(new CustomEvent('covo-native-activation',{detail:tag})),incoming[0].tag);
   await mail.getByRole('log').getByText('同時送信B',{exact:true}).waitFor({timeout:7000});
   const windowsTabs=mail.getByRole('tablist',{name:'会話タブ'}).getByRole('tab');
   assert.equal(await windowsTabs.count(),2);

@@ -163,6 +163,7 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
   useEffect(()=>{
     const receive=(e:Event)=>routeNotice((e as CustomEvent<NoticeRoute>).detail);
     window.addEventListener('covo-desktop-destination',receive);
+    window.dispatchEvent(new Event('covo-desktop-mounted'));
     return ()=>window.removeEventListener('covo-desktop-destination',receive);
   });
   useEffect(()=>{
