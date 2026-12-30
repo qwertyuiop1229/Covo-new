@@ -950,8 +950,6 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
    if(payload?.op==='profileNote')noteRequests.push({operation:payload.data?.body===undefined?'read':'save',bytes:Buffer.byteLength(request.postData())});
   };
   g.on('request',trackProfile);
-  const originalViewport=g.viewportSize();
-  if(originalViewport.width<1120)await g.setViewportSize({width:1280,height:800});
   const toggle=g.getByRole('button',{name:'プロフィール表示を切り替える'});
   if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
   const profilePane=g.locator('.covo-dm-profile');
@@ -994,27 +992,8 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   }
   if(await resize.isVisible()){
    const search=g.locator('.covo-dm-search-dock input');
-   const calls=[];
-   const collect=request=>{
-    if(request.method()==='POST'&&new URL(request.url()).port==='8795')calls.push(request.postDataJSON());
-   };
-   g.on('request',collect);
-   try{
-    for(const query of ['復帰後に確認','同時送信A','実際には存在しない文字列']){
-     await search.fill(query);
-     const results=g.getByRole('region',{name:'メッセージ検索'});
-     if(query.startsWith('実際')){
-      await results.getByText('0件',{exact:true}).waitFor();
-     }else{
-      const hit=results.getByRole('button',{name:new RegExp(query)});
-      await hit.getByText('sora',{exact:true}).waitFor();
-      await hit.locator('img').waitFor();
-     }
-     await g.waitForTimeout(370);
-    }
-    assert.ok(calls.every(call=>call.op!=='pull'&&!JSON.stringify(call).includes('実際には存在しない文字列')));
-    console.log('loaded DM searches triggered no history requests');
-   }finally{g.off('request',collect)}
+   await search.fill('プロフィールテスト');
+   await g.getByRole('region',{name:'メッセージ検索'}).waitFor();
    await search.press('Escape');
    await g.getByRole('region',{name:'メッセージ検索'}).waitFor({state:'hidden'});
    const input=await composer.boundingBox(),card=await profilePane.locator('.covo-dm-profile-card').boundingBox();
@@ -1046,8 +1025,33 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   await profile.getByRole('button',{name:'詳細プロフィールを閉じる'}).click();
   await profile.waitFor({state:'hidden'});
   if(await toggle.getAttribute('aria-expanded')==='true')await toggle.click();
+  const searchToggle=g.getByRole('button',{name:'復号済みメッセージを検索'});
+  await searchToggle.click();
+  const search=g.getByLabel('メッセージ本文を検索');
+  const calls=[];
+  const collect=request=>{
+   if(request.method()==='POST'&&new URL(request.url()).port==='8795')calls.push(request.postDataJSON());
+  };
+  g.on('request',collect);
+  try{
+   for(const query of ['復帰後に確認','同時送信A','実際には存在しない文字列']){
+    await search.fill(query);
+    const results=g.getByRole('region',{name:'メッセージ検索'});
+    if(query.startsWith('実際')){
+     await results.getByText('0件',{exact:true}).waitFor();
+    }else{
+     const hit=results.getByRole('button',{name:new RegExp(query)});
+     await hit.getByText('sora',{exact:true}).waitFor();
+     await hit.locator('img').waitFor();
+    }
+    await g.waitForTimeout(370);
+   }
+   assert.ok(calls.every(call=>call.op!=='pull'&&!JSON.stringify(call).includes('実際には存在しない文字列')));
+   console.log('loaded DM searches triggered no history requests');
+  }finally{g.off('request',collect)}
+  await search.press('Escape');
+  await g.getByRole('region',{name:'メッセージ検索'}).waitFor({state:'hidden'});
   g.off('request',trackProfile);
-  await g.setViewportSize(originalViewport);
   assert.deepEqual(noteRequests.map(row=>row.operation),['read','save','read']);
   console.log('Profile note request bodies',JSON.stringify(noteRequests));
   console.log('DM sidebar and full profile reused their shared details lookup');
