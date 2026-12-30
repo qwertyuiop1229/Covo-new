@@ -39,13 +39,25 @@ namespace Covo {
             try{Stage(true,(n,l)=>corrupt,log);throw new Exception("signature");}catch(InvalidDataException){}
             try{Stage(true,(n,l)=>n.EndsWith(".release")?feed(n,l):new byte[1],log);throw new Exception("short");}catch(InvalidDataException){}
             Check(!File.Exists(Pending)&&Active()==old,"rejected");
+            Environment.SetEnvironmentVariable("COVO_NO_SPACE","1");
+            try{Stage(true,feed,log);throw new Exception("space check");}catch(IOException ex){Check(ex.Message=="space","space");}
+            finally{Environment.SetEnvironmentVariable("COVO_NO_SPACE",null);}
+            Check(Active()==old&&!File.Exists(Pending),"disk pressure");
             calls=0;
             Check(Stage(false,feed,log)&&Active()==old&&calls==2,"stage");
             Check(!Stage(false,feed,log)&&calls==2,"cache");
             File.WriteAllText(Payload(Installed(Pending).Hash),"bad");
             try{ApplyPending();throw new Exception("corrupt");}catch(InvalidDataException){}
             Check(Active()==old&&Stage(true,feed,log),"retry");
+            foreach(var cut in new[]{"previous","trial","active"}){
+                var start=new ProcessStartInfo(Launcher,"--finish"){UseShellExecute=false,CreateNoWindow=true};
+                start.EnvironmentVariables["COVO_INTERRUPT_AT"]=cut;
+                using(var p=Process.Start(start))Check(p.WaitForExit(15000)&&p.ExitCode==73,"cut "+cut);
+                Check((Active()==old)==(cut!="active")&&File.Exists(Pending),"atomic switch "+cut);
+            }
             RunInstalled("--finish");
+            Check(File.ReadAllText(Previous)==Path.GetFileName(Path.GetDirectoryName(old)),"rollback target survived");
+            Console.WriteLine("Simulated low space, termination before/after atomic switch and resume passed");
             Check(Active()!=old&&!File.Exists(Pending)&&Installed(Pointer).Number.ToString()=="0.1.1","apply");
             Check(!Stage(true,feed,log),"unchanged");
             try{Install(0,log);throw new Exception("downgrade");}catch(InvalidDataException){}

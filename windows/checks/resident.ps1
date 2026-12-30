@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Exe)
+param([Parameter(Mandatory=$true)][string]$Exe,[ValidateRange(0,1100)][int]$SoakSeconds=0)
 $ErrorActionPreference = 'Stop'
 $Exe = (Resolve-Path -LiteralPath $Exe).Path
 if (Get-Process -Name 'covo-desktop' -ErrorAction SilentlyContinue) {throw 'Close the existing test app first.'}
@@ -7,8 +7,19 @@ function Get-CovoStartupValue {
     (Get-ItemProperty -LiteralPath $run -Name CovoDesktop -ErrorAction SilentlyContinue).CovoDesktop
 }
 $before = Get-CovoStartupValue
+if($SoakSeconds){$env:COVO_TEST_SOAK='1'}
 $first = Start-Process -FilePath $Exe -ArgumentList '--verify-resident' -WindowStyle Hidden -PassThru
 Start-Sleep -Seconds 4
+if($SoakSeconds){
+    Remove-Item Env:\COVO_TEST_SOAK
+    $first.Refresh()
+    $cpu=$first.TotalProcessorTime
+    $memory=$first.PrivateMemorySize64
+    Start-Sleep -Seconds $SoakSeconds
+    $first.Refresh()
+    if($first.HasExited){throw 'Tray process ended during soak'}
+    Write-Output "Native host after $SoakSeconds s: CPU delta $(($first.TotalProcessorTime-$cpu).TotalMilliseconds) ms, private $memory -> $($first.PrivateMemorySize64) B (WebView subprocesses excluded)"
+}
 if ($first.HasExited) {throw "No resident process $($first.ExitCode)"}
 $notice = Start-Process -FilePath $Exe -ArgumentList 'covo://notice/CovoTest12345678' -WindowStyle Hidden -PassThru
 if (!$notice.WaitForExit(8000) -or $notice.ExitCode -ne 0) {throw "Protocol instance $($notice.ExitCode)"}

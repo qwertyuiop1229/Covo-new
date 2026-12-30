@@ -74,6 +74,10 @@ fn main() {
     let mut builder = tauri::Builder::default().manage(pairing::Pending::default());
     if !check {
         builder = builder.plugin(tauri_plugin_single_instance::init(move |app, args, _| {
+            if args.get(1).map(String::as_str) == Some("--restart-update") {
+                update::restart(app);
+                return;
+            }
             if args.iter().any(|s| s == "--verify-resident") {
                 if verify_tray {
                     if pairing::verify_notice(app) {
@@ -173,7 +177,12 @@ fn main() {
                 view = view.data_directory(dir);
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_secs(35));
+                    let timeout = if verify_tray && std::env::var_os("COVO_TEST_SOAK").is_some() {
+                        1200
+                    } else {
+                        35
+                    };
+                    std::thread::sleep(std::time::Duration::from_secs(timeout));
                     handle.exit(2)
                 });
             }

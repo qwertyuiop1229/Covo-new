@@ -1,0 +1,21 @@
+$ErrorActionPreference='Stop'
+$tools=Join-Path $env:LOCALAPPDATA 'Covo-dev-tools'
+$env:CARGO_TARGET_DIR=Join-Path $tools 'windows54-target'
+$lab=Join-Path $tools 'windows54-setup/lab'
+$dest=Join-Path $tools ('windows54-platform-'+[Guid]::NewGuid().ToString('N'))
+Push-Location (Join-Path $PSScriptRoot '../app')
+try{
+    $rows=& cargo test --locked --release --no-run --message-format=json
+    if($LASTEXITCODE){throw 'Test compilation failed'}
+    $checks=@($rows|ForEach-Object{$_|ConvertFrom-Json}|Where-Object {$_.executable -and $_.profile.test -and $_.target.name -eq 'covo-desktop'})
+    if($checks.Count -ne 1){throw 'Missing native test program'}
+    [IO.Directory]::CreateDirectory($dest)|Out-Null
+    Copy-Item -LiteralPath $checks[0].executable -Destination "$dest\CovoChecks.exe"
+    Copy-Item -LiteralPath "$env:CARGO_TARGET_DIR\release\covo-desktop.exe" -Destination $dest
+    foreach($file in 'resident.ps1','notice-history.ps1','platform.ps1'){Copy-Item -LiteralPath "$PSScriptRoot\$file" -Destination $dest}
+    foreach($file in 'CovoSetup.exe','0.1.1.release','0.1.2.release','0.1.1.gz','0.1.2.gz','manager-test.exe'){Copy-Item -LiteralPath "$lab\$file" -Destination $dest}
+    $items=Get-ChildItem -LiteralPath $dest -File
+    $items|ForEach-Object{(Get-FileHash -LiteralPath $_.FullName).Hash+' '+$_.Name}|Set-Content -LiteralPath "$dest\files.sha256" -Encoding ASCII
+    Compress-Archive -Path "$dest\*" -DestinationPath "$dest.zip"
+    Write-Output $dest
+}finally{Pop-Location}

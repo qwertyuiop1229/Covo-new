@@ -30,7 +30,7 @@ namespace Covo {
             }
         }
         static string Reason(Exception e){
-            if(e.Message=="running")return "トレイの Covo を右クリックし、「終了」を選んでからやり直してください。";
+            if(e.Message=="running")return "トレイから Covo を終了してください。応答しない場合は未保存の入力に注意し、タスク マネージャーで終了して再試行してください。";
             if(e.Message=="busy")return "別のインストールまたは更新が完了してからお試しください。";
             if(e.Message=="space")return "ドライブの空き容量を確認してください。";
             if(e.Message=="occupied")return "他のアプリが同じ登録先を使用しています。設定は変更していません。";

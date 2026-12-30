@@ -1,3 +1,4 @@
+param([switch]$Reserve)
 $ErrorActionPreference='Stop'
 $dir=Join-Path $env:LOCALAPPDATA 'Covo-dev-tools/windows54-setup/package'
 $installer=Join-Path $dir 'CovoSetup.exe'
@@ -20,7 +21,7 @@ $lines=$raw.Split([char]10)
 $version=(Get-Content (Join-Path $PSScriptRoot '../app/tauri.conf.json') -Raw|ConvertFrom-Json).version
 if($lines[2] -ne $version -or $assembly.GetName().Version.ToString(3) -ne $version){throw 'version mismatch'}
 $keys=Get-Content (Join-Path $PSScriptRoot '../setup/update-public.txt')
-$key=[Security.Cryptography.CngKey]::Import([Convert]::FromBase64String($keys[0]),[Security.Cryptography.CngKeyBlobFormat]::GenericPublicBlob)
+$key=[Security.Cryptography.CngKey]::Import([Convert]::FromBase64String($keys[[int]$Reserve.IsPresent]),[Security.Cryptography.CngKeyBlobFormat]::GenericPublicBlob)
 $rsa=[Security.Cryptography.RSACng]::new($key)
 try{
     if(!$rsa.VerifyData([Text.Encoding]::ASCII.GetBytes($raw.Substring($raw.IndexOf([char]10)+1)),[Convert]::FromBase64String($lines[0]),[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pss)){throw 'signature mismatch'}

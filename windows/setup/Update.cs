@@ -77,6 +77,17 @@ namespace Covo {
                 using(var input=response.GetResponseStream())return Limited(input,limit);
             }
         }
+        static long Space(){
+#if LAB
+            if(Environment.GetEnvironmentVariable("COVO_NO_SPACE")=="1")return 0;
+#endif
+            return new DriveInfo(Path.GetPathRoot(Root)).AvailableFreeSpace;
+        }
+        static void Checkpoint(string step){
+#if LAB
+            if(Environment.GetEnvironmentVariable("COVO_INTERRUPT_AT")==step)Environment.Exit(73);
+#endif
+        }
         static bool Stage(bool manual,Func<string,int,byte[]> fetch,Action<string,int> progress){
             if(!Supported())throw new InvalidOperationException();
             if(!manual&&(Policy()==2||File.Exists(Stamp)&&DateTime.UtcNow-File.GetLastWriteTimeUtc(Stamp)<TimeSpan.FromHours(12)))return false;
@@ -95,7 +106,7 @@ namespace Covo {
                     }
                     if(next.Number>current.Number){
                         if(next.Hash==current.Hash)throw new InvalidDataException();
-                        if(new DriveInfo(Path.GetPathRoot(Root)).AvailableFreeSpace<next.Size*4L+8388608L)throw new IOException("space");
+                        if(Space()<next.Size*4L+8388608L)throw new IOException("space");
                         var target=Payload(next.Hash);
                         var prefix="download/windows-v"+next.Number+"/";
                         progress("ダウンロード中",30);
@@ -105,7 +116,11 @@ namespace Covo {
                         progress("署名とファイルを確認中",75);
                         Exclusive(()=>{
                             if(Installed(Pointer).Number>=next.Number)return;
-                            if(File.Exists(Pending)&&Installed(Pending).Number>next.Number)throw new InvalidDataException();
+                            if(File.Exists(Pending)){
+                                Package prior=null;
+                                try{prior=Installed(Pending);}catch(InvalidDataException){}catch(FileNotFoundException){}
+                                if(prior!=null&&prior.Number>next.Number)throw new InvalidDataException();
+                            }
                             EnsureFolder(Path.GetDirectoryName(target));
                             if(bytes!=null)Atomic(target,bytes);
                             if(shell!=null)Atomic(Manager(next.Hash),shell);
@@ -114,7 +129,7 @@ namespace Covo {
                             ready=true;
                         });
                     }
-                    Atomic(Stamp,new byte[0]);
+                    Exclusive(()=>{if(File.Exists(Pointer))Atomic(Stamp,new byte[0]);});
                     return ready;
                 }finally{guard.ReleaseMutex();}
             }
@@ -124,7 +139,7 @@ namespace Covo {
             if(!File.Exists(Pending)||Running())return;
             var next=Installed(Pending);
             var current=Installed(Pointer);
-            if(next.Hash==current.Hash){File.Delete(Pending);return;}
+            if(next.Hash==current.Hash){Write(Remove,"DisplayVersion",current.Number.ToString());File.Delete(Pending);return;}
             if(Rejected(next)||next.Number<=current.Number||Digest(File.ReadAllBytes(Payload(next.Hash)))!=next.Hash)throw new InvalidDataException();
             if(Digest(File.ReadAllBytes(Launcher))!=next.Shell){
                 var bytes=File.ReadAllBytes(Manager(next.Hash));
@@ -132,10 +147,32 @@ namespace Covo {
                 // The stable launcher selects this verified manager through the same atomic pointer.
             }
             if(!Rejected(current)&&(!File.Exists(Trial)||File.ReadAllText(Trial)!=current.Hash))Atomic(Previous,Encoding.ASCII.GetBytes(current.Hash));
+            Checkpoint("previous");
             Atomic(Trial,Encoding.ASCII.GetBytes(next.Hash));
+            Checkpoint("trial");
             Atomic(Pointer,Encoding.ASCII.GetBytes(next.Hash));
+            Checkpoint("active");
             File.Delete(Pending);
             Write(Remove,"DisplayVersion",next.Number.ToString());
+        }
+        static async void RestartNow(){
+            try{
+                ui.Progress("更新の準備中",15);
+                await Task.Run(()=>{
+                    if(Running())Start(Active(),"--restart-update");
+                    for(int i=0;i<100&&Running();i++)System.Threading.Thread.Sleep(100);
+                    if(Running())throw new IOException("running");
+                    for(int i=0;;i++){
+                        try{Exclusive(ApplyPending);break;}
+                        catch(IOException ex){if(ex.Message!="busy"||i>=30)throw;System.Threading.Thread.Sleep(100);}
+                    }
+                    Active();
+                });
+                Start(Launcher,"");
+                ui.Close();
+            }catch(Exception e){
+                ui.Page("更新を完了できませんでした",Reason(e),"再試行",RestartNow);
+            }
         }
         static async void CheckNow(){
             try{
@@ -145,7 +182,8 @@ namespace Covo {
                 bool ready=await Task.Run(()=>Stage(true,Download,ui.Progress));
                 if(ready||File.Exists(Pending)){
                     Exclusive(ApplyPending);
-                    ui.Page("更新の準備ができました",Running()?"トレイから Covo を終了すると更新されます。":"次の起動から新しいバージョンを使えます。","閉じる",()=>ui.Close(),-1,null);
+                    if(Running())ui.Page("更新の準備ができました","送信中の操作や未保存の入力を確認してください。\n後で更新する場合は、トレイから終了したときに適用します。","再起動して更新",RestartNow,-1,"後で");
+                    else ui.Page("更新しました","新しいバージョンを起動できます。","Covo を開く",RestartNow,-1,"閉じる");
                 }else{
                     Active();
                     ui.Page("最新のバージョンです","Windows 版 "+Installed(Pointer).Number,"閉じる",()=>ui.Close(),-1,null);

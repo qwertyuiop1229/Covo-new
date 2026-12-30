@@ -84,6 +84,11 @@ pub fn check(app: AppHandle) {
         });
     }
 }
+pub fn restart(app: &AppHandle) {
+    if pending(false) {
+        app.exit(0);
+    }
+}
 pub fn finish() {
     if pending(false) {
         if let Some(path) = launcher() {

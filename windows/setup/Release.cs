@@ -22,16 +22,21 @@ internal static class Release {
         var version=args[2];
         if(!Regex.IsMatch(version,@"\A\d+\.\d+\.\d+\z"))throw new InvalidDataException();
         bool init=args[0]=="initialize",lab=args[0].StartsWith("lab");
-        if(!init&&!lab&&args[0]!="sign")throw new ArgumentException();
+        bool reserve=args[0]=="reserve";
+        if(!init&&!lab&&!reserve&&args[0]!="sign")throw new ArgumentException();
         var anchors=args[3];
-        using(var key=lab?Open("Covo.Update.Test.1",true):Open("Covo.Update.Primary.1",init))
-        using(var other=lab?Open("Covo.Update.Test.2",true):Open("Covo.Update.Reserve.1",init))
+        using(var key=lab?Open("Covo.Update.Test.1",true):Open(reserve?"Covo.Update.Reserve.1":"Covo.Update.Primary.1",init))
+        using(var other=lab?Open("Covo.Update.Test.2",true):init?Open("Covo.Update.Reserve.1",true):null)
         using(var rsa=new RSACng(key))
-        using(var backup=new RSACng(other)){
-            var pub=Convert.ToBase64String(rsa.Key.Export(CngKeyBlobFormat.GenericPublicBlob))+"\n"+
-                Convert.ToBase64String(backup.Key.Export(CngKeyBlobFormat.GenericPublicBlob))+"\n";
-            if(init&&!File.Exists(anchors)||lab)File.WriteAllText(anchors,pub,Encoding.ASCII);
-            if(File.ReadAllText(anchors).Replace("\r","")!=pub)throw new CryptographicException("Public key mismatch");
+        using(var backup=other==null?null:new RSACng(other)){
+            var pub=Convert.ToBase64String(rsa.Key.Export(CngKeyBlobFormat.GenericPublicBlob));
+            if(backup!=null){
+                string pair=pub+"\n"+Convert.ToBase64String(backup.Key.Export(CngKeyBlobFormat.GenericPublicBlob))+"\n";
+                if((init&&!File.Exists(anchors))||args[0]=="lab-init")File.WriteAllText(anchors,pair,Encoding.ASCII);
+                if(File.ReadAllText(anchors).Replace("\r","")!=pair)throw new CryptographicException("Public key mismatch");
+            }
+            var keys=File.ReadAllLines(anchors);
+            if(keys.Length!=2||keys[reserve?1:0]!=pub)throw new CryptographicException("Wrong signing key");
             if(init||args[0]=="lab-init")return;
             string packed=Path.Combine(dir,"app.gz");
             string binary=args[4];
@@ -56,7 +61,8 @@ internal static class Release {
                 string data=String.Join("\n",new[]{"covo.windows.x64.v1",target,floor,
                     new FileInfo(packed).Length.ToString(),Hash(packed),Hash(source), "1",Hash(manager)});
                 byte[] message=Encoding.ASCII.GetBytes(data);
-                var signature=rsa.SignData(message,HashAlgorithmName.SHA256,RSASignaturePadding.Pss);
+                var signer=lab&&target=="0.1.2"?backup:rsa;
+                var signature=signer.SignData(message,HashAlgorithmName.SHA256,RSASignaturePadding.Pss);
                 File.WriteAllText(Path.Combine(dir,target==version?"windows.release":target+".release"),Convert.ToBase64String(signature)+"\n"+data,Encoding.ASCII);
             }
         }

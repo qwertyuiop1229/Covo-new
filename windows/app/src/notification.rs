@@ -376,6 +376,7 @@ mod tests {
             assert!(before.contains(&tag));
             before.retain(|t| t != &tag);
             before.sort();
+            let started = std::time::Instant::now();
             remove_tag(app, &tag)?;
             for _ in 0..50 {
                 if !tags(app)?.contains(&tag) {
@@ -386,6 +387,11 @@ mod tests {
             let mut after = tags(app)?;
             after.sort();
             assert_eq!(before, after);
+            println!(
+                "History item {i} removed in {:?}, {} remaining",
+                started.elapsed(),
+                after.len()
+            );
         }
         Ok(())
     }

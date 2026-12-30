@@ -1,4 +1,4 @@
-param([switch]$Lab)
+param([switch]$Lab,[switch]$Reserve)
 $ErrorActionPreference='Stop'
 $compiler=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $workspace=(Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
@@ -24,7 +24,7 @@ $common=@('/nologo','/codepage:65001','/platform:x64','/optimize+','/warnaserror
 & $compiler /nologo /platform:x64 /warnaserror+ "/out:$dir\Release.exe" "$PSScriptRoot\Release.cs"
 if($LASTEXITCODE){throw 'Release compiler'}
 $anchors="$PSScriptRoot\update-public.txt"
-$action='sign'
+$action=if($Reserve){'reserve'}else{'sign'}
 if($Lab){
  $anchors="$dir\test-public.txt"
  $action='lab'
