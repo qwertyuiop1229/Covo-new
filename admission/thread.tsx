@@ -1,4 +1,6 @@
 import {dayLabel,messageDay,messageTime,useSwipeReply,useThreadDay} from './thread-gestures';
+import {useLocalChatDraft} from '../src/hooks/useLocalChatDraft';
+import {nextChatDraftNamespace} from '../src/utils/localChatState';
 import {CornerUpLeft,Sticker} from 'lucide-react';
 import {releaseAsset} from '../src/utils/appRelease';
 import {LegacyHistoryView,type LegacyHistorySource} from '../full-app/legacy-history-view';
@@ -394,19 +396,30 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
   window.addEventListener('next-signal',show);
   return ()=>{for(const p of people.values())clearTimeout(p.timer);window.removeEventListener('next-signal',show)};
  },[m.room,m.uid]);
- const [draft,setDraft]=useState(''),[reply,answer]=useState<string>(),[busy,setBusy]=useState(false),[notice,warn]=useState('');
- useEffect(()=>{
-  if(m.send)window.dispatchEvent(new CustomEvent('next-input',{detail:{room:m.room,uid:m.uid,cancel:!draft}}));
- },[draft,m.uid,m.room,!!m.send]);
+ const [draft,setDraft,draftStorageFailed,beginDraftSend,draftLoading]=useLocalChatDraft(nextChatDraftNamespace,m.uid,m.room,!!m.send&&!m.locked);
+ const [reply,answer]=useState<string>(),[busy,setBusy]=useState(false),[notice,warn]=useState('');
+ const signalDraftInput=(cancel:boolean)=>window.dispatchEvent(new CustomEvent('next-input',{detail:{room:m.room,uid:m.uid,cancel}}));
+ const editDraft=(value:string)=>{
+  if(value===draft)return;
+  setDraft(value);
+  if(m.send)signalDraftInput(!value.trim());
+ };
  useEffect(()=>()=>{window.dispatchEvent(new CustomEvent('next-input',{detail:{room:m.room,uid:m.uid,cancel:true}}))},[m.uid,m.room]);
  const [attachmentStatus,setAttachmentStatus]=useState(''),[attachmentNotice,setAttachmentNotice]=useState(''),[attachmentError,setAttachmentError]=useState('');
  const [sticker,setSticker]=useState<string>();
  const [outgoing,setOutgoing]=useState<Row[]>([]);
  const [failed,setFailed]=useState<{id:string,body:string,reply?:string,stamp:boolean}[]>([]);
+ const submittedDrafts=useRef(new Map<string,()=>void>());
  useEffect(()=>{
   if(!failed.length)return;
   const delivered=new Set(m.rows.map(row=>row.id));
-  if(failed.some(item=>delivered.has(item.id)))setFailed(items=>items.filter(item=>!delivered.has(item.id)));
+  if(failed.some(item=>delivered.has(item.id))){
+   for(const item of failed)if(delivered.has(item.id)){
+    submittedDrafts.current.get(item.id)?.();
+    submittedDrafts.current.delete(item.id);
+   }
+   setFailed(items=>items.filter(item=>!delivered.has(item.id)));
+  }
  },[m.rows,failed]);
  const firstFailed=failed[0];
  const [retracted,setRetracted]=useState<Set<string>>(new Set());
@@ -484,16 +497,18 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
    await work();
   });
  };
- function sendText(body:string,parent?:Row,stamp=false){
+ function sendText(body:string,parent?:Row,stamp=false,onSent?:()=>void){
   if(!m.send||!body)return;
   const send=m.send,id=crypto.randomUUID();
+  if(onSent)submittedDrafts.current.set(id,onSent);
   setOutgoing(current=>[...current,{id,body,reply:parent?.id,pending:true,seq:0,mine:true,name:m.selfName??'自分',read:[],likes:[]}]);
   const payload=m.direct&&parent?encodeSecureMessageAction({type:'reply',target:parent.id,text:body}):body;
   enqueue(async()=>{
    let ok=false;
    try{ok=await send(payload,[],parent?.id,id)===true}catch{}
    setOutgoing(current=>current.filter(row=>row.id!==id));
-   if(!ok){
+   if(ok){onSent?.();submittedDrafts.current.delete(id)}
+   else{
     if(abort.current.signal.aborted)sendFailed();
     else setFailed(items=>[...items,{id,body,reply:parent?.id,stamp}]);
    }
@@ -531,10 +546,11 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
   if(!m.send||hold.current||m.locked||reply&&!target)return;
   const send=m.send,body=draft.trim(),selected=sticker;
   if(!body&&!files.length&&!selected&&!m.waiting)return;
-  warn('');setDraft('');answer(undefined);setSticker(undefined);
+  const clearSentDraft=beginDraftSend();
+  warn('');signalDraftInput(true);answer(undefined);setSticker(undefined);
   if(!matchMedia('(any-pointer: coarse)').matches)focusChatComposer(input.current);
   if(!files.length&&!m.waiting){
-   sendText(body,target);
+   sendText(body,target,false,clearSentDraft);
    if(selected)sendText(selected,body?undefined:target,true);
    return;
   }
@@ -563,6 +579,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
      attachmentDraft.clear(result!=='pending');prepared.current.clear();
     }
     if(result===true){
+     clearSentDraft();
      if(usedOriginal)setAttachmentNotice(attachmentOriginalNotice);
      if(selected)sendText(selected,undefined,true);
     }else{
@@ -586,7 +603,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
   setRetracted(current=>{const next=new Set(current);next.delete(r.id);return next});
   if(!ok)warn('送信を取り消せませんでした。');
  }
- const disabled=busy||m.locked;
+ const disabled=busy||m.locked||draftLoading;
  const canAttach=!!m.send&&!disabled&&!m.waiting;
  const [fileDrag,setFileDrag]=useState(false);
  const fileDragDepth=useRef(0);
@@ -793,19 +810,25 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
      if(firstFailed.stamp)setSticker(firstFailed.body);
      else setDraft(firstFailed.body);
      answer(firstFailed.reply);
+     submittedDrafts.current.delete(firstFailed.id);
      setFailed(items=>items.slice(1));
      focusChatComposer(input.current);
     }}>入力欄に戻す</button>
-   <button type="button" className="covo-secondary" onClick={()=>setFailed(items=>items.slice(1))}>破棄</button>
+   <button type="button" className="covo-secondary" onClick={()=>{
+    submittedDrafts.current.get(firstFailed.id)?.();
+    submittedDrafts.current.delete(firstFailed.id);
+    setFailed(items=>items.slice(1));
+   }}>破棄</button>
   </div>}
+  {m.send&&draftStorageFailed&&<p role="status" className="covo-feedback">下書きをこの端末に保存できません。入力中の文章を確認してください。</p>}
   {m.send&&<form className="relative covo-composer mx-4 my-4 flex flex-wrap items-end gap-1 sm:mx-6" onSubmit={e=>{e.preventDefault();void submit()}}>
    {reply&&<SecureReplyDraft name={target?.name} cancel={()=>answer(undefined)}/>}
    {stickerDraft()}
    {waitingAttachmentDraft()}
    <AttachmentBatchDraft draft={batch} disabled={disabled}/>
    <AttachmentBatchPicker draft={batch} disabled={disabled||m.waiting}/>
-   <EmojiComposer expressionScope={scope} ref={input} setValue={setDraft} rows={1} enterKeyHint={prefs.appSettings.enterToSend?"send":"enter"} aria-label={m.direct?'メッセージ':'一般のメッセージ'} className="covo-field covo-message-input min-w-0 flex-1" maxLength={reply||files.length?1900:2000}
-    onKeyDown={e=>submitOnComposerEnter(e,prefs.appSettings.enterToSend||!!sticker)} value={draft} onChange={e=>setDraft(e.target.value)} disabled={disabled} placeholder={destination ? `${destination} にメッセージ` : 'メッセージを入力'}/>
+   <EmojiComposer expressionScope={scope} ref={input} setValue={editDraft} rows={1} enterKeyHint={prefs.appSettings.enterToSend?"send":"enter"} aria-label={m.direct?'メッセージ':'一般のメッセージ'} className="covo-field covo-message-input min-w-0 flex-1" maxLength={reply||files.length?1900:2000}
+    onKeyDown={e=>submitOnComposerEnter(e,prefs.appSettings.enterToSend||!!sticker)} value={draft} onChange={e=>editDraft(e.target.value)} disabled={disabled} placeholder={destination ? `${destination} にメッセージ` : 'メッセージを入力'}/>
    <ChatEmojiPicker expressionScope={scope} disabled={disabled} onSticker={chooseSticker} selectedSticker={sticker??null} onEmoji={value=>!!input.current&&insertChatEmoji(input.current,value)}/>
    <button type="submit" className="covo-primary covo-send" aria-label="送信" disabled={disabled||(!files.length&&!draft.trim()&&!sticker&&!m.waiting)||!!reply&&!target}><SendHorizontal size={19} fill="currentColor" aria-hidden="true"/></button>
   </form>}

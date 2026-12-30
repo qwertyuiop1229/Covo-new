@@ -247,6 +247,8 @@
  .covo-thread-surface > .covo-view { padding-bottom:calc(max(0px,var(--covo-safe-bottom) - 18px) / var(--covo-ui-zoom, 1)); }
  .covo-wide-navigation > .covo-desktop-userdock { bottom:calc(max(4px, var(--covo-bottom-bar-offset) + var(--covo-bottom-adjust, 0px)) + max(0px,var(--covo-safe-bottom) - 18px) / var(--covo-ui-zoom, 1)); }
 }
+.covo-name-with-draft { display:flex; align-items:center; min-width:0; gap:5px; }
+.covo-draft-marker { display:inline-flex; flex:none; color:var(--dc-text-secondary); opacity:.8; }
 .covo-dm-avatar {
   display:grid; place-items:center; width:40px; height:40px; flex:none;
   margin-inline-start:4px; border-radius:9px; cursor:pointer;

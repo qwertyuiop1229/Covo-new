@@ -7,6 +7,7 @@ import {useUnread,withUnread} from './unread';
 import * as mentions from './mentions';
 import {extractInviteCode} from '../src/utils/covoModel';
 import {ForumView} from './forum';
+import {ChatDraftRoomsProvider} from '../src/components/ChatDraftRooms';
 import {nextAction} from './actions';
 import {PushOffer} from './push-offer';
 import {useState} from 'react';
@@ -23,7 +24,7 @@ import {hydrate} from './directory';
 export const Session=createContext<Props|null>(null);
 export function directory(...args:[HTMLElement,string,Props['perform'],HTMLElement,Props['presence']?]){
  const [box,uid,perform,hint,presence]=args;
- return mountDirectory(box,uid,perform,hint,presence,p=><Session.Provider value={p}><App key={p.uid} preview serverDirectory={p.serverDirectory} pushOffer={<PushOffer key={p.uid} uid={p.uid}/>} FullProfile={FullProfile} ProfileMenu={ProfileMenu}/></Session.Provider>);
+ return mountDirectory(box,uid,perform,hint,presence,p=><Session.Provider value={p}><ChatDraftRoomsProvider key={p.uid} uid={p.uid}><App key={p.uid} preview serverDirectory={p.serverDirectory} pushOffer={<PushOffer key={p.uid} uid={p.uid}/>} FullProfile={FullProfile} ProfileMenu={ProfileMenu}/></ChatDraftRoomsProvider></Session.Provider>);
 }
 export function ChatArea({onOpenMobileMenu,state,dispatch,onSelectProfilePopout}:{onOpenMobileMenu?:()=>void,state:Parameters<typeof MemberList>[0]['state'],dispatch:(a:CovoAction)=>void,onSelectProfilePopout:(uid:string,rect:DOMRect)=>void}){
  const [compactList,setList]=useState(false);

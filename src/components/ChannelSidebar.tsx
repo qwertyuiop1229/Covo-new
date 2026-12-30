@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useContext } from 'react';
 import {
   ArrowRight,
   Search,
@@ -23,10 +23,12 @@ import {
   HeadphoneOff,
   Trash2,
   Tag,
+  PencilLine,
 } from 'lucide-react';
 import type { CovoAction, CovoState } from '../state/covoReducer';
 import type { Channel } from '../types/covo';
 import { canOpenServerChannel, hasServerPermission } from '../utils/covoModel';
+import { ChatDraftRooms } from './ChatDraftRooms';
 import { AvatarWithStatus } from './AvatarWithStatus';
 import { Tooltip } from './Tooltip';
 import { AnimatedPresence } from './AnimatedPresence';
@@ -41,6 +43,10 @@ interface ChannelSidebarProps {
   visibleThreads?: CovoState['dmThreads'];
   compact?: boolean;
   onReturn?: () => void;
+}
+
+function DraftMarker() {
+  return <span className="covo-draft-marker" role="img" aria-label="下書きあり" title="下書きあり"><PencilLine size={13} aria-hidden="true" /></span>;
 }
 
 const ChannelIcon: React.FC<{ channel: Channel; active: boolean }> = ({ channel, active }) => {
@@ -65,6 +71,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
   compact = false,
   onReturn,
 }) => {
+  const drafts = useContext(ChatDraftRooms);
   const [serverMenuOpen, setServerMenuOpen] = useState(false);
   const [resizing, setResizing] = useState(false);
   const drag = useRef<{ pointer: number; x: number; width: number } | null>(null);
@@ -204,8 +211,9 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                     className="covo-directory-row flex-1 min-w-0 flex items-center gap-2.5 px-2 py-1.5 text-left cursor-pointer"
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="covo-dm-name text-[14px] font-medium truncate leading-tight">
-                        {user.displayName}
+                      <div className="covo-dm-name covo-name-with-draft text-[14px] font-medium leading-tight">
+                        <span className="truncate">{user.displayName}</span>
+                        {drafts?.has(thread.id) && <DraftMarker />}
                       </div>
                       {(details || status) && (
                         <div className="covo-dm-description text-[11px] text-[var(--dc-text-muted)] truncate leading-tight">
@@ -583,12 +591,15 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                                     {!allowed ? <Lock size={15} className="shrink-0 opacity-65" aria-label="ロール限定" />
                                       : ch.parentId ? <MessageSquare size={15} className="ml-3 shrink-0" aria-label="スレッド" />
                                       : <ChannelIcon channel={ch} active={isSelected} />}
-                                    <span
-                                      className={`text-[14px] truncate ${
-                                        state.appSettings.unreadBadge && ch.unread && !isMuted ? 'font-semibold' : 'font-medium'
-                                      } ${isMuted ? 'opacity-50' : ''}`}
-                                    >
-                                      {ch.name}
+                                    <span className="covo-name-with-draft">
+                                      <span
+                                        className={`text-[14px] truncate ${
+                                          state.appSettings.unreadBadge && ch.unread && !isMuted ? 'font-semibold' : 'font-medium'
+                                        } ${isMuted ? 'opacity-50' : ''}`}
+                                      >
+                                        {ch.name}
+                                      </span>
+                                      {allowed && drafts?.has(ch.id) && <DraftMarker />}
                                     </span>
                                   </button>
 

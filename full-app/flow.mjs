@@ -838,6 +838,24 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
  await g.getByRole('log').getByText('返信です',{exact:true}).waitFor();
  await click(g,'一覧に戻る');
  await g.locator('.covo-mobile-workspace .covo-dm-item .covo-directory-row').first().click();
+ if(liveTest){
+  const editor=g.getByLabel('メッセージ',{exact:true});
+  const draftMark=g.locator('.covo-mobile-workspace .covo-dm-item').getByRole('img',{name:'下書きあり'});
+  const value='入力途中のDM\n2行目  ';
+  await editor.fill(value);
+  await click(g,'一覧に戻る');
+  await draftMark.waitFor();
+  await g.reload();
+  await g.waitForFunction(text=>document.querySelector('[data-timeline]')?.shadowRoot?.querySelector('textarea.covo-message-input')?.value===text,value);
+  await click(g,'一覧に戻る');
+  await draftMark.waitFor();
+  await g.locator('.covo-mobile-workspace .covo-dm-item .covo-directory-row').first().click();
+  await editor.fill('');
+  await click(g,'一覧に戻る');
+  await draftMark.waitFor({state:'hidden'});
+  await g.locator('.covo-mobile-workspace .covo-dm-item .covo-directory-row').first().click();
+  console.log('DM draft survives navigation and reload, and the mobile draft mark clears');
+ }
  await Promise.all([send(mail,g,'同時送信A'),send(g,mail,'同時送信B')]);
  await g.context().setOffline(true);
  await mail.getByLabel('メッセージ',{exact:true}).fill('復帰後に確認');
@@ -1511,6 +1529,22 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await post(mail,'限定投稿');await see(g,'限定投稿');
  console.log('private delivered');
  await g.setViewportSize({width:1280,height:800});
+ if(liveTest){
+  const editor=g.getByLabel('グループメッセージ',{exact:true});
+  const row=g.locator('.covo-wide-navigation .covo-directory-row').filter({hasText:'部室'});
+  const draftMark=row.getByRole('img',{name:'下書きあり'});
+  const text='入力途中のチャンネル投稿';
+  await editor.fill(text);
+  await draftMark.waitFor();
+  await click(g,'一般');
+  await g.getByPlaceholder('一般 にメッセージ').waitFor();
+  assert.equal(await editor.inputValue(),'');
+  await row.getByText('部室',{exact:true}).click();
+  await g.waitForFunction(value=>document.querySelector('[data-timeline]')?.shadowRoot?.querySelector('textarea.covo-message-input')?.value===value,text);
+  await editor.fill('');
+  await draftMark.waitFor({state:'hidden'});
+  console.log('Channel drafts are isolated by room and marked in the sidebar');
+ }
  if(process.env.COVO_CHANNEL_SWITCH==='1'){
   const marker=g.getByRole('log').getByText('限定投稿',{exact:true});
   const general=async()=>{
