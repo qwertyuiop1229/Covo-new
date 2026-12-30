@@ -2,7 +2,8 @@
   if (window !== window.top || location.origin !== 'https://covo-talk.web.app') return;
   const invoke = (action) => window.__TAURI_INTERNALS__.invoke('desktop_window', {action});
   const notify = (event) => window.__TAURI_INTERNALS__.invoke('desktop_notice',{event});
-  Object.defineProperty(window,'__COVO_DESKTOP__',{value:Object.freeze({version:1,window:invoke,notify})});
+  const history = (remove=[]) => window.__TAURI_INTERNALS__.invoke('desktop_history',{remove});
+  Object.defineProperty(window,'__COVO_DESKTOP__',{value:Object.freeze({version:1,window:invoke,notify,history})});
   window.addEventListener('click',event=>{
     if(!event.isTrusted || event.defaultPrevented) return;
     const anchor=event.composedPath().find(el=>el instanceof HTMLAnchorElement);

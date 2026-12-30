@@ -1,6 +1,6 @@
 import {recordDmPost} from '../src/utils/recentDm.ts';
 import {pausedOperation} from '../src/types/serviceOperations.ts';
-import {desktopDelivery,desktopRouting} from './desktop-notices.mjs';
+import {desktopDelivery,desktopRouting,noticeLedger} from './desktop-notices.mjs';
 import {unpackReceiptFrame} from './channel-push.mjs';
 import {guildIconTag} from './guild-icons.mjs';
 import {retryFinish} from '../admission/retry-finish.ts';
@@ -1194,6 +1194,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    home?.cancelStartup?.();
    if(servers.active&&(e.message==='membership'||e.message==='access')){servers.clear();list.replaceChildren();chat.replaceChildren()}
    if(e.message==='access'){
+    if(desktop)clearNotices();
     accessDenied=true;servers.exit();delete panel.dataset.dmView;home?.hide();stop();
     admissionCard('chat-access','端末と利用権限の確認が必要です','この端末の登録や利用許可を確認してから再接続してください。');
     guilds=[];dirty=true;list.replaceChildren();chat.replaceChildren();current=roomShown=null;
@@ -1264,12 +1265,18 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   if(!row)return null;
   return {sender:row.name,title,text:row.body};
  }
- const routing=desktop?desktopRouting({uid,call,live:()=>live()&&!accessDenied&&user.auth.currentUser===user}):null;
+ const canNotify=()=>live()&&!accessDenied&&user.auth.currentUser===user;
+ const ledger=desktop?noticeLedger({local,host,call,live:canNotify}):null;
+ const routing=desktop?desktopRouting({uid,call,ledger,live:canNotify}):null;
+ const clearNotices=()=>{void ledger?.clear().catch(()=>{})};
+ const stopNoticeAuth=desktop?user.auth.onAuthStateChanged(next=>{
+  if(next?.uid!==uid)clearNotices();
+ }):null;
  const displayedDm=new Map();
  let failures=0,reconnect;
  async function watch(){
   const c=stream=new AbortController();
-  const deliver=desktop&&desktopDelivery({uid,host,current:activeRoom,remember:routing.remember,
+  const deliver=desktop&&desktopDelivery({uid,host,current:activeRoom,remember:ledger.remember,known:ledger.known,
    live:()=>live()&&stream===c&&!accessDenied,
    resolve:previewPost,
    report:detail=>window.dispatchEvent(new CustomEvent('covo-desktop-result',{detail}))
@@ -1297,7 +1304,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    let carry='';const decoder=new TextDecoder();
    for(;;){
     const {done,value}=await r.read();if(done)break;
-    if(!c.ready){c.ready=true;c.opened=Date.now();sentStatus=undefined;syncFocus()}
+    if(!c.ready){if(desktop)void ledger.reconcile().catch(()=>{});c.ready=true;c.opened=Date.now();sentStatus=undefined;syncFocus()}
     if(Date.now()-c.opened>=15000)failures=0;
     carry+=decoder.decode(value,{stream:true});
     const lines=carry.split('\n');carry=lines.pop();
@@ -1460,6 +1467,8 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  for(const type of activityEvents)window.addEventListener(type,activity,activityOptions);
  const dispose=()=>{
   routing?.dispose();
+  stopNoticeAuth?.();
+  if(desktop&&user.auth.currentUser?.uid!==uid)clearNotices();
   clearTimeout(receiptDeadline);
   if(window.covoThreadPolicy?.uid===uid&&window.covoThreadPolicy.received===policyReceived)delete window.covoThreadPolicy;
   clearTimeout(startupRestoreTimer);clearTimeout(presenceTimeout);for(const type of activityEvents)window.removeEventListener(type,activity,activityOptions);window.removeEventListener('focus',syncFocus);window.removeEventListener('blur',syncFocus);window.removeEventListener('next-notice',onNotice);window.removeEventListener('next-input',typing);unbind?.();home?.dispose();stop();observer.disconnect();document.removeEventListener('visibilitychange',visibility);window.removeEventListener('offline',stop);window.removeEventListener('online',online);window.removeEventListener('pagehide',stop);window.removeEventListener('pageshow',resume)};

@@ -134,6 +134,65 @@ fn valid_tag(tag: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
 }
 
+fn tags(app: &str) -> windows::core::Result<Vec<String>> {
+    let items = windows::UI::Notifications::ToastNotificationManager::History()?
+        .GetHistoryWithId(&app.into())?;
+    let mut tags = Vec::new();
+    for i in 0..items.Size()? {
+        let item = items.GetAt(i)?;
+        if item.Group()?.to_string() != "messages" {
+            continue;
+        }
+        let tag = item.Tag()?.to_string();
+        if valid_tag(&tag) {
+            tags.push(tag)
+        }
+    }
+    Ok(tags)
+}
+
+fn remove_tag(app: &str, tag: &str) -> windows::core::Result<()> {
+    windows::UI::Notifications::ToastNotificationManager::History()?.RemoveGroupedTagWithId(
+        &tag.into(),
+        &"messages".into(),
+        &app.into(),
+    )
+}
+
+#[tauri::command]
+pub fn desktop_history(
+    window: tauri::WebviewWindow,
+    remove: Vec<String>,
+) -> Result<Vec<String>, &'static str> {
+    if window.label() != "main"
+        || !crate::trusted(&window.url().map_err(|_| "origin")?)
+        || crate::smoke()
+    {
+        return Err("origin");
+    }
+    if remove.len() > 512 || remove.iter().any(|tag| !valid_tag(tag)) {
+        return Err("format");
+    }
+    let state = window.state::<ActiveToasts>();
+    if !remove.is_empty() {
+        let notifier =
+            windows::UI::Notifications::ToastNotificationManager::CreateToastNotifierWithId(
+                &APP_ID.into(),
+            )
+            .map_err(|_| "notifier")?;
+        let mut active = state.0.lock().unwrap_or_else(|e| e.into_inner());
+        for tag in &remove {
+            if let Some((_, toast)) = active.iter().find(|(key, _)| key == tag) {
+                let _ = notifier.Hide(toast);
+            }
+            remove_tag(APP_ID, tag).map_err(|_| "remove")?;
+            active.retain(|(key, _)| key != tag);
+        }
+    }
+    let present = tags(APP_ID).map_err(|_| "history")?;
+    Ok(present)
+}
+
 #[tauri::command]
 pub fn desktop_notice(
     window: tauri::WebviewWindow,
@@ -280,11 +339,29 @@ mod tests {
                     break;
                 }
             }
-            history.RemoveGroupedTagWithId(&tag.into(), &"messages".into(), &app.into())?;
+
+            assert!(tags(app)?.contains(&tag));
             let value = content.expect("notification missing in Windows history");
             assert_eq!(value.contains("Alice"), i <= 1);
             assert_eq!(value.contains("Club"), i <= 1);
             assert_eq!(value.contains("private"), i == 0);
+        }
+        for i in [1, 3, 0, 2] {
+            let tag = format!("CovoTest{:08}", i);
+            let mut before = tags(app)?;
+            assert!(before.contains(&tag));
+            before.retain(|t| t != &tag);
+            before.sort();
+            remove_tag(app, &tag)?;
+            for _ in 0..50 {
+                if !tags(app)?.contains(&tag) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(30));
+            }
+            let mut after = tags(app)?;
+            after.sort();
+            assert_eq!(before, after);
         }
         Ok(())
     }

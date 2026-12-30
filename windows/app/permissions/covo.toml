@@ -1,4 +1,4 @@
 [[permission]]
 identifier = "allow-covo-window"
 description = "Window controls and local notifications for the main Covo app"
-commands.allow = ["desktop_window", "desktop_notice"]
+commands.allow = ["desktop_window", "desktop_notice", "desktop_history"]

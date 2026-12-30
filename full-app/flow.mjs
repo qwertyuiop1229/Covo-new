@@ -849,7 +849,15 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
    if(window.top===window && ['127.0.0.1','localhost'].includes(location.hostname)){
     if(sessionStorage.getItem('test-web-only'))return;
     window.testNotices=[];
-    window.__COVO_DESKTOP__={version:1,window:async()=>true,notify:async data=>{
+    const historyKey='mock-native-notices';
+    const history=async(remove=[])=>{
+     const tags=JSON.parse(sessionStorage.getItem(historyKey)||'[]').filter(tag=>!remove.includes(tag));
+     sessionStorage.setItem(historyKey,JSON.stringify(tags));
+     return tags;
+    };
+    window.__COVO_DESKTOP__={version:1,window:async()=>true,history,notify:async data=>{
+     const tags=await history();
+     sessionStorage.setItem(historyKey,JSON.stringify([...new Set([...tags,data.tag])]));
      window.testNotices.push(data);
      return 'submitted';
     }};

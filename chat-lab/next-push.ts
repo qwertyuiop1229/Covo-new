@@ -21,21 +21,43 @@ const appAvailable = `NOT EXISTS(SELECT 1 FROM next_ops WHERE id=1 AND json_extr
     ELSE 1 END)`;
 
 export async function unread(db:any,room:string,seq:number,targets:string[],allowRead=false,desktop=false){
- const dm=room.startsWith('dm/');
+ const sql=unreadSql(room.startsWith('dm/'),allowRead,desktop);
+ return (await db.prepare(sql).bind(seq,room,JSON.stringify(targets)).all()).results;
+}
+function unreadSql(dm:boolean,allowRead:boolean,desktop:boolean,batch=false){
+ const seq=batch?"json_extract(q.value,'$.seq')":"?";
+ const target=batch?"a.room=json_extract(q.value,'$.room')":"a.room=? AND a.uid IN (SELECT value FROM json_each(?))";
  const session=desktop?',(SELECT cutoff FROM users WHERE uid=a.uid AND disabled=0) cutoff':'';
  const sql=dm?`SELECT a.uid,a.device,a.room server${desktop?',e.id,e.epoch,e.actor':''}${session} FROM access a
- JOIN events e ON e.room=a.room AND e.seq=? AND e.kind='post' AND e.wire<>'' AND e.actor<>a.uid
- WHERE a.room=? AND a.frozen=0 AND a.uid IN (SELECT value FROM json_each(?))
+ JOIN events e ON e.room=a.room AND e.seq=${seq} AND e.kind='post' AND e.wire<>'' AND e.actor<>a.uid
+ WHERE ${target} AND a.frozen=0
  AND NOT EXISTS(SELECT 1 FROM next_mutes m WHERE m.uid=a.uid AND m.room=a.room)
  ${allowRead?'':'AND NOT EXISTS(SELECT 1 FROM dm_seen d WHERE d.room=a.room AND d.uid=a.uid AND d.seq>=e.seq)'}`:
  `SELECT a.uid,a.device,coalesce(c.server,a.room) server${desktop?',e.id,e.epoch,k.uid actor,a.since':''}${session} FROM channel_roster a
- JOIN channel_posts e ON e.room=a.room AND e.seq=? AND e.body<>'' AND e.epoch>=a.since
+ JOIN channel_posts e ON e.room=a.room AND e.seq=${seq} AND e.body<>'' AND e.epoch>=a.since
  ${desktop?'JOIN channel_keys k ON k.device=e.device AND k.uid<>a.uid':''}
  LEFT JOIN team_channels c ON c.id=a.room
- WHERE ${desktop?'NOT EXISTS(SELECT 1 FROM blocks b WHERE (b.uid=a.uid AND b.peer=k.uid) OR (b.peer=a.uid AND b.uid=k.uid)) AND ':''}NOT EXISTS(SELECT 1 FROM next_mutes m WHERE m.uid=a.uid AND m.room IN (a.room,'server:'||coalesce(c.server,a.room))) AND a.room=? AND a.uid IN (SELECT value FROM json_each(?))
+ WHERE ${desktop?'NOT EXISTS(SELECT 1 FROM blocks b WHERE (b.uid=a.uid AND b.peer=k.uid) OR (b.peer=a.uid AND b.uid=k.uid)) AND ':''}NOT EXISTS(SELECT 1 FROM next_mutes m WHERE m.uid=a.uid AND m.room IN (a.room,'server:'||coalesce(c.server,a.room))) AND ${target}
  AND json_extract(e.boxes,'$."'||a.device||'"') IS NOT NULL
  ${allowRead?'':'AND NOT EXISTS(SELECT 1 FROM channel_seen d WHERE d.room=a.room AND d.uid=a.uid AND d.seq>=e.seq AND d.since<=e.epoch)'}`;
- return (await db.prepare(sql+' AND '+appAvailable).bind(seq,room,JSON.stringify(targets)).all()).results;
+ return sql+' AND '+appAvailable;
+}
+export async function desktopSnapshot(db:any,session:{uid:string;device:string;at:number},items:any[]){
+ if(!Array.isArray(items)||!items.length||items.length>64||items.some(i=>!i||typeof i.room!=='string'||i.room.length>256||
+  typeof i.id!=='string'||i.id.length>128||!Number.isSafeInteger(i.seq)||i.seq<=0||!Number.isSafeInteger(i.epoch)))return {};
+ const {uid,device,at}=session;
+ const branches=[true,false].filter(dm=>items.some(i=>i.room.startsWith('dm/')===dm)).map(dm=>{
+  const sql=unreadSql(dm,false,true,true);
+  return `SELECT q.key AS idx FROM json_each(?1) q WHERE EXISTS(
+    ${sql} AND a.uid=?2 AND a.device=?3 AND EXISTS(SELECT 1 FROM users WHERE uid=a.uid AND disabled=0 AND cutoff<?4) AND e.id=json_extract(q.value,'$.id')
+    AND e.epoch=json_extract(q.value,'$.epoch')
+    AND ${dm?'a.room':"coalesce(c.server,a.room)"}=json_extract(q.value,'$.server')
+    ${dm?'':"AND a.since=json_extract(q.value,'$.since')"}
+  )`;
+ });
+ const result=await db.prepare(branches.join(' UNION ALL ')+' ').bind(JSON.stringify(items),uid,device,at).all();
+ if(!Array.isArray(result.results)||!Number.isFinite(at))return {};
+ return {keep:result.results.map((row:{idx:number})=>row.idx)};
 }
 export async function desktopDestination(db:any,session:{uid:string;device:string;at:number},data:any){
  const {room,seq,id,epoch,server,since}=data;

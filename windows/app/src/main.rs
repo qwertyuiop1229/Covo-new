@@ -94,7 +94,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             desktop_window,
-            notification::desktop_notice
+            notification::desktop_notice,
+            notification::desktop_history
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

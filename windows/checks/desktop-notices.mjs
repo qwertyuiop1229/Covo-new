@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {desktopDelivery,desktopRouting,noticeTag} from '../../chat-lab/desktop-notices.mjs';
+import {desktopDelivery,desktopRouting,noticeTag,noticeLedger} from '../../chat-lab/desktop-notices.mjs';
 const saved=new Map();
 globalThis.localStorage={getItem:key=>saved.get(key)};
 const uid='user';
@@ -62,15 +62,16 @@ globalThis.window=new EventTarget();
 let active=true;
 const pending=[],opened=[];
 window.addEventListener('covo-desktop-destination',e=>opened.push(e.detail));
-const routing=desktopRouting({uid,live:()=>active,call:(op,{data})=>{
+const ledger=noticeLedger({});
+const routing=desktopRouting({uid,ledger,live:()=>active,call:(op,{data})=>{
  assert.equal(op,'push');
  assert.equal(data.op,'desktopDestination');
  return new Promise(resolve=>pending.push(resolve));
 }});
 const activate=key=>window.dispatchEvent(new CustomEvent('covo-native-activation',{detail:key}));
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
-routing.remember('one',fixture);
-routing.remember('two',{...fixture,room:'dm/1',id:'b'});
+await ledger.remember('one',fixture);
+await ledger.remember('two',{...fixture,room:'dm/1',id:'b'});
 activate('unknown');
 assert.equal(pending.length,0);
 activate('one');
@@ -99,3 +100,46 @@ active=true;
 activate('two');
 assert.equal(pending.length,0);
 console.log('Notification click ordering, unknown and removed targets, logout during recheck passed');
+
+const os=new Set(['unrelated']);
+let record,queries=0,canRead=true;
+const local={get:async()=>structuredClone(record),save:async(_,value)=>{record=structuredClone(value)}};
+const host={history:async(remove=[])=>{for(const tag of remove)os.delete(tag);return [...os]}};
+const boot=()=>noticeLedger({local,host,live:()=>true,call:async(op,{data})=>{
+ assert.equal(op,'push');
+ assert.equal(data.op,'desktopSnapshot');
+ assert.ok(data.items.length<=64);
+ queries++;
+ if(!canRead)throw Error('offline');
+ return {keep:data.items.flatMap((r,i)=>r.seq%2?[i]:[])};
+}});
+const first=boot();
+for(let seq=1;seq<=70;seq++){
+ const event={...fixture,seq,id:'post'+seq,text:'sensitive text',sender:'Alice'};
+ const tag=await noticeTag(uid,event);
+ os.add(tag);
+ await first.remember(tag,event);
+}
+assert.doesNotMatch(JSON.stringify(record),/sensitive text|Alice|peer/);
+const manual=record.routes[0][0];
+os.delete(manual);
+const second=boot();
+canRead=false;
+await assert.rejects(second.reconcile(),/offline/);
+assert.equal(second.routes.size,69);
+assert.equal(second.known(manual),true);
+assert.equal(os.size,70);
+canRead=true;
+queries=0;
+await second.reconcile();
+assert.equal(queries,2);
+assert.equal(second.routes.size,34);
+assert.equal(os.size,35);
+const third=boot();
+await third.ready;
+assert.equal(third.known(manual),true);
+assert.equal(third.routes.size,34);
+await third.clear();
+assert.deepEqual([...os],['unrelated']);
+assert.deepEqual(record,{routes:[],dismissed:[]});
+console.log('70 routes across restarts, bounded snapshots, manual dismissal, network failure, account isolation passed');

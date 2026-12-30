@@ -33,6 +33,8 @@ try{
   const event={tag:'aR3_b884-1234567',preview:'hidden',current:false,notifyOther:false,sender:'',room:'',text:''};
   await page.evaluate(value=>window.__COVO_DESKTOP__.notify(value),event);
   assert.deepEqual(await page.evaluate(()=>window.calls[1]),{command:'desktop_notice',event});
+  await page.evaluate(tag=>window.__COVO_DESKTOP__.history([tag]),event.tag);
+  assert.deepEqual(await page.evaluate(()=>window.calls[2]),{command:'desktop_history',remove:[event.tag]});
   await page.getByText('switch',{exact:true}).click();
   await page.waitForURL(home+'?accountSlot=2#chat');
   assert.equal(ctx.pages().length,1);
