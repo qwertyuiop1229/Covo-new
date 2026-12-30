@@ -16,7 +16,7 @@ export function shadowStyles(css){
   + '\n:host([data-reduce-motion="true"]) *, :host([data-reduce-motion="true"]) *::before, :host([data-reduce-motion="true"]) *::after {animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}';
 }
 export async function styles(){
- const css=['index.css','internal.css','workspace.css','components/platformConsole.css','components/desktop.css','../admission/account-switch.css'].map(read).join('\n').replace('@import "tailwindcss";','@import "tailwindcss" source(none);');
+ const css=['index.css','internal.css','workspace.css','components/platformConsole.css','components/desktop.css','../admission/account-switch.css','../full-app/profile.css'].map(read).join('\n').replace('@import "tailwindcss";','@import "tailwindcss" source(none);');
  const compiler=await compile(css,{base,onDependency(){}});
  return compiler.build(components.flatMap(f=>read(f).split(/[\s'"`{}]+/).filter(x=>x.length<130)))+
   '\n.dc-pill{top:50%;translate:none;transform:translateY(-50%)}';
@@ -91,7 +91,7 @@ function mountUpdates(){
 `+read(a.path).replace(' const [box,uid,perform,hint,presence]=args;', ' mountUpdates();const [box,uid,perform,hint,presence]=args;')}));
     b.onLoad({filter:/PlatformRecoverySupport\.tsx$/},a=>({loader:'tsx',contents:read(a.path).replace('復旧設定</dt>','個チャの暗号化履歴</dt>').replace('バックアップ設定あり','保存あり（復号は未確認）').replace("absent: '未設定'","absent: '保存なし'")}));
     b.onLoad({filter:/PlatformServerAdministration\.tsx$/},a=>({loader:'tsx',contents:read(a.path).replace('filter((entry) => !entry.parentId || (op', "filter((entry) => entry.id.startsWith('srv/') ? op==='createThread' : !entry.parentId || (op")}));
-    b.onResolve({filter:/platformControlClient$/},a=>/Platform(Diagnostics|Storage|Management|Operations|Reports|RecoverySupport|ServerAdministration|ServerDeletion)\.tsx$/.test(a.importer)?{path:resolve(here,'control.tsx')}:undefined);
+    b.onResolve({filter:/platformControlClient$/},a=>/(?:AccountPicker|Platform(Diagnostics|Storage|Management|Operations|Reports|RecoverySupport|ServerAdministration|ServerDeletion))\.tsx$/.test(a.importer)?{path:resolve(here,'control.tsx')}:undefined);
     b.onLoad({filter:/[\\/]src[\\/]App\.tsx$/},a=>({loader:'tsx',contents:read(a.path).replace('!demoMode && serviceStatus?.notice','serviceStatus?.notice').replace("{renderedModal?.type === 'server_settings' && modalServer && (", "{false && renderedModal?.type === 'server_settings' && modalServer && (")}));
     b.onLoad({filter:/ServiceStatus\.tsx$/},a=>({loader:'tsx',contents:read(a.path)
      .replace("import { loadServiceNotice } from '../services/serviceStatusClient';","")
@@ -153,7 +153,7 @@ export function AccountDeletionPanel`)
       .replace('デモプレビューを終了してログイン画面に戻りますか？',admitted?'ログアウトしてログイン画面に戻ります。この端末の登録は残ります。':'デモプレビューを終了してログイン画面に戻りますか？')
       .replace(/<p className="text-sm text-\[var\(--dc-text-secondary\)\]">\s*端末鍵の登録と確認は、メールを確認済みのアカウントで利用できます。\s*<\/p>/,'null')
       .replace('useChatLock(firebaseUser?.uid)','useChatLock(nextAuth.currentUser?.uid)')
-      .replace(/\{!chatLock && isFirebaseMode && firebaseUser && lifecycleConfigured && directoryOwner[^\n]+DeviceLifecyclePanel[^\n]+/,"{!chatLock && isFirebaseMode && nextAuth.currentUser && <><KeyBackup/><section className=\"covo-section\"><h3>この端末</h3><p>端末追加の申請確認や、この端末からのログアウトができます。</p><button type=\"button\" className=\"covo-secondary\" onClick={()=>window.dispatchEvent(new Event('covo-open-device-tools'))}>端末の操作を開く</button></section></>}")
+      .replace(/\{!chatLock && isFirebaseMode && firebaseUser && lifecycleConfigured && directoryOwner[^\n]+DeviceLifecyclePanel[^\n]+/,"{!chatLock && isFirebaseMode && nextAuth.currentUser && <><KeyBackup/><section className=\"covo-section covo-current-device\"><div><h3>この端末</h3><p>端末追加の申請確認や、この端末からのログアウトができます。</p></div><button type=\"button\" className=\"covo-secondary\" onClick={()=>window.dispatchEvent(new Event('covo-open-device-tools'))}>端末の操作を開く</button></section></>}")
       .replace("isFirebaseMode && lifecycleConfigured && hasLoginProof(firebaseUser) && <SessionRevocationPanel user={firebaseUser}", "isFirebaseMode && nextAuth.currentUser && <SessionRevocationPanel user={nextAuth.currentUser}")
       .replace(/isFirebaseMode && firebaseUser\s*\? <AccountDeletionPanel user=\{firebaseUser\}/,"isFirebaseMode && nextAuth.currentUser ? <AccountDeletionPanel user={nextAuth.currentUser}")
       .replace('if (isFirebaseMode) await renameUser(me, name);',"if (isFirebaseMode) await nextAction('rename',{name,previous:me.username});")
@@ -209,9 +209,11 @@ function modals(src){
  </>}{canInviteTargetServer && (`)
  .replace(/appMode === 'firebase'\s*\? ALL_TYPES\.filter\([^\n]*\)\s*:\s*ALL_TYPES/, "ALL_TYPES.filter(t => t.type !== 'voice')")
  .replace(/  fetchInvitePreview,\r?\n|  joinServerViaInvite,\r?\n/g,'')
+ .replace("type: 'ADD_CHANNEL',","type: 'ADD_CHANNEL',topic:new FormData(e.currentTarget).get('topic')?.toString()??'',")
  .replace(/type: '(ADD|UPDATE)_CHANNEL',/g,m=>m+" category:new FormData(e.currentTarget).get('category'),kind:new FormData(e.currentTarget).get('kind'),gate:new FormData(e.currentTarget).get('gate'),")
  .replace('placeholder="新しいチャンネル"','maxLength={40} placeholder="新しいチャンネル"')
- .replace(/<label className="[^"]+">\s*チャンネル名/g,m=>(++n===1?'<ChannelAccess categoryId={categoryId}/>':'<ChannelAccess id={channel.id}/>')+m);
+ .replace(/<label className="[^"]+"(?: htmlFor=\{nameFieldId\})?>\s*チャンネル名/g,m=>{n++;return n===1?m:'<ChannelAccess id={channel.id}/>'+m})
+ .replace('<div className="covo-channel-form-actions','<ChannelAccess categoryId={categoryId} guides={channelType===\'forum\'}/><div className="covo-channel-form-actions');
  if(n!==2)throw Error('channel forms');
  return "import {fetchInvitePreview,joinServerViaInvite} from '../../full-app/actions';\nimport {ChannelAccess} from '../../full-app/roles';\n"+body;
 }

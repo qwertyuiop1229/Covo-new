@@ -102,7 +102,20 @@ nav:not([hidden]){display:flex;gap:6px;margin-top:18px}nav i{height:4px;border-r
 .covo-device-dialog button.primary{background:#30455e;color:white}
 .covo-device-dialog button.primary:hover{background:#3c5673}
 .covo-device-dialog-actions{display:grid;gap:6px;margin-top:.8rem}
-.covo-device-dialog [data-devices] button{margin-top:6px}
+.covo-device-tools-header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.covo-device-dialog .covo-device-tools-header h2{padding:0;margin:0}
+.covo-device-dialog .covo-device-tools-header .covo-utility-close{position:static;flex:none;min-height:36px;padding:6px 12px;margin:0}
+.covo-device-dialog[data-device-tools] > p{margin:10px 0 14px;line-height:1.55}
+.covo-device-dialog [data-device-action-notice]{position:fixed;z-index:1;top:calc(env(safe-area-inset-top) + 12px);right:max(12px,env(safe-area-inset-right));width:min(22rem,calc(100vw - 24px));box-sizing:border-box;border:1px solid var(--dc-border-strong);border-radius:12px;background:var(--dc-bg-elevated);color:var(--dc-text-primary);padding:14px;box-shadow:0 6px 24px #0004;animation:device-notice-in .18s ease-out}
+@keyframes device-notice-in{from{opacity:0;transform:translateY(-8px)}}
+@media(prefers-reduced-motion:reduce){.covo-device-dialog [data-device-action-notice]{animation:none}}
+.covo-device-dialog .covo-device-tool-options{margin:0;border:0;background:none}
+.covo-device-dialog .covo-device-tool-options > button{display:block;width:100%;margin:0;min-height:44px}
+.covo-device-dialog .covo-device-tool-options > button + button{margin-block-start:10px}
+.covo-device-dialog[data-device-approval] h2{padding:0}
+.covo-device-dialog-actions{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.covo-device-dialog-actions button{min-width:0;width:100%;margin:0}
+.covo-device-dialog-actions .primary{grid-column:1/-1}
 .covo-utility-dialog input{min-width:0;max-width:100%}
 *{scrollbar-width:thin;scrollbar-color:var(--dc-scrollbar-thumb,#747985) transparent}
 *::-webkit-scrollbar{width:6px;height:6px}
@@ -240,6 +253,18 @@ main[data-auth-view="profile-setup"] form label { color:var(--muted); font-weigh
 main[data-auth-view="profile-setup"] form input { background:#191c22; color:var(--fg); border-color:#ffffff29; }
 main[data-auth-view="profile-setup"] details[data-devices] { border-top:1px solid #ffffff22; padding-top:12px; }
 main[data-auth-view="profile-setup"] article > p:empty { display:none; }
+
+main[data-auth-view="maintenance"] :is(h1,h2){line-height:1.45}
+main[data-auth-view="maintenance"]>section{display:grid;gap:12px;min-width:0;text-align:left;padding:clamp(16px,4vw,30px);border:1px solid #828ca533;border-radius:20px;background:color-mix(in srgb,var(--action) 5%,transparent)}
+main[data-auth-view="maintenance"]>section>:is(h1,p,button,details){margin:0}
+main[data-auth-view="maintenance"] h1{font-size:clamp(19px,4.8vw,24px);text-wrap:balance}
+main[data-auth-view="maintenance"] h1:before{content:"";display:block;width:54px;height:54px;margin-bottom:16px;background:currentColor;mask:url(/covo-splash-mark.png) center/contain no-repeat}
+main[data-auth-view="maintenance"] .admission-maintenance-notice :is(p,h2,a){user-select:text;-webkit-user-select:text;display:block;white-space:pre-wrap;overflow-wrap:anywhere}
+main[data-auth-view="maintenance"] .admission-maintenance-notice a{display:inline;text-decoration:underline}
+main[data-auth-view="maintenance"] .admission-maintenance-notice button{width:auto;margin:8px 6px 0 0;font-size:13px}
+main[data-auth-view="maintenance"] details{border-block:1px solid #8884;margin:16px 0;padding:12px 0}
+main[data-auth-view="maintenance"] summary{cursor:pointer;font-weight:600;padding:6px}
+main[data-auth-view="maintenance"] details button{display:block;width:100%;margin-top:8px;overflow-wrap:anywhere}
 </style>
 <div data-covo-splash role="status" aria-label="Covoを開いています"><span aria-hidden="true"><i class="covo-water"><i class="covo-level"><svg viewBox="0 0 200 114" preserveAspectRatio="none" focusable="false"><path d="M0 5 q25 -5 50 0 t50 0 50 0 50 0 V114 H0Z"/></svg><svg viewBox="0 0 200 114" preserveAspectRatio="none" focusable="false"><path d="M0 5 q25 -8 50 0 t50 0 50 0 50 0 V114 H0Z"/></svg></i></i></span></div>
 <main><header class="covo-admission-brand">Covo</header>

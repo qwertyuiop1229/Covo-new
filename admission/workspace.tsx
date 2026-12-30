@@ -142,18 +142,19 @@ export function mountDirectory(box:HTMLElement,uid:string,perform:WorkspaceProps
  const close=document.createElement("button"); close.type="button";close.textContent="閉じる";
  close.className="covo-utility-close";close.onclick=()=>tools.close();
  const description=document.createElement("p");description.textContent="端末追加の申請を確認したり、この端末からログアウトしたりできます。";
- const feedback=document.createElement('p');feedback.dataset.deviceFeedback='';feedback.setAttribute('role','status');
- tools.append(title,close,description,feedback);box.append(tools);
+ const toolsHeader=document.createElement('header');toolsHeader.className='covo-device-tools-header';
+ tools.dataset.deviceTools='';toolsHeader.append(title,close);
+ tools.append(toolsHeader,description);box.append(tools);
  tools.addEventListener('keydown',event=>{if(event.key==='Escape')event.stopPropagation()});
  const summary=options.querySelector("summary")!;
  function placeDevices(inDialog:boolean){
   summary.hidden=inDialog;
   if(inDialog)options.open=true;
+  options.classList.toggle('covo-device-tool-options',inDialog);
   (inDialog?tools:box).append(options);
  }
  const open=()=>{
   if(!host.isConnected||tools.open)return;
-  feedback.textContent='';
   styleDeviceDialog(tools,host);
   tools.showModal();
  };

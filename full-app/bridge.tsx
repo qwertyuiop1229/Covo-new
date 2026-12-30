@@ -7,10 +7,14 @@ import {useUnread,withUnread} from './unread';
 import * as mentions from './mentions';
 import {extractInviteCode} from '../src/utils/covoModel';
 import {ForumView} from './forum';
+import {ChatDraftRoomsProvider} from '../src/components/ChatDraftRooms';
 import {nextAction} from './actions';
 import {PushOffer} from './push-offer';
-import {useState} from 'react';
+import {useEffect,useState} from 'react';
+import type {CSSProperties} from 'react';
 import type {User} from '../src/types/covo';
+import {DmProfile,FullProfile,ProfileMenu} from './profile';
+import {useRightPaneWidth} from './right-pane-width';
 
 import {createContext,useContext,useReducer,useRef,useCallback,useLayoutEffect,useMemo,useSyncExternalStore} from 'react';
 import App from '../src/App';
@@ -21,20 +25,55 @@ import {hydrate} from './directory';
 export const Session=createContext<Props|null>(null);
 export function directory(...args:[HTMLElement,string,Props['perform'],HTMLElement,Props['presence']?]){
  const [box,uid,perform,hint,presence]=args;
- return mountDirectory(box,uid,perform,hint,presence,p=><Session.Provider value={p}><App key={p.uid} preview serverDirectory={p.serverDirectory} pushOffer={<PushOffer key={p.uid} uid={p.uid}/>}/></Session.Provider>);
+ return mountDirectory(box,uid,perform,hint,presence,p=><Session.Provider value={p}><ChatDraftRoomsProvider key={p.uid} uid={p.uid}><App key={p.uid} preview serverDirectory={p.serverDirectory} pushOffer={<PushOffer key={p.uid} uid={p.uid}/>} FullProfile={FullProfile} ProfileMenu={ProfileMenu}/></ChatDraftRoomsProvider></Session.Provider>);
 }
 export function ChatArea({onOpenMobileMenu,state,dispatch,onSelectProfilePopout}:{onOpenMobileMenu?:()=>void,state:Parameters<typeof MemberList>[0]['state'],dispatch:(a:CovoAction)=>void,onSelectProfilePopout:(uid:string,rect:DOMRect)=>void}){
  const [compactList,setList]=useState(false);
- const [memberWidth,setMemberWidth]=useState(()=>{try{return Math.min(380,Math.max(184,Number(localStorage.getItem('covo-member-width'))||240))}catch{return 240}});
- const [resizing,markResize]=useState(false);
- const drag=useRef<{x:number,width:number}>(null);
- const applyWidth=(n:number)=>setMemberWidth(Math.min(380,Math.max(184,n)));
- const saveWidth=()=>{try{localStorage.setItem('covo-member-width',String(memberWidth))}catch{}};
+ const [wide,setWide]=useState(()=>matchMedia('(min-width:1024px)').matches);
+ const [openedMemberServer,setOpenedMemberServer]=useState<string|null>(null);
+ const memberTrack=useRef<HTMLDivElement>(null);
+ const memberSearch=useRef<HTMLDivElement>(null);
+ const memberToggle=useRef<HTMLElement|null>(null);
+ const {width:memberWidth,separator:memberResize}=useRightPaneWidth('covo-member-width',240,184,380);
  const settings=state.activeModal?.type==='server_settings'?state.activeModal:undefined;
  const target=state.servers.find(server=>server.id===settings?.serverId);
 
  useLayoutEffect(()=>{setList(false)},[state.activeChannelId,state.activeServerId]);
+ useLayoutEffect(()=>{
+  const media=matchMedia('(min-width:1024px)');
+  const update=()=>{setWide(media.matches);setList(false)};
+  media.addEventListener('change',update);
+  return ()=>media.removeEventListener('change',update);
+ },[]);
  const p=useContext(Session);
+ const serverThread=state.activeNav==='server'?p?.data.guilds.find(g=>g.room===p.room)?.selected:undefined;
+ const memberDrawer=!!onOpenMobileMenu||!wide;
+ const membersShown=memberDrawer?compactList:state.showMemberList;
+ useLayoutEffect(()=>{
+  if(membersShown&&serverThread){setOpenedMemberServer(state.activeServerId);return}
+  if(!openedMemberServer)return;
+  const closing=serverThread&&state.activeServerId===openedMemberServer
+   ?memberTrack.current?.getAnimations().filter(animation=>
+    animation instanceof CSSTransition&&animation.transitionProperty==='visibility')??[]:[];
+  if(!closing.length){setOpenedMemberServer(null);return}
+  let current=true;
+  void Promise.allSettled(closing.map(animation=>animation.finished)).then(()=>{
+   if(current)setOpenedMemberServer(null);
+  });
+  return ()=>{current=false};
+ },[membersShown,serverThread,state.activeServerId,openedMemberServer]);
+ const closeMembers=()=>{
+  setList(false);
+  memberToggle.current?.focus({preventScroll:true});
+ };
+ useEffect(()=>{
+  if(!serverThread)return;
+  const publish=()=>window.dispatchEvent(new CustomEvent('covo-dm-profile-state',{detail:{room:serverThread,shown:membersShown,dock:membersShown&&!memberDrawer?memberSearch.current:null}}));
+  const query=(event:Event)=>{if((event as CustomEvent<string>).detail===serverThread)publish()};
+  window.addEventListener('covo-dm-profile-query',query);
+  publish();
+  return ()=>window.removeEventListener('covo-dm-profile-query',query);
+ },[serverThread,membersShown,memberDrawer]);
  useLayoutEffect(()=>{
   if(!p)return;
   const node=p.container;
@@ -43,7 +82,11 @@ export function ChatArea({onOpenMobileMenu,state,dispatch,onSelectProfilePopout}
    if(onOpenMobileMenu)onOpenMobileMenu();
    else p.perform({type:'SELECT_HOME',subView:'friends'});
   };
-  const toggle=()=>{if(onOpenMobileMenu||window.innerWidth<1024)setList(x=>!x);else dispatch({type:'TOGGLE_MEMBER_LIST'})};
+  const toggle=(event:Event)=>{
+   const trigger=event.composedPath()[0];
+   memberToggle.current=trigger instanceof HTMLElement?trigger:null;
+   if(memberDrawer)setList(x=>!x);else dispatch({type:'TOGGLE_MEMBER_LIST'});
+  };
   const profile=(event:Event)=>{
    const {uid,rect}=(event as CustomEvent<{uid:string;rect:DOMRect}>).detail;
    if(state.users[uid])onSelectProfilePopout(uid,rect);
@@ -52,7 +95,7 @@ export function ChatArea({onOpenMobileMenu,state,dispatch,onSelectProfilePopout}
   node.addEventListener('covo-members',toggle);
   node.addEventListener('covo-back',back);
   return ()=>{node.removeEventListener('covo-thread-profile',profile);node.removeEventListener('covo-members',toggle);node.removeEventListener('covo-back',back)};
- },[p,onOpenMobileMenu,dispatch,onSelectProfilePopout,state.users]);
+ },[p,onOpenMobileMenu,dispatch,onSelectProfilePopout,state.users,memberDrawer]);
  const loading=useSyncExternalStore(useCallback((notify:()=>void)=>{
   if(!p?.room)return ()=>{};
   const o=new MutationObserver(notify);
@@ -71,27 +114,28 @@ export function ChatArea({onOpenMobileMenu,state,dispatch,onSelectProfilePopout}
  if(p?.room&&activeServer&&activeChannel?.type==='forum')return <ForumView key={activeChannel.id} server={activeServer} channel={activeChannel} canPost={(activeServer.memberTimeouts?.[p.uid]??0)<=Date.now()&&p.data.guilds.find(g=>g.room===activeServer.id)?.channels?.find(c=>c.id===activeChannel.id)?.role!=='reader'} onBack={onOpenMobileMenu} dispatch={dispatch}
   create={(name,done)=>p.perform({type:'TEAM_CHANGE',serverId:activeServer.id,rev:p.data.guilds.find(g=>g.room===activeServer.id)?.rev,change:{cmd:'channelAdd',parent:activeChannel.id,title:name,gate:p.data.guilds.find(g=>g.room===activeServer.id)?.channels?.find(c=>c.id===activeChannel.id)?.gate??null,forumTopic:true},done} as unknown as CovoAction)}/>;
  if(p?.room&&activeChannel?.type==='voice')return <main className="flex-1 min-w-0 overflow-y-auto p-5"><button type="button" className="covo-secondary" onClick={onOpenMobileMenu??(()=>dispatch({type:'SELECT_CHANNEL',serverId:state.activeServerId,channelId:state.activeServerId}))}>一覧に戻る</button><h1 className="mt-4 text-lg font-bold">{activeChannel.name}</h1><p className="mt-2 text-[var(--dc-text-secondary)]">ボイスチャンネルの設定を保存できます。音声接続は準備中です。</p></main>;
+ const dmProfile=state.activeNav==='dm'&&state.dmSubView!=='friends'
+  ?state.dmThreads.find(thread=>thread.id===p?.room):undefined;
+ const peer=dmProfile&&state.users[dmProfile.userId];
  return p?.room?<>{loading?<ChatLoading bubbles={state.appSettings.bubbleMessageMode} compact={state.appSettings.compactMessageMode}/>:<slot name="thread"/>}
- {state.activeNav==='server'&&p.data.guilds.some(g=>g.room===p.room&&g.selected)&&(compactList||(!onOpenMobileMenu&&state.showMemberList))&&<>
-  {compactList&&<button aria-label="メンバー一覧を閉じる" className="absolute inset-0 z-10 bg-black/30" onClick={()=>setList(false)}/>}
-  {!compactList&&<div className="relative z-10 hidden lg:block w-0">
-   <div role="separator" aria-label="メンバー一覧の幅" aria-orientation="vertical" aria-valuemin={184} aria-valuemax={380} aria-valuenow={memberWidth}
-    tabIndex={0} className="covo-sidebar-resizer covo-member-resizer absolute inset-y-0 right-0 cursor-col-resize"
-    data-dragging={resizing||undefined}
-    onKeyDown={event=>{
-     if(event.key==='ArrowLeft'||event.key==='ArrowRight'){event.preventDefault();applyWidth(memberWidth+(event.key==='ArrowLeft'?12:-12))}
-    }}
-    onBlur={saveWidth} onPointerDown={event=>{
-     if(!event.isPrimary||event.button!==0)return;
-     event.currentTarget.setPointerCapture(event.pointerId);
-     drag.current={x:event.clientX,width:memberWidth};markResize(true);
-    }} onPointerMove={event=>{if(drag.current)applyWidth(drag.current.width+drag.current.x-event.clientX)}}
-    onLostPointerCapture={()=>{drag.current=null;markResize(false);saveWidth()}}/>
-  </div>}
-  {loading&&!compactList?<aside style={{width:memberWidth}} className="covo-member-list w-60 shrink-0 border-l hidden lg:block px-2 py-4">
-   <LoadingRows label="メンバーを読み込んでいます" count={4}/>
-  </aside>:<MemberList state={state} width={compactList?undefined:memberWidth} compactOpen={compactList} onSelectUser={onSelectProfilePopout}
-   onContextMenuUser={(targetId,x,y)=>dispatch({type:'SET_CONTEXT_MENU',menu:{x,y,kind:'user',targetId}})}/>}
+ {dmProfile&&peer&&p&&<DmProfile key={dmProfile.id} user={peer} state={state} dispatch={dispatch} container={p.container} room={dmProfile.id}/> }
+ {serverThread&&<>
+  {memberDrawer&&membersShown&&<button type="button" aria-label="メンバー一覧を閉じる" className="covo-member-drawer-scrim" onClick={closeMembers}/>}
+  <div ref={memberTrack} className="covo-server-members-track" data-open={membersShown||undefined} data-drawer={memberDrawer||undefined}
+   data-resizing={memberResize['data-dragging']} aria-hidden={!membersShown} inert={!membersShown}
+   style={memberDrawer?undefined:{'--covo-member-width':memberWidth+'px'} as CSSProperties}
+   onKeyDown={event=>{if(memberDrawer&&event.key==='Escape'){event.stopPropagation();closeMembers()}}}>
+   <div className="covo-server-members-pane">
+    {!memberDrawer&&<>
+     <div ref={memberSearch} className="covo-dm-search-dock covo-channel-head"/>
+     <div {...memberResize} aria-label="メンバー一覧の幅" className="covo-right-pane-resizer"/>
+    </>}
+    {(membersShown||openedMemberServer===state.activeServerId)&&(loading?
+     <aside className="covo-member-list border-l px-2 py-4"><LoadingRows label="メンバーを読み込んでいます" count={4}/></aside>:
+     <MemberList state={state} onSelectUser={onSelectProfilePopout}
+      onContextMenuUser={(targetId,x,y)=>dispatch({type:'SET_CONTEXT_MENU',menu:{x,y,kind:'user',targetId}})}/>)}
+   </div>
+  </div>
  </>}</>:null;
 }
 const remote=new Set(['BLOCK_USER','ADD_SERVER','ADD_FRIEND_REQUEST','ACCEPT_FRIEND','REMOVE_FRIEND_RELATION','OPEN_DM_WITH_USER','SELECT_SERVER','SELECT_CHANNEL']);
@@ -117,7 +161,8 @@ export function useCovoSession(){
  const [lastSeen,setLastSeen]=useState(()=>new Map(p.presence().lastSeen));
  const [localPresence,setLocalPresence]=useState<'online'|'idle'|'offline'>(()=>!document.hidden&&document.hasFocus()?'online':'offline');
  const [saved,save]=useState<{version:number,value:Partial<User>}>();
- const profiles=(data as typeof data & {profiles?:Record<string,{version:number,value:Partial<User>}>}).profiles??{};
+ const directoryProfiles=(data as typeof data & {profiles?:Record<string,{version:number,value:Partial<User>}>}).profiles;
+ const profiles=directoryProfiles??{};
  const own=(saved?.version??0)>(profiles[uid]?.version??0)?saved:profiles[uid];
  useLayoutEffect(()=>{
   const signal=(e:Event)=>{
@@ -192,7 +237,7 @@ export function useCovoSession(){
   const value=id===uid?own?.value:(serverProfile&&(serverProfile.version>(profiles[id]?.version??0))?serverProfile:profiles[id])?.value;
   const presence=id===uid?localPresence:online.get(id)??'offline';
   const status=presence;
-  return [id,{...user,...value,serverNicknames:nicknames[id],status,lastOnlineAt:lastSeen.get(id)}];
+  return [id,{...user,...value,profileBannerPending:!directoryProfiles&&!value,serverNicknames:nicknames[id],status,lastOnlineAt:lastSeen.get(id)}];
  }));
  const inbox=useSyncExternalStore(mentions.subscribe,mentions.current);
  useLayoutEffect(()=>{
@@ -205,10 +250,14 @@ export function useCovoSession(){
  },[uid,raw]);
  const active=data.guilds.find(g=>g.room===room)?.selected??room;
  const summary=useUnread(uid,data.name,active);
+ const dmUnread=new Map(summary.dms.map(item=>[item.room,item]));
  const messages={...summary.messages};
  if(inbox?.uid===uid&&inbox.room===active&&!messages[inbox.room])messages[inbox.room]=inbox.messages;
  const hiddenItems=data.hiddenItems??[];
- const state={...ui,...displayPrefs,serverOrderEdit,folders:folders.filter(f=>index.servers.some(g=>f.servers.includes(g.id))),messages,dismissedMentionIds:[...ui.dismissedMentionIds,...hiddenItems.map(h=>h.id).filter(Boolean)],...parseMutes(snapshot),users,friends:index.friends,dmThreads:index.dmThreads.filter(t=>(!closed.has(t.id)&&!hiddenItems.some(h=>!h.id&&h.room===t.id))||room===t.id||summary.dms.some(d=>d.room===t.id&&d.unread>0)).map(t=>({...t,unreadCount:t.id===active?0:summary.dms.find(x=>x.room===t.id)?.unread??0})),servers:servers.map(g=>withUnread({...g,folderId:folders.find(f=>(f as typeof f&{servers:string[]}).servers?.includes(g.id))?.id},summary,active)).map(g=>({...g,categories:g.categories.map(c=>({...c,collapsed:folded.has(g.id+'|'+c.id)}))})),
+ const state={...ui,...displayPrefs,serverOrderEdit,folders:folders.filter(f=>index.servers.some(g=>f.servers.includes(g.id))),messages,dismissedMentionIds:[...ui.dismissedMentionIds,...hiddenItems.map(h=>h.id).filter(Boolean)],...parseMutes(snapshot),users,friends:index.friends,dmThreads:index.dmThreads.filter(t=>(!closed.has(t.id)&&!hiddenItems.some(h=>!h.id&&h.room===t.id))||room===t.id||dmUnread.has(t.id)).map(t=>{
+   const unread=dmUnread.get(t.id);
+   return {...t,unreadCount:t.id===active&&!unread?.unreadSeq?0:unread?.unread??0};
+  }),servers:servers.map(g=>withUnread({...g,folderId:folders.find(f=>(f as typeof f&{servers:string[]}).servers?.includes(g.id))?.id},summary,active)).map(g=>({...g,categories:g.categories.map(c=>({...c,collapsed:folded.has(g.id+'|'+c.id)}))})),
   activeNav:discover?'discover':guild?'server':'dm',activeServerId:guild?.id,activeChannelId:data.guilds.find(g=>g.room===room)?.selected??guild?.id,
   dmReadOnViewOnly:true,dmSubView:!guild&&room?{threadId:room}:'friends'} as typeof ui;
  useLayoutEffect(()=>{
@@ -259,6 +308,12 @@ export function useCovoSession(){
   }
   if(orderChanged||savingOrder.current){
    if(a.type==='MARK_SERVER_READ')a.done?.(false);
+   return;
+  }
+  if(a.type==='INVITE_USER_TO_SERVER'){
+   const guild=data.guilds.find(item=>item.room===a.serverId&&!item.ticket);
+   if(!guild?.rev)return a.done(false);
+   void nextAction('profileInvite',{room:guild.room,rev:guild.rev,peer:a.userId}).then(result=>a.done(!!result&&!result.error),()=>a.done(false));
    return;
   }
   if(a.type==='SELECT_DISCOVER'){explore(true);perform({type:'SELECT_HOME',subView:'friends'});return}
@@ -322,7 +377,7 @@ export function useCovoSession(){
    const profile={...own?.value};
    if(a.type==='UPDATE_MY_PROFILE_FULL'){
     const {serverId,serverNickname,...rest}=a.payload;
-    Object.assign(profile,rest);
+    Object.assign(profile,rest,{defaultBannerColor:users[uid]?.defaultBannerColor});
    }else if(a.type==='UPDATE_MY_PROFILE')Object.assign(profile,{displayName:a.displayName,bio:a.bio});
    else if(a.type==='SET_CUSTOM_STATUS')profile.customStatus=a.text;
    void nextAction('profile',{version,profile}).then(r=>{
@@ -393,7 +448,7 @@ export function useCovoSession(){
    if(!g||g.role!=='owner'&&!g.power?.events||id===room)return done(false);
    const layout=a as unknown as {category?:string;kind?:string};
    const change=a.type==='DELETE_CHANNEL'?{cmd:'channelDrop',id}:
-    {cmd:a.type==='ADD_CHANNEL'?'channelAdd':'channelEdit',id,title:a.name.trim(),topic:'topic' in a?a.topic:'',
+    {cmd:a.type==='ADD_CHANNEL'?'channelAdd':'channelEdit',id,title:a.name.trim(),topic:'topic' in a&&typeof a.topic==='string'?a.topic:'',
      ...(typeof layout.category==='string'?{category:layout.category.trim(),kind:a.type==='ADD_CHANNEL'?a.channelType:layout.kind??'text'}:{}),
      gate:(a as typeof a&{gate?:string}).gate||null};
    return perform({type:'TEAM_CHANGE',serverId:g.room,rev:g.rev,change,done} as unknown as CovoAction);

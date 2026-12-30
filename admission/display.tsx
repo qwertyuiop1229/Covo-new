@@ -1,5 +1,6 @@
 import {getMessageGroupSpacing,INITIAL_APP_SETTINGS} from '../src/data/defaultAppSettings';
 import React from 'react';
+import {DisplayStudio} from './DisplayStudio';
 import {Check} from 'lucide-react';
 import {AvatarWithStatus} from '../src/components/AvatarWithStatus';
 import type {ThemeId,UiDensity,User} from '../src/types/covo';
@@ -136,6 +137,7 @@ export function attributes(p:Display){
   style:{'--covo-message-font':p.fontSize+'px','--covo-message-gap':getMessageGroupSpacing(p.appSettings)+'px','--covo-bottom-adjust':(p.appSettings.bottomSpacing??0)+'px'} as React.CSSProperties};
 }
 export function DisplaySettings({uid,me,tab}:{uid:string,me:User,tab:string}){
+
  const prefs=useDisplay(uid),state={...prefs,users:{} as Record<string,User>};
  const [error,failed]=React.useState(false);
  function dispatch(a:CovoAction){
@@ -163,6 +165,7 @@ export function DisplaySettings({uid,me,tab}:{uid:string,me:User,tab:string}){
                 aria-label="メッセージ表示のプレビュー"
                 data-layout={state.appSettings.bubbleMessageMode ? 'bubbles' : state.appSettings.compactMessageMode ? 'compact' : 'standard'}
                 style={{
+                  position:"relative",paddingBottom:48,
                   backgroundColor: 'var(--dc-bg-canvas)',
                   borderColor: 'var(--dc-border-strong)',
                 }}
@@ -206,6 +209,7 @@ export function DisplaySettings({uid,me,tab}:{uid:string,me:User,tab:string}){
                     </p>
                   </div>
                 </div>
+                <DisplayStudio state={state} me={me} peer={PREVIEW_YUKI_USER} dispatch={dispatch}/>
               </div>
 
               {/* Miniature Visual Theme Selector */}

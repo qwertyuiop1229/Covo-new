@@ -7,7 +7,7 @@ import { reportReasons, reportStates, type ReportDetail, type ReportOperation, t
 const formatDate = (value: number) => new Intl.DateTimeFormat('ja-JP', { dateStyle: 'short', timeStyle: 'short' }).format(value);
 type ReportList = Extract<ReportOperation, { op: 'list' }>;
 
-export function PlatformReports({ user, canManage }: { user: User; canManage: boolean }) {
+export function PlatformReports({ user, canManage, notify }: { user: User; canManage: boolean; notify?: (message:string)=>void }) {
   const [query, setQuery] = useState<ReportList>({ op: 'list' });
   const [page, setPage] = useState<ReportPage>();
   const [detail, setDetail] = useState<ReportDetail>();
@@ -15,6 +15,7 @@ export function PlatformReports({ user, canManage }: { user: User; canManage: bo
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState('');
   const [notice, setNotice] = useState('');
+  const report=(message:string)=>{if(notify)notify(message);else setNotice(message);};
   const operation = useRef<AbortController | null>(null);
   useEffect(() => () => operation.current?.abort(), []);
 
@@ -63,7 +64,7 @@ export function PlatformReports({ user, canManage }: { user: User; canManage: bo
         setDetail(undefined);
         setPage(undefined);
         setQuery({ ...query });
-        setNotice('対応状況を更新しました。');
+        report('対応状況を更新しました。');
       }
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -71,7 +72,7 @@ export function PlatformReports({ user, canManage }: { user: User; canManage: bo
         setDetail(undefined);
         setPage(undefined);
         setQuery({ ...query });
-        setNotice('別の運営者が対応状況を変更しました。最新の一覧から開き直してください。');
+        report('別の運営者が対応状況を変更しました。最新の一覧から開き直してください。');
       } else {
         reject(error);
       }

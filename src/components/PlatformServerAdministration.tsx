@@ -1,3 +1,4 @@
+import {AccountPicker} from './AccountPicker';
 import { ColorPaletteField } from './RoleColorPalette';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { User } from 'firebase/auth';
@@ -138,8 +139,7 @@ export function PlatformServerAdministration({ user, server, onClose }: { user: 
         {details.roles.map((entry) => <option value={entry.id} key={entry.id}>{entry.name}</option>)}
       </select></label>}
       {needsMember && <form className="flex flex-wrap items-end gap-2" onSubmit={lookup}>
-        <label className={label + ' flex-1'}>対象ユーザーID<input className={field} required maxLength={128} disabled={busy}
-          value={uid} onChange={(event) => { setUid(event.target.value); setMember(undefined); }} /></label>
+        <AccountPicker key={op} user={user} scope="serverAdmin" required label="対象のアカウント" disabled={busy} onPick={p=>{setUid(p?.uid??'');setMember(undefined)}}/>
         <button className="covo-secondary min-h-11" disabled={busy}>対象を確認</button>
       </form>}
       {needsMember && member?.protected && <p className="text-sm">このアカウントには操作できません。</p>}

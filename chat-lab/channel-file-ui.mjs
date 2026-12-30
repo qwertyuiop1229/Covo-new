@@ -258,11 +258,12 @@ export function uploadingAttachment(s,id){
   return s.attachmentWarning?'添付の送信待ち':'添付を送信中';
 }
 export function sender(s,valid,run,refresh){
- const input=s.input,epoch=s.epoch;
+ const input=s.input,epoch=s.epoch,since=s.since;
  return async(body,files,reply,id,attachmentStatus)=>{
   let success=false,hadAttachments=false;
   await run(async()=>{
-   if(!valid()||!input.isConnected||input!==s.input||s.epoch!==epoch||input.disabled)return;
+   if(!valid()||!input.isConnected||input!==s.input||s.since!==since||input.disabled)return;
+   if((files.length||s.files.length)&&s.epoch!==epoch)return;
    if(reply&&!s.lines.some(l=>l.id===reply))return;
    if(files.length){
     if(s.files.length||files.length>5||files.some(f=>!f.size||f.size>48*1024*1024))return;

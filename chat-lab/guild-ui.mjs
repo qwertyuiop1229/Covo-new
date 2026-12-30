@@ -2,10 +2,10 @@ import {channelUI} from './channel-ui.mjs';
 import {getMemberTopRole} from '../src/utils/covoModel.ts';
 const labels={owner:'所有者',mod:'管理者',member:'メンバー',reader:'閲覧のみ',ban:'BAN中'};
 const notices={membership:'参加状況や権限が変わりました。最新の一覧をご確認ください。',invitation:'招待できませんでした。招待済みか、参加条件が変わりました。',full:'満員か、招待の有効期限が切れています。',title:'名前は1〜40文字で入力してください。'};
-export function guildUI({secondary,profiles,local,leave,uid,client,call,keys,agreement,sign,live,run,action,form,header,list,chat,hint,back,navigate,connection}){
+export function guildUI({receiptPaused,secondary,profiles,local,leave,uid,client,call,keys,agreement,sign,live,run,action,form,header,list,chat,hint,back,navigate,connection}){
  let room=null,active=false,draft='',share;
  let displayNames=new Map(),nameColors={},serverProfiles={},renderedRoom,renderedRevision;
- const channel=channelUI({secondary,profiles:()=>Object.fromEntries(Object.entries({...profiles?.(),...serverProfiles}).map(([id,p])=>[id,p.value])),nickname:actor=>displayNames.get(actor),nameColors:()=>nameColors,local,leave,client,call,keys,agreement,sign,live,run,chat,hint,form,action});
+ const channel=channelUI({receiptPaused,secondary,notify:message=>{if(chat.parentElement.renderThread)window.dispatchEvent(new CustomEvent('next-system-notice',{detail:{uid,message}}));else hint.textContent=message;},profiles:()=>Object.fromEntries(Object.entries({...profiles?.(),...serverProfiles}).map(([id,p])=>[id,p.value])),nickname:actor=>displayNames.get(actor),nameColors:()=>nameColors,local,leave,client,call,keys,agreement,sign,live,run,chat,hint,form,action});
  let talking=false,selected=null,overviewGeneration=0,roleCatalog;
  const overviews=new Map();
  function invalidateOverview(){overviews.clear();overviewGeneration++}
@@ -47,7 +47,7 @@ export function guildUI({secondary,profiles,local,leave,uid,client,call,keys,agr
   const historyRequest=bundled?.historyRequest??(!updated&&room&&talking&&!profileRefresh?channel.historyRequest(selected??room):undefined);
   const result=bundled?.view??updated??await api(room?'show':'index',profileRefresh?{profileRefresh:true}:{history:historyRequest});
   const {history,...overview}=result;
-  // Never retain a history page in the overview cache.
+  // Keep the directory separate from channel history.
   let data=history===undefined?result:overview;
   const fetchedHistory=historyRequest||updated?history:undefined;
   if(data.error){invalidateOverview();hint.textContent=notices.membership;room=null;data=await api('index')}
@@ -55,7 +55,20 @@ export function guildUI({secondary,profiles,local,leave,uid,client,call,keys,agr
   if(!room||!reusable)invalidateOverview();
   else if(source&&source===connection()&&generation===overviewGeneration){
    overviews.delete(room);
-   overviews.set(room,{source,data});
+   // Only retain encrypted fields from the first page of the main channel.
+   // Bound to three live-session entries, at most 96 KiB each.
+   const posts=new Map();
+   const page=initialHistory??fetchedHistory;
+   if(selected===room&&talking&&!page?.error){
+    let budget=96*1024;
+    for(const {id,sig,box,body} of page?.page??[]){
+     if(!body||!box||!sig||posts.size>=30)continue;
+     budget-=body.length+box.length+sig.length+id.length;
+     if(budget<0)break;
+     posts.set(id,{sig,box,body});
+    }
+   }
+   overviews.set(room,{source,data,posts});
    if(overviews.size>3)overviews.delete(overviews.keys().next().value);
   }
   if(room&&Array.isArray(data.roles))
@@ -212,7 +225,11 @@ export function guildUI({secondary,profiles,local,leave,uid,client,call,keys,agr
    if(confirm('「'+data.title+'」から退出しますか？ 再参加には新しい招待が必要です。'))await change('leave',{target:uid});
   });
  }
- return {reconnectRequest,reconnected,confirmSibling:channel.confirmSibling,pauseReceipts:channel.pauseReceipts,resumeReceipts:channel.resumeReceipts,observeTyping:channel.observeTyping,typing:channel.typing,cancelTyping:channel.cancelTyping,clear,update:async rooms=>{const room=selected;if(talking&&rooms.has('edit/'+room))await channel.load(room);else if(talking){if(rooms.has("starting/"+room))channel.starting();if(rooms.has("keys/"+room))channel.prepare();if(rooms.has(room))await channel.changed();for(const delta of rooms)if(delta?.room===room)await channel.push(delta)}},viewing:(id,which)=>active&&talking&&room===id&&selected===which&&!!chat.querySelector('[data-timeline]'),get active(){return active},get room(){return room},exit(){share=undefined;invalidateOverview();clear();active=false;room=null},show,refreshProfiles:me=>show(me,undefined,undefined,true),invalidateOverview,open:async (me,id=null,talk=false,view,which=id,reuse=false,returning=false)=>{
+ return {reconnectRequest,reconnected,confirmSibling:channel.confirmSibling,pauseReceipts:channel.pauseReceipts,resumeReceipts:channel.resumeReceipts,observeTyping:channel.observeTyping,typing:channel.typing,cancelTyping:channel.cancelTyping,clear,update:async rooms=>{const room=selected;if(talking&&rooms.has('edit/'+room))await channel.load(room);else if(talking){if(rooms.has("starting/"+room))channel.starting();if(rooms.has("keys/"+room))channel.prepare();if(rooms.has(room))await channel.changed();for(const delta of rooms)if(delta?.room===room)await channel.push(delta)}},viewing:(id,which)=>active&&talking&&room===id&&selected===which&&!!chat.querySelector('[data-timeline]'),get active(){return active},get room(){return room},exit(keepDirectory=false){
+   share=undefined;
+   if(!keepDirectory||!connection())invalidateOverview();
+   clear();active=false;room=null;
+  },show,refreshProfiles:me=>show(me,undefined,undefined,true),invalidateOverview,open:async (me,id=null,talk=false,view,which=id,reuse=false,returning=false)=>{
    const overview=overviews.get(id);
    let cached;
    // Text and announcement histories authorize the selected channel themselves.
@@ -229,10 +246,20 @@ export function guildUI({secondary,profiles,local,leave,uid,client,call,keys,agr
    if(returning&&id===which&&overview?.source&&overview.source===connection()&&
       !overview.data.people.some(person=>person.timeout)){
     const generation=overviewGeneration;
-    const history=await call('channel',{room:id,cmd:'history',client,push:true,cursors:true,after:0,overview:true});
+    const cachedPosts=overview.posts.size?[...overview.posts.keys()]:undefined;
+    const history=await call('channel',{room:id,cmd:'history',client,push:true,cursors:true,after:0,overview:true,cachedPosts});
     if(!live())return;
-    if(!history.error&&history.role===overview.data.role&&history.guildRevision===overview.data.rev&&generation===overviewGeneration&&overview.source===connection())
-     return show(me,overview.data,history);
+    if(!history.error&&history.role===overview.data.role&&history.guildRevision===overview.data.rev&&generation===overviewGeneration&&overview.source===connection()){
+     // A miss or changed signature falls back to a full authorized snapshot.
+     // openPost still verifies and decrypts every row using the current keys.
+     const complete=history.page?.every(row=>{
+      if(!row.reuse)return true;
+      const post=overview.posts.get(row.id);
+      if(!post||post.sig!==row.sig)return false;
+      row.body=post.body;row.box=post.box;return true;
+     });
+     if(complete)return show(me,overview.data,history);
+    }
     invalidateOverview();
    }
    try{await show(me,cached??view)}

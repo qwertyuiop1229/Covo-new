@@ -12,6 +12,7 @@ type Position = { id: string; top: number; scrollTop: number };
 type ViewportAnchorProps = {
   head?: string;
   windowStart: number;
+  leadingSpace: number;
   notice?: string;
   following: boolean;
   scroll: React.RefObject<HTMLDivElement | null>;
@@ -25,9 +26,8 @@ class ViewportAnchor extends Component<ViewportAnchorProps> {
   private position?: Position;
 
   getSnapshotBeforeUpdate(previous: ViewportAnchorProps) {
-    const { head, windowStart, notice, following, scroll, list } = this.props;
-    if (following || !scroll.current || !list.current || (previous.head === head && previous.windowStart === windowStart && previous.notice === notice)) return null;
-    if (this.position && Math.abs(scroll.current.scrollTop - this.position.scrollTop) < 1) return this.position;
+    const { head, windowStart, leadingSpace, notice, following, scroll, list } = this.props;
+    if (following || !scroll.current || !list.current || (previous.head === head && previous.windowStart === windowStart && previous.leadingSpace === leadingSpace && previous.notice === notice)) return null;
     const bounds = scroll.current.getBoundingClientRect();
     for (const row of list.current.querySelectorAll<HTMLElement>(':scope > [data-chat-row]')) {
       const rect = row.getBoundingClientRect();
@@ -430,7 +430,7 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
           if (bubble) {
             bubble.getAnimations().filter(animation => animation.id === 'covo-bubble-jump').forEach(animation => animation.cancel());
             const frames = reduced
-              ? [{ outline: '2px solid var(--dc-text-link)' }, { outline: '2px solid var(--dc-text-link)' }]
+              ? [{ filter: 'brightness(1.22)' }, { filter: 'brightness(1.22)' }]
               : [0, -7, 6, -4, 3, 0].map(x => ({ transform: 'translateX(' + x + 'px)' }));
             const message=bubble.closest<HTMLElement>('article.covo-message');
             message?.setAttribute('data-bubble-jump','');
@@ -503,7 +503,7 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
       handle.current = null;
     };
   }, [lines, windowRange, marker, roomKey, key, scroll, handle, own, onVisible, onReadReceipts, older, failed]);
-  return <ViewportAnchor head={lines[0]?.id} windowStart={range.start} notice={older && failed === older.cursor ? 'retry' : historyComplete && !older ? 'start' : undefined} following={follow.current || !!target.current}
+  return <ViewportAnchor head={lines[0]?.id} windowStart={range.start} leadingSpace={range.before} notice={older && failed === older.cursor ? 'retry' : historyComplete && !older ? 'start' : undefined} following={follow.current || !!target.current}
     scroll={scroll} list={root} restored={position=>{anchor.current=position;paging.current.top=position.scrollTop}}>
     {historyComplete && !older && <p className="covo-history-start">これより前のメッセージはありません</p>}
     {older && failed === older.cursor && <button type="button" className="covo-load-older" onClick={() => void loadOlder(true)}>過去のメッセージの読み込みを再試行</button>}

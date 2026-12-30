@@ -1,8 +1,12 @@
 import {activeTabId,inDesktop,draftFor,rememberDraft} from '../src/utils/desktopSession';
+import {useThreadPolicy} from './useThreadPolicy';
 import {dayLabel,messageDay,messageTime,useSwipeReply,useThreadDay} from './thread-gestures';
+import {useLocalChatDraft} from '../src/hooks/useLocalChatDraft';
+import {nextChatDraftNamespace} from '../src/utils/localChatState';
 import {CornerUpLeft,Sticker} from 'lucide-react';
 import {releaseAsset} from '../src/utils/appRelease';
 import {LegacyHistoryView,type LegacyHistorySource} from '../full-app/legacy-history-view';
+import {ThreadScrollbar} from './ThreadScrollbar';
 import {ChatLoading} from './ChatLoading';
 import {showMentions} from '../full-app/mentions';
 import {ServerExpressionsSettings,ServerExpressionText} from './ServerExpressions';
@@ -16,8 +20,9 @@ import {SecureMessageSearch,type HistorySource} from './SecureMessageSearch';
 import {attachTouchMenus} from './touchMenus';
 import {attachQuietScrollbars} from '../src/utils/quietScrollbars';
 import {useLayoutEffect,useRef,useState,useEffect} from 'react';
+import {createPortal} from 'react-dom';
 import {createRoot} from 'react-dom/client';
-import {Send,X,Download,Paperclip} from 'lucide-react';
+import {SendHorizontal,X,Download,Paperclip} from 'lucide-react';
 import {ChatTimeline,leaveTimeline,type PreviousPage,type TimelineHandle} from './ChatTimeline';
 import {AvatarWithStatus} from '../src/components/AvatarWithStatus';
 import {AttachmentBatchDraft,AttachmentBatchPicker} from '../src/components/DmAttachmentDraft';
@@ -27,6 +32,7 @@ import {SafeTextLinks} from '../src/components/SafeTextLinks';
 import {useAttachmentSelection} from '../src/hooks/useAttachmentSelection';
 import {attachmentMediaKind,attachmentOriginalNotice,prepareAttachmentMedia} from '../src/utils/attachmentMedia';
 import {submitOnComposerEnter} from '../src/utils/chatComposer';
+import {dmProfileOnDesktop,useIgnoredProfileIds} from '../src/utils/profilePreferences';
 import {reactionChoices,decodeSecureMessageAction,encodeSecureMessageAction} from '../src/utils/secureMessageActions';
 import {ChatEmojiPicker,ChatEmojiText,EmojiComposer,focusChatComposer,insertChatEmoji} from './ChatEmojiPicker';
 import {SecurePins,type PinPageSource,SecureMessageControls,SecureReplyDraft,SecureReplyLink,SecureReactions} from './SecureMessageControls';
@@ -38,7 +44,7 @@ import {attributes,load,useDisplay} from './display';
 type Gap={cursor:string;load():Promise<boolean>;forward():Promise<boolean>};
 type Row={gap?:Gap,actor?:string,id:string,seq:number,readSeq?:number,mine:boolean,name:string,body:string,reply?:string,read:string[],likes:string[],pinned?:boolean,
  posted?:number,pending?:boolean,uploading?:string,open?:(signal?:AbortSignal)=>Promise<Blob>,thumbnail?:(signal?:AbortSignal)=>Promise<Blob>,remove?:()=>Promise<boolean>,pin?:()=>void,batch?:string,album?:Row[],masks?:[string,number][],react?:(bit:number,on:boolean)=>Promise<boolean>};
-type Model={history?:HistorySource,older?:PreviousPage,nameColors?:Record<string,string|undefined>,profiles?:Record<string,Partial<User>|undefined>,loadPins?:PinPageSource,archive?:LegacyHistorySource,backup?:()=>void,retry?:()=>void,decryptFailed?:boolean,recoveryNote?:string,rights?:number,manage?:boolean,epoch?:number,art?:ExpressionScope["call"],title?:string,nav?:(name:string)=>void,uid:string,room:string,direct:boolean,me:string,selfName?:string,peer?:{uid:string;name:string;profile?:Partial<User>},readThrough?:number,rows:Row[],locked:boolean,observer:IntersectionObserver,
+type Model={linkCard?:import('../src/security/linkCard').FetchCard,history?:HistorySource,older?:PreviousPage,nameColors?:Record<string,string|undefined>,profiles?:Record<string,Partial<User>|undefined>,loadPins?:PinPageSource,archive?:LegacyHistorySource,backup?:()=>void,retry?:()=>void,decryptFailed?:boolean,recoveryNote?:string,rights?:number,manage?:boolean,epoch?:number,viewScope?:number,art?:ExpressionScope["call"],title?:string,nav?:(name:string)=>void,uid:string,room:string,direct:boolean,me:string,selfName?:string,peer?:{uid:string;name:string;profile?:Partial<User>},readThrough?:number,rows:Row[],locked:boolean,observer:IntersectionObserver,
  send?:(body:string,files:File[],reply?:string,id?:string,attachmentStatus?:true | ((position:number,total:number)=>void))=>Promise<boolean|'pending'|'attachments-sent'>,waiting:boolean,attachmentWarning?:string,waitingFiles?:{name:string,remove:()=>void}[]};
 function createAutomaticPreviews(){
  const pending=new Set<()=>Promise<void>>();
@@ -336,8 +342,28 @@ function HistoryGap({page}:{page:Gap}){
  },[page.cursor,failed]);
  return <div ref={ref} className="covo-history-start">{failed?<button type="button" onClick={()=>setFailed(false)}>履歴を再試行</button>:'前後のメッセージを取得中…'}</div>;
 }
-const searchText=(row:Row)=>row.body;
+function IgnoredMessage({children}:{children:()=>React.ReactNode}){
+ const [open,setOpen]=useState(false);
+ return <details className="covo-ignored-message" onToggle={event=>setOpen(event.currentTarget.open)}>
+  <summary>無視したユーザーのメッセージを表示</summary>{open&&children()}
+ </details>;
+}
 function Thread({m,painted}:{m:Model,painted:()=>void}){
+ const ignoredProfiles=useIgnoredProfileIds(m.uid);
+ const peerId=m.direct?m.peer?.uid:undefined;
+ const isIgnored=useCallback((row:Row)=>!row.mine&&ignoredProfiles.has(row.actor??peerId??''),[ignoredProfiles,peerId]);
+ const searchText=useCallback((row:Row)=>isIgnored(row)?'':row.body,[isIgnored]);
+ const [searchDock,setSearchDock]=useState<HTMLElement|null>(null);
+ const [profileShown,setProfileShown]=useState(()=>matchMedia('(min-width:1120px)').matches&&dmProfileOnDesktop(m.uid));
+ useEffect(()=>{
+  const update=(event:Event)=>{
+   const {room,shown,dock}=(event as CustomEvent<{room:string;shown:boolean;dock?:HTMLElement|null}>).detail;
+   if(m.room===room){setProfileShown(shown);setSearchDock(dock??null);}
+  };
+  window.addEventListener('covo-dm-profile-state',update);
+  window.dispatchEvent(new CustomEvent('covo-dm-profile-query',{detail:m.room}));
+  return ()=>window.removeEventListener('covo-dm-profile-state',update);
+ },[m.direct,m.room]);
  const [queuePreview]=useState(createAutomaticPreviews);
  const [imageCache]=useState(createImagePreviewCache);
  useLayoutEffect(()=>imageCache.prune(new Set(m.rows.filter(row=>row.open).map(row=>row.id))),[imageCache,m.rows]);
@@ -352,7 +378,9 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
  },[imageCache]);
  useLayoutEffect(painted,[painted]);
  useEffect(attachTouchMenus,[]);
- const scope=useMemo<ExpressionScope|undefined>(()=>m.art?{server:m.room,uid:m.uid,images:new Map(),call:m.art}:undefined,[m.room,m.uid,m.epoch,m.manage]);
+ const policy=useThreadPolicy(m.uid);
+ const removePaused=m.direct?policy?.dmRemove:policy?.channelRemove;
+ const scope=useMemo<ExpressionScope|undefined>(()=>m.art&&!policy?.artRead?{server:m.room,uid:m.uid,images:new Map(),call:m.art}:undefined,[m.room,m.uid,m.epoch,m.manage,policy?.artRead]);
  useEffect(()=>()=>{if(scope){scope.closed=true;for(const value of scope.images.values())void value.then(url=>{if(url)URL.revokeObjectURL(url)});scope.images.clear()}},[scope]);
  const editor=useRef<HTMLDialogElement>(null);
  const [kind,edit]=useState<'emoji'|'sticker'>();
@@ -384,20 +412,48 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
   return ()=>window.removeEventListener('covo-timeline-switch',switchTab);
  },[]);
  const draftKey=JSON.stringify([m.uid,m.room,m.epoch]);
- const [draft,setDraft]=useState(()=>draftFor(draftKey)),[reply,answer]=useState<string>(),[busy,setBusy]=useState(false),[notice,warn]=useState('');
- useEffect(()=>{
-  rememberDraft(draftKey,draft);
-  if(m.send)window.dispatchEvent(new CustomEvent('next-input',{detail:{room:m.room,uid:m.uid,cancel:!draft}}));
- },[draft,m.uid,m.room,!!m.send]);
+
+ const paused=policy?.send||(m.direct?policy?.dmSend:policy?.channelSend);
+ const unavailable=[(m.direct?policy?.dmSeen:policy?.channelSeen)&&'既読送信',removePaused&&'投稿の削除',!m.direct&&policy?.pinList&&'固定一覧',!m.direct&&policy?.activity&&'投稿の反応詳細',!m.direct&&policy?.artRead&&'サーバー素材',m.manage&&policy?.art&&'素材管理',paused&&'メッセージ送信',policy?.attachment&&'添付',(m.direct?policy?.dmReaction:policy?.reaction)&&'リアクション',(m.direct?policy?.dmPins:policy?.pins)&&'固定',policy?.fileGet&&'添付ファイルの取得'].filter(Boolean);
+ // Desktop drafts stay in renderer memory, scoped to the current room epoch.
+ const desktop=inDesktop();
+ const enabled=!!m.send&&!m.locked;
+ const [localDraft,setLocalDraft,draftStorageFailed,startLocalSend,draftLoading]=useLocalChatDraft(nextChatDraftNamespace,m.uid,m.room,enabled&&!desktop);
+ const draft=desktop?(enabled?draftFor(draftKey):''):localDraft;
+ const setDraft=(value:string)=>{
+  if(!desktop)return setLocalDraft(value);
+  rememberDraft(draftKey,value);
+  refreshTimeline(n=>n+1);
+ };
+ const beginDraftSend=()=>{
+  if(!desktop)return startLocalSend();
+  setDraft('');
+  return ()=>{};
+ };
+ const [reply,answer]=useState<string>(),[busy,setBusy]=useState(false);
+ const warn=(message:string)=>{if(message)window.dispatchEvent(new CustomEvent('next-system-notice',{detail:{uid:m.uid,message}}));};
+ const signalDraftInput=(cancel:boolean)=>window.dispatchEvent(new CustomEvent('next-input',{detail:{room:m.room,uid:m.uid,cancel}}));
+ const editDraft=(value:string)=>{
+  if(value===draft)return;
+  setDraft(value);
+  if(m.send)signalDraftInput(!value.trim());
+ };
  useEffect(()=>()=>{window.dispatchEvent(new CustomEvent('next-input',{detail:{room:m.room,uid:m.uid,cancel:true}}))},[m.uid,m.room]);
  const [attachmentStatus,setAttachmentStatus]=useState(''),[attachmentNotice,setAttachmentNotice]=useState(''),[attachmentError,setAttachmentError]=useState('');
  const [sticker,setSticker]=useState<string>();
  const [outgoing,setOutgoing]=useState<Row[]>([]);
  const [failed,setFailed]=useState<{id:string,body:string,reply?:string,stamp:boolean}[]>([]);
+ const submittedDrafts=useRef(new Map<string,()=>void>());
  useEffect(()=>{
   if(!failed.length)return;
   const delivered=new Set(m.rows.map(row=>row.id));
-  if(failed.some(item=>delivered.has(item.id)))setFailed(items=>items.filter(item=>!delivered.has(item.id)));
+  if(failed.some(item=>delivered.has(item.id))){
+   for(const item of failed)if(delivered.has(item.id)){
+    submittedDrafts.current.get(item.id)?.();
+    submittedDrafts.current.delete(item.id);
+   }
+   setFailed(items=>items.filter(item=>!delivered.has(item.id)));
+  }
  },[m.rows,failed]);
  const firstFailed=failed[0];
  const [retracted,setRetracted]=useState<Set<string>>(new Set());
@@ -410,12 +466,14 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
  const attachmentDraft=useAttachmentSelection(()=>!hold.current&&!m.waiting&&!m.locked,setAttachmentError,()=>setAttachmentNotice(''),id=>prepared.current.delete(id));
  const {files,original}=attachmentDraft;
  useEffect(()=>()=>abort.current.abort(),[]);
- const canonical=new Set(m.rows.map(row=>row.id));
  const openingRead=useRef(m.readThrough);
- const rows=[...m.rows,...outgoing.filter(row=>!canonical.has(row.id))].filter(row=>!retracted.has(row.id)).map(row=>{
-  const a=m.direct&&!row.open?decodeSecureMessageAction(row.body):undefined;
-  return a?.type==='reply'?{...row,reply:a.target,body:a.text}:row;
- });
+ const rows=useMemo(()=>{
+  const canonical=new Set(m.rows.map(row=>row.id));
+  return [...m.rows,...outgoing.filter(row=>!canonical.has(row.id))].filter(row=>!retracted.has(row.id)).map(row=>{
+   const a=m.direct&&!row.open?decodeSecureMessageAction(row.body):undefined;
+   return a?.type==='reply'?{...row,reply:a.target,body:a.text}:row;
+  });
+ },[m.rows,m.direct,outgoing,retracted]);
  useEffect(()=>{
   if(!m.direct&&m.me)return showMentions(m.uid,m.room,m.me,m.rows);
  },[m.rows,m.direct,m.uid,m.me,m.room]);
@@ -475,20 +533,27 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
    await work();
   });
  };
- function sendText(body:string,parent?:Row,stamp=false){
+ function sendText(body:string,parent?:Row,stamp=false,onSent?:()=>void){
   if(!m.send||!body)return;
   const send=m.send,id=crypto.randomUUID();
+  if(onSent)submittedDrafts.current.set(id,onSent);
   setOutgoing(current=>[...current,{id,body,reply:parent?.id,pending:true,seq:0,mine:true,name:m.selfName??'自分',read:[],likes:[]}]);
   const payload=m.direct&&parent?encodeSecureMessageAction({type:'reply',target:parent.id,text:body}):body;
   enqueue(async()=>{
    let ok=false;
    try{ok=await send(payload,[],parent?.id,id)===true}catch{}
    setOutgoing(current=>current.filter(row=>row.id!==id));
-   if(!ok){
+   if(ok){onSent?.();submittedDrafts.current.delete(id)}
+   else{
     if(abort.current.signal.aborted)sendFailed();
     else setFailed(items=>[...items,{id,body,reply:parent?.id,stamp}]);
    }
   });
+ }
+ function chooseSticker(value:string){
+  if(value===sticker)sendSticker();
+  else setSticker(value);
+  focusChatComposer(input.current);
  }
  function sendSticker(){
   if(!sticker||m.locked||busy)return;
@@ -514,13 +579,14 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
   </div>;
  }
  function submit(){
-  if(!m.send||hold.current||m.locked||reply&&!target)return;
+  if(paused||policy?.attachment&&(files.length||m.waiting)||!m.send||hold.current||m.locked||reply&&!target)return;
   const send=m.send,body=draft.trim(),selected=sticker;
   if(!body&&!files.length&&!selected&&!m.waiting)return;
-  warn('');setDraft('');answer(undefined);setSticker(undefined);
+  const clearSentDraft=beginDraftSend();
+  warn('');signalDraftInput(true);answer(undefined);setSticker(undefined);
   if(!matchMedia('(any-pointer: coarse)').matches)focusChatComposer(input.current);
   if(!files.length&&!m.waiting){
-   sendText(body,target);
+   sendText(body,target,false,clearSentDraft);
    if(selected)sendText(selected,body?undefined:target,true);
    return;
   }
@@ -549,6 +615,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
      attachmentDraft.clear(result!=='pending');prepared.current.clear();
     }
     if(result===true){
+     clearSentDraft();
      if(usedOriginal)setAttachmentNotice(attachmentOriginalNotice);
      if(selected)sendText(selected,undefined,true);
     }else{
@@ -572,8 +639,8 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
   setRetracted(current=>{const next=new Set(current);next.delete(r.id);return next});
   if(!ok)warn('送信を取り消せませんでした。');
  }
- const disabled=busy||m.locked;
- const canAttach=!!m.send&&!disabled&&!m.waiting;
+ const disabled=busy||m.locked||draftLoading||!!paused;
+ const canAttach=!policy?.attachment&&!!m.send&&!disabled&&!m.waiting;
  const [fileDrag,setFileDrag]=useState(false);
  const fileDragDepth=useRef(0);
  const clearFileDrag=()=>{fileDragDepth.current=0;setFileDrag(false)};
@@ -607,6 +674,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
   const id=row.mine?m.uid:row.actor??row.name;
   return {...profile(row.name,id),...m.profiles?.[id]};
  }
+ const searchAuthor=(row:Row)=>m.direct?authorFor(row).displayName:row.name;
  function renderRow(r:Row,tile=false,grouped=false):React.ReactElement{
     const reacts=new Map<string,Set<string>>();
     reactionChoices.forEach((emoji,i)=>{
@@ -617,6 +685,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
      if(users.size)reacts.set(emoji,users);
     });
     const react=async(emoji:string)=>{
+     if(m.direct?policy?.dmReaction:policy?.reaction)return;
      const i=reactionChoices.findIndex(e=>e===emoji),key=r.id+'/'+i;
      if(i<0||!r.react||editing.current.has(key))return;
      const on=!reacts.get(emoji)?.has(m.me);
@@ -633,7 +702,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
     const stamp=expression&&expressionKind(expression.slot)==='sticker';
     const quote=r.reply&&<SecureReplyLink author={parentAuthor?.displayName}
      authorColor={!m.direct&&parentAuthor?displayRoleColor(m.nameColors?.[parentAuthor.id]):undefined} removing={retracted.has(r.reply)}
-     preview={parent?.open?'添付ファイル':stamp?'スタンプ':parent?.body.replace(/\s+/g,' ').slice(0,180)}
+     preview={parent&&isIgnored(parent)?'無視したユーザーのメッセージ':parent?.open?'添付ファイル':stamp?'スタンプ':parent?.body.replace(/\s+/g,' ').slice(0,180)}
      icon={stamp?<Sticker size={13} aria-hidden="true"/>:undefined}
      avatar={parentAuthor&&<AvatarWithStatus user={parentAuthor} size={16} showStatus={false}/>}
      label="返信元を表示" jump={parent||m.history&&!retracted.has(r.reply)?()=>jump(r.reply!):undefined}/>;
@@ -641,46 +710,57 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
     const authorId=r.mine?m.uid:r.actor??(m.direct?m.peer?.uid:undefined);
     const roleColor=authorId&&!m.direct?m.nameColors?.[authorId]:undefined;
     const nameColor=displayRoleColor(roleColor);
-    const displayName=r.name;
-    const image=!!r.open&&attachmentPreviewType(r.body)?.kind==='image';
+    const bubbles=prefs.appSettings.bubbleMessageMode;
+    const displayName=m.direct?author.displayName:r.name;
+    const ignored=isIgnored(r);
+    const image=!ignored&&!!r.open&&attachmentPreviewType(r.body)?.kind==='image';
     const showProfile=(event:React.MouseEvent<HTMLButtonElement>)=>{
      event.currentTarget.dispatchEvent(new CustomEvent('covo-thread-profile',{bubbles:true,composed:true,
       detail:{uid:authorId,rect:event.currentTarget.getBoundingClientRect()}}));
     };
     const avatar=<AvatarWithStatus user={author} size={avatarSize} showStatus={false}/>;
     const avatarControl=authorId?<button type="button" className="covo-thread-profile-trigger" aria-label={author.displayName+'のプロフィールを表示'} onClick={showProfile}>{avatar}</button>:avatar;
+    const heading=<header className="covo-message-heading">
+     {authorId?<button type="button" className="covo-message-author covo-thread-author-trigger text-sm font-semibold" style={{color:nameColor}} onClick={showProfile}><ChatEmojiText text={displayName} inline/></button>
+      :<span className="covo-message-author text-sm font-semibold"><ChatEmojiText text={displayName} inline/></span>}
+     {!bubbles&&!r.pending&&!!r.posted&&<time>{messageTime(r.posted)}</time>}
+    </header>;
+    if(r.album&&!bubbles)return <div data-mine={r.mine} className="covo-message">
+     <span className="covo-thread-avatar">{avatarControl}</span>
+     <div className="min-w-0 flex-1">{heading}<div className="covo-attachment-album">{r.album.map(file=>renderRow(file,true))}</div></div>
+    </div>;
     if(r.album)return <div className="min-w-0">
      {m.direct&&!r.mine?<div data-dm="" data-mine="false" className="covo-message">
       {avatarControl}
       <div className="min-w-0 flex-1 covo-attachment-album">{r.album.map(file=>renderRow(file,true))}</div>
      </div>:<>
-      <p className="text-sm font-semibold" style={{color:nameColor}}><ChatEmojiText text={displayName} inline/></p>
+      {(!m.direct||prefs.appSettings.bubbleMessageMode)&&<p className="text-sm font-semibold" style={{color:nameColor}}><ChatEmojiText text={displayName} inline/></p>}
       <div className="covo-attachment-album">{r.album.map(file=>renderRow(file,true))}</div>
      </>}
     </div>;
+    const content=()=>r.uploading?<span className="covo-thread-attachment-pending">{r.uploading}</span>
+     :r.open?<Media key={r.id} row={r} queuePreview={queuePreview} imageCache={imageCache}/>
+     :<SafeTextLinks message linkCard={ignored||r.pending||policy?.attachment||policy?.fileGet?undefined:m.linkCard} text={r.body}
+      renderText={text=>scope?<ServerExpressionText scope={scope} text={text}/>:<ChatEmojiText text={text}/>}/>;
     return <article data-thread-row="" data-grouped={grouped||undefined} data-reply-id={!r.pending&&m.send?r.id:undefined} data-mine={r.mine} data-dm={m.direct?'':undefined} key={r.id} id={'next-'+r.id} tabIndex={-1} className="covo-message min-w-0" style={tile?{padding:0,margin:0}:undefined}>
      {tile?<span hidden/>:<span className="covo-thread-avatar">{avatarControl}</span>}
      {quote&&<div className="covo-thread-quote">{quote}</div>}
      <div className="min-w-0 flex-1" style={tile?{width:"100%",maxWidth:"100%"}:undefined}>
-      {(!m.direct||r.mine)&&!tile&&!grouped&&<header className="covo-message-heading">
-       {authorId?<button type="button" className="covo-message-author covo-thread-author-trigger text-sm font-semibold" style={{color:nameColor}} onClick={showProfile}><ChatEmojiText text={displayName} inline/></button>
-        :<span className="covo-message-author text-sm font-semibold"><ChatEmojiText text={displayName} inline/></span>}
-      </header>}
+      {(!m.direct||!bubbles)&&!tile&&!grouped&&heading}
       <div className="covo-receipted-content" data-image-preview={image||undefined}>
        <MessageContent row={r} observer={m.observer} image={image}>
-        {r.uploading?<span className="covo-thread-attachment-pending">{r.uploading}</span>:r.open?<Media key={r.id} row={r} queuePreview={queuePreview} imageCache={imageCache}/>:<p className="covo-message-body whitespace-pre-wrap break-words"><SafeTextLinks text={r.body}
-         renderText={text=>scope?<ServerExpressionText scope={scope} text={text}/>:<ChatEmojiText text={text}/>}/></p>}
+        {ignored?<IgnoredMessage>{content}</IgnoredMessage>:content()}
        </MessageContent>
        <div className="covo-thread-meta">
         {!r.pending&&r.mine&&<ReadReceipt readers={r.read} profiles={profiles} group={!m.direct}/>}
-        {r.pending?<span role="status">送信中</span>:!!r.posted&&<time>{messageTime(r.posted)}</time>}
+        {r.pending?<span role="status">送信中</span>:!!r.posted&&(bubbles?<time>{messageTime(r.posted)}</time>:grouped&&<time className="sr-only">{messageTime(r.posted)}</time>)}
        </div>
       </div>
       <SecureReactions reactions={reacts} uid={m.me} busy={!r.react||disabled} toggle={react}/>
      </div>
      <span className="covo-swipe-reply" aria-hidden="true"><CornerUpLeft size={21}/></span>
-     {!r.pending&&(m.send||r.remove)&&<SecureMessageControls busy={disabled} direct={m.direct} readOnly={!m.send} pinned={!!r.pinned} onPin={r.pin}
-      attachmentRemoval={r.open?'storage':undefined} onRetract={r.remove?()=>void retract(r):undefined}
+     {!r.pending&&(m.send||r.remove)&&<SecureMessageControls reactionPaused={m.direct?policy?.dmReaction:policy?.reaction} busy={busy||m.locked||draftLoading} direct={m.direct} readOnly={!m.send} pinned={!!r.pinned} onPin={(m.direct?policy?.dmPins:policy?.pins)?undefined:r.pin}
+      attachmentRemoval={r.open?'storage':undefined} onRetract={!removePaused&&r.remove?()=>void retract(r):undefined}
       onReply={()=>{answer(r.id);focusChatComposer(input.current)}} onReact={react}/>}
     </article>;
  }
@@ -688,7 +768,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
  const destination=m.direct?(m.peer?.profile?.displayName?.trim()||m.title||m.peer?.name):m.title;
  const profiles=Object.fromEntries(rows.flatMap(r=>r.read).map(n=>[n,n===m.peer?.uid&&peerProfile?peerProfile:profile(n)]));
  return <div {...attributes(prefs)} className="covo-app-shell covo-thread-surface dc-theme-surface flex flex-col min-w-0" style={{...attributes(prefs).style,height:'100%'}}
-  data-bubbles={prefs.appSettings.bubbleMessageMode||undefined} data-compact-messages={prefs.appSettings.compactMessageMode||undefined}>
+  data-server-thread={!m.direct||undefined} data-bubbles={prefs.appSettings.bubbleMessageMode||undefined} data-compact-messages={prefs.appSettings.compactMessageMode||undefined}>
   <main ref={threadView} className="relative covo-surface covo-view flex min-h-0 min-w-0 flex-1 flex-col text-[var(--dc-text-primary)]"
    onDragEnter={event=>{
     if(!isFileDrag(event.dataTransfer))return;
@@ -718,7 +798,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
   {m.manage&&scope&&kind&&<dialog ref={editor} onClose={()=>edit(undefined)} aria-label="サーバーの絵文字とスタンプ" className="covo-section m-auto w-full max-w-xl max-h-[85dvh] overflow-auto text-[var(--dc-text-primary)]">
     <div className="flex gap-2 mb-3"><button className="covo-secondary" aria-pressed={kind==='emoji'} onClick={()=>edit('emoji')}>絵文字</button><button className="covo-secondary" aria-pressed={kind==='sticker'} onClick={()=>edit('sticker')}>スタンプ</button>
     <button className="covo-icon ml-auto" aria-label="閉じる" onClick={()=>editor.current?.close()}><X size={18}/></button></div>
-    <ServerExpressionsSettings scope={scope} key={kind} kind={kind} canCreate={!!((m.rights??3)&1)} canManage={!!((m.rights??3)&2)}/>
+    <ServerExpressionsSettings scope={scope} key={kind} kind={kind} canCreate={!policy?.art&&!!((m.rights??3)&1)} canManage={!policy?.art&&!!((m.rights??3)&2)}/>
   </dialog>}
   <header className="covo-chat-header covo-channel-head flex h-12 shrink-0 items-center gap-2 px-3 md:px-4">
    <button type="button" className="covo-icon" aria-label="フレンドに戻る" onClick={()=>m.nav?.('フレンドに戻る')}><ArrowLeft size={m.direct?21:18}/></button>
@@ -728,33 +808,38 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
    {m.archive&&!m.locked&&<LegacyHistoryView source={m.archive}/>}
    {m.backup&&<button type="button" className="covo-icon" aria-label="履歴のバックアップ" onClick={m.backup}><Archive size={18}/></button>}
    {!m.direct&&!m.send&&<span className="covo-chip">閲覧のみ</span>}
-   {!m.direct&&<button type="button" aria-label="メンバーリストを表示または非表示" className="covo-icon" onClick={e=>e.currentTarget.dispatchEvent(new CustomEvent('covo-members',{bubbles:true,composed:true}))}><Users size={20}/></button>}
    {!m.direct&&<button className="covo-icon" aria-label="メンバー管理" onClick={()=>m.nav?.('メンバー管理')}><Settings2 size={18}/></button>}
-   {m.manage&&<button className="covo-icon" aria-label="サーバーの絵文字とスタンプ" onClick={()=>edit("emoji")}><SmilePlus size={18}/></button>}
-   <SecureMessageSearch history={m.history} messages={rows} messageText={searchText} author={r=>r.name} jump={jump}/>
-   {(m.direct||m.loadPins)&&<SecurePins pins={rows.filter(r=>r.pinned).reverse().map(r=>({id:r.id,label:r.name+' · '+r.body}))}
+   {m.manage&&<button disabled={policy?.art||policy?.artRead} className="covo-icon" aria-label="サーバーの絵文字とスタンプ" onClick={()=>edit("emoji")}><SmilePlus size={18}/></button>}
+   {(m.direct||m.loadPins&&!policy?.pinList)&&<SecurePins pins={rows.filter(r=>r.pinned).reverse().map(r=>({id:r.id,label:r.name+' · '+r.body}))}
     load={m.loadPins} canJump={id=>byId.has(id)||!!m.history} jump={jump}/>}
+   {!m.direct&&<button type="button" aria-label="メンバーリストを表示または非表示" className="covo-icon" aria-expanded={profileShown} onClick={e=>e.currentTarget.dispatchEvent(new CustomEvent('covo-members',{bubbles:true,composed:true}))}><Users size={20}/></button>}
+   {m.direct&&m.peer&&<button type="button" className="covo-icon" aria-label="プロフィール表示を切り替える" aria-expanded={profileShown}
+    onClick={event=>event.currentTarget.dispatchEvent(new CustomEvent('covo-dm-profile',{bubbles:true,composed:true,detail:event.currentTarget}))}><Users size={18}/></button>}
+   {searchDock?createPortal(<SecureMessageSearch docked history={m.history} messages={rows} messageText={searchText} author={searchAuthor} authorProfile={authorFor} jump={jump}/>,searchDock):
+    <SecureMessageSearch history={m.history} messages={rows} messageText={searchText} author={searchAuthor} authorProfile={authorFor} jump={jump}/>}
   </header>
   <div className="relative min-h-0 flex-1"><div ref={scroll} {...swipe} tabIndex={-1} role="log" className={m.direct?"covo-history covo-message-list flex h-full w-full flex-col overflow-y-auto p-4":"covo-history h-full overflow-y-auto px-4 py-5 sm:px-7"}>
    <List {...(m.direct?{}:{className:"covo-message-list flex flex-col"})}>
    {showTimeline&&<ChatTimeline key={activeTabId()} lines={display} older={m.older} historyComplete={!m.waiting&&!m.decryptFailed&&!m.retry} scroll={scroll} handle={timeline} prefix="next-" initialReadThrough={openingRead.current} roomKey={JSON.stringify([m.uid,m.room])} own={r=>r.mine} render={(r,index)=>{
     const before=display[index-1],after=display[index+1];
     const day=messageDay(r.posted);
-    const same=(other:Row|undefined)=>!!other&&!!r.posted&&messageDay(other.posted)===day&&other.mine===r.mine&&(m.direct||(other.actor??other.name)===(r.actor??r.name))&&!other.album&&!r.album&&messageTime(other.posted)===messageTime(r.posted);
-    return <div className="covo-thread-entry" data-own-continuation={r.mine&&!!after&&after.mine&&!!day&&messageDay(after.posted)===day&&Math.abs((after.posted??0)-(r.posted??0))<=300&&!after.reply||undefined} data-message-day={day||undefined}>
+    const same=(other:Row|undefined)=>!!other&&!!r.posted&&messageDay(other.posted)===day&&other.mine===r.mine&&
+     (m.direct||(other.actor??other.name)===(r.actor??r.name))&&!other.album&&!r.album&&messageTime(other.posted)===messageTime(r.posted);
+    const ownContinuation=r.mine&&after?.mine&&!!day&&messageDay(after.posted)===day&&Math.abs((after.posted??0)-(r.posted??0))<=300;
+    const continuation=!after?.reply&&!after?.gap&&(ownContinuation?'own':same(after)?'peer':undefined);
+    return <div className="covo-thread-entry" data-continuation={continuation||undefined} data-message-day={day||undefined}>
      {r.gap&&<HistoryGap key={r.gap.cursor} page={r.gap}/>}
      {day&&day!==messageDay(before?.posted)&&<div className="covo-day-divider"><span>{dayLabel(day)}</span></div>}
-     {renderRow(r,false,same(before)&&!r.reply)}
+     {renderRow(r,false,same(before)&&!r.reply&&!r.gap)}
     </div>;
    }}/> }
    </List>
-  </div><div className="covo-scroll-day-track" aria-hidden="true"><div className="covo-scroll-day" ref={dateHeader}><span /></div></div></div>
+  </div><ThreadScrollbar viewport={scroll} hasTimeline={showTimeline}/><div className="covo-scroll-day-track" aria-hidden="true"><div className="covo-scroll-day" ref={dateHeader}><span /></div></div></div>
   {typing&&<div className="covo-thread-typing" role="status"><span aria-hidden="true"><i/><i/><i/></span><b>{typing}</b></div>}
   {m.recoveryNote&&<p className="mx-4 my-3 text-sm text-[var(--dc-text-secondary)]" role="status">{m.recoveryNote}</p>}
   {m.retry&&<button type="button" className="covo-secondary self-start mx-4 my-2" onClick={m.retry}>もう一度確認</button>}
   {attachmentError&&(m.direct?<p role="alert" className="px-4 py-2 text-sm">{attachmentError}</p>:
    <div className="covo-feedback mx-4 sm:mx-6"><p role="alert">{attachmentError}</p></div>)}
-  {notice&&<p role="status">{notice}</p>}
   {m.send&&firstFailed&&<div className="covo-feedback mx-4 sm:mx-6">
    <p role="status">送信できませんでした。接続と送信状況を確認してください。</p>
    <p className="truncate">{firstFailed.stamp?'スタンプ':firstFailed.body}</p>
@@ -763,21 +848,28 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
      if(firstFailed.stamp)setSticker(firstFailed.body);
      else setDraft(firstFailed.body);
      answer(firstFailed.reply);
+     submittedDrafts.current.delete(firstFailed.id);
      setFailed(items=>items.slice(1));
      focusChatComposer(input.current);
     }}>入力欄に戻す</button>
-   <button type="button" className="covo-secondary" onClick={()=>setFailed(items=>items.slice(1))}>破棄</button>
+   <button type="button" className="covo-secondary" onClick={()=>{
+    submittedDrafts.current.get(firstFailed.id)?.();
+    submittedDrafts.current.delete(firstFailed.id);
+    setFailed(items=>items.slice(1));
+   }}>破棄</button>
   </div>}
-  {m.send&&<form className="relative covo-composer mx-4 my-4 flex flex-wrap items-center gap-2 sm:mx-6" onSubmit={e=>{e.preventDefault();void submit()}}>
+  {!!unavailable.length&&<div role="status" className="covo-feedback mx-4 my-2 text-sm">{unavailable.join('・')}はメンテナンス中です。</div>}
+  {m.send&&draftStorageFailed&&<p role="status" className="covo-feedback">下書きをこの端末に保存できません。入力中の文章を確認してください。</p>}
+  {m.send&&<form className="relative covo-composer mx-4 my-4 flex flex-wrap items-end gap-1 sm:mx-6" onSubmit={e=>{e.preventDefault();void submit()}}>
    {reply&&<SecureReplyDraft name={target?.name} cancel={()=>answer(undefined)}/>}
    {stickerDraft()}
    {waitingAttachmentDraft()}
    <AttachmentBatchDraft draft={batch} disabled={disabled}/>
-   <AttachmentBatchPicker draft={batch} disabled={disabled||m.waiting}/>
-   <EmojiComposer expressionScope={scope} ref={input} setValue={setDraft} rows={1} enterKeyHint={prefs.appSettings.enterToSend?"send":"enter"} aria-label={m.direct?'メッセージ':'一般のメッセージ'} className="covo-field covo-message-input min-w-0 flex-1" maxLength={reply||files.length?1900:2000}
-    onKeyDown={e=>submitOnComposerEnter(e,prefs.appSettings.enterToSend)} value={draft} onChange={e=>setDraft(e.target.value)} disabled={disabled} placeholder={destination ? `${destination} にメッセージ` : 'メッセージを入力'}/>
-   <ChatEmojiPicker expressionScope={scope} disabled={disabled} onSticker={setSticker} onEmoji={value=>!!input.current&&insertChatEmoji(input.current,value)}/>
-   <button className="covo-primary covo-send" aria-label="送信" disabled={disabled||(!files.length&&!draft.trim()&&!sticker&&!m.waiting)||!!reply&&!target}><Send size={17}/></button>
+   <AttachmentBatchPicker draft={batch} disabled={disabled||m.waiting||!!policy?.attachment}/>
+   <EmojiComposer expressionScope={scope} ref={input} setValue={editDraft} rows={1} enterKeyHint={prefs.appSettings.enterToSend?"send":"enter"} aria-label={m.direct?'メッセージ':'一般のメッセージ'} className="covo-field covo-message-input min-w-0 flex-1" maxLength={reply||files.length?1900:2000}
+    onKeyDown={e=>submitOnComposerEnter(e,prefs.appSettings.enterToSend||!!sticker)} value={draft} onChange={e=>editDraft(e.target.value)} disabled={disabled} placeholder={destination ? `${destination} にメッセージ` : 'メッセージを入力'}/>
+   <ChatEmojiPicker expressionScope={scope} disabled={disabled} onSticker={chooseSticker} selectedSticker={sticker??null} onEmoji={value=>!!input.current&&insertChatEmoji(input.current,value)}/>
+   <button type="submit" className="covo-primary covo-send" aria-label="送信" disabled={disabled||(!files.length&&!draft.trim()&&!sticker&&!m.waiting)||!!reply&&!target}><SendHorizontal size={19} fill="currentColor" aria-hidden="true"/></button>
   </form>}
   </main>
  </div>
@@ -816,7 +908,7 @@ export function renderThread(log:HTMLElement,m:Model){
  existing.viewport=()=>shadow.querySelector('[role="log"]');
  existing.renderThread=model=>{
   latest=model;
-  if(styled)root.render(<Thread key={JSON.stringify([model.uid,model.room,model.epoch])} m={{...model,nav}} painted={painted}/>);
+  if(styled)root.render(<Thread key={JSON.stringify([model.uid,model.room,model.direct?model.epoch:model.viewScope])} m={{...model,nav}} painted={painted}/>);
  };
  existing.renderThread(m);
 }

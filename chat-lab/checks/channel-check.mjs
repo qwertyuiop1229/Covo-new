@@ -366,6 +366,30 @@ await isolated(async(store,mf,restart)=>{
   const stale=await sealPost(child,old.epoch,old.roster,b.keys,b.sign,'古い送信');
   assert.equal((await sendChild(other,'スマホ')).page.length,1);
   assert.equal((await history(a)).page.length,2);
+  {
+   const dm='dm/'+crypto.randomUUID();
+   await run('INSERT INTO rooms(id,epoch) VALUES(?,1)',dm);
+   await run("INSERT INTO members VALUES(?,?,'member',1),(?,?,'member',1)",dm,a.s.uid,dm,b.s.uid);
+   const post=(seq,actor)=>run("INSERT INTO events(room,seq,raw_id,actor,epoch,kind,target,wire) VALUES(?,?,?,?,1,'post','','cipher')",
+    dm,seq,crypto.randomUUID(),actor.s.uid);
+   const dmInbox=async actor=>(await social(actor,'inbox',{details:false})).dms.find(row=>row.room===dm);
+   await post(1,b);await post(2,a);await post(3,b);
+   assert.deepEqual(await dmInbox(a),{room:dm,unread:2,unreadSeq:3});
+   assert.deepEqual(await dmInbox(b),{room:dm,unread:1,unreadSeq:2});
+   await run('INSERT INTO dm_seen VALUES(?,?,?)',dm,a.s.uid,1);
+   assert.deepEqual(await dmInbox(a),{room:dm,unread:1,unreadSeq:3});
+   await run('UPDATE dm_seen SET seq=3 WHERE room=? AND uid=?',dm,a.s.uid);
+   assert.equal(await dmInbox(a),undefined);
+   await post(4,b);
+   assert.deepEqual(await dmInbox(a),{room:dm,unread:1,unreadSeq:4});
+   await run("UPDATE members SET role='out' WHERE room=? AND uid=?",dm,a.s.uid);
+   assert.equal(await dmInbox(a),undefined);
+   await run('DELETE FROM dm_seen WHERE room=?',dm);
+   await run('DELETE FROM events WHERE room=?',dm);
+   await run('DELETE FROM members WHERE room=?',dm);
+   await run('DELETE FROM rooms WHERE id=?',dm);
+   console.log('DM inbox unread count, latest sequence, later arrival and lost access passed');
+  }
   const inboxFor=actor=>social(actor,'inbox',{details:true});
   const measure=async details=>{
    const db=store.db;
@@ -818,6 +842,16 @@ await isolated(async(store,mf,restart)=>{
  {
   const initialWindow=await api(a,'history');
   const last=initialWindow.page.at(-1);
+  const cachedPosts=[last.id];
+  const partial=await api(a,'history',{overview:true,cachedPosts});
+  const reused=partial.page.at(-1);
+  assert.equal(reused.reuse,true);
+  assert.equal(reused.box,undefined);
+  assert.equal(reused.body,undefined);
+  assert.equal(reused.sig,last.sig);
+  assert.deepEqual(partial.page.slice(0,-1),initialWindow.page.slice(0,-1));
+  const full=await api(a,'history',{overview:true,cachedPosts:Array(31).fill(last.id)});
+  assert.deepEqual(full.page,initialWindow.page);
   const notices=[];
   await dispatch(store,(...args)=>notices.push(args),b.s,{op:'channel',cmd:'history',room,epoch:tail.epoch,since:tail.since,after:last.seq,seen:last.seq});
   const refreshed=await api(a,'history',{since:initialWindow.since,epoch:tail.epoch,after:last.seq});
@@ -922,10 +956,44 @@ await isolated(async(store,mf,restart)=>{
  assert.equal((await api(replacement,'history')).page.length,0);
  const oldPost=before.page.findLast(row=>row.uid===a.s.uid);
  assert.ok(oldPost&&oldPost.epoch<newView.epoch);
+ assert.ok((await dispatch(store,()=>{},a.s,{op:'linkCard'})).ok);
+ await assert.rejects(async()=>dispatch(store,()=>{},{...a.s,parent:'not-registered'},{op:'linkCard'}));
+ const oldProof=newView.page.find(row=>row.epoch===oldPost.epoch&&row.readableBy);
+ assert.ok(oldProof);
+ const eligible=new Set(oldProof.readableBy.map(i=>newView.roster[i].device));
+ assert.ok(eligible.has(b.s.device));
+ assert.ok(!eligible.has(replacement.s.device));
  const newPost=await a.seal(newView,'read after a device change');
  const published=await send(a,newPost);
  const readThrough=published.page.find(row=>row.id===newPost.id).seq;
- assert.ok((await dispatch(store,()=>{},b.s,{op:'channel',cmd:'seen',room,epoch:newView.epoch,seen:readThrough})).ok);
+ const packets=[];
+ assert.ok((await dispatch(store,(...args)=>packets.push(args[3]),b.s,{op:'channel',cmd:'seen',room,epoch:newView.epoch,seen:readThrough})).ok);
+ const across=await api(a,'history',{epoch:newView.epoch,since:newView.since,after:readThrough,revision:newView.revision,emptyDelta:true,cross:true});
+ assert.ok(across.cursors.some(c=>c.readerDevice===b.s.device&&c.seq===readThrough));
+ {
+  const {channelUI}=await import('../channel-ui.mjs');
+  const node=()=>({style:{},dataset:{},isConnected:true,setAttribute(){},replaceChildren(){},append(){},querySelectorAll(){return []}});
+  const chat=node();
+  let model;
+  chat.parentElement={closest(){},renderThread(_,view){model=view}};
+  const previous=[globalThis.document,globalThis.IntersectionObserver];
+  globalThis.document={hidden:true,createElement:node};
+  globalThis.IntersectionObserver=class{disconnect(){}};
+  try{
+   const initial=await api(a,'history');
+   for(const replay of [false,true]){
+    const ui=channelUI({chat,keys:a.keys,agreement:a.agreement,leave(){},live:()=>true,run:fn=>fn(),call:()=>assert.fail('unexpected receipt request')});
+    await ui.load(room,{initialHistory:{...initial,more:false,role:'reader',cursors:[],page:initial.page.map(r=>({...r,readers:['existing']}))}});
+    const counts=()=>[oldPost,newPost].map(post=>model.rows.find(row=>row.id===post.id).read.length);
+    assert.deepEqual(counts(),[1,1]);
+    if(replay)await ui.load(room,{initialHistory:{...across,role:'reader'}});
+    else await ui.push({...packets[0],epoch:newView.epoch});
+    assert.deepEqual(counts(),[2,2]);
+    ui.close();
+   }
+  }finally{[globalThis.document,globalThis.IntersectionObserver]=previous}
+  console.log('two readers on both sides of a device change via push and reconnect passed');
+ }
  const oldPage=await api(a,'history',{epoch:newView.epoch,since:newView.since,before:oldPost.seq+1});
  const oldRow=oldPage.page.find(row=>row.id===oldPost.id);
  {

@@ -1,3 +1,4 @@
+import {recentDmUsers} from '../utils/recentDm';
 import { AvatarEditor } from './AvatarEditor';
 import { ChatEmojiText } from './ChatEmojiPicker';
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
@@ -60,6 +61,7 @@ import {
   searchUsersByQuery,
   type InvitePreview,
 } from '../services/covoService';
+import { ProfileBannerPhoto, ProfilePhoto } from './ProfilePhoto';
 import { AvatarWithStatus } from './AvatarWithStatus';
 import { LastOnline } from './LastOnline';
 import { SafeTextLinks } from './SafeTextLinks';
@@ -430,6 +432,7 @@ export const CreateChannelModal: React.FC<{
   dispatch: React.Dispatch<CovoAction>;
   isExiting?: boolean;
 }> = ({ serverId, categoryId, appMode = 'demo', dispatch, isExiting = false }) => {
+  const nameFieldId = React.useId();
   const [name, setName] = useState('');
   const [channelType, setChannelType] = useState<ChannelType>('text');
   const [submitting, setSubmitting] = useState(false);
@@ -437,7 +440,7 @@ export const CreateChannelModal: React.FC<{
   const ALL_TYPES: Array<{ type: ChannelType; label: string; desc: string; icon: React.ReactNode }> = [
     { type: 'text', label: 'テキスト', desc: 'メッセージや画像、ファイルを送信', icon: <Hash className="w-5 h-5" /> },
     { type: 'voice', label: 'ボイス', desc: '音声・ビデオ・画面共有で会話', icon: <Volume2 className="w-5 h-5" /> },
-    { type: 'announcement', label: 'アナウンス', desc: '重要なお知らせをメンバーへ配信', icon: <Megaphone className="w-5 h-5" /> },
+    { type: 'announcement', label: 'アナウンス', desc: '重要なお知らせをまとめるチャンネル', icon: <Megaphone className="w-5 h-5" /> },
     { type: 'forum', label: 'フォーラム', desc: 'トピックごとのスレッドを作成', icon: <MessageSquare className="w-5 h-5" /> },
   ];
   const TYPES =
@@ -471,7 +474,7 @@ export const CreateChannelModal: React.FC<{
         }}
         className={`${
           isExiting ? 'animate-dc-modal-out' : 'animate-dc-modal'
-        } dc-floating-surface w-full max-w-md rounded-xl border p-6 space-y-5`}
+        } dc-floating-surface covo-create-channel w-full max-w-md rounded-xl border p-6 space-y-4`}
       >
         <div className="flex items-start justify-between">
           <h2 className="text-lg font-bold text-[var(--dc-text-primary)]">チャンネルを作成</h2>
@@ -485,16 +488,15 @@ export const CreateChannelModal: React.FC<{
           </button>
         </div>
 
-        <div className="space-y-2">
-          <label className="block text-xs font-bold text-[var(--dc-text-secondary)]">
-            チャンネルの種類
-          </label>
-          <div className="space-y-2">
+        <fieldset className="covo-channel-kinds">
+          <legend className="block text-xs font-bold text-[var(--dc-text-secondary)]">チャンネルの種類</legend>
+          <div className="covo-channel-kind-grid">
             {TYPES.map((t) => (
               <button
                 key={t.type}
                 type="button"
                 onClick={() => setChannelType(t.type)}
+                aria-pressed={channelType === t.type}
                 className={`w-full p-3 rounded-lg border flex items-center justify-between text-left transition-colors cursor-pointer ${
                   channelType === t.type
                     ? 'border-[var(--dc-brand)] bg-[var(--dc-brand)]/10'
@@ -520,10 +522,10 @@ export const CreateChannelModal: React.FC<{
               </button>
             ))}
           </div>
-        </div>
+        </fieldset>
 
-        <div>
-          <label className="block text-xs font-bold text-[var(--dc-text-secondary)] mb-1.5">
+        <div className="covo-channel-form-field">
+          <label className="block text-xs font-bold text-[var(--dc-text-secondary)] mb-1.5" htmlFor={nameFieldId}>
             チャンネル名
           </label>
           <input
@@ -531,8 +533,9 @@ export const CreateChannelModal: React.FC<{
             value={name}
             onChange={(e) => setName(e.target.value)}
             required
+            id={nameFieldId}
             placeholder="新しいチャンネル"
-            className="w-full px-3 py-2 rounded-lg text-sm border outline-none focus:border-[var(--dc-brand)]"
+            className="covo-field w-full px-3 py-2 rounded-lg text-sm border outline-none focus:border-[var(--dc-brand)]"
             style={{
               backgroundColor: 'var(--dc-bg-input)',
               color: 'var(--dc-text-primary)',
@@ -541,7 +544,7 @@ export const CreateChannelModal: React.FC<{
           />
         </div>
 
-        <div className="flex items-center justify-end gap-3">
+        <div className="covo-channel-form-actions flex items-center justify-end gap-3">
           <button
             type="button"
             onClick={() => dispatch({ type: 'SET_MODAL', modal: null })}
@@ -694,16 +697,30 @@ export const UserSearchModal: React.FC<{
   const text = queryText.trim().replace(/^@+/, '').toLowerCase();
   const handle = text;
   const [retry, setRetry] = useState(0);
-  const online = state.appMode === 'firebase';
+  const secure = state.dmReadOnViewOnly;
+  const online = !secure && state.appMode === 'firebase';
   const lookup = online && !isExiting && isValidHandle(handle);
   const current = lookup && remote?.uid === uid && remote.handle === handle ? remote : undefined;
   const loading = lookup && !current;
   // The public directory is not listable. Only search profiles already in this
   // session for suggestions. Never resolve a new contact from a partial ID.
-  const local = Object.values(state.users).filter((u) => u.id !== uid && (!text
+  const local = !text ? [] : Object.values(state.users).filter((u) => u.id !== uid && (!text
     || u.username.toLowerCase().includes(text) || u.displayName.toLowerCase().includes(text)));
   const suggestions = queryText.trimStart().startsWith('@') ? [] : lookup ? local.filter(user => user.username.toLowerCase() !== handle) : local;
-  const results = current?.failed ? [] : current?.users.length ? current.users : online ? suggestions.slice(0, 15) : local;
+  const relations = new Map(state.friends.map(f=>[f.userId,f.type]));
+  const contacts = local.filter(user=>relations.get(user.id)==='friend');
+  const exact = secure && text ? Object.values(state.users).find(u=>u.username.toLowerCase()===text) : undefined;
+  const exactIndex = exact ? contacts.indexOf(exact) : -1;
+  if (exactIndex > 0) contacts.unshift(...contacts.splice(exactIndex,1));
+  const recent = !text ? recentDmUsers(uid,state.dmThreads) : [];
+  const initial = recent.flatMap(id=>{
+    const user=state.users[id];
+    return user && id!==uid && (!secure || relations.get(id)==='friend') ? [user] : [];
+  });
+  const results = !text ? initial : secure ? contacts : current?.failed ? []
+    : current?.users.length ? current.users : online ? suggestions.slice(0, 15) : local;
+  const relation = exact && relations.get(exact.id);
+  const canRequest = secure && isValidHandle(text) && !relation && exact?.id!==uid && (!contacts.length || queryText.trimStart().startsWith('@'));
 
   useEffect(() => {
     setRemote(undefined);
@@ -744,7 +761,7 @@ export const UserSearchModal: React.FC<{
               新しいダイレクトメッセージ
             </h2>
             <p className="text-xs text-[var(--dc-text-muted)] mt-0.5">
-              候補にいない相手は、ユーザーID（@handle）を最後まで入力してください。
+              {secure ? 'フレンドの表示名・ユーザーIDで検索できます。新しい相手にはIDを入力してフレンド申請できます。' : '候補にいない相手は、ユーザーID（@handle）を最後まで入力してください。'}
             </p>
           </div>
           <button
@@ -776,15 +793,20 @@ export const UserSearchModal: React.FC<{
         </div>
 
         <div className="max-h-72 overflow-y-auto dc-scroll space-y-1">
+          {!text && results.length>0 && <p className="px-3 pb-1 text-xs text-[var(--dc-text-muted)]">最近のダイレクトメッセージ</p>}
+          {canRequest && <button type="button" className="covo-secondary w-full" onClick={()=>{
+            dispatch({type:'ADD_FRIEND_REQUEST',username:text});
+            dispatch({type:'SET_MODAL',modal:null});
+          }}>@{text} にフレンド申請</button>}
           {current?.failed && <p role="alert" className="py-2 text-xs">ユーザーIDを確認できませんでした。<button type="button" className="covo-secondary min-h-11" onClick={() => setRetry((n) => n + 1)}>再試行</button></p>}
           {loading ? (
             <div className="py-8 flex items-center justify-center gap-2 text-xs text-[var(--dc-text-muted)]">
               <Loader2 className="w-4 h-4 animate-spin" />
               <span>ユーザーを検索中...</span>
             </div>
-          ) : results.length === 0 ? current?.failed ? null : (
+          ) : results.length === 0 ? current?.failed || canRequest ? null : (
             <div className="py-8 text-center text-xs text-[var(--dc-text-muted)]">
-              {online && !lookup ? '相手のユーザーIDを最後まで入力してください' : '該当するユーザーが見つかりません'}
+              {!text ? '最近のDMはありません' : relation==='pending_out' ? 'フレンド申請済みです' : relation==='pending_in' ? 'フレンド欄で申請を確認してください' : (online || secure) && !lookup ? '相手のユーザーIDを最後まで入力してください' : '該当するユーザーが見つかりません'}
             </div>
           ) : (
             results.map((u) => (
@@ -792,7 +814,7 @@ export const UserSearchModal: React.FC<{
                 key={u.id}
                 type="button"
                 onClick={() => {
-                  dispatch({ type: 'UPSERT_USERS', users: { [u.id]: u } });
+                  if (!secure) dispatch({ type: 'UPSERT_USERS', users: { [u.id]: u } });
                   dispatch({ type: 'OPEN_DM_WITH_USER', userId: u.id });
                   dispatch({ type: 'SET_MODAL', modal: null });
                 }}
@@ -1534,7 +1556,8 @@ export const UserProfilePopout: React.FC<{
   dispatch: React.Dispatch<CovoAction>;
   onClose: () => void;
   isExiting?: boolean;
-}> = ({ userId, rect, state, dispatch, onClose, isExiting = false }) => {
+  ProfileMenu?: React.ComponentType<{user: User; state: CovoState; dispatch: React.Dispatch<CovoAction>; onClose?: () => void}>;
+}> = ({ userId, rect, state, dispatch, onClose, isExiting = false, ProfileMenu }) => {
   const user = state.users[userId];
   const lastOnlineAt = user?.status === 'offline' ? user.lastOnlineAt : undefined;
   const [quickDm, setQuickDm] = useState('');
@@ -1582,6 +1605,13 @@ export const UserProfilePopout: React.FC<{
     activeServer ? user.serverNicknames?.[activeServer.id] || user.displayName : user.displayName;
   const serverRoles = getMemberServerRoles(activeServer, user.id);
   const roleColor = serverRoles[0]?.color;
+  const dmButton = user.id !== state.currentUserId && state.friends.some(friend => friend.userId === user.id && friend.type === 'friend') && (
+        <button type="button" aria-label="ダイレクトメッセージを開く" title="ダイレクトメッセージを開く"
+          className={ProfileMenu ? "covo-icon" : "absolute top-2.5 right-2.5 w-7 h-7 rounded-full bg-black/45 hover:bg-black/65 text-white flex items-center justify-center cursor-pointer"}
+          onClick={() => { onClose(); dispatch({type:'OPEN_DM_WITH_USER',userId:user.id}); }}>
+          <MessageCircle size={ProfileMenu ? 18 : 16} />
+        </button>
+      );
 
   return (
     <div className="fixed inset-0 z-40" onPointerDown={onClose}>
@@ -1602,20 +1632,18 @@ export const UserProfilePopout: React.FC<{
           boxShadow: 'var(--dc-shadow-floating)',
         }}
       >
+        {ProfileMenu && <div className="covo-popout-profile-tools">
+          {dmButton}
+          <ProfileMenu user={user} state={state} dispatch={dispatch} onClose={onClose} />
+        </div>}
         <div
           className="rounded-[13px] overflow-hidden"
           style={{ backgroundColor: 'var(--dc-bg-floating)' }}
         >
           {/* Banner */}
           <div className="h-[84px] relative covo-profile-banner" style={{ backgroundColor: user.bannerColor }}>
-            {user.bannerUrl && <img src={user.bannerUrl} alt="" />}
-            {user.id !== state.currentUserId && state.friends.some(friend => friend.userId === user.id && friend.type === 'friend') && (
-              <button type="button" aria-label="ダイレクトメッセージを開く" title="ダイレクトメッセージを開く"
-                className="absolute top-2.5 right-2.5 w-7 h-7 rounded-full bg-black/45 hover:bg-black/65 text-white flex items-center justify-center cursor-pointer"
-                onClick={() => { onClose(); dispatch({type:'OPEN_DM_WITH_USER',userId:user.id}); }}>
-                <MessageCircle size={16} />
-              </button>
-            )}
+            <ProfileBannerPhoto source={user.bannerUrl} name={displayName} />
+            {!ProfileMenu && dmButton}
             {user.id === state.currentUserId && (
               <Tooltip label="プロフィールを編集" side="left">
                 <button
@@ -1625,6 +1653,7 @@ export const UserProfilePopout: React.FC<{
                     dispatch({ type: 'SET_MODAL', modal: { type: 'settings', tab: 'profile' } });
                   }}
                   aria-label="プロフィールを編集"
+                  style={ProfileMenu ? {right:48} : undefined}
                   className="absolute top-2.5 right-2.5 w-7 h-7 rounded-full bg-black/45 hover:bg-black/65 text-white flex items-center justify-center transition-colors cursor-pointer"
                 >
                   <Pencil className="w-3.5 h-3.5" />
@@ -1635,12 +1664,9 @@ export const UserProfilePopout: React.FC<{
 
           <div className="px-4 pb-4">
             <div className="flex items-end justify-between -mt-9 mb-2.5">
-              <AvatarWithStatus
-                user={user}
-                size={72}
-                statusSize="lg"
-                ringColor="var(--dc-bg-floating)"
-              />
+              <ProfilePhoto source={user.avatarUrl} label={displayName + 'のアイコン'}>
+                <AvatarWithStatus user={user} size={72} statusSize="lg" ringColor="var(--dc-bg-floating)" />
+              </ProfilePhoto>
 
               {user.badges && user.badges.length > 0 && (
                 <div className="flex items-center gap-1 pt-2">

@@ -1,0 +1,22 @@
+import assert from 'node:assert/strict';
+import {mergeReaderProof,applyReceipt} from '../channel-ui.mjs';
+const row=(seq,epoch,names=[])=>({mine:true,valid:true,actor:'writer',seq,epoch,read:new Set(names)});
+const rows=[row(1,1),row(3,2,['first']),row(4,2,['first','second']),row(5,2)];
+mergeReaderProof(rows);
+assert.deepEqual(rows.map(r=>r.read.size),[0,2,2,0]);
+rows.splice(1,0,row(2,2));
+mergeReaderProof(rows);
+applyReceipt(rows,{actorUid:'second',actor:'second',seen:4},2);
+assert.deepEqual(rows.map(r=>r.read.size),[0,2,2,2,0]);
+console.log('older page and replay within the same recipient roster passed');
+
+const before=row(3,1,['first']),after=row(10,2,['first']);
+before.readableBy=new Set(['known']);
+const messages=[before,after,row(12,2)];
+const second={actor:'second',actorUid:'second',readerDevice:'known',seen:10};
+applyReceipt(messages,second,2);
+applyReceipt(messages,second,2);
+assert.deepEqual(messages.map(r=>r.read.size),[2,2,0]);
+applyReceipt(messages,{...second,actor:'new',actorUid:'new',readerDevice:'new-device'},2);
+assert.deepEqual(messages.map(r=>r.read.size),[2,3,0]);
+console.log('live receipt crosses only a proven membership and device boundary');

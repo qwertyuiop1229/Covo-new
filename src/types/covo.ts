@@ -28,6 +28,8 @@ export interface User {
   avatarColor: string;
   avatarDecoration?: AvatarDecorationId;
   bannerColor: string;
+  defaultBannerColor?: string;
+  profileBannerPending?: boolean;
   bannerUrl?: string;
   profileThemeColors?: [string, string];
   status: UserStatus;
@@ -230,4 +232,5 @@ export type ActiveModal =
     }
   | { type: 'confirm_kick_member'; serverId: string; userId: string; displayName: string }
   | { type: 'user_search' }
-  | { type: 'invite_preview'; code: string };
+  | { type: 'invite_preview'; code: string }
+  | { type: 'full_profile'; userId: string; section?: 'servers' | 'friends' };

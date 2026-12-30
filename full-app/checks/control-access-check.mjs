@@ -8,7 +8,7 @@ const checks=[
  ['diagnostics',{op:'export'},true],['diagnostics',{op:'export',mode:'copy'},false],['diagnostics',{op:'status'},true],['restrict',undefined,true],
  ['limit',undefined,true],['grants',undefined,false],['grants',{active:true},true],
  ['reports',{op:'list'},false],['reports',{op:'open'},true],['operations',{op:'save'},true],
- ['operations',{op:'read'},false],['serverAdmin',undefined,false],['serverAdmin',{operation:{op:'edit'}},true],
+ ['operations',{op:'read'},false],['operations',{op:'tester'},false],['serverAdmin',undefined,false],['serverAdmin',{operation:{op:'edit'}},true],
  ['serverDelete',undefined,false],['serverDelete',{},true],['unknown',undefined,true],
 ];
 const authTime=Math.floor(Date.now()/1000);

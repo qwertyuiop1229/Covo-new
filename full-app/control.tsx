@@ -1,3 +1,4 @@
+import {Identity,AccountPicker} from '../src/components/AccountPicker';
 import {requiresRecentControl} from './control-access.mjs';
 import {AppNotifications} from '../src/components/AppNotifications';
 import {PlatformOperations} from '../src/components/PlatformOperations';
@@ -5,33 +6,43 @@ import {PlatformReports} from '../src/components/PlatformReports';
 import {PlatformRecoverySupport} from '../src/components/PlatformRecoverySupport';
 import {ServerList} from './server-list';
 import {PlatformGrants,PlatformAudit} from '../src/components/PlatformManagement';
-export {confirmPlatformUser,providerFor as platformReauthentication} from './removal';
+import {PlatformControlError} from '../src/platformError';
+export {PlatformControlError};
 import {PlatformStorage} from '../src/components/PlatformStorage';
 export {requestPlatform as requestPlatformWithTimeout};
 import {restrictedFeatures} from '../src/types/accountAccess';
 import {useState,useEffect,useCallback} from 'react';
 
-import {reauthenticateWithPopup} from 'firebase/auth';
+import {reauthenticateWithPopup,type User} from 'firebase/auth';
 import {auth,googleProvider} from '../admission/auth-bridge';
 import {PlatformDiagnostics} from '../src/components/PlatformDiagnostics';
 declare const LOCAL:boolean;
-export class PlatformControlError extends Error{constructor(public status:number){super('権限と接続を確認してください。')}}
+// Reviewer documents require a verified Google session, including accounts
+// that also have a password linked for ordinary chat.
+export const platformReauthentication=(user:User)=>user.providerData.some(provider=>provider.providerId==='google.com')?'google':undefined;
+export async function confirmPlatformUser(user:User,_password:string){
+ if(auth.currentUser!==user||!platformReauthentication(user))throw new PlatformControlError(401,'reauthentication-required');
+ await reauthenticateWithPopup(user,googleProvider);
+ if(auth.currentUser!==user)throw new PlatformControlError(401,'reauthentication-required');
+ await user.getIdToken(true);
+}
 async function invoke(data:{cmd:string;[key:string]:unknown},signal?:AbortSignal){
  const user=auth.currentUser;
  if(!user)throw Error('login');
  if(requiresRecentControl(data)){
   const info=await user.getIdTokenResult();
   if(auth.currentUser!==user||signal?.aborted)throw Error('login');
-  if(Date.now()-Date.parse(info.authTime)>=285000){
-   await reauthenticateWithPopup(user,googleProvider);
-   await user.getIdToken(true);
-  }
+  if(info.signInProvider!=='google.com'||Date.now()-Date.parse(info.authTime)>=285000)await confirmPlatformUser(user,'');
  }
  const token=await user.getIdToken();
  if(auth.currentUser!==user||signal?.aborted)throw Error('login');
  const url=LOCAL?'http://127.0.0.1:8795':'https://covo-next-chat.astro-fray-server.workers.dev';
  const response=await fetch(url+'/direct',{method:'POST',body:JSON.stringify({...data,op:'control'}),headers:{Authorization:'Bearer '+token},redirect:'error',cache:'no-store',signal:signal??AbortSignal.timeout(12000)});
- if(!response.ok||auth.currentUser!==user)throw new PlatformControlError(response.status);
+ if(auth.currentUser!==user)throw new PlatformControlError(401,'reauthentication-required');
+ if(!response.ok){
+  const result=await response.json().catch(()=>undefined);
+  throw new PlatformControlError(response.status,response.status===428?'reauthentication-required':typeof result?.error==='string'?result.error:undefined);
+ }
  return response.json();
 }
 export function requestPlatform(user:unknown,cmd:string,signal:AbortSignal,data?:object){
@@ -48,28 +59,39 @@ export function requestPlatform(user:unknown,cmd:string,signal:AbortSignal,data?
  }
  return invoke({cmd,data},signal);
 }
-type Row={limits?:string;feature?:string;uid:string;name:string;disabled:number;until?:number;hours?:number;banned?:boolean;revision:number};
+type Row={nextSize?:number;hasNext?:boolean;displayName?:string;avatarUrl?:string;limits?:string;feature?:string;uid:string;name:string;disabled:number;until?:number;hours?:number;banned?:boolean;revision:number};
 function Accounts(){
+ const [pages,setPages]=useState<{after:string;pageSize:number}[]>([]);
+ const [more,hasMore]=useState(false);
  const [rows,list]=useState<Row[]>([]),[selected,choose]=useState<Row>(),[busy,set]=useState(false),[message,note]=useState('');
- async function load(uid='',change?:Row,after=''){
+ async function load(uid='',change?:Row,after='',previous=false){
+  const pageSize=previous?pages.at(-2)?.pageSize??30:after?rows.at(-1)?.nextSize??30:30;
   set(true);note('');
   try{
-   const data:Row[]=change?.feature?await invoke({cmd:'limit',includeAccount:true,uid:change.uid,revision:change.revision,feature:change.feature,hours:change.hours}):change?await invoke({cmd:'restrict',includeAccount:true,uid:change.uid,revision:change.revision,banned:change.banned,hours:change.hours??0}):await invoke({cmd:'accounts',uid,after});
-   list(after?[...rows,...data]:data);choose(uid?data[0]:undefined);
+   const data:Row[]=change?.feature?await invoke({cmd:'limit',includeAccount:true,uid:change.uid,revision:change.revision,feature:change.feature,hours:change.hours}):change?await invoke({cmd:'restrict',includeAccount:true,uid:change.uid,revision:change.revision,banned:change.banned,hours:change.hours??0}):await invoke({cmd:'accounts',uid,after,boundedPage:true,pageSize});
+   if(!change){
+    setPages(previous?pages.slice(0,-1):after?[...pages,{after,pageSize}]:[]);
+    hasMore(!uid&&!!data.at(-1)?.hasNext);
+    list(data);
+   }else list(rows.map(r=>r.uid===uid?data[0]??r:r));
+   choose(uid?data[0]:undefined);
    note(!data.length?'該当するアカウントがありません。':change?'利用状態を変更しました。':'');
-  }catch{note('操作を完了できませんでした。権限と接続を確認して、もう一度お試しください。')}
+  }catch{choose(undefined);list([]);hasMore(false);note('操作を完了できませんでした。権限と接続を確認して、もう一度お試しください。')}
   finally{set(false)}
  }
  useEffect(()=>{void load()},[]);
  return <fieldset disabled={busy} className="covo-section next-control-accounts space-y-4 min-w-0">
-  <form className="flex flex-wrap items-end gap-2" onSubmit={e=>{e.preventDefault();void load(String(new FormData(e.currentTarget).get('uid')).trim())}}>
-  <label className="grid min-w-0 flex-1 gap-1 text-sm">アカウントIDで直接検索<input placeholder="@ユーザー名 または ID" name="uid" maxLength={128} className="covo-field"/></label><button className="covo-secondary min-h-11">検索</button></form>
+  {auth.currentUser&&<AccountPicker user={auth.currentUser} scope="accounts" disabled={busy} label="アカウントを検索" onPick={p=>void load(p?.uid??'')}/>}
   <section className="next-control-results" aria-label="アカウント一覧">
   <h3>アカウント一覧</h3>
   {!busy&&!rows.length&&!message&&<p className="next-control-empty">表示できるアカウントはありません。</p>}
   <ul className="divide-y divide-[var(--dc-border-subtle)]">{rows.map(r=><li key={r.uid}><button className="control-account-row" aria-pressed={selected===r} onClick={()=>choose(r)}>
-  <span className="control-initial">{r.name[0]}</span><span className="min-w-0"><strong className="block truncate">{r.name}</strong><span>@{r.name}</span></span><span className="ml-auto">›</span></button></li>)}</ul>
-  {rows.length>=30&&rows.length%30===0&&!message&&<button className="covo-secondary" onClick={()=>void load("",undefined,rows.at(-1)?.name)}>さらに表示</button>}
+  <Identity person={r}/><small className="control-tag" data-tone={r.disabled?'warning':undefined}>{r.disabled?'利用停止中':r.limits&&r.limits!=='{}'?'一部制限中':'利用可能'}</small></button></li>)}</ul>
+  {(!!pages.length||more)&&<div className="flex items-center gap-2 text-sm">
+   {!!pages.length&&<button className="covo-secondary" onClick={()=>void load("",undefined,pages.at(-2)?.after??'',true)}>前のページ</button>}
+   {pages.length+1} ページ
+   {more&&<button className="covo-secondary" onClick={()=>void load("",undefined,rows.at(-1)?.name)}>次のページ</button>}
+  </div>}
   </section>
   {selected&&<form key={selected.uid+selected.revision} className="next-control-edit flex flex-wrap items-end gap-2" onSubmit={e=>{
    e.preventDefault();const form=new FormData(e.currentTarget),mode=form.get('mode'),banned=mode!=='active',hours=mode==='suspended'?Number(form.get('hours')):0;
@@ -97,7 +119,7 @@ const panelHelp:Record<string,string>={
  'ストレージ':'保存した画像とチャット添付の容量・期限を用途別に確認できます。',
  '通報センター':'届いた通報を確認し、対応状況を更新できます。',
  '復旧支援':'アカウントを検索して、端末と復旧の状況を確認できます。',
- 'サービス運用':'新規登録の受付や、サービス全体へのお知らせを管理できます。',
+ 'サービス運用':'一時停止、通常時の公開範囲、お知らせ配信を管理します。',
  'サーバー':'サーバーを探し、利用状態やメンバー、チャンネルを管理できます。',
  '運営権限':'運営担当者の権限を確認し、必要に応じて更新できます。',
  '監査ログ':'運営コンソールで行われた変更を確認できます。',
@@ -132,7 +154,7 @@ export function Management({children,canSign}:{children:React.ReactNode,canSign:
  {notice&&<p role="alert">{notice}</p>}
  {!active&&!notice&&<p role="status">{loaded?'利用できる項目はありません。':'運営権限を確認しています…'}</p>}
  <div hidden={active!=='登録申請'} className="space-y-4">{children}</div>
- {active==='通報センター'&&auth.currentUser&&<PlatformReports user={auth.currentUser} canManage={!!rights.manageReports}/>}
+ {active==='通報センター'&&auth.currentUser&&<PlatformReports user={auth.currentUser} canManage={!!rights.manageReports} notify={notify}/>}
  {active==='サービス運用'&&auth.currentUser&&<PlatformOperations user={auth.currentUser} notify={notify}/>}
  {active==='復旧支援'&&auth.currentUser&&<PlatformRecoverySupport user={auth.currentUser}/>}
  {active==='サーバー'&&auth.currentUser&&<ServerList user={auth.currentUser}/>}
@@ -140,5 +162,5 @@ export function Management({children,canSign}:{children:React.ReactNode,canSign:
  {active==='監査ログ'&&auth.currentUser&&<PlatformAudit user={auth.currentUser}/>}
  {active==='アカウント制限'&&<Accounts/>}
  {active==='ストレージ'&&rights.readStorage===true&&auth.currentUser&&<PlatformStorage user={auth.currentUser} categorized/>}
- {active==='診断情報'&&auth.currentUser&&<PlatformDiagnostics user={auth.currentUser} canExport={rights.exportDiagnostics===true} canManage={rights.manageDiagnostics===true} canDelete={rights.manageDiagnostics===true}/>}</section>{user&&<AppNotifications key={user.uid} account={user.uid} systemMessages={messages} clearSystemMessages={clearMessages}/>}</div>
+ {active==='診断情報'&&auth.currentUser&&<PlatformDiagnostics user={auth.currentUser} canExport={rights.exportDiagnostics===true} canManage={rights.manageDiagnostics===true} canDelete={rights.manageDiagnostics===true} notify={notify}/>}</section>{user&&<AppNotifications key={user.uid} account={user.uid} systemMessages={messages} clearSystemMessages={clearMessages}/>}</div>
 }

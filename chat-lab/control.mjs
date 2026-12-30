@@ -4,11 +4,16 @@ import {diagnosticTransportReport,parseDiagnosticSubmission,DIAGNOSTIC_MAX_BYTES
 import {summarizeDiagnostics} from '../src/types/platformDiagnostics.ts';
 const reportDay=24*60*60*1000;
 const reportsPerDay=288;
+function visibleReport(value){
+ const report=JSON.parse(value);
+ return diagnosticTransportReport(report,report.sharedErrors===true);
+}
 export async function report(db,uid,value){
  const x=parseDiagnosticSubmission(value);
  if(!x)throw Error('invalid');
  if(new TextEncoder().encode(JSON.stringify(x.report)).length>DIAGNOSTIC_MAX_BYTES)throw Error('invalid');
- const data=JSON.stringify(diagnosticTransportReport(x.report));
+ const data=JSON.stringify(x.includeErrors===true&&!x.automatic
+  ?{...diagnosticTransportReport(x.report,true),sharedErrors:true}:diagnosticTransportReport(x.report));
  const q=(sql,...a)=>db.prepare(sql).bind(...a);
  const now=Date.now(),expires=now+DIAGNOSTIC_RETENTION_MS;
  const [,lookup]=await db.batch([
@@ -56,12 +61,43 @@ export async function control(db,actor,p,disconnect){
  const accessLog=()=>audit(db,actor,p.uid,'accountAccessChanged',{operation:'restrict',mode:p.cmd==='limit'?(p.hours?'制限':'解除'):p.banned?(p.hours?'一時停止':'無期限停止'):'利用可能',hours:p.hours??0,feature:p.cmd==='limit'?p.feature:null});
  const guard=()=>q('INSERT INTO policy(id,rev) SELECT 1,0 WHERE (SELECT revision FROM next_grants WHERE uid=?) IS NOT ?',actor,p.version??null);
  if(p.cmd==='storage')return inspectStorage(db,p.data);
+ if(p.cmd==='people'){
+  const {prefix,scope}=p.data;
+  if(typeof prefix!=='string'||!/^@?[a-zA-Z0-9_-]{1,128}$/.test(prefix))throw Error('invalid');
+  const handle=prefix.replace(/^@/,'').toLowerCase();
+  const {results}=await q(`SELECT uid,name FROM (
+    SELECT * FROM (SELECT uid,name FROM handles WHERE name>=? AND name<? ORDER BY name LIMIT 9)
+    UNION SELECT * FROM (SELECT uid,name FROM handles WHERE uid>=? AND uid<? ORDER BY uid LIMIT 9)
+   ) WHERE uid<>? ORDER BY uid=? DESC,name=? DESC,name LIMIT 8`,
+    handle,handle+'~',prefix,prefix.startsWith('@')?prefix:prefix+'~',scope==='accounts'?actor:'',prefix,handle).all();
+  return results;
+ }
  if(p.cmd==='accounts'){
-  if(typeof p.uid==='string'&&p.uid.startsWith('@')){
-   const {results}=await q("SELECT u.uid,h.name,u.disabled,coalesce(x.revision,0) revision,(SELECT until FROM next_account_expiry WHERE uid=u.uid AND revision=x.revision) until,(SELECT json_group_object(feature,until) FROM next_limits WHERE uid=u.uid AND until>unixepoch()) limits FROM handles h JOIN users u ON u.uid=h.uid LEFT JOIN next_restrictions x ON x.uid=u.uid WHERE u.uid<>? AND h.name=?",actor,p.uid.slice(1).toLowerCase()).all();
-   return results;
-  }
-  const {results}=await q("SELECT u.uid,h.name,u.disabled,coalesce(x.revision,0) revision,(SELECT until FROM next_account_expiry WHERE uid=u.uid AND revision=x.revision) until,(SELECT json_group_object(feature,until) FROM next_limits WHERE uid=u.uid AND until>unixepoch()) limits FROM handles h JOIN users u ON u.uid=h.uid LEFT JOIN next_restrictions x ON x.uid=u.uid WHERE u.uid<>? AND (?='' OR u.uid=?) AND h.name>? ORDER BY h.name LIMIT 30",actor,p.uid??'',p.uid??'',p.after??'').all();
+  const limit=p.boundedPage===true&&Number.isInteger(p.pageSize)?Math.min(30,Math.max(1,p.pageSize)):30;
+  const byName=typeof p.uid==='string'&&p.uid.startsWith('@');
+  const condition=byName?'h.name=?':p.uid?'h.uid=?':'h.name>?';
+  const {results}=await q(`SELECT u.uid,h.name,json_extract(pr.profile,'$.displayName') displayName,
+   json_extract(pr.profile,'$.avatarUrl') avatarUrl,u.disabled,coalesce(x.revision,0) revision,
+   (SELECT until FROM next_account_expiry WHERE uid=u.uid AND revision=x.revision) until,
+   (SELECT json_group_object(feature,until) FROM next_limits WHERE uid=u.uid AND until>unixepoch()) limits
+   FROM handles h JOIN users u ON u.uid=h.uid LEFT JOIN next_profiles pr ON pr.uid=h.uid
+   LEFT JOIN next_restrictions x ON x.uid=u.uid WHERE u.uid<>? AND ${condition} ORDER BY h.name LIMIT ?`,
+   actor,byName?p.uid.slice(1).toLowerCase():p.uid||p.after||'',limit+1).all();
+  // Avatars are inline base64. Keep the name cursor on the last delivered row.
+  if(!p.uid&&p.boundedPage===true){
+   let bytes=2;
+   const encoder=new TextEncoder();
+   for(let i=0;i<results.length;i++){
+    const size=encoder.encode(JSON.stringify(results[i])).length+1;
+    if(i===limit||(i>0&&bytes+size>256*1024-48)){
+     results.length=i;
+     results[i-1].hasNext=true;
+     results[i-1].nextSize=Math.min(30,Math.max(i,Math.floor(256*1024*i/bytes)));
+     break;
+    }
+    bytes+=size;
+   }
+  }else if(results.length===31){results.pop();results[29].hasNext=true}
   return results;
  }
  if(p.cmd==='limit'){
@@ -88,6 +124,16 @@ export async function control(db,actor,p,disconnect){
  if(p.cmd!=='diagnostics')throw Error('access');
  const {op,filters={},after,target,expected,status}=p.data;
  const asOf=Date.now();
+ if((op==='delete'||op==='status')&&p.data.targets){
+  const {targets}=p.data;
+  if(!Array.isArray(targets)||!targets.length||targets.length>30||!targets.every(t=>t&&typeof t.uid==='string'&&t.uid.length<=128&&typeof t.id==='string'&&t.id.length<=64&&Number.isSafeInteger(t.expiresAt)&&['new','reviewed'].includes(t.expected))||op==='status'&&status!=='reviewed')throw Error('invalid');
+  const remove=op==='delete';
+  const {results}=await q(`UPDATE next_reports SET status=?,report=CASE WHEN ? THEN '{}' ELSE report END
+   WHERE (uid,id,expires,status) IN (SELECT value->>'$.uid',value->>'$.id',value->>'$.expiresAt',value->>'$.expected' FROM json_each(?))
+   AND expires>? AND status IN ('new','reviewed') AND (SELECT revision FROM next_grants WHERE uid=?) IS ? RETURNING id`,
+   remove?'deleted':'reviewed',remove?1:0,JSON.stringify(targets),asOf,actor,p.version??null).all();
+  return {changed:results.length};
+ }
  if(op==='delete'){
   if(!target||typeof target.uid!=='string'||typeof target.id!=='string'||!Number.isSafeInteger(target.expiresAt))throw Error('invalid');
   const row=await q("UPDATE next_reports SET status='deleted',report='{}' WHERE uid=? AND id=? AND expires=? AND expires>? AND status IN ('new','reviewed') AND (SELECT revision FROM next_grants WHERE uid=?) IS ? RETURNING id",
@@ -103,9 +149,13 @@ export async function control(db,actor,p,disconnect){
  if(op==='export'){
   const targets=p.data.targets;
   if(!Array.isArray(targets)||!targets.length||targets.length>30)throw Error('invalid');
-  const {results}=await q(`SELECT expires expiresAt,status,report FROM next_reports
+  const {results}=await q(`SELECT uid,expires expiresAt,status,report FROM next_reports
    WHERE expires>? AND status IN ('new','reviewed') AND (uid,id,expires) IN (SELECT value->>'$.uid',value->>'$.id',value->>'$.expiresAt' FROM json_each(?))`,asOf,JSON.stringify(targets)).all();
-  return {asOf,entries:results.map(x=>({...x,report:diagnosticTransportReport(JSON.parse(x.report))}))};
+  return {asOf,entries:results.map(x=>({...x,report:visibleReport(x.report)}))};
+ }
+ if(op==='versions'){
+  const {results}=await q("SELECT DISTINCT json_extract(report,'$.appVersion') version FROM next_reports WHERE expires>? AND status IN ('new','reviewed') ORDER BY version DESC LIMIT 100",asOf).all();
+  return results.map(r=>r.version);
  }
  if(op!=='list')throw Error('access');
  const args=[asOf],where=['expires>?',"status IN ('new','reviewed')"];
@@ -113,9 +163,13 @@ export async function control(db,actor,p,disconnect){
  for(const [key,column] of Object.entries({uid:'uid',status:'status',version:"json_extract(report,'$.appVersion')"})){
   if(filters[key]){where.push(column+'=?');args.push(filters[key])}
  }
- if(filters.source){where.push("EXISTS(SELECT 1 FROM json_each(report,'$.errors') WHERE value->>'$.source'=?)");args.push(filters.source)}
+ if(filters.source||filters.code){
+  const parts=[];
+  for(const k of ['source','code'])if(filters[k]){parts.push("value->>'$."+k+"'=?");args.push(filters[k])}
+  where.push("EXISTS(SELECT 1 FROM json_each(report,'$.errors') WHERE "+parts.join(' AND ')+")");
+ }
  const {results}=await q('SELECT uid,id,expires expiresAt,report,status FROM next_reports WHERE '+where.join(' AND ')+' ORDER BY expires DESC,uid DESC,id DESC LIMIT 31',...args).all();
- const entries=results.slice(0,30).map(r=>({...r,report:diagnosticTransportReport(JSON.parse(r.report))}));
+ const entries=results.slice(0,30).map(r=>({...r,report:visibleReport(r.report)}));
  const last=entries.at(-1);
  return {entries,asOf,versions:summarizeDiagnostics(entries,filters.source),next:results.length>30?{uid:last.uid,id:last.id,expiresAt:last.expiresAt}:null};
 }

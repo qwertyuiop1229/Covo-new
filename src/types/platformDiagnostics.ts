@@ -9,13 +9,13 @@ export const diagnosticPermissions = {
 
 export type DiagnosticStatus = 'new' | 'reviewed';
 export type DiagnosticPosition = { expiresAt: number; uid: string; id: string };
-export type DiagnosticFilters = { source?: DiagnosticSource; version?: string; uid?: string; status?: DiagnosticStatus };
+export type DiagnosticFilters = { source?: DiagnosticSource; code?:string; version?: string; uid?: string; status?: DiagnosticStatus };
 export type DiagnosticQuery = {
   op: 'list';
   filters: DiagnosticFilters;
   after?: DiagnosticPosition;
 };
-export type DiagnosticOperation = DiagnosticQuery | { op: 'export'; mode?: 'copy'; targets: DiagnosticPosition[] } | {op:'delete';target:DiagnosticPosition} | {
+export type DiagnosticOperation = {op:"status"|"delete";status?:"reviewed";targets:(DiagnosticPosition&{expected:DiagnosticStatus})[]} | DiagnosticQuery | { op: 'export'; mode?: 'copy'; targets: DiagnosticPosition[] } | {op:'delete';target:DiagnosticPosition} | {
   op: 'status'; target: DiagnosticPosition; expected: DiagnosticStatus; status: DiagnosticStatus;
 };
 export type PlatformDiagnostic = DiagnosticPosition & { report: DiagnosticReport; status: DiagnosticStatus };
@@ -43,6 +43,6 @@ export function summarizeDiagnostics(entries: PlatformDiagnostic[], source?: Dia
 }
 
 export type DiagnosticExport = {
-  entries: Pick<PlatformDiagnostic, 'expiresAt' | 'report' | 'status'>[];
+  entries: Pick<PlatformDiagnostic, 'uid' | 'expiresAt' | 'report' | 'status'>[];
   asOf: number;
 };

@@ -1,5 +1,5 @@
 import {audit} from './authority.mjs';
-import {defaultServiceStatus,isFeatureReleased,maintenanceLabels,rolloutLabels} from '../src/types/serviceOperations.ts';
+import {defaultServiceStatus,isFeatureReleased,pausedOperation,maintenanceLabels,rolloutLabels} from '../src/types/serviceOperations.ts';
 import {reportReasons,reportStates} from '../src/types/reports.ts';
 const check=x=>{if(!x)throw Error('access')};
 const uid=x=>typeof x==='string'&&/^[-\w]{1,128}$/.test(x);
@@ -46,13 +46,15 @@ export async function config(db,onPending){
 export function activeMaintenance(c,now=Date.now()){
  return c.maintenanceUntil!=null&&c.maintenanceUntil<=now?defaultServiceStatus().maintenance:c.maintenance;
 }
-function appliesTo(c,tester){
+function appliesTo(c,user){
+ const tester=(c.maintenanceUsers??c.testers).includes(user);
  return c.maintenanceAudience==='only'?tester:c.maintenanceAudience==='except'?!tester:true;
 }
 export function permitted(c,user,p){
- const tester=c.testers.includes(user),m=appliesTo(c,tester)?activeMaintenance(c):defaultServiceStatus().maintenance;
+ const tester=c.testers.includes(user),m=appliesTo(c,user)?activeMaintenance(c):defaultServiceStatus().maintenance;
+ if(p.op==='linkCard')return !m.attachment&&!m.fileGet&&permitted(c,user,{op:'file',cmd:'get'});
  const feature=p.op==='file'?'attachments':p.op==='reports'?'reports':p.op==='channel'?'groups':['send','pull','dmAction','restore','restored'].includes(p.op)?'dm':null;
- return !m.all&&!(m.registration&&p.op==='register')&&!(m.send&&(p.op==='send'&&p.event?.kind==='post'||p.op==='channel'&&p.cmd==='publish'||p.op==='guild'&&p.cmd==='channelAdd'&&p.forumTopic===true))&&!(m.attachment&&p.op==='file'&&['put','status'].includes(p.cmd))&&!(m.serverCreate&&p.op==='guild'&&p.cmd==='create')&&(!feature||isFeatureReleased({rollout:c.rollout,tester},feature));
+ return !m.all&&!(m.registration&&p.op==='register')&&!pausedOperation(m,p.op,p.cmd,p.event?.kind,p.forumTopic,p.data,p.action)&&(!feature||isFeatureReleased({rollout:c.rollout,tester},feature));
 }
 export async function moderate(db,actor,p,flags,onPending){
  const q=(sql,...args)=>db.prepare(sql).bind(...args);
@@ -77,9 +79,16 @@ export async function moderate(db,actor,p,flags,onPending){
   const rows=(await q("SELECT g.id,s.closed,g.title name,g.description,g.accent accentColor,g.rev revision,s.owner ownerId,(SELECT count(*) FROM members m WHERE m.room=g.id AND m.role NOT IN ('ban','out')) memberCount FROM guilds g JOIN servers s USING(id) WHERE g.id LIKE 'srv/%' AND s.closed IN (0,2) AND g.id>? ORDER BY g.id LIMIT 26",p.after??'').all()).results;
   return {servers:rows.slice(0,25).map(({id,name,ownerId,memberCount,description,accentColor,revision,closed})=>({id,name,ownerId,memberCount,suspended:closed===2,management:{name,description,accentColor,revision,suspended:closed===2}})),next:rows.length>25?rows[24].id:null,canModerate:flags.deleteMessages,canDeleteServers:flags.deleteServers,canSuspendServers:flags.suspendServers,canAdministerServers:flags.manageChannels||flags.manageRoles||flags.manageMembers,canManageServers:flags.manageServers};
  }
+ if(p.cmd==='operations'&&d.op==='tester'){
+  check(uid(d.id));
+  const row=await q('SELECT uid FROM users WHERE uid=? UNION SELECT uid FROM handles WHERE name=? LIMIT 2',d.id,d.id).all();
+  return {uid:row.results.length===1?row.results[0].uid:null};
+ }
  if(p.cmd==='operations'&&d.op==='read'){
   const current=await config(db,onPending),serverNow=Date.now();
-  return {...current,maintenance:activeMaintenance(current,serverNow),serverNow};
+  const ids=[...new Set([...current.testers,...(current.maintenanceUsers??[])])];
+  const names=ids.length?Object.fromEntries((await q('SELECT uid,name FROM handles WHERE uid IN (SELECT value FROM json_each(?))',JSON.stringify(ids)).all()).results.map(r=>[r.uid,r.name])):{};
+  return {...current,maintenance:activeMaintenance(current,serverNow),serverNow,names};
  }
  check(text(d.reason,200)&&uid(d.requestId));
  const subject=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([p.cmd,p.uid,d]))))).join('-');
@@ -128,29 +137,33 @@ export async function moderate(db,actor,p,flags,onPending){
   batch.push(q('UPDATE guilds SET title=?,description=?,accent=?,rev=rev+1 WHERE id=? AND rev=? AND title=? AND description=? AND accent=? AND EXISTS(SELECT 1 FROM servers WHERE id=? AND closed=0)',name,description,accentColor,p.uid,e.revision,e.name,e.description,e.accentColor,p.uid),changed(),audit(db,actor,p.uid,'platformServerChanged',{serverId:p.uid,reason:d.reason,fields:Object.keys({name,description,accentColor}).filter(k=>e[k]!==d.change.overview[k])}));
  }else{
   check(p.cmd==='operations'&&d.op==='save');
-  const {revision,maintenance,rollout,testers,notice,maintenanceUntil=null,maintenanceAudience='all'}=d.settings;
-  check(Number.isSafeInteger(revision)&&revision>=0&&Array.isArray(testers)&&testers.length<=64&&testers.every(uid)&&new Set(testers).size===testers.length&&testers.join(',').length<=3000);
-  check(Object.keys(maintenanceLabels).every(k=>typeof maintenance[k]==='boolean')&&Object.keys(rolloutLabels).every(k=>['all','test','except','off'].includes(rollout[k])));
-  check(['all','only','except'].includes(maintenanceAudience));
-  check(Object.keys(maintenance).length===Object.keys(maintenanceLabels).length&&Object.keys(rollout).length===Object.keys(rolloutLabels).length);
-  if(notice!==null)check(Object.keys(notice).length===5&&text(notice.title,80)&&text(notice.text,600)&&['all','test'].includes(notice.audience)&&Number.isSafeInteger(notice.start)&&Number.isSafeInteger(notice.end)&&notice.end>notice.start&&notice.end-notice.start<=90*86400000);
+  const {revision,maintenance,rollout,testers,notice,maintenanceUntil=null,maintenanceAudience='all'}=d.settings??{};
+  const requireSettings=valid=>{if(!valid)throw Error('operations-invalid')};
+  requireSettings(Number.isSafeInteger(revision)&&revision>=0&&Array.isArray(testers)&&testers.length<=64&&testers.every(uid)&&new Set(testers).size===testers.length&&testers.join(',').length<=3000);
+  requireSettings(!!maintenance&&!!rollout&&Object.keys(defaultServiceStatus().maintenance).every(k=>typeof maintenance[k]==='boolean')&&Object.keys(rolloutLabels).every(k=>['all','test','except','off'].includes(rollout[k])));
+  requireSettings(['all','only','except'].includes(maintenanceAudience));
+  requireSettings(Object.keys(maintenance).every(k=>Object.hasOwn(maintenanceLabels,k)&&typeof maintenance[k]==='boolean')&&Object.keys(rollout).length===Object.keys(rolloutLabels).length);
+  if(notice!==null)requireSettings(!!notice&&Object.keys(notice).length===5&&text(notice.title,80)&&text(notice.text,600)&&['all','test'].includes(notice.audience)&&Number.isSafeInteger(notice.start)&&Number.isSafeInteger(notice.end)&&notice.end>notice.start&&notice.end-notice.start<=90*86400000);
   const before=await config(db);
   if(before.revision!==revision)throw Error('operations-conflict');
   const now=Date.now(),effective=activeMaintenance(before,now);
   const active=Object.values(effective).some(Boolean),nextActive=Object.values(maintenance).some(Boolean);
-  const listChanged=before.testers.length!==testers.length||testers.some(id=>!before.testers.includes(id));
-  const changesMaintenance=Object.keys(maintenanceLabels).some(key=>effective[key]!==maintenance[key])
+  const previous=before.maintenanceUsers??before.testers;
+  const maintenanceUsers=d.settings.maintenanceUsers??before.maintenanceUsers??testers;
+  requireSettings(Array.isArray(maintenanceUsers)&&maintenanceUsers.length<=64&&maintenanceUsers.every(uid)&&new Set(maintenanceUsers).size===maintenanceUsers.length&&maintenanceUsers.join(',').length<=3000);
+  const listChanged=previous.length!==maintenanceUsers.length||maintenanceUsers.some(id=>!previous.includes(id));
+  const changesMaintenance=Object.keys(maintenanceLabels).some(key=>!!effective[key]!==!!maintenance[key])
    ||(active?before.maintenanceUntil??null:null)!==maintenanceUntil
    ||active&&((before.maintenanceAudience??'all')!==maintenanceAudience||maintenanceAudience!=='all'&&listChanged);
   const intent=active?nextActive?'edit':'release':nextActive?'start':undefined;
   if(d.maintenanceIntent&&d.maintenanceIntent!==intent||active&&changesMaintenance&&d.maintenanceIntent!==intent)throw Error('operations-conflict');
-  check(maintenanceUntil===null||nextActive&&Number.isSafeInteger(maintenanceUntil)&&maintenanceUntil>now&&maintenanceUntil-now<=90*86400000);
-  check(!nextActive||maintenanceAudience==='all'||testers.length>0);
-  const next={revision:revision+1,maintenance,maintenanceUntil,maintenanceAudience:nextActive?maintenanceAudience:'all',rollout,testers,notice};
+  requireSettings(maintenanceUntil===null||nextActive&&Number.isSafeInteger(maintenanceUntil)&&maintenanceUntil>now&&maintenanceUntil-now<=90*86400000);
+  requireSettings(!nextActive||maintenanceAudience==='all'||maintenanceUsers.length>0);
+  const next={revision:revision+1,maintenance,maintenanceUntil,maintenanceUsers,maintenanceAudience:nextActive?maintenanceAudience:'all',rollout,testers,notice};
   const admissionValue=c=>c.maintenance.all||c.maintenance.registration?c.maintenanceUntil??1:0;
   if(admissionValue(before)!==admissionValue(next)||admissionValue(next)&&((before.maintenanceAudience??'all')!==next.maintenanceAudience||next.maintenanceAudience!=='all'&&listChanged))
    batch.push(q('INSERT OR REPLACE INTO next_admission VALUES(1,?,?)',next.revision,admissionValue(next)));
-  batch.push(q('INSERT INTO next_ops VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,config=excluded.config WHERE next_ops.revision=?',next.revision,JSON.stringify(next),revision),changed(),audit(db,actor,'service','serviceOperationsChanged',{reason:d.reason,fields:['maintenance','maintenanceUntil','maintenanceAudience','rollout','testers','notice'].filter(k=>JSON.stringify(before[k])!==JSON.stringify(next[k]))}));
+  batch.push(q('INSERT INTO next_ops VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,config=excluded.config WHERE next_ops.revision=?',next.revision,JSON.stringify(next),revision),changed(),audit(db,actor,'service','serviceOperationsChanged',{reason:d.reason,fields:['maintenance','maintenanceUntil','maintenanceAudience','maintenanceUsers','rollout','testers','notice'].filter(k=>JSON.stringify(before[k])!==JSON.stringify(next[k]))}));
  }
  try{await db.batch(batch)}catch(error){
   if(p.cmd==='operations'&&(await config(db)).revision!==d.settings.revision){
@@ -165,6 +178,6 @@ export async function moderate(db,actor,p,flags,onPending){
 export function statusFor(c,user){
  const {testers,notice,revision,rollout,maintenanceUntil}=c,serverNow=Date.now();
  const tester=testers.includes(user);
- const affected=appliesTo(c,tester);
+ const affected=appliesTo(c,user);
  return {tester,revision,rollout,maintenance:affected?activeMaintenance(c,serverNow):defaultServiceStatus().maintenance,maintenanceUntil:affected?maintenanceUntil??null:null,serverNow,notice:notice&&(tester||notice.audience==='all')&&notice.end>serverNow?notice:null};
 }

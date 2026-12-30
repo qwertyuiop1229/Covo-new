@@ -5,7 +5,7 @@ import {chromium,webkit} from "playwright";
 import {adapted} from "../full-app/original-view.mjs";
 const fixture=await build({
  plugins:[{name:"production-thread",setup(b){b.onLoad({filter:/thread\.tsx$/},()=>({contents:adapted(),resolveDir:import.meta.dirname,loader:"tsx"}))}}],
- stdin:{resolveDir:import.meta.dirname,loader:"tsx",contents:"import {renderThread} from \"./thread\";\nimport {load} from \"./display\";\nwindow.setFont=(fontSize,bottomSpacing=0,bubbleMessageMode)=>{const prefs=load(\"qa\");localStorage.setItem(\"next-display/qa\",JSON.stringify({...prefs,fontSize,appSettings:{...prefs.appSettings,bottomSpacing,bubbleMessageMode:bubbleMessageMode??prefs.appSettings.bubbleMessageMode}}));window.dispatchEvent(new Event(\"next-display\"))};\nwindow.setTheme=theme=>{const prefs=load(\"qa\");localStorage.setItem(\"next-display/qa\",JSON.stringify({...prefs,theme}));window.dispatchEvent(new Event(\"next-display\"))};\nimport {bindNext} from \"../full-app/actions\";\nbindNext(async(op,data)=>{if(op===\"diagnostic\"){if(window.failReport){window.failReport=false;throw Error(\"offline\")}window.sent=data;}return {ok:true,expires:Date.now()+3600000}});\nwindow.draw=(direct,failed)=>renderThread(document.querySelector(\"#log\"),{direct,title:\"会話\",uid:\"qa\",me:\"qa\",room:String(direct),peer:{uid:'fixture-peer',name:'peer',profile:{displayName:'相手の表示名',avatarColor:'#324961',avatarUrl:window.fixtureAvatar}},waiting:false,locked:false,profiles:{qa:{avatarUrl:window.fixtureAvatar}},rows:[{id:\"row\",name:\"qa\",mine:true,body:\"hello\",seq:1,read:direct?['fixture-peer']:[],likes:[],react:async()=>new Promise(resolve=>window.finishReaction=resolve),remove:async()=>new Promise(resolve=>window.finishRecall=resolve)},...(direct?[{id:'incoming',name:'peer',mine:false,body:'peer body',posted:1766801100,seq:2,read:[],likes:[]}]:[]),...(window.includeReply?[{id:'reference',name:'qa',mine:true,body:'quote target',seq:3,read:[],likes:[],pinned:true},{id:'answer',name:'peer',mine:false,body:'answer body',reply:'reference',seq:4,read:[],likes:[]}]:[])],observer:new IntersectionObserver(()=>{}),send:async(text,files,reply,id,progress)=>{if(window.pauseAttachment&&files.length){progress(files.length,files.length);await new Promise(resolve=>window.finishUpload=resolve)}window.message=text;window.attachments=await Promise.all(files.map(async f=>({name:f.name,type:f.type,size:f.size,sha:Array.from(new Uint8Array(await crypto.subtle.digest(\"SHA-256\",await f.arrayBuffer()))).join(\",\")})));window.files=files;if(window.failSend){await new Promise(resolve=>window.releaseSend=resolve);return false}return true},backup:direct?()=>{window.backup=true}:undefined,decryptFailed:failed});"},
+ stdin:{resolveDir:import.meta.dirname,loader:"tsx",contents:"import {renderThread} from \"./thread\";\nimport {load} from \"./display\";\nwindow.setFont=(fontSize,bottomSpacing=0,bubbleMessageMode)=>{const prefs=load(\"qa\");localStorage.setItem(\"next-display/qa\",JSON.stringify({...prefs,fontSize,appSettings:{...prefs.appSettings,bottomSpacing,bubbleMessageMode:bubbleMessageMode??prefs.appSettings.bubbleMessageMode}}));window.dispatchEvent(new Event(\"next-display\"))};\nwindow.setTheme=theme=>{const prefs=load(\"qa\");localStorage.setItem(\"next-display/qa\",JSON.stringify({...prefs,theme}));window.dispatchEvent(new Event(\"next-display\"))};\nimport {bindNext} from \"../full-app/actions\";\nbindNext(async(op,data)=>{if(op===\"diagnostic\"){if(window.failReport){window.failReport=false;throw Error(\"offline\")}window.sent=data;}return {ok:true,expires:Date.now()+3600000}});\nwindow.draw=(direct,failed)=>renderThread(document.querySelector(\"#log\"),{direct,title:\"会話\",uid:\"qa\",me:\"qa\",room:String(direct),peer:{uid:'fixture-peer',name:'peer',profile:{displayName:'相手の表示名',avatarColor:'#324961',avatarUrl:window.fixtureAvatar}},waiting:false,locked:false,profiles:{qa:{avatarUrl:window.fixtureAvatar}},rows:[{id:\"row\",name:\"qa\",mine:true,body:\"hello\",seq:1,posted:1766801100,read:direct?['fixture-peer']:[],likes:[],react:async()=>new Promise(resolve=>window.finishReaction=resolve),remove:async()=>new Promise(resolve=>window.finishRecall=resolve)},...(direct?[{id:'incoming',name:'peer',mine:false,body:'peer body',posted:1766801100,seq:2,read:[],likes:[]}]:[]),...(window.includeReply?[{id:'reference',name:'qa',mine:true,body:'quote target',seq:3,read:[],likes:[],pinned:true},{id:'answer',name:'peer',mine:false,body:'answer body',reply:'reference',seq:4,read:[],likes:[]}]:[])],observer:new IntersectionObserver(()=>{}),send:async(text,files,reply,id,progress)=>{if(window.pauseAttachment&&files.length){progress(files.length,files.length);await new Promise(resolve=>window.finishUpload=resolve)}window.message=text;window.attachments=await Promise.all(files.map(async f=>({name:f.name,type:f.type,size:f.size,sha:Array.from(new Uint8Array(await crypto.subtle.digest(\"SHA-256\",await f.arrayBuffer()))).join(\",\")})));window.files=files;if(window.failSend){await new Promise(resolve=>window.releaseSend=resolve);return false}return true},backup:direct?()=>{window.backup=true}:undefined,decryptFailed:failed});"},
  format:"iife",jsx:"automatic",bundle:true,write:false
 });
 let videoSource;
@@ -47,6 +47,37 @@ async function checkJumps(page,log,width){
    await page.getByRole('button',{name:/相手.*投稿 45/}).click({timeout:4000});
    await atMessage(45);
    assert.deepEqual(await page.evaluate(()=>window.lookups),['jump-20','scan']);
+   const thumb=page.locator('.covo-thread-scrollbar-thumb');
+   await thumb.waitFor();
+   const thumbBox=await thumb.boundingBox();
+   const scrollStart=await log.evaluate(el=>el.scrollTop);
+   const x=thumbBox.x+thumbBox.width/2, y=thumbBox.y+thumbBox.height/2;
+   await page.mouse.move(x,y);
+   assert.equal(await thumb.evaluate(el=>getComputedStyle(el).cursor),'grab');
+   await page.mouse.down();
+   assert.equal(await thumb.evaluate(el=>getComputedStyle(el).cursor),'grabbing');
+   await page.mouse.move(x-30,y-50,{steps:4});
+   assert.ok(await log.evaluate((el,start)=>el.scrollTop<start-20,scrollStart));
+   await page.mouse.up();
+   assert.equal(await thumb.getAttribute('data-dragging'),null);
+   await log.evaluate((el,top)=>{el.scrollTop=top},scrollStart);
+   if(width===1280&&page.context().browser()?.browserType().name()==='chromium'){
+    await page.mouse.move(x-40,y);
+    await page.waitForFunction(y=>{
+     const thumb=document.querySelector('[data-timeline]').shadowRoot.querySelector('.covo-thread-scrollbar-thumb');
+     return Math.abs(y-thumb.getBoundingClientRect().top-thumb.getBoundingClientRect().height/2)<2;
+    },y);
+    const touch=await page.context().newCDPSession(page);
+    try {
+     await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+     assert.equal(await thumb.getAttribute('data-dragging'),'');
+     await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x-30,y:y-45}]});
+     assert.ok(await log.evaluate((el,start)=>el.scrollTop<start-20,scrollStart));
+     await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+     assert.equal(await thumb.getAttribute('data-dragging'),null);
+    } finally {await touch.detach()}
+    await log.evaluate((el,top)=>{el.scrollTop=top},scrollStart);
+   }
    const goTo=async n=>{
     await page.getByRole('button',{name:'復号済みメッセージを検索'}).click();
     await search.fill('投稿 '+n);
@@ -132,6 +163,27 @@ for(const engine of [chromium,webkit]){
    assert.equal(await page.getByRole("log").isVisible(),false);release();
    const composer=page.locator(".covo-message-input");
    await composer.waitFor();
+   const composerActions=await page.locator('.covo-composer :is(.covo-file-picker,.covo-composer-expressions,.covo-send)').evaluateAll(items=>items.map(item=>{
+    const box=item.getBoundingClientRect();return [box.width,box.height];
+   }));
+   assert.equal(composerActions.length,3);
+   assert.ok(composerActions.every(([w,h])=>Math.abs(w-h)<.1&&Math.abs(w-composerActions[0][0])<.1),JSON.stringify(composerActions));
+   const actionButtons=page.locator('.covo-composer :is(.covo-file-picker,.covo-composer-expressions,.covo-send)');
+   const measureComposer=()=>actionButtons.evaluateAll(items=>items.map(item=>{
+    const form=item.closest('form').getBoundingClientRect(),box=item.getBoundingClientRect();
+    return {gap:form.bottom-box.bottom, top:box.top-form.top, height:form.height, x:(box.left-form.left)/form.width};
+   }));
+   const short=await measureComposer();
+   const send=page.locator('.covo-composer .covo-send');
+   const sendBackground=()=>send.evaluate(el=>getComputedStyle(el).backgroundColor);
+   assert.notEqual(await sendBackground(),'rgba(0, 0, 0, 0)');
+   await composer.fill('折り返しの確認\n'.repeat(12));
+   const tall=await measureComposer();
+   assert.ok(tall[0].height>short[0].height,JSON.stringify({short,tall}));
+   assert.ok(short.every(({gap,top})=>Math.abs(gap-top)<1),JSON.stringify(short));
+   assert.ok(tall.every(({gap,x},i)=>Math.abs(gap-tall[0].gap)<.2&&gap<short[i].gap+1&&Math.abs(x-short[i].x)<.004),JSON.stringify({short,tall}));
+   assert.notEqual(await sendBackground(),'rgba(0, 0, 0, 0)');
+   await composer.fill('');
    const view=page.locator('.covo-thread-surface > .covo-view');
    await view.evaluate(element=>{
     const dataTransfer=new DataTransfer();
@@ -153,6 +205,35 @@ for(const engine of [chromium,webkit]){
     if(element.dispatchEvent(paste))throw Error('File paste was not handled');
    });
    await page.getByRole('button',{name:'paste.txt の添付を取り消す'}).click();
+   await page.getByRole("button",{name:"絵文字とスタンプ"}).click();
+   await page.getByRole("button",{name:"スタンプ",exact:true}).click();
+   const picker=page.getByRole("region",{name:"絵文字とスタンプを選ぶ"});
+   const choice=picker.locator('[data-emoji-choice]').first();
+   if(tablet)await choice.tap();
+   else await choice.click();
+   assert.ok(await picker.isVisible());
+   assert.equal(await choice.getAttribute('aria-pressed'),'true');
+   assert.equal(await page.evaluate(()=>window.message),undefined);
+   assert.ok(await composer.evaluate(el=>el.getRootNode().activeElement===(el.parentElement.querySelector('[data-covo-rich-draft]')??el)));
+   await page.keyboard.type('draft');
+   if(tablet)await choice.tap();
+   else await choice.click();
+   await page.waitForFunction(()=>typeof window.message==="string");
+   assert.notEqual(await page.evaluate(()=>window.message),'draft');
+   assert.equal(await composer.inputValue(),'draft');
+   await composer.fill('');
+   const sentSticker=await page.evaluate(()=>window.message);
+   await page.evaluate(()=>{window.message=undefined});
+   await choice.click();
+   await page.keyboard.press('Enter');
+   await page.waitForFunction(value=>window.message===value,sentSticker);
+   await page.keyboard.press('Escape');
+   await picker.waitFor({state:'hidden'});
+   if(process.argv.includes('--sticker')){
+    console.log('sticker picker',engine.name(),width,'passed');
+    await page.close();
+    continue;
+   }
    if(tablet){
     await checkJumps(page,page.getByRole('log'),width);
     await page.close();
@@ -168,6 +249,21 @@ for(const engine of [chromium,webkit]){
    assert.equal(await page.getByText("暗号化 DM",{exact:true}).count(),0);
    const incoming=page.getByRole('log').locator('article[data-mine=false]');
    assert.equal(await incoming.getByText('peer',{exact:true}).count(),0);
+   await incoming.locator('.covo-message-heading').getByText('相手の表示名',{exact:true}).waitFor();
+   if(process.argv.includes('--profile-message')){
+    await page.evaluate(()=>{
+     localStorage.setItem('covo-profile-ignore/qa',JSON.stringify(['fixture-peer']));
+     window.dispatchEvent(new Event('storage'));
+    });
+    const reveal=incoming.getByText('無視したユーザーのメッセージを表示',{exact:true});
+    await reveal.waitFor();
+    assert.equal(await incoming.getByText('peer body',{exact:true}).count(),0);
+    await reveal.click();
+    await incoming.getByText('peer body',{exact:true}).waitFor();
+    console.log('profile message',engine.name(),width,'passed');
+    await page.close();
+    continue;
+   }
    const initial=incoming.getByText('相',{exact:true});
    assert.ok(await initial.isVisible());
    assert.equal(await initial.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(50, 73, 97)');
@@ -270,6 +366,10 @@ for(const engine of [chromium,webkit]){
    await touchMenu.waitFor({state:'hidden'});
    const read=page.getByRole('button',{name:'既読',exact:true});
    const body=page.getByRole('log').getByText('hello',{exact:true});
+   const ownHeading=page.locator('article[data-dm][data-mine=true] .covo-message-heading');
+   await ownHeading.getByText('qa',{exact:true}).waitFor();
+   assert.match(await ownHeading.locator('time').textContent(),/^\d{2}:\d{2}$/);
+   assert.ok(await read.evaluate(el=>el.closest('.covo-receipted-content')!==null));
    const bottom=await composer.evaluate(el=>el.closest('form').getBoundingClientRect().bottom);
    await page.evaluate(()=>window.setFont(15,12));
    await page.waitForFunction(()=>document.querySelector('[data-timeline]').shadowRoot.querySelector('.covo-thread-surface').style.getPropertyValue('--covo-bottom-adjust')==='12px');
@@ -330,13 +430,7 @@ for(const engine of [chromium,webkit]){
    assert.ok(await page.locator('[data-emoji-choice]').count()<100);
    await page.getByRole('button',{name:'最近使った項目'}).click();
    assert.equal((await library.boundingBox()).height,libraryHeight);
-   await page.getByRole("button",{name:"スタンプ",exact:true}).click();
-   const picker=page.getByRole("region",{name:"絵文字とスタンプを選ぶ"});
-   await picker.locator("[data-emoji-choice]").first().click();
-   await picker.waitFor({state:'hidden'});
-   assert.equal(await page.evaluate(()=>window.message),'ab');
-   await page.getByRole('button',{name:'選んだスタンプを送信'}).click();
-   await page.waitForFunction(()=>window.message!=="ab"&&typeof window.message==="string");
+   await page.getByRole('button',{name:'選択を閉じる'}).click();
    await page.evaluate(()=>{window.failSend=true});
    const field=page.getByRole("textbox",{name:"メッセージ",exact:true});
    await field.fill("応答前に表示する本文");
@@ -355,13 +449,15 @@ for(const engine of [chromium,webkit]){
     await received.click({button:'right'});
     await page.getByLabel('メッセージの操作',{exact:true}).waitFor();
    };
+   await page.evaluate(()=>window.addEventListener('next-system-notice',event=>{window.latestNotice=event.detail}));
    await openMenu();
    await page.getByRole('button',{name:'👍 でリアクション'}).click();
    const reaction=page.getByRole('button',{name:'👍 1件'});
    await reaction.waitFor();
    await page.evaluate(()=>window.finishReaction(false));
    await reaction.waitFor({state:'hidden'});
-   await page.getByText('リアクションを更新できませんでした。').waitFor();
+   await page.waitForFunction(message=>window.latestNotice?.uid==='qa'&&window.latestNotice?.message===message,'リアクションを更新できませんでした。');
+   assert.equal(await page.getByText('リアクションを更新できませんでした。').count(),0);
    await openMenu();
    const recall=page.getByRole('button',{name:'送信を取り消す',exact:true});
    await recall.first().waitFor();
@@ -375,7 +471,8 @@ for(const engine of [chromium,webkit]){
    await received.waitFor({state:'hidden'});
    await page.evaluate(()=>window.finishRecall(false));
    await received.waitFor();
-   await page.getByText('送信を取り消せませんでした。').waitFor();
+   await page.waitForFunction(message=>window.latestNotice?.uid==='qa'&&window.latestNotice?.message===message,'送信を取り消せませんでした。');
+   assert.equal(await page.getByText('送信を取り消せませんでした。').count(),0);
    if(engine===chromium){
     const rect=await received.boundingBox();
     await received.dispatchEvent('pointerdown',{composed:true,bubbles:true,isPrimary:true,pointerType:'touch',clientX:rect.x+rect.width/2,clientY:rect.y+rect.height/2});
@@ -428,9 +525,10 @@ for(const engine of [chromium,webkit]){
    assert.equal(await page.getByText('fallback.png',{exact:true}).count(),0);
    assert.equal(await page.getByRole('log').locator('time').count(),3);
    assert.ok(await imageFallback.evaluate(image=>{
-    const time=image.closest('article').querySelector('time');
-    const a=image.getBoundingClientRect(),b=time.getBoundingClientRect();
-    return b.left>=a.right-1&&b.left-a.right<12&&Math.abs(a.bottom-b.bottom)<6;
+    const heading=image.closest('article').querySelector('.covo-message-heading');
+    const author=heading.querySelector('.covo-message-author').getBoundingClientRect();
+    const time=heading.querySelector('time').getBoundingClientRect();
+    return time.left>=author.right&&time.top<author.bottom&&time.bottom>author.top;
    }));
    if(width===1280){
     await imageFallback.hover();
@@ -471,6 +569,7 @@ for(const engine of [chromium,webkit]){
    if(width===1280)await zoomArea.tap({position:blank});
    else await zoomArea.click({position:blank});
    await imageDialog.waitFor({state:'hidden'});
+   assert.equal(await imageFallback.evaluate(el=>getComputedStyle(el).outlineStyle),'none');
    await page.evaluate(()=>window.setTheme('light'));
    await page.locator('.covo-thread-surface[data-theme=light]').waitFor();
    await imageFallback.click();
@@ -587,6 +686,10 @@ for(const engine of [chromium,webkit]){
    await page.mouse.move(scrollBox.x+30,scrollBox.y+50);
    await page.waitForFunction(()=>!document.querySelector('[data-timeline]').shadowRoot.querySelector('[role=log]').hasAttribute('data-scrollbar-active'));
    assert.equal(await log.getByRole('separator',{name:'新規メッセージ'}).count(),0);
+   await page.waitForFunction(()=>{
+    const el=document.querySelector('[data-timeline]').shadowRoot.querySelector('[role=log]');
+    return el.scrollHeight-el.clientHeight-el.scrollTop<4;
+   });
    await log.getByText('復帰 61',{exact:true}).evaluate(el=>{el.style.minHeight='300px'});
    await page.waitForFunction(()=>{
     const log=document.querySelector('[data-timeline]').shadowRoot.querySelector('[role=log]');
@@ -618,8 +721,19 @@ for(const engine of [chromium,webkit]){
    assert.ok(anchored.scrollTop>0);
    await page.setViewportSize({width,height:720});
    assert.equal(await page.evaluate(()=>window.historyLoads),1);
-   await log.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
-   const resizedTop=await log.evaluate((el,id)=>el.querySelector('[data-chat-row="'+id+'"]').getBoundingClientRect().top-el.getBoundingClientRect().top,anchored.id);
+   const resizedTop=await log.evaluate(async(el,id)=>{
+    const row=el.querySelector('[data-chat-row="'+id+'"]');
+    const position=()=>row.getBoundingClientRect().top-el.getBoundingClientRect().top;
+    let previous=position(),stable=0;
+    for(let frame=0;frame<20;frame++){
+     await new Promise(resolve=>requestAnimationFrame(resolve));
+     const current=position();
+     stable=Math.abs(current-previous)<.5?stable+1:0;
+     if(stable===3)return current;
+     previous=current;
+    }
+    throw Error('The resized history did not settle before the next page arrived');
+   },anchored.id);
    await page.evaluate(()=>window.finishOlder());
    await log.locator('[data-chat-row="page-30"]').waitFor();
    await log.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
@@ -721,6 +835,9 @@ for(const engine of [chromium,webkit]){
    await history.getByText('History 2',{exact:true}).waitFor();
    assert.equal(await history.locator('.covo-day-divider').count(),2);
    assert.equal(await history.locator('article[data-grouped]').count(),24);
+   const rowGap=selector=>history.locator(selector).first().evaluate(el=>parseFloat(getComputedStyle(el).paddingBottom));
+   assert.ok(await rowGap('[data-chat-row]:has(> .covo-thread-entry:not([data-continuation]))')>
+    await rowGap('[data-chat-row]:has(> [data-continuation="peer"])'));
    const days=await history.locator('.covo-day-divider').allTextContents();
    assert.deepEqual(days,['昨日','今日']);
    const centered=await history.locator('.covo-day-divider span').first().evaluate(el=>{
@@ -809,6 +926,14 @@ for(const engine of [chromium,webkit]){
     const target=layout.locator('#next-reference');
     const row=target.locator('[data-id="reference"]');
     if(bubble){
+     const bounds=await layout.locator('[role=log]').evaluate(log=>{
+      const rect=log.getBoundingClientRect();
+      const peer=log.querySelector('#next-answer .covo-thread-profile-trigger').getBoundingClientRect();
+      const own=log.querySelector('#next-reference .covo-message-body').getBoundingClientRect();
+      return {start:peer.left-rect.left,end:rect.right-own.right,client:log.clientWidth,scroll:log.scrollWidth};
+     });
+     assert.ok(bounds.start>=8&&bounds.start<=18&&bounds.end>=10&&bounds.end<=20,JSON.stringify(bounds));
+     assert.equal(bounds.client,bounds.scroll);
      const [normal,selected]=await target.evaluate(el=>{
       const body=el.querySelector('.covo-message-body');
       body.style.transition='none';

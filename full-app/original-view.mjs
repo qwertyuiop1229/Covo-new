@@ -11,8 +11,11 @@ function composer(s){
  const form=between(s,'<form className="relative covo-composer','</button>')+'</button></form>';
  return form.replaceAll('expressionScope={{ server, uid: user.uid }}','expressionScope={scope}')
  .replace(/className=\{input \+ '[^']*covo-message-input[^']*'\}/,'className="covo-field covo-message-input min-w-0 flex-1"')
- .replace('onSticker={submitAction}','onSticker={setSticker}')
- .replace('onSticker={(value) => submitMessage(value, false, true)}','onSticker={setSticker}')
+ .replace('setValue={setDraft}','setValue={editDraft}')
+ .replace('onChange={event => setDraft(event.target.value)}','onChange={event => editDraft(event.target.value)}')
+ .replace('onSticker={submitAction}','onSticker={chooseSticker} selectedSticker={sticker??null}')
+ .replace('onSticker={(value) => submitMessage(value, false, true)}','onSticker={chooseSticker} selectedSticker={sticker??null}')
+ .replace('submitOnComposerEnter(event, enterToSend)','submitOnComposerEnter(event, enterToSend || !!sticker)')
  .replace('<AttachmentBatchDraft','{stickerDraft()}{waitingAttachmentDraft()}<AttachmentBatchDraft')
  .replace('!fileDraft.files.length &&','!m.waiting && !sticker && !fileDraft.files.length &&')
  .replace(/<(ChatEmojiPicker|AttachmentBatchPicker)([^>]*?)disabled=\{/g,'<$1$2disabled={m.waiting || ')

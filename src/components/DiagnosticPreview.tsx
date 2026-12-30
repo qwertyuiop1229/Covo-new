@@ -26,6 +26,8 @@ export function DiagnosticPreview({ compact = false, account, onSubmit, automati
   onSubmit?: (submission: DiagnosticSubmission, signal: AbortSignal) => Promise<number>;
 }) {
   const [auto,setAuto]=useState(()=>!!account && enabled(account));
+  const [includeErrors,include]=useState(false);
+  const [snapshot,store]=useState<ReturnType<typeof createDiagnosticReport>>();
   const [report, setReport] = useState<ReturnType<typeof createDiagnosticReport>>();
   const [send, setSend] = useState<SendState>();
   const attempt = useRef<AbortController | undefined>(undefined);
@@ -38,10 +40,11 @@ export function DiagnosticPreview({ compact = false, account, onSubmit, automati
     if (attempt.current) return;
     submissionId.current = undefined;
     setSend(undefined);
+    include(false);store(undefined);
     if (!show) setReport(undefined);
     else {
       const current = createDiagnosticReport();
-      setReport(automaticRequired ? diagnosticTransportReport(current) : current);
+      store(current);setReport(automaticRequired ? diagnosticTransportReport(current) : current);
     }
     if (separate && show && !dialog.current?.open) dialog.current?.showModal();
   }
@@ -53,7 +56,7 @@ export function DiagnosticPreview({ compact = false, account, onSubmit, automati
     setSend({ state: 'sending' });
     try {
       submissionId.current ??= crypto.randomUUID();
-      const submission = { id: submissionId.current, report };
+      const submission = { id: submissionId.current, report,...(includeErrors?{includeErrors:true as const}:{}) };
       const expiresAt = await withDiagnosticDeadline(controller.signal, (signal) => onSubmit(submission, signal));
       if (controller.signal.aborted) return;
       const expiry = new Intl.DateTimeFormat('ja-JP', { dateStyle: 'medium', timeStyle: 'short' }).format(expiresAt);
@@ -82,8 +85,13 @@ export function DiagnosticPreview({ compact = false, account, onSubmit, automati
         <dt className="text-[var(--dc-text-secondary)]">起動方法</dt><dd>{environmentLabels[report.environment.display]}</dd>
         <dt className="text-[var(--dc-text-secondary)]">接続状態</dt><dd>{report.environment.network === 'online' ? 'オンライン' : 'オフライン'}</dd>
       </dl>
+      {automaticRequired&&snapshot?.errors.some(e=>e.detail?.message)&&<label className="flex items-start gap-2 text-sm">
+        <input type="checkbox" checked={includeErrors} disabled={!!send} onChange={e=>{
+          include(e.target.checked);setReport(diagnosticTransportReport(snapshot,e.target.checked));
+        }}/>この送信だけエラーの本文を含める（下の内容に個人情報がないことをご確認ください）
+      </label>}
       {report.errors.length > 0 && <ul className="divide-y divide-[var(--dc-border-subtle)]">
-        {report.errors.map((entry) => <li key={entry.source + entry.code} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+        {report.errors.map((entry,i) => <li key={i} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
           <span>{diagnosticSourceLabels[entry.source]} <span className="text-xs text-[var(--dc-text-secondary)]">{entry.code} {diagnosticDetailText(entry.detail)}</span></span>
           <span className="tabular-nums">{entry.count === 9999 ? '9,999件以上' : entry.count + '件'}</span>
         </li>)}
@@ -107,7 +115,7 @@ export function DiagnosticPreview({ compact = false, account, onSubmit, automati
   return <section className={compact ? 'min-w-0 space-y-3 text-left' : 'covo-section min-w-0 space-y-4'} aria-label="診断情報">
     {!compact && <div className="flex items-center gap-2"><Activity size={19} aria-hidden="true" />
       <h2 className="font-semibold">診断情報</h2></div>}
-    {automaticRequired&&<p className="rounded-xl bg-[var(--dc-bg-input)] p-4 text-sm">エラーが起きたときは、種類・時刻・エラーコード・発生場所・動作環境を運営に自動送信します。コンソールや例外の自由文は送信しません。通信が戻ると再試行します。閲覧期限は最大3日です。</p>}
+    {automaticRequired&&<p className="rounded-xl bg-[var(--dc-bg-input)] p-4 text-sm">エラーが起きたときは、種類・時刻・エラーコード・発生場所・動作環境を運営に自動送信します。既知のエラー文のみを含み、コンソールの自由文やログ全体は送信しません。通信が戻ると再試行します。閲覧期限は最大3日です。</p>}
     {!automaticRequired && account && onSubmit && <label className="flex items-start gap-3 rounded-xl bg-[var(--dc-bg-input)] p-4 text-sm">
       <input className="mt-1" type="checkbox" checked={auto} onChange={e=>{
         if(setEnabled(account,e.currentTarget.checked)) setAuto(enabled(account));

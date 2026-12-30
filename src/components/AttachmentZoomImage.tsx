@@ -9,7 +9,7 @@ const midpoint = (a: Point, b: Point) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) /
 
 export function closePhotoViewer(dialog: HTMLDialogElement | null) {
   if (!dialog?.open || dialog.hasAttribute('data-closing')) return;
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches || !dialog.animate) { dialog.close(); return; }
+  if (dialog.closest('[data-reduce-motion="true"]') || matchMedia('(prefers-reduced-motion: reduce)').matches || !dialog.animate) { dialog.close(); return; }
   dialog.dataset.closing = '';
   const transition = dialog.animate([{ opacity: 1, transform: 'scale(1)' },
     { opacity: 0, transform: 'scale(.985)' }], { duration: 120, easing: 'ease-in', fill: 'forwards' });
@@ -195,7 +195,7 @@ export function AttachmentZoomImage({ source, name, onError }: { source: string;
       }}
       onPointerCancel={event => cancel(event.pointerId)}
       onLostPointerCapture={event => cancel(event.pointerId)}>
-      <img ref={image} src={source} alt={name} draggable={false} onError={onError} style={zoom.style} />
+      <img ref={image} src={source} alt={name} draggable={false} referrerPolicy="no-referrer" onError={onError} style={zoom.style} />
     </div>
     <div className="covo-image-zoom-controls" aria-label="拡大率">
       <button type="button" className="covo-icon" aria-label="縮小" disabled={zoom.scale <= 1} onClick={() => zoom.zoom(1 / 1.35, undefined, undefined, true)}><Minus size={17} /></button>

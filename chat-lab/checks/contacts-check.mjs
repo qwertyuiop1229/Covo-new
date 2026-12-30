@@ -24,11 +24,28 @@ await isolated(async(store,mf,restart)=>{
  const pin=()=>invoke('dmAction',{},{cmd:'pin',id,on:true,epoch:1});
  const limit=(revision,hours)=>control(store.db,'owner',{cmd:'limit',uid:'a',feature:'send',hours,revision});
  await run(file('channel-activity.sql').match(/CREATE TABLE dm_seen[^;]+/)[0]);
+ await run(file('channel-activity.sql').match(/CREATE TABLE dm_hearts[^;]+/)[0]);
+ await run(file('reaction-mask.sql').match(/ALTER TABLE dm_hearts[^;]+/)[0]);
  await post(1);await pin();await pin();
  const seen=()=>dispatch(store,()=>{},{uid:'b',parent:'bb',parentPub:'y',device:'bb',pub:'y',at:10},{op:'dmAction',room:'dm',cmd:'seen',epoch:1,id});
  assert.equal((await seen()).cursor,1);
  assert.equal((await seen()).cursor,undefined);
  assert.equal((await run('SELECT * FROM dm_seen')).length,1);
+ const pull={after:1,epoch:1};
+ store.reset();
+ const baseline=await invoke('pull',{},pull);
+ const baselineRead=store.reads;
+ store.reset();
+ const compact=await invoke('pull',{},{...pull,rc:1});
+ assert.deepEqual(baseline.reads,[{uid:'b',seq:1}]);
+ assert.deepEqual(compact.rc,[0,1]);
+ assert.deepEqual({...compact,rc:undefined,reads:baseline.reads},{...baseline,rc:undefined});
+ assert.equal(store.reads,baselineRead);
+ assert.equal(store.writes,0);
+ const bytes=value=>Buffer.byteLength(JSON.stringify(value));
+ const beforeBytes=bytes(baseline),afterBytes=bytes(compact)+bytes({...pull,rc:1})-bytes(pull);
+ assert.ok(afterBytes<beforeBytes);
+ console.log('DM receipt transfer including request overhead',beforeBytes,afterBytes,'D1 rows',store.reads,store.writes);
  console.log('DM seen and duplicate OK');
  assert.equal((await run('SELECT * FROM next_dm_pins')).length,1);
  await limit(0,1);await assert.rejects(()=>limit(0,0));await assert.rejects(()=>post(2),/feature restricted/);
@@ -53,6 +70,7 @@ await isolated(async(store,mf,restart)=>{
  await assert.rejects(staleSend);assert.equal(attempted,false);
  assert.equal((await run('SELECT * FROM access')).length,0);
  await assert.rejects(()=>invoke('pull',{},{after:0,epoch:1}));
+ await assert.rejects(()=>invoke('pull',{},{after:0,epoch:1,rc:1}));
  for(const [feature,sql] of [
   ['friend',"INSERT INTO friends VALUES('attempt','a','b','pair','',NULL)"],
   ['invite',"INSERT INTO guild_invites VALUES('missing','b','a','ticket',unixepoch()+60)"]

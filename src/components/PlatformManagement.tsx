@@ -1,3 +1,4 @@
+import {AccountPicker} from './AccountPicker';
 import {LoadingRows} from './LoadingSkeleton';
 import { ColorPaletteField } from './RoleColorPalette';
 import { LoadingStatus } from './LoadingStatus';
@@ -23,6 +24,7 @@ function usePanelSignal(user: User) {
 
 export function PlatformGrants({ user, onOwnGrantChange, handleLookup = false }: { user: User; onOwnGrantChange(): void; handleLookup?: boolean }) {
   const lifetime = usePanelSignal(user);
+  const [handle,setHandle]=useState('');
   const [uid, setUid] = useState('');
   const [grant, setGrant] = useState<PlatformGrantView>();
   const [owner, setOwner] = useState(false);
@@ -64,7 +66,7 @@ export function PlatformGrants({ user, onOwnGrantChange, handleLookup = false }:
       setOwner(result.owner);
       setPermissions(result.assignablePermissions.filter((permission) => result.permissions.includes(permission)));
       setRevoke(false);
-      setGrant(result);
+      setGrant(handle&&result.uid===target?{...result,displayName:'@'+handle}:result);
     } catch (reason) {
       if (!signal.aborted) setError(reason instanceof PlatformControlError && reason.status === 404 ? '指定したアカウントが見つかりません。'
         : reason instanceof PlatformControlError && reason.status === 403 ? 'このアカウントの権限を管理できません。'
@@ -129,10 +131,7 @@ export function PlatformGrants({ user, onOwnGrantChange, handleLookup = false }:
   return <section className="covo-section min-w-0 space-y-4" aria-labelledby="platform-grants-heading">
     <h2 id="platform-grants-heading" className="font-bold">運営権限</h2>
     <form className="flex flex-wrap items-end gap-2" onSubmit={lookup}>
-      <label className="grid min-w-48 flex-1 gap-1 text-sm">{handleLookup ? 'CovoのユーザーIDまたはFirebase UID' : '対象のユーザーID'}
-        <input className="covo-field w-full" value={uid} maxLength={handleLookup ? 129 : 128} placeholder={handleLookup ? '@ユーザーID または Firebase UID' : undefined} required disabled={busy}
-          onChange={(event) => { setUid(event.target.value); setGrant(undefined); setError(''); setNotice(''); }} />
-      </label>
+      <AccountPicker user={user} scope="grants" label="運営者を検索" required disabled={busy} onPick={p=>{setUid(p?.uid??'');setHandle(p?.name??'');setGrant(undefined);setError('');setNotice('')}}/>
       <button className="covo-secondary min-h-11" disabled={busy || !validId.test(uid.trim())}>権限を確認</button>
     </form>
     {error && <p role="alert" className="text-sm">{error}</p>}
@@ -289,6 +288,7 @@ function auditSnapshot(snapshot: PlatformGrantSnapshot | null) {
 export function PlatformAudit({ user }: { user: User }) {
   const [action, setAction] = useState<AuditAction | ''>('');
   const [after, setAfter] = useState('');
+  const [back,history]=useState<string[]>([]);
   const [refresh, setRefresh] = useState(0);
   const [page, setPage] = useState<PlatformAuditPage>();
   const [error, setError] = useState('');
@@ -308,7 +308,8 @@ export function PlatformAudit({ user }: { user: User }) {
     return () => controller.abort();
   }, [user, action, after, refresh]);
 
-  function navigate(cursor: string) {
+  function navigate(cursor: string,previous=false) {
+    history(previous?back.slice(0,-1):cursor?[...back,after]:[]);
     request.current?.abort();
     setAfter(cursor);
     setPage(undefined);
@@ -345,7 +346,7 @@ export function PlatformAudit({ user }: { user: User }) {
             {entry.mode && ' · ' + entry.mode}{entry.feature && ' · ' + entry.feature}
             {entry.hours !== null && entry.hours > 0 && ' · ' + entry.hours + '時間'}
           </p> : entry.action === 'serviceOperationsChanged' ? <p className="text-xs text-[var(--dc-text-secondary)]">
-            {entry.fields.map((field) => ({ maintenance: 'メンテナンス', maintenanceUntil: '解除予定', maintenanceAudience: '停止対象', rollout: '公開範囲', notice: 'お知らせ', testers: 'テストユーザー' }[field])).filter(Boolean).join('、')}
+            {entry.fields.map((field) => ({ maintenance: 'メンテナンス', maintenanceUntil: '解除予定', maintenanceUsers:'停止対象リスト',maintenanceAudience: '停止対象', rollout: '公開範囲', notice: 'お知らせ', testers: 'テストユーザー' }[field])).filter(Boolean).join('、')}
           </p> : entry.action === 'recoverySupportViewed' || entry.action === 'platformStorageDeleted' ? null : <p className="break-all text-xs text-[var(--dc-text-secondary)]">
           サーバー {entry.serverId ?? '不明'}
           {entry.action === 'messageRemoved' ? ' · チャンネル ' + (entry.channelId ?? '不明')
@@ -357,7 +358,9 @@ export function PlatformAudit({ user }: { user: User }) {
     </ul>}
     <div className="flex flex-wrap gap-2">
       {(page || error) && <button className="covo-secondary min-h-11" onClick={() => navigate('')}>{after ? '先頭に戻る' : '再読み込み'}</button>}
-      {page?.next && <button className="covo-secondary min-h-11" onClick={() => navigate(page.next!)}>次の25件</button>}
+      {!!back.length&&<button className="covo-secondary" onClick={()=>navigate(back.at(-1)!,true)}>前のページ</button>}
+      <span className="self-center text-sm">{back.length+1} ページ</span>
+      {page?.next && <button className="covo-secondary min-h-11" onClick={() => navigate(page.next!)}>次のページ</button>}
     </div>
   </section>;
 }

@@ -1,3 +1,4 @@
+import {linkCard} from './link-card.mjs';
 import {requiresRecentControl} from '../full-app/control-access.mjs';
 import {retireDevice} from './retire-linked.mjs';
 import {verifyChange} from '../admission/standby.ts';
@@ -751,7 +752,18 @@ export default {
       try{await syncAdmission(env.DIRECT,env.NEXT_AUTH_ADMIN,pending)}
       catch(error){if(error.message!=='offline')throw error;admissionSyncPending=true}
      };
-     const work=moderate(env.DIRECT,actor,p,flags,sync).then(async result=>{
+     const readOperations=p.cmd==='operations'&&p.data?.op==='read';
+     const deferSync=async pending=>{
+      let timeout;
+      const task=sync(pending).catch(()=>{admissionSyncPending=true});
+      ctx.waitUntil(task);
+      // Keep the settings readable even if the separate intake service stalls.
+      await Promise.race([task,new Promise(resolve=>{
+       timeout=setTimeout(()=>{admissionSyncPending=true;resolve()},1200);
+      })]);
+      clearTimeout(timeout);
+     };
+     const work=moderate(env.DIRECT,actor,p,flags,readOperations?deferSync:sync).then(async result=>{
       if(p.cmd==='operations'&&p.data?.op==='save'){
        const serviceUpdate=await config(env.DIRECT);
        ctx.waitUntil(signals.fetch('https://signals.internal/',{method:'POST',body:JSON.stringify({serviceUpdate})}));
@@ -761,7 +773,7 @@ export default {
      });
      if(p.cmd==='operations')ctx.waitUntil(work.catch(()=>{}));
      try{return Response.json(await work,{headers})}
-     catch(error){if(error.message==='offline')return reject(503);if(error.message==='operations-conflict')return reject(409);throw error}
+     catch(error){if(error.message==='offline')return reject(503);if(error.message==='operations-conflict')return reject(409);if(error.message==='operations-invalid')return Response.json({error:'operations-invalid'},{status:400,headers});throw error}
     }
     const result=await control(env.DIRECT,actor,p,uid=>signals.fetch('https://signals.internal/',{method:'POST',body:JSON.stringify({disconnect:uid})}));
     if(p.includeAccount===true&&result.ok&&['limit','restrict'].includes(p.cmd)){
@@ -790,6 +802,10 @@ export default {
     const notices=(await new Store(env.DIRECT).run('SELECT DISTINCT uid FROM members WHERE room IN (SELECT room FROM members WHERE uid=?)',uid)).map(a=>[a.uid,null]);
     const done=await signals.fetch('https://signals.internal/',{method:'POST',body:JSON.stringify({retired:{uid,device:old},notices})});
     return done.ok?Response.json({ok:true},{headers}):reject(503);
+   }
+   if(p.op==='keyBackup'||p.op==='push'&&['key','save','update','test'].includes(p.data?.op)){
+    const state=await config(env.DIRECT);
+    if(!permitted(state,s.uid,p))return Response.json({error:'limited'},{headers});
    }
    if(p.op==='keyBackup'){
     if(!env.NEXT_AUTH_ADMIN||s.parent!==s.device||fileHeader||await blocked(env.DIRECT,s.uid,s.at))return reject();
@@ -823,7 +839,7 @@ export default {
     ctx.waitUntil(task.catch(()=>{}));
     return Response.json(await task,{headers});
    }
-   if(['reports','app','file','status','register'].includes(p.op)){
+   if(['reports','app','file','status','register','diagnostic'].includes(p.op)){
     const policyState=await config(env.DIRECT);
     if(p.op==='status'){
      if(await blocked(env.DIRECT,s.uid,s.at))return reject();
@@ -832,7 +848,10 @@ export default {
     if(!permitted(policyState,s.uid,p)){
      if(p.op==='app'&&await blocked(env.DIRECT,s.uid,s.at))return reject(401);
      const service=statusFor(policyState,s.uid);
-     return Response.json({error:service.maintenance.all?'maintenance':'limited',service},{status:503,headers:{...headers,'Cache-Control':'no-store'}});
+     if(p.op==='app'&&service.maintenance.all&&req.headers.get('Accept')?.includes('application/vnd.covo.status+json')){
+      return Response.json({error:'maintenance',service},{headers:{...headers,'Cache-Control':'no-store','Content-Type':'application/vnd.covo.status+json'}});
+     }
+     return Response.json({error:service.maintenance.all?'maintenance':'limited',service},{status:p.op==='app'||p.op==='register'?503:200,headers:{...headers,'Cache-Control':'no-store'}});
     }
    }
    if(p.op==='reports')return Response.json(await submitCase(env.DIRECT,s,p.data),{headers});
@@ -876,8 +895,13 @@ export default {
    if(env.CHANNEL_MEDIA)store.pruneMedia=room=>ctx.waitUntil(channelFiles(store,env.CHANNEL_MEDIA,false).then(files=>files.prune(room)));
    store.dmRetention=true;
    if(env.CHANNEL_MEDIA)store.cleanDirect=(room,ids)=>ctx.waitUntil(channelFiles(store,env.CHANNEL_MEDIA,false,true).then(f=>f.clean(room,ids)));
-   store.checkPolicy=(c,uid,request)=>{const service=statusFor(c,uid);if(!permitted(c,uid,request))throw Object.assign(Error('feature restricted'),{service});return service};
+   store.checkPolicy=(c,uid,request)=>{const service=statusFor(c,uid);
+    if(!permitted(c,uid,request))throw Object.assign(Error('feature restricted'),{service});return service};
    const result=await dispatch(store,(...args)=>notices.push(args),s,p);
+   if(p.op==='linkCard'){
+    if(fileHeader||!result.ok)return reject();
+    return Response.json(await linkCard(p.url),{headers:{...headers,'Cache-Control':'no-store'}});
+   }
    if(p.op==='channel'&&p.typing===true&&!result.error&&['history','seen','like'].includes(p.cmd)){
     // A transient signal cannot invalidate an already committed receipt.
     const typing={op:'typing',client:p.client,data:{room:p.room}};

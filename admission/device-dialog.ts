@@ -1,3 +1,14 @@
+export function showDeviceActionNotice(dialog: HTMLDialogElement, message: string) {
+  dialog.querySelector('[data-device-action-notice]')?.remove();
+  const notice=document.createElement('div');
+  notice.dataset.deviceActionNotice='';
+  notice.setAttribute('role','status');
+  notice.textContent=message;
+  dialog.append(notice);
+  const timer=setTimeout(()=>notice.remove(),5000);
+  dialog.addEventListener('close',()=>{clearTimeout(timer);notice.remove()},{once:true,signal:AbortSignal.timeout(5100)});
+}
+
 export function styleDeviceDialog(dialog: HTMLDialogElement, source?: Element | null) {
   if (!source) return;
   const theme = getComputedStyle(source);
@@ -17,6 +28,7 @@ export function openDeviceDialog(box: HTMLElement, label: string) {
   dialog.addEventListener('keydown', event => { if (event.key === 'Escape') event.stopPropagation(); });
   dialog.addEventListener('close', () => dialog.remove(), {once:true});
   box.append(dialog);
-  dialog.showModal();
+  try { dialog.showModal(); }
+  catch { dialog.remove(); return; }
   return dialog;
 }

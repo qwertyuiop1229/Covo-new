@@ -3,7 +3,7 @@ import {finishUiRecovery,isUiAssetFailure,recoverUiAsset,retryUiAsset} from './r
 import {releaseAsset} from '../src/utils/appRelease';
 import {profileColors} from '../full-app/profile-colors';
 import {DisplaySettings,useDisplay,attributes} from "./display";
-import {Keyboard,Activity,MessageSquare,ShieldCheck,Paintbrush,Accessibility,ArrowLeft,ChevronRight,Search,X,User as UserIcon} from 'lucide-react';
+import {Keyboard,Info,MessageSquare,ShieldCheck,Paintbrush,Accessibility,ArrowLeft,ChevronRight,Search,X,User as UserIcon} from 'lucide-react';
 import React from 'react';
 import {createRoot,type Root} from 'react-dom/client';
 import {clearLogin} from './login-ui';
@@ -36,7 +36,7 @@ const tabs=[
   { id: 'appearance', label: '外観', section: 'app', icon: <Paintbrush className="w-4 h-4" /> },
   { id: 'accessibility', label: 'アクセシビリティ', section: 'app', icon: <Accessibility className="w-4 h-4" /> },
   { id: 'keybinds', label: 'キーボード操作', section: 'app', icon: <Keyboard className="w-4 h-4" /> },
-  { id: 'about', label: 'アプリ情報', section: 'app', icon: <Activity className="w-4 h-4" /> },
+  { id: 'about', label: 'アプリ情報', section: 'app', icon: <Info className="w-4 h-4" /> },
 ];
 function Account({user,close,parent}:{user:User,close:()=>void,parent:HTMLElement}){
  const [tab,open]=React.useState('account'),[mobileSection,setSection]=React.useState(true);

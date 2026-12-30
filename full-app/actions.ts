@@ -1,13 +1,15 @@
 import {diagnosticTransportReport,type DiagnosticSubmission} from '../src/security/diagnosticSchema';
 let send:((op:string,data:object,signal?:AbortSignal)=>Promise<any>)|undefined;
-export function bindNext(action:typeof send,_uid?:string){
+let boundAccount:string|undefined;
+export function bindNext(action:typeof send,uid?:string){
  send=action;
+ boundAccount=uid;
  return ()=>{if(action===send)bindNext(undefined)};
 }
 export async function submitNextReport(data:DiagnosticSubmission,signal:AbortSignal){
  signal.throwIfAborted();
  if(!send)throw Error('login');
- const result=await send('diagnostic',{...data,report:diagnosticTransportReport(data.report)},signal);
+ const result=await send('diagnostic',{...data,report:diagnosticTransportReport(data.report,data.includeErrors===true&&!data.automatic)},signal);
  signal.throwIfAborted();
  if(result?.ok!==true||!Number.isFinite(result.expires)||result.expires<=Date.now())throw Error('diagnostic response');
  return result.expires;
@@ -18,9 +20,9 @@ export async function sendPush(data:object){
  return send('push',data);
 }
 
-export async function nextAction(op:string,data:object){
- if(!send)throw Error('login');
- return send(op,data);
+export async function nextAction(op:string,data:object,signal?:AbortSignal,account?:string){
+ if(!send||account!==undefined&&boundAccount!==account)throw Error('login');
+ return send(op,data,signal);
 }
 
 export async function joinServerViaInvite(_uid:string,code:string){

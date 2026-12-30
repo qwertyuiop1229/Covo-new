@@ -1,5 +1,7 @@
 import {receiptCovered} from './channel-activity.mjs';
 import {profileImage} from './profile-image.mjs';
+import {profileNote} from './profile-note.mjs';
+import {profileDetails} from './profile-details.mjs';
 const invalid={error:'invalid'};
 const color=s=>typeof s==='string'&&/^#[a-f0-9]{6}$/i.test(s);
 function clean(input){
@@ -12,7 +14,7 @@ function clean(input){
    continue;
   }
   if((k==='avatarUrl'||k==='bannerUrl')&&v==='')continue;
-  if(!((k==='avatarColor'||k==='bannerColor')&&color(v)
+  if(!((k==='avatarColor'||k==='bannerColor'||k==='defaultBannerColor')&&color(v)
    ||k==='profileThemeColors'&&Array.isArray(v)&&v.length===2&&v.every(color)
    ||k==='avatarDecoration'&&['none','neon','sakura','aurora','gold','frost','orbit','tide','prism'].includes(v)
    ||k==='avatarUrl'&&profileImage(v,87000)||k==='bannerUrl'&&profileImage(v,32000)))return;
@@ -23,6 +25,8 @@ function clean(input){
 export async function social(store,notify,s,p){
  const {uid,device,pub}=s,{client,data}=p;
  const run=(...args)=>store.run(...args);
+ if(p.op==='profileNote')return profileNote(store,uid,data);
+ if(p.op==='profileDetails')return profileDetails(store,uid,data?.peer);
  if(p.op==='serverOrder'){
   const order=data?.order;
   if(!Array.isArray(order)||order.length>256||new Set(order).size!==order.length||
@@ -134,13 +138,16 @@ export async function social(store,notify,s,p){
      ORDER BY t.seq DESC LIMIT 1),0) unreadSeq
     FROM channel_roster a JOIN guilds g ON g.id=a.room LEFT JOIN team_channels c ON c.id=a.room
     WHERE a.uid=? AND a.device=? AND a.pub=?`,path,uid,device,pub);
-  const dmsQuery=()=>prepare(`SELECT a.room,(SELECT count(*) FROM events e WHERE e.room=a.room AND e.seq>coalesce(d.seq,0)
-    AND e.actor<>a.uid AND e.kind='post' AND e.grouped=0 AND e.wire<>'') unread
+  const dmsQuery=()=>prepare(`SELECT a.room,(SELECT json_array(count(*),max(e.seq)) FROM events e WHERE e.room=a.room AND e.seq>coalesce(d.seq,0)
+    AND e.actor<>a.uid AND e.kind='post' AND e.grouped=0 AND e.wire<>'') summary
     FROM access a LEFT JOIN dm_seen d ON d.room=a.room AND d.uid=a.uid
     WHERE a.server IS NULL AND a.frozen=0 AND a.uid=? AND a.device=? AND a.pub=? AND a.cutoff<?`,uid,device,pub,s.at);
   const [channelRows,dmRows]=more?[[],[]]:await batch(channelsQuery(),dmsQuery());
   const channels=channelRows.map(c=>({...c,unread:Number(c.unreadSeq>0)}));
-  const dms=dmRows.filter(x=>x.unread);
+  const dms=dmRows.flatMap(({room,summary})=>{
+   const [unread,unreadSeq]=JSON.parse(summary);
+   return unread?[{room,unread,unreadSeq}]:[];
+  });
   const visible=channels.filter(c=>c.server!==c.room||c.unread);
   if(!data.details)return {channels:visible,dms};
   const rolesQuery=()=>prepare(`SELECT g.server,r.name,g.role,

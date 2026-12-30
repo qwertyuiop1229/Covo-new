@@ -16,8 +16,8 @@ export function validPreference(p:any) {
 const appAvailable = `NOT EXISTS(SELECT 1 FROM next_ops WHERE id=1 AND json_extract(config,'$.maintenance.all')=1
   AND (json_extract(config,'$.maintenanceUntil') IS NULL OR json_extract(config,'$.maintenanceUntil')>unixepoch('subsec')*1000)
   AND CASE json_extract(config,'$.maintenanceAudience')
-    WHEN 'only' THEN a.uid IN (SELECT value FROM json_each(config,'$.testers'))
-    WHEN 'except' THEN a.uid NOT IN (SELECT value FROM json_each(config,'$.testers'))
+    WHEN 'only' THEN a.uid IN (SELECT value FROM json_each(coalesce(json_extract(config,'$.maintenanceUsers'),json_extract(config,'$.testers'))))
+    WHEN 'except' THEN a.uid NOT IN (SELECT value FROM json_each(coalesce(json_extract(config,'$.maintenanceUsers'),json_extract(config,'$.testers'))))
     ELSE 1 END)`;
 
 export async function unread(db:any,room:string,seq:number,targets:string[],allowRead=false){

@@ -1,6 +1,6 @@
 import { version } from '../../package.json';
 
-import { diagnosticLevels, limitDiagnosticReport, scrubDiagnosticText, type DiagnosticLog, diagnosticCodes as allowed, diagnosticFailureNames, diagnosticModule, type DiagnosticDetail, type DiagnosticEntry, type DiagnosticReport, type DiagnosticSource } from './diagnosticSchema';
+import { diagnosticMessage,diagnosticKey,diagnosticLevels, limitDiagnosticReport, scrubDiagnosticText, type DiagnosticLog, diagnosticCodes as allowed, diagnosticFailureNames, diagnosticModule, type DiagnosticDetail, type DiagnosticEntry, type DiagnosticReport, type DiagnosticSource } from './diagnosticSchema';
 const consoleLogs:Array<DiagnosticLog&{at:number}>=[];
 const minuteMs = 60_000;
 const recentMinutes = 30;
@@ -23,10 +23,11 @@ export function nameDiagnosticModule(url:string,name:string) {
 export function recordDiagnostic<T extends DiagnosticSource>(source: T, code: (typeof allowed)[T][number], now = Date.now(), detail?:DiagnosticDetail) {
   if (!Object.hasOwn(allowed, source) || !(allowed[source] as readonly string[]).includes(code) || !Number.isFinite(now)) return;
   const minute = Math.floor(now / minuteMs);
-  const key = source + ':' + code;
+  const key = diagnosticKey(source,code,detail);
   let entry = entries.get(key);
   if (!entry) {
     entry = { source, code, lastMinute: minute, minutes: new Map() };
+    if(entries.size>=100)entries.delete(entries.keys().next().value!);
     entries.set(key, entry);
   } else if (entry.lastMinute !== minute) {
     for (const bucket of entry.minutes.keys()) {
@@ -111,7 +112,7 @@ export function startDiagnostics() {
   },true);
   const originalAssert=console.assert;
   console.assert=(condition?:boolean,...args:unknown[])=>{
-    if(!condition) recordDiagnostic('console','assert',Date.now(),describeDiagnostic(args[0]));
+    if(!condition) recordDiagnostic('console','assert',Date.now(),consoleDetail(args,true));
     Reflect.apply(originalAssert,console,[condition,...args]);
   };
   window.addEventListener('unhandledrejection', event => recordDiagnostic('javascript', 'rejection',Date.now(),describeDiagnostic(event.reason)));
@@ -131,6 +132,13 @@ export function startDiagnostics() {
     const recent=args.slice(0,4);
     const error=recent.find(value=>value instanceof Error||value instanceof DOMException);
     const detail=describeDiagnostic(error??recent[0]);
+    if(includeText){
+      const messages=recent.filter((v):v is string=>typeof v==='string');
+      for(const part of [detail?.message,...messages,messages.join(' ')]){
+        const safe=diagnosticMessage('console','error',part);
+        if(safe)return {...detail,message:safe};
+      }
+    }
     if(detail?.message||!includeText||typeof recent[0]!=='string')return detail;
     const message=scrubDiagnosticText(recent[0]);
     return message?{...detail,message}:detail;

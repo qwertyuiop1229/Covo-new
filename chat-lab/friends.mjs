@@ -1,3 +1,5 @@
+import {recordDmPost} from '../src/utils/recentDm.ts';
+import {pausedOperation} from '../src/types/serviceOperations.ts';
 import {unpackReceiptFrame} from './channel-push.mjs';
 import {guildIconTag} from './guild-icons.mjs';
 import {retryFinish} from '../admission/retry-finish.ts';
@@ -119,7 +121,19 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  };
  const guildProfiles=new Map();
  const iconTags=new WeakMap();
+ function isPaused(op,fields={}){
+  const policy=me?.serviceStatus;
+  if(!policy||policy.maintenanceUntil&&policy.maintenanceUntil<=(policy.serverNow??Date.now())+performance.now()-policyReceived)return false;
+  return pausedOperation(policy.maintenance,op,fields.cmd,fields.event?.kind,fields.forumTopic,fields.data,fields.action);
+ }
  async function call(op,fields={},signal,binary){
+  if(isPaused(op,fields)){
+   if(op==='typing')return {ok:true};
+   if(!(op==='file'&&fields.cmd==='get'&&fields.availability))
+    window.dispatchEvent(new CustomEvent('next-system-notice',{detail:{uid,message:'この機能はメンテナンス中です。終了後にお試しください。'}}));
+   throw Error('limited');
+  }
+  if(fields.typing&&isPaused('typing'))fields={...fields,typing:false};
   const activeGuild=op==='list'?fields.activeGuild:undefined;
   const guildRoom=activeGuild?.room??fields.room;
   const withProfiles=activeGuild||op==='guild'&&(fields.cmd==='show'||fields.view);
@@ -180,6 +194,11 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   if(r.status===403)throw Error('access');check(live()&&r.ok);
   if(op==='watch')return r.body.getReader();
   if(op==='file'&&fields.cmd==='get'){
+   if(r.headers.get('Content-Type')?.includes('application/json')){
+    const denied=await r.json();
+    if(denied.service)applyService(denied.service);
+    throw Error('limited');
+   }
    if(r.status===202)throw Error('attachment-pending');
    if(r.status===204)return null;
    return r.arrayBuffer();
@@ -211,7 +230,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    }
   }
   if(result.error==='maintenance'&&result.service?.maintenance.all){applyService(result.service);throw Error('channelChanged')}
-  if(result.error==='limited')throw Error('limited');
+  if(result.error==='limited'){if(result.service)applyService(result.service);throw Error('limited')}
   if(result.error&&op!=='guild'&&op!=='channel')throw Error(result.error);
   return result;
  }
@@ -221,6 +240,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   if(op==='logoutDevice')return call(op,{old:data.old});
   if(op==='keyBackup')return call(op,{backup:data.backup,previous:data.previous});
   if(op==='revoke')return call(op,{});
+  if(op==='profileInvite')return call('guild',{cmd:'invite',room:data.room,rev:data.rev,target:data.peer,client},signal);
   if(op==='serverOrder'){
    const result=await call(op,{data,client});
    me.serverOrder=result.order;
@@ -259,12 +279,14 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   return call(op,{data,client},signal);
  },uid);
  async function invite(name){
+  if(isPaused('invite'))throw Error('limited');
   const room='dm/multi/'+crypto.randomUUID(),pack=await newMlsPackage(uid,device);
   const offer={join:pack.join,sig:await sign(binding(room,uid,name,pack.join))};
   await local.save(room,{pack});
   await call('invite',{room,name,offer});
  }
  async function accept(peer){
+  if(isPaused('accept'))throw Error('limited');
   const {room}=peer,{offer,welcome:existing}=await call('handshake',{room});
   check(!existing);
   const pub=await crypto.subtle.importKey('spki',decode(peer.pub),{name:'ECDSA',namedCurve:'P-256'},false,['verify']);
@@ -329,9 +351,10 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    for(;;){
     const checkpoint=[s.after,s.epoch];
     const times=firstPage&&!background?(s.lines??[]).filter(line=>line.posted===undefined).slice(-200).map(line=>line.id):[];
-    const page=await call('pull',{room,...(times.length?{times}:{}),version:2,multi:true,prepareDevices:true,preparePeer:!background,after:s.after,epoch:s.epoch,resume:!background&&roomShown!==room&&firstPage});
+    const page=await call('pull',{room,...(times.length?{times}:{}),version:2,rc:1,multi:true,prepareDevices:true,preparePeer:!background,after:s.after,epoch:s.epoch,resume:!background&&roomShown!==room&&firstPage});
     firstPage=false;
-    s.pins=page.pins??[];s.reactions=page.reactions??[];s.reads=page.reads??[];
+    s.pins=page.pins??[];s.reactions=page.reactions??[];
+    s.reads=page.rc?[{uid,seq:page.rc[0]},{uid:peer.uid,seq:page.rc[1]}]:page.reads??[];
     if(page.times){
      const found=new Map(page.times.map(item=>[item.id,item.posted]));
      const requested=new Set(times);
@@ -409,6 +432,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    if(retry){message=s.pending.body;delete s.pending}
   }
   if(message){
+   if(isPaused('send',{event:{kind:'post'}}))throw Error('limited');
    check(!s.pending);
    const id=idOverride??crypto.randomUUID(),group={epoch:s.epoch,roster:s.roster,joins:[],removals:[],closed:false};
    const enc=await encryptMlsMessage(room,s.state,group,id,uid,message);
@@ -434,6 +458,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    if(e.message==='access')throw e;
    hint.textContent='履歴の保存が止まりました。次にこの会話を開いたときに再開します。';
   }
+  recordDmPost(uid,room,s.lines?.at(-1)?.posted);
   return s;
  }
  const preparing=new Map(),requested=new Set();
@@ -486,6 +511,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  summary.style.cursor='pointer';summary.style.color='var(--muted)';
  panel.style.textAlign='left';
  hint.setAttribute('role','status');
+ let policyReceived=0;
  let me,current,stream,chain=Promise.resolve(),input,log,roomShown;
  function action(parent,name,fn,primary=false){
   const b=document.createElement('button');b.textContent=name;b.type='button';
@@ -510,7 +536,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   if(!/^[a-z0-9_]{3,24}$/.test(name))throw Error('name');
   return name;
  };
- const servers=guildUI({secondary:!!parent,profiles:()=>me.profiles,local,leave:()=>{if(socket?.readyState===1)socket.send("leave")},uid,client,call,keys,agreement,sign,live,run,action,form,header,list,chat,hint,back:refresh,navigate:showServer,
+ const servers=guildUI({receiptPaused:()=>isPaused('channel',{cmd:'seen'}),secondary:!!parent,profiles:()=>me.profiles,local,leave:()=>{if(socket?.readyState===1)socket.send("leave")},uid,client,call,keys,agreement,sign,live,run,action,form,header,list,chat,hint,back:refresh,navigate:showServer,
   connection:()=>stream?.ready&&!document.hidden&&navigator.onLine?stream:undefined});
  let serverButton,registeredForChannels=false;
  const entry=()=>{serverButton=action(list,'サーバー',()=>servers.open(me));};
@@ -558,7 +584,8 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    return
   }
   if(data.selected)remember({kind:'channel',server:id,channel:data.selected});
-  guilds=[...(guilds??[]).filter(x=>x.room!==id),{room:id,title:data.title,ownerId:data.ownerId,profiles:data.profiles,events:data.events,power:data.power,channels:data.channels,selected:data.selected,people:data.people,roles:data.roles,grants:data.grants,roleOrder:data.roleOrder,role:data.role,accent:data.accent,icon:data.icon,description:data.description,rev:data.rev}];
+  const entry={room:id,title:data.title,ownerId:data.ownerId,profiles:data.profiles,events:data.events,power:data.power,channels:data.channels,selected:data.selected,people:data.people,roles:data.roles,grants:data.grants,roleOrder:data.roleOrder,role:data.role,accent:data.accent,icon:data.icon,description:data.description,rev:data.rev};
+  guilds=guilds?.some(g=>g.room===id)?guilds.map(g=>g.room===id?entry:g):[...(guilds??[]),entry];
   delete panel.dataset.dmView;
   home.show({...me,guilds},id);
  }
@@ -653,11 +680,12 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   }
   if(a.type==='SELECT_HOME'&&(!a.subView||a.subView==='friends'))return openFriends();
   if(['SELECT_SERVER','SELECT_CHANNEL','SET_MODAL'].includes(a.type)){
-   if(a.type==='SELECT_CHANNEL'&&servers.viewing(a.serverId,a.channelId))return;
+   if(a.serverId&&a.type!=='SET_MODAL'&&servers.viewing(a.serverId,a.channelId??a.serverId))return;
    if(a.serverId||a.modal?.serverId)chat.dataset.nextLoading='';
-   current=roomShown=null;delete panel.dataset.dmView;chat.replaceChildren();dirty=true;
+   current=roomShown=null;delete panel.dataset.dmView;chat.replaceChildren();
+   if(!stream?.ready)dirty=true;
    const id=a.serverId??a.modal?.serverId;
-   try{await servers.open(me,id,a.type!=='SET_MODAL',undefined,a.channelId??id,a.type==='SELECT_CHANNEL',a.type==='SELECT_SERVER'&&!!servers.room&&servers.room!==id)}
+   try{await servers.open(me,id,a.type!=='SET_MODAL',undefined,a.channelId??id,a.type==='SELECT_CHANNEL',a.type==='SELECT_SERVER'&&servers.room!==id)}
    finally{delete chat.dataset.nextLoading}
    if(a.modal?.type==='invite'){const menu=list.querySelector('details[data-invite]');if(menu)menu.open=true}
    return;
@@ -681,7 +709,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   if(a.type==='ACCEPT_FRIEND'&&!peer.accepted&&!peer.outgoing)await accept(peer);
   else if(a.type==='REMOVE_FRIEND_RELATION'&&!peer.accepted)await call('decline',{room:peer.room});
   else if(peer.accepted&&['OPEN_DM_WITH_USER','SELECT_HOME'].includes(a.type)){
-   if(servers.active)servers.exit();
+   if(servers.active)servers.exit(true);
    else if(current===peer.room&&roomShown===current&&log?.isConnected)return;
    current=peer.room;
    list.hidden=false;delete list.dataset.nextServerPanel;
@@ -702,7 +730,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   list.hidden=false;delete list.dataset.nextServerPanel;
   current=roomShown=null;remember(null);
   if(home&&me?.name)home.show({...me,guilds:guilds??[]},undefined,true);
-  servers.exit();
+  servers.exit(true);
   try{await refresh()}
   catch(error){
    if(home&&me?.name)home.show({...me,guilds:guilds??[]});
@@ -729,6 +757,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   const {guildView,...directory}=await call('list',{social:!!home,versions,client,channels:!registeredForChannels,prepareDevices:dirty||!registeredForChannels,directory:!!home&&dirty,
    cached:cached.length?cached:undefined,activeGuild});check(live());
   me=directory;
+  publishPolicy(me.serviceStatus);
   if(me.name&&me.rows){
    // A complete directory already contains the caller's DM visibility.
    // Never upload the private list of cached DM identifiers on reconnect.
@@ -919,6 +948,9 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   return open;
  }
  let dm,reader,ackTimer;
+ const confirmDmRead=(room,seq,sibling=false)=>{
+  if(home&&Number.isSafeInteger(seq))window.dispatchEvent(new CustomEvent('next-dm-read',{detail:{account:uid,room,seq,sibling}}));
+ };
  async function openSelectedPeer(peer){
   if(home)panel.dataset.dmView='';
   if(roomShown!==peer.room){chat.replaceChildren();list.replaceChildren();header.textContent='@'+peer.name;roomShown=null}
@@ -1002,21 +1034,33 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    await attachmentPicker(dm,hint,action);
    dm.backup=recovery(peer,chat,false);
   }
-  if(dm.epoch!==s.epoch)dm.confirmed=0;
+  if(dm.epoch!==s.epoch){clearTimeout(ackTimer);dm.confirmed=0;dm.ackQueued=0}
   dm.epoch=s.epoch;dm.lines=s.lines;
-  if(s.reads)dm.confirmed=Math.max(dm.confirmed??0,s.reads.find(r=>r.uid===uid)?.seq??0);
+  if(s.reads){
+   const seq=s.reads.find(r=>r.uid===uid)?.seq??0;
+   if(seq>(dm.confirmed??0))confirmDmRead(peer.room,seq);
+   dm.confirmed=Math.max(dm.confirmed??0,seq);
+  }
   const seen=id=>s.reads?.find(r=>r.uid===id)?.seq??0;
   reader=new IntersectionObserver(entries=>{
-   if(document.hidden||!document.hasFocus()||current!==peer.room||!live())return;
+   if(isPaused('dmAction',{cmd:'seen'})||document.hidden||!document.hasFocus()||current!==peer.room||!live())return;
    const item=entries.filter(e=>e.isIntersecting&&e.target.isConnected).sort((a,b)=>b.target.dataset.seq-a.target.dataset.seq)[0]?.target;
-   if(!item||Number(item.dataset.seq)<=seen(uid))return;
-   reader.disconnect();
+   if(!item)return;
    const active=dm,seq=Number(item.dataset.seq);
+   if(seq<=Math.max(seen(uid),active.confirmed??0,active.ackQueued??0))return;
+   active.ackQueued=seq;
    clearTimeout(ackTimer);
    const sendAck=()=>void run(async()=>{
-    if(active!==dm||active.epoch!==s.epoch||!item.isConnected||current!==peer.room||document.hidden||!document.hasFocus()||!live()||seq<=active.confirmed)return;
-    await call('dmAction',{room:peer.room,client,epoch:s.epoch,cmd:'seen',id:item.dataset.id});
-    active.confirmed=Math.max(active.confirmed??0,seq);
+    try{
+     if(isPaused('dmAction',{cmd:'seen'})||active!==dm||active.epoch!==s.epoch||!item.isConnected||current!==peer.room||document.hidden||!document.hasFocus()||!live()||seq<=(active.confirmed??0)||seq!==active.ackQueued)return;
+     const result=await call('dmAction',{room:peer.room,client,epoch:s.epoch,cmd:'seen',id:item.dataset.id});
+     if(Number.isSafeInteger(result.cursor)){
+      if(active.epoch===s.epoch)active.confirmed=Math.max(active.confirmed??0,result.cursor);
+      confirmDmRead(peer.room,result.cursor);
+     }
+    }finally{
+     if(active.ackQueued===seq)active.ackQueued=0;
+    }
    });
    // Give the primary a short head start. If it is offline a visible replica takes over.
    if(me.child){
@@ -1048,7 +1092,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    const render=()=>{
     if(!active()||store.lines!==s.lines)return;
     input.disabled=!!s.pending;
-    panel.renderThread(log,{uid,title:peer.name,room:peer.room,epoch:s.epoch,direct:true,me:uid,profiles:{[uid]:me.profiles?.[uid]?.value},peer:{uid:peer.uid,name:peer.name,profile:me.profiles?.[peer.uid]?.value},readThrough:dm.confirmed??0,observer:reader,locked:!!s.pending,...attachmentPending(store,active,run),
+    panel.renderThread(log,{linkCard:(url,signal)=>call("linkCard",{url},signal),uid,title:peer.name,room:peer.room,epoch:s.epoch,direct:true,me:uid,profiles:{[uid]:me.profiles?.[uid]?.value},peer:{uid:peer.uid,name:peer.name,profile:me.profiles?.[peer.uid]?.value},readThrough:dm.confirmed??0,observer:reader,locked:!!s.pending,...attachmentPending(store,active,run),
      backup:store.backup,
      send:sender(store,active,run,()=>store.repaint?.()),
      rows:s.lines.map(line=>{
@@ -1145,19 +1189,50 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   chain=chain.then(()=>navigator.locks.request(scope,async()=>{if(live()){if(clearHint)hint.textContent='';await fn()}})).catch(e=>{
    if(e.message==='channelChanged')return;
    home?.cancelStartup?.();
-   if(servers.active){servers.clear();list.replaceChildren();chat.replaceChildren()}
+   if(servers.active&&(e.message==='membership'||e.message==='access')){servers.clear();list.replaceChildren();chat.replaceChildren()}
    if(e.message==='access'){
     accessDenied=true;servers.exit();delete panel.dataset.dmView;home?.hide();stop();
     admissionCard('chat-access','端末と利用権限の確認が必要です','この端末の登録や利用許可を確認してから再接続してください。');
     guilds=[];dirty=true;list.replaceChildren();chat.replaceChildren();current=roomShown=null;
    }
-   console.warn('direct',e.message.slice(0,70));
-   hint.textContent=({limited:'この操作は管理者により制限されています。',changed:'IDが使用中か、承認待ちの申請があります。',membership:'参加状況が変わりました。サーバー一覧を開き直してください。',code:'この会話の復元コードを確認してください。',empty:'この会話には保存された履歴がありません。',name:'半角英数字と _ で3〜24文字にしてください。',taken:'このIDは使用中です。',unknown:'相手のIDを確認してください。',exists:'すでに申請済みか、フレンドになっています。'})[e.message]??'接続と利用許可を確認してください。';
-   if(!['limited','changed','name','taken','unknown','exists','code','empty'].includes(e.message))action(hint,'再接続',refresh);
+   if(e.message!=='limited')console.warn('direct',e.message.slice(0,70));
+   const message=({limited:'この機能はメンテナンスまたは利用制限のため使えません。',changed:'IDが使用中か、承認待ちの申請があります。',membership:'参加状況が変わりました。サーバー一覧を開き直してください。',code:'この会話の復元コードを確認してください。',empty:'この会話には保存された履歴がありません。',name:'半角英数字と _ で3〜24文字にしてください。',taken:'このIDは使用中です。',unknown:'相手のIDを確認してください。',exists:'すでに申請済みか、フレンドになっています。'})[e.message]??'接続と利用許可を確認してください。';
+   if(home&&!['membership','access'].includes(e.message))window.dispatchEvent(new CustomEvent('next-system-notice',{detail:{uid,message}}));
+   else {
+    hint.textContent=message;
+    if(!['limited','changed','name','taken','unknown','exists','code','empty'].includes(e.message))action(hint,'再接続',refresh);
+   }
   });return chain;
+ }
+ let receiptDeadline,receiptsPaused=0;
+ function publishPolicy(service){
+  clearTimeout(receiptDeadline);
+  const resume=()=>{
+   if(!live())return;
+   if(servers.active)servers.resumeReceipts();
+   else checkDmReceipt();
+  };
+  const paused=(service?.maintenance?.dmSeen?1:0)|(service?.maintenance?.channelSeen?2:0);
+  if(receiptsPaused & ~paused & (servers.active?2:1))queueMicrotask(resume);
+  receiptsPaused=paused;
+  if(paused&&service.maintenanceUntil){
+   const until=performance.now()+service.maintenanceUntil-(service.serverNow??Date.now());
+   const wake=()=>{
+    const remaining=until-performance.now();
+    if(remaining>0)receiptDeadline=setTimeout(wake,Math.min(remaining+10,2147483647));
+    else{const shouldResume=receiptsPaused & (servers.active?2:1);receiptsPaused=0;if(shouldResume)resume()}
+   };
+   wake();
+  }
+  policyReceived=performance.now();
+  window.covoThreadPolicy={uid,service:service&&{
+   maintenance:service.maintenance,maintenanceUntil:service.maintenanceUntil,serverNow:service.serverNow
+  },received:policyReceived};
+  window.dispatchEvent(new Event('covo-thread-policy'));
  }
  function applyService(service){
   if(!live())return;
+  publishPolicy(service);
   if(service.maintenance.all)window.dispatchEvent(new CustomEvent('next-maintenance',{detail:{uid,service}}));
   else if(me&&home){me.serviceStatus=service;home.show({...me,guilds:guilds??[]},servers.active?servers.room:current,false,servers.active&&!servers.room)}
  }
@@ -1203,12 +1278,14 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
      if(event?.service){rooms.delete(event);applyService(event.service);continue}
      if(event?.ownRead){
       if(dm&&event.room===current&&dm.room===current)dm.confirmed=Math.max(dm.confirmed??0,event.ownRead);
+      confirmDmRead(event.room,event.ownRead,true);
       rooms.delete(event);
-      if(home)window.dispatchEvent(new CustomEvent('next-invalid',{detail:[event.room]}));
       continue;
      }
      if(Number.isSafeInteger(event?.dmArrival)&&event.room?.startsWith('dm/')){
       rooms.delete(event);rooms.add(event.room);
+      if(event.room!==current && me?.rows.some(row=>row.accepted&&row.room===event.room))
+       recordDmPost(uid,event.room,Math.floor(Date.now()/1000));
       if(home&&!document.hidden&&document.hasFocus()){
        if(event.dmArrival>(displayedDm.get(event.room)??0)){
         if(displayedDm.size>=256)displayedDm.delete(displayedDm.keys().next().value);
@@ -1341,7 +1418,10 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  const activityEvents=['pointerdown','pointermove','keydown','touchstart','wheel'];
  const activityOptions={passive:true,capture:true};
  for(const type of activityEvents)window.addEventListener(type,activity,activityOptions);
- const dispose=()=>{clearTimeout(startupRestoreTimer);clearTimeout(presenceTimeout);for(const type of activityEvents)window.removeEventListener(type,activity,activityOptions);window.removeEventListener('focus',syncFocus);window.removeEventListener('blur',syncFocus);window.removeEventListener('next-notice',onNotice);window.removeEventListener('next-input',typing);unbind?.();home?.dispose();stop();observer.disconnect();document.removeEventListener('visibilitychange',visibility);window.removeEventListener('offline',stop);window.removeEventListener('online',online);window.removeEventListener('pagehide',stop);window.removeEventListener('pageshow',resume)};
+ const dispose=()=>{
+  clearTimeout(receiptDeadline);
+  if(window.covoThreadPolicy?.uid===uid&&window.covoThreadPolicy.received===policyReceived)delete window.covoThreadPolicy;
+  clearTimeout(startupRestoreTimer);clearTimeout(presenceTimeout);for(const type of activityEvents)window.removeEventListener(type,activity,activityOptions);window.removeEventListener('focus',syncFocus);window.removeEventListener('blur',syncFocus);window.removeEventListener('next-notice',onNotice);window.removeEventListener('next-input',typing);unbind?.();home?.dispose();stop();observer.disconnect();document.removeEventListener('visibilitychange',visibility);window.removeEventListener('offline',stop);window.removeEventListener('online',online);window.removeEventListener('pagehide',stop);window.removeEventListener('pageshow',resume)};
  const observer=new MutationObserver(()=>{if(!live())dispose()});observer.observe(box,{childList:true});
  window.addEventListener('focus',syncFocus);window.addEventListener('blur',syncFocus);
  document.addEventListener('visibilitychange',visibility);window.addEventListener('offline',stop);window.addEventListener('online',online);window.addEventListener('pagehide',stop);window.addEventListener('pageshow',resume);

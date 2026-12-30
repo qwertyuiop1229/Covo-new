@@ -4,11 +4,24 @@ import {sender,downloadFor,attachmentPicker,attachmentView,upload,attachmentPend
 import {fileInfo,label} from './media-file.mjs';
 import {changes} from './channel-window.mjs';
 import {sealPost,openPost,postKeyCache} from './channel-crypto.mjs';
+// History pages can carry per-row proof without a cursor (older pages,
+ // incremental publishes). Propagate that proof only inside one roster.
+export function mergeReaderProof(lines){
+ const byEpoch=new Map();
+ for(let i=lines.length-1;i>=0;i--){
+  const line=lines[i];
+  if(!line.mine||!line.valid||!line.epoch)continue;
+  let readers=byEpoch.get(line.epoch);
+  if(!readers)byEpoch.set(line.epoch,readers=new Set());
+  for(const name of line.read)readers.add(name);
+  for(const name of readers)line.read.add(name);
+ }
+}
 export function applyReceipt(lines,c,epoch){
  for(const line of lines){
-  // A later snapshot can advance an already rendered row even if its
-  // original reader list was empty. Never infer across roster epochs.
-  if(line.seq<=c.seen&&line.epoch===epoch&&(c.actorUid?line.actor!==c.actorUid:line.name!==c.actor))line.read.add(c.actor);
+  // Cross a roster change only with proof for this exact reading device.
+  const covered=line.epoch===epoch||(line.mine&&line.valid&&line.epoch<epoch&&c.readerDevice&&line.readableBy?.has(c.readerDevice));
+  if(line.seq<=c.seen&&covered&&(c.actorUid?line.actor!==c.actorUid:line.name!==c.actor))line.read.add(c.actor);
  }
 }
 // Missing half-open sequence ranges, newest first. A targeted window can
@@ -18,7 +31,7 @@ export function coverHistory(gaps,start,end){
   ...(hi>end?[[end,hi]]:[]),...(start>lo?[[lo,start]]:[])
  ]);
 }
-export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=()=>({}),local,leave,call:request,client,keys,agreement,sign,live,run,chat,hint,form,action}){
+export function channelUI({receiptPaused=()=>false,secondary,profiles,nickname=()=>undefined,nameColors=()=>({}),notify=message=>{hint.textContent=message},local,leave,call:request,client,keys,agreement,sign,live,run,chat,hint,form,action}){
  let state;
  const call=(op,p,...args)=>request(op,op==="channel"?carry(state,p,Date.now()):p,...args);
  const queue=changes(run,()=>state&&live()&&!document.hidden?load(state.room):undefined);
@@ -49,9 +62,20 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
   const s=state;
   if(!s||document.hidden||!live())return;
   if(s.running){s.again=true;return}
+  const epoch=s.epoch;
   void prepareChannel(s,keys,sign,call,()=>state===s&&live()&&!document.hidden,
    reload=>{if(state===s&&live()&&!document.hidden)void run(()=>reload?load(s.room):prepare())})
-   .catch(()=>{if(state===s&&live())hint.textContent='鍵の準備は次に開いたときに再開します。'})
+   .catch(error=>{
+    if(state!==s||!live()||document.hidden||s.epoch!==epoch)return;
+    if(error.message==='changed'){
+     if(s.prepareRefreshEpoch===epoch)return;
+     s.prepareRefreshEpoch=epoch;
+     void run(()=>state===s&&s.epoch===epoch?load(s.room,{catchUp:true}):undefined,false);
+    }else if(error.message!=='membership'&&s.prepareNoticeEpoch!==epoch){
+     s.prepareNoticeEpoch=epoch;
+     notify('鍵の準備を再開できませんでした。');
+    }
+   })
    .finally(()=>{if(s.again){s.again=false;if(state===s)prepare()}});
  }
  function notice(s,c){
@@ -78,7 +102,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
    if(epoch===undefined)return;
    let readers=s.readCursors.get(epoch);
    if(!readers)s.readCursors.set(epoch,readers=new Map());
-   const key=c.actorUid??c.actor;
+   const key=(c.actorUid??c.actor)+':'+(c.readerDevice??'');
    if((readers.get(key)?.seen??0)<=c.seen)readers.set(key,c);
    applyReceipt(s.lines,c,epoch);
   }
@@ -106,7 +130,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
    return;
   }
   if(delta.row&&delta.revision===s.revision&&delta.row.epoch===s.epoch){
-   if(delta.row.seen){notice(s,{actorUid:delta.row.uid,actor:delta.row.name,seen:delta.row.seen,epoch:delta.row.seenEpoch});badges(s)}
+   if(delta.row.seen){notice(s,{actorUid:delta.row.uid,actor:delta.row.name,seen:delta.row.seen,readerDevice:delta.row.device,epoch:delta.row.seenEpoch});badges(s)}
    if(delta.row.seq<=s.after)return;
    if(delta.row.seq===s.after+1){arrival(s,Date.now());return load(s.room,{delta})}
   }
@@ -125,6 +149,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
   s.siblingSeen=Math.max(s.siblingSeen??0,c.seen);
  }
  function pending(s){
+  if(receiptPaused())return;
   if(s.seen<=s.sent)return;
   if(s.seen<=(s.siblingSeen??0)&&s.lines.some(line=>line.seq===s.seen&&line.epoch===s.epoch))return;
   return s.seen;
@@ -188,7 +213,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
   const info=document.createElement('small');
   info.style.cssText='display:block;color:var(--muted);padding:8px 0';
   info.textContent='既読 '+r.seen.length+'　'+r.seen.map(n=>'@'+n).join('、')+'\nいいね '+r.likes.length+'　'+r.likes.map(n=>'@'+n).join('、');
-  options.append(info);l.info=info;l.read=new Set(r.seen);l.account=r.account;notice(s,{...r,seq:l.seq});badges(s);
+  options.append(info);l.info=info;for(const reader of r.seen??[])l.read.add(reader);mergeReaderProof(s.lines);l.account=r.account;notice(s,{...r,seq:l.seq});badges(s);
   if(s.role!=='reader'){
    action(options,l.likes.has(l.account)?'いいねを取り消す':'♡ いいね',()=>details(s,l,options,!l.likes.has(l.account)));
    l.toggle=options.lastElementChild;
@@ -223,7 +248,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
   finally{delete chat.dataset.nextLoading}
  }
  function catchUpFields(s){
-  return s?.after?{compactKeys:true,emptyDelta:true,receiptDelta:true,receiptVersion:s.receiptVersion??null,receiptSize:s.receiptSize??null}:{};
+  return s?.after?{...(s.lines.some(l=>l.readableBy)?{cross:true}:{}),compactKeys:true,emptyDelta:true,receiptDelta:true,receiptVersion:s.receiptVersion??null,receiptSize:s.receiptSize??null}:{};
  }
  function historyRequest(room){
   const s=state?.room===room?state:undefined;
@@ -234,7 +259,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
   if(state?.room!==room){close();state={room,local,lines:[],readCursors:new Map(),after:0,seen:0,sent:0}}
   const s=state;
   const seen=initialHistory?initialSeen:(!edit&&!before&&!delta)?pending(s):undefined;
-  let result=initialHistory??(delta?{revision:s.revision,epoch:s.epoch,since:s.since,role:s.role,page:[delta.row],last:delta.row.seq}:await call('channel',{room,push:true,seen,cursors:before?'page':Date.now()>=(s.nextCursors??0),cmd:post?'publish':'history',client,post,...edit,revision:s.revision,epoch:s.epoch,since:s.since,after:before?0:s.after,before,around,floor,scan,compactKeys:!!before||undefined,forward,...(catchUp?catchUpFields(s):{})}));
+  let result=initialHistory??(delta?{revision:s.revision,epoch:s.epoch,since:s.since,role:s.role,page:[delta.row],last:delta.row.seq}:await call('channel',{room,push:true,seen,cursors:before?'page':Date.now()>=(s.nextCursors??0),cmd:post?'publish':'history',client,post,...edit,...(s.lines.some(l=>l.readableBy)?{cross:true}:{}),revision:s.revision,epoch:s.epoch,since:s.since,after:before?0:s.after,before,around,floor,scan,compactKeys:!!before||undefined,forward,...(catchUp?catchUpFields(s):{})}));
   if(!live()||state!==s)return;
   if(!delta&&!before&&!post&&!edit)s.refreshOnFocus=false;
   if(!delta){
@@ -245,8 +270,10 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
   }
   if(result.error){
    if(result.error==='changed'){
-    hint.textContent='メンバーか端末が変わりました。内容を確認してもう一度送信してください。';
-    if(post||edit){s.epoch=null;await load(room);return false}
+    if(post||edit){
+     await load(room,{catchUp:true});
+     return false;
+    }
    }
    close();throw Error('membership');
   }
@@ -270,9 +297,9 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
   if(around&&!result.reset&&!result.contextEnd)return false;
   if(s.since!==result.since||s.epoch!==result.epoch){clearTimeout(s.flush);s.flush=null;clearTimeout(s.tail);s.sent=s.seen=s.nextAck=s.burst=s.typingUntil=0;s.hasOwnCursor=false;s.lastAckDevice=null;s.typists?.clear()}
   if(result.reset||s.epoch!==result.epoch){
-   if(s.epoch!==result.epoch&&s.files?.length){s.files=[];s.draw();hint.textContent="参加状況が変わったため添付を選び直してください。";s.log=null;chat.replaceChildren()}
+   if(s.epoch!==result.epoch&&s.files?.length){s.files=[];await s.checkpoint().catch(()=>{});s.draw();notify("参加状況が変わったため添付を選び直してください。")}
    if(s.panel){s.panel.replaceChildren();s.panel.hidden=true}
-   if(s.reply){
+   if(s.reply&&s.since!==result.since){
     s.reply=null;s.quote?.replaceChildren();s.replyExpired=true;
     if(s.quote)s.quote.textContent='投稿や参加状況が変わりました。もう一度返信元を選んでください。';
    }
@@ -293,6 +320,10 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
    if(post||s.after>0)queue.marked(s.roster.length);
    else queue.reset();
   }
+  const eligibility=new Map();
+  for(const row of result.page)if(row.readableBy){
+   eligibility.set(row.epoch,new Set(row.readableBy.map(i=>s.roster[i]?.device).filter(Boolean)));
+  }
   const known=before?new Set(s.lines.map(line=>line.id)):null;
   const pendingRows=result.page.filter(row=>!known?.has(row.id));
   const lines=[];
@@ -304,7 +335,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
     let body,valid=true;
     try{body=await openPost(room,result.scanKeys?{...row,pub:result.scanKeys[row.device]}:row,keys,agreement,keyCache)}
     catch{valid=false;body='この投稿を確認できませんでした。'}
-    return {valid,actor:row.uid,posted:row.posted,batch:fileInfo(body)?.batch,epoch:row.epoch,read:new Set(row.readers),version:row.likes_version??0,masks:JSON.parse(row.likes||'[]'),likes:new Set(JSON.parse(row.likes||'[]').filter(([,mask])=>mask&2).map(([name])=>name)),reply:row.reply,seq:row.seq,id:row.id,pinned:!!row.pinned,name:row.name,mine:row.uid===keys.uid,body:label(body),payload:fileInfo(body)?body:null};
+    return {valid,readableBy:eligibility.get(row.epoch),actor:row.uid,posted:row.posted,batch:fileInfo(body)?.batch,epoch:row.epoch,read:new Set(row.readers),version:row.likes_version??0,masks:JSON.parse(row.likes||'[]'),likes:new Set(JSON.parse(row.likes||'[]').filter(([,mask])=>mask&2).map(([name])=>name)),reply:row.reply,seq:row.seq,id:row.id,pinned:!!row.pinned,name:row.name,mine:row.uid===keys.uid,body:label(body),payload:fileInfo(body)?body:null};
    }));
    lines.push(...batch);
   }
@@ -322,9 +353,10 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
   s.after=Math.max(s.after,result.last||0);
   for(const [epoch,readers] of s.readCursors)for(const cursor of readers.values())applyReceipt(lines,cursor,epoch);
   s.lines=before?[...lines,...s.lines].sort((a,b)=>a.seq-b.seq):[...s.lines,...lines];
+  if(lines.length)mergeReaderProof(s.lines);
   if(result.cursors||result.receiptVersion!==undefined)s.receiptVersion=result.receiptVersion;
   if(result.cursors&&!result.receiptDelta)s.receiptSize=result.receiptSize;
-  if(result.cursors){s.nextCursors=Date.now()+120000;for(const c of result.cursors)notice(s,{seen:c.seq,actor:c.name,actorUid:c.uid,snapshot:true,epoch:c.epoch})}
+  if(result.cursors){s.nextCursors=Date.now()+120000;for(const c of result.cursors)notice(s,{seen:c.seq,readerDevice:c.readerDevice,actor:c.name,actorUid:c.uid,snapshot:true,epoch:c.epoch})}
   const viewport=s.log?.viewport?s.log.viewport():s.log;
   if(append&&lines.length&&!s.scanning&&s.lines.length>150&&(!s.log||viewport&&viewport.scrollHeight-viewport.clientHeight-viewport.scrollTop<36)){
    s.lines=s.lines.slice(-120);
@@ -333,7 +365,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
    s.first=cut;s.older=true;
   }
   if(append&&result.more)return load(room,{catchUp});
-  if(!s.log?.isConnected||s.role!==result.role){
+  if(!s.log?.isConnected||(s.role==='reader')!==(result.role==='reader')){
    s.role=result.role;chat.replaceChildren();
    if(!chat.parentElement.renderThread){
     s.panel=document.createElement('section');s.panel.hidden=true;
@@ -391,12 +423,20 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
      }
     }
     if(!body){s.lastFile=null;return}
-    const outgoing=await sealPost(room,s.epoch,s.roster,keys,sign,body,s.lastFile||s.reply,id);
-    if(await load(room,{post:outgoing})===false)throw Error('channelChanged');
+    const epoch=s.epoch,since=s.since,reply=s.lastFile||s.reply;
+    const postId=id??crypto.randomUUID();
+    const linkedAttachment=!!s.lastFile;
+    const publish=async()=>load(room,{post:await sealPost(room,s.epoch,s.roster,keys,sign,body,reply,postId)});
+    if(await publish()===false){
+     if(state===s&&s.lines.some(line=>line.id===postId&&line.mine&&line.valid))return;
+     // Retry only after an explicit conflict and a newly authorized roster.
+     if(linkedAttachment||state!==s||!live()||s.role==='reader'||s.since!==since||s.epoch===epoch||
+      !s.roster.some(member=>member.device===keys.deviceId)||await publish()===false)throw Error('channelChanged');
+    }
     s.lastFile=null;s.reply=null;s.quote.replaceChildren();
    });
    if(s.role!=='reader')await attachmentPicker(s,hint,action);
-  }
+  }else s.role=result.role;
   const panel=chat.parentElement;
   if(panel.renderThread){
    const valid=()=>state===s&&live()&&s.log?.isConnected;
@@ -434,7 +474,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
      })(),
      searching:on=>{if(valid())s.scanning=on}
     }:undefined;
-    panel.renderThread(s.log,{uid:keys.uid,me,selfName:me,profiles:profiles?.(),nameColors:nameColors(),room,title:chat.dataset.channelName,direct:false,readThrough:s.hasOwnCursor?s.sent:undefined,history,older:s.older&&edge?{cursor:edge,load:page([0,edge])}:undefined,manage:!!s.rights,rights:s.rights,epoch,art:async data=>{if(!valid()||epoch!==s.epoch)throw Error("changed");const r=await call("channel",{...data,room,epoch,cmd:"art",client});if(!valid()||epoch!==s.epoch||r.error)throw Error("changed");return r},observer:s.observer,locked:false,
+    panel.renderThread(s.log,{linkCard:(url,signal)=>call("linkCard",{url},signal),uid:keys.uid,me,selfName:me,profiles:profiles?.(),nameColors:nameColors(),room,viewScope:s.since,title:chat.dataset.channelName,direct:false,readThrough:s.hasOwnCursor?s.sent:undefined,history,older:s.older&&edge?{cursor:edge,load:page([0,edge])}:undefined,manage:!!s.rights,rights:s.rights,epoch,art:async data=>{if(!valid()||epoch!==s.epoch)throw Error("changed");const r=await call("channel",{...data,room,epoch,cmd:"art",client});if(!valid()||epoch!==s.epoch||r.error)throw Error("changed");return r},observer:s.observer,locked:false,
      loadPins:async before=>{
       let result;
       // Share the operation queue with pin/unpin so the list never reads ahead of a local edit.
@@ -463,7 +503,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
        if(!valid())return false;
        if(r.error||r.id!==l.id){await load(room);return false}
        if(seen)s.sent=Math.max(s.sent,seen);
-       l.read=new Set(r.seen);notice(s,{...r,seq:l.seq});badges(s);
+       for(const reader of r.seen??[])l.read.add(reader);mergeReaderProof(s.lines);notice(s,{...r,seq:l.seq});badges(s);
       })():undefined
      }))
     })

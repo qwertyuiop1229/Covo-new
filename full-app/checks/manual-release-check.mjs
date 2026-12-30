@@ -58,6 +58,14 @@ try{
    const apply=banner.getByRole('button',{name:'今すぐ更新'});
    await apply.waitFor();
    assert.equal(await banner.count(),1);
+   await banner.getByText('バージョン '+nextVersion,{exact:true}).waitFor();
+   await page.addStyleTag({content:readFileSync(new URL('../../site/shell.css',import.meta.url),'utf8')});
+   for(const width of [320,1280]){
+    await page.setViewportSize({width,height:720});
+    const [box,closeBox,applyBox]=await Promise.all([banner.boundingBox(),banner.getByRole('button',{name:'更新通知を閉じる'}).boundingBox(),apply.boundingBox()]);
+    assert.ok(box.x>=0&&box.x+box.width<=width);
+    assert.ok(closeBox.x>box.x&&closeBox.y<applyBox.y&&closeBox.x+closeBox.width<box.x+box.width);
+   }
    assert.equal(requestCount,before+1);
    let dialogs=0;
    page.on('dialog',async dialog=>{dialogs++;await dialog.dismiss()});

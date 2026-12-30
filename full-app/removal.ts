@@ -1,6 +1,7 @@
 import {EmailAuthProvider,reauthenticateWithCredential,reauthenticateWithPopup,deleteUser,type User} from 'firebase/auth';
 import {doc,getDocFromServer,getFirestore,writeBatch} from 'firebase/firestore';
 import {openDB} from 'idb';
+import {clearChatDrafts,nextChatDraftNamespace} from '../src/utils/localChatState';
 import {auth,googleProvider} from '../admission/auth-bridge';
 import {prove} from '../admission/device-proof';
 import {openDeviceVaultStore} from '../src/crypto/deviceStore';
@@ -56,6 +57,7 @@ export async function finishRemoval(u:User,confirmation:string){
    if((await getDocFromServer(ref).catch(()=>null))?.exists()!==false)throw error;
   }
  }else if(!localStorage.getItem(key))throw Error('missing');
+ await clearChatDrafts(nextChatDraftNamespace,u.uid);
  await store.remove!(u.uid);
  if(!indexedDB.databases||(await indexedDB.databases()).some(d=>d.name==='covo-next-direct')){
   const local=await openDB('covo-next-direct');

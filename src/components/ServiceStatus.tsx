@@ -1,7 +1,19 @@
-import { useEffect, useState } from 'react';
-import { Megaphone, Wrench } from 'lucide-react';
+import { useEffect, useState, useCallback } from 'react';
+import {noticeContent} from '../../admission/noticeContent';
+import { Wrench,X } from 'lucide-react';
 import { loadServiceNotice } from '../services/serviceStatusClient';
+import {useThreadPolicy} from '../../admission/useThreadPolicy';
+import {maintenanceLabels,type MaintenanceKey} from '../types/serviceOperations';
 import type { EffectiveServiceStatus, ServiceNotice } from '../types/serviceOperations';
+
+export function MaintenanceSummary({uid,features}:{uid:string;features:MaintenanceKey[]}){
+ const policy=useThreadPolicy(uid);
+ const labels=features.filter(key=>policy?.[key]).map(key=>maintenanceLabels[key]);
+ if(!labels.length)return null;
+ return <div className="covo-maintenance-summary" role="status">
+  <Wrench size={15} aria-hidden="true"/><span><strong>メンテナンス中</strong>　{labels.join('、')}は一時的に使えません。</span>
+ </div>;
+}
 
 export function ServiceStatusPanel({ title, full = false, onBack, status }: { title: string; full?: boolean; onBack?: () => void; status?: EffectiveServiceStatus }) {
   return <main className={full
@@ -27,7 +39,7 @@ export function ServiceAnnouncement({ status }: { status: EffectiveServiceStatus
     const notice = status.notice;
     const initial = performance.now();
     const clock = status.serverNow === undefined ? Date.now : () => status.serverNow! + (performance.now() - initial);
-    if (dismissed || !notice || (notice.audience === 'test' && !status.tester) || notice.end <= clock()) return;
+    if (!notice || (notice.audience === 'test' && !status.tester) || notice.end <= clock()) return;
     let stopped = false;
     let requested = false;
     let timer: number | undefined;
@@ -60,15 +72,19 @@ export function ServiceAnnouncement({ status }: { status: EffectiveServiceStatus
     window.addEventListener('online', schedule);
     schedule();
     return cleanup;
-  }, [dismissed, status.revision, status.notice, status.tester, status.serverNow]);
+  }, [status.revision, status.notice, status.tester, status.serverNow]);
+  useEffect(()=>{
+    if(!detail)return;
+    const reopen=(event:Event)=>{event.preventDefault();setDismissed(false)};
+    window.addEventListener('covo-show-news',reopen);
+    return ()=>window.removeEventListener('covo-show-news',reopen);
+  },[detail]);
+  const renderNotice=useCallback((node:HTMLElement|null)=>{
+    if(node&&detail)noticeContent(node,detail);
+  },[detail?.title,detail?.text]);
   if (dismissed || !detail) return null;
-  return <aside className="flex max-h-32 shrink-0 items-start gap-3 overflow-y-auto border-b border-[var(--dc-border-subtle)] bg-[var(--dc-bg-secondary)] px-4 py-2.5"
-    aria-label="運営のお知らせ">
-    <Megaphone size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
-    <div className="min-w-0 flex-1 space-y-1 text-sm">
-      <h2 className="break-words font-semibold">{detail.title}</h2>
-      <p className="whitespace-pre-wrap break-words text-[var(--dc-text-secondary)]">{detail.text}</p>
-    </div>
-    <button type="button" className="covo-secondary min-h-11 shrink-0 text-xs" onClick={() => setDismissed(true)}>閉じる</button>
-  </aside>;
+  return <dialog ref={node=>{if(node&&!node.open)node.showModal()}} className="covo-news" aria-label="運営のお知らせ" onClose={()=>setDismissed(true)}>
+    <header><strong>Covo　お知らせ</strong><button type="button" aria-label="閉じる" className="covo-icon" onClick={()=>setDismissed(true)}><X size={18}/></button></header>
+    <section ref={renderNotice}/>
+  </dialog>;
 }

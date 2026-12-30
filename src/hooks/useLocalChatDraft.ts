@@ -5,6 +5,7 @@ export function useLocalChatDraft(namespace: string, uid: string, room: string, 
   const store = useMemo(() => localChatDraft(namespace, uid, room), [namespace, uid, room]);
   const [text, setText] = useState('');
   const [storageFailed, setStorageFailed] = useState(false);
+  const [loading, setLoading] = useState(enabled);
   const current = useRef('');
   const version = useRef(0);
   const session = useRef<object | undefined>(undefined);
@@ -15,13 +16,15 @@ export function useLocalChatDraft(namespace: string, uid: string, room: string, 
     current.current = '';
     setText('');
     setStorageFailed(false);
+    setLoading(enabled);
     if (enabled) {
       const initial = version.current;
       void store.read().then((saved) => {
         if (session.current !== active || initial !== version.current) return;
         current.current = saved;
         setText(saved);
-      }).catch(() => { if (session.current === active && initial === version.current) setStorageFailed(true); });
+      }).catch(() => { if (session.current === active && initial === version.current) setStorageFailed(true); })
+        .finally(() => { if (session.current === active) setLoading(false); });
     }
     return () => { session.current = undefined; };
   }, [store, enabled]);
@@ -34,11 +37,31 @@ export function useLocalChatDraft(namespace: string, uid: string, room: string, 
     const edit = ++version.current;
     current.current = next;
     setText(next);
-    void store.write(next).then(
+    void store.write(next.trim() ? next : '').then(
       () => { if (session.current === active && edit === version.current) setStorageFailed(false); },
       () => { if (session.current === active && edit === version.current) setStorageFailed(true); },
     );
   }
 
-  return [enabled ? text : '', update, storageFailed] as const;
+  function beginSend() {
+    const active = session.current;
+    if (!active || !current.current) return () => {};
+    // Keep the stored text until the send finishes. A later edit owns its own record.
+    const captured = store.capture(current.current).catch(() => {
+      if (session.current === active) setStorageFailed(true);
+      return undefined;
+    });
+    const submitted = ++version.current;
+    current.current = '';
+    setText('');
+    return () => {
+      void captured.then(iv => {
+        if (version.current === submitted) return store.clearCaptured(iv);
+      }).catch(() => {
+        if (session.current === active && version.current === submitted) setStorageFailed(true);
+      });
+    };
+  }
+
+  return [enabled ? text : '', update, storageFailed, beginSend, loading] as const;
 }

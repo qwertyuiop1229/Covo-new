@@ -8,9 +8,14 @@ import {adapted} from '../original-view.mjs';
 const {outputFiles}=await build({
  stdin:{contents:`
   import {renderThread} from '../admission/thread';
+  import {listChatDraftRooms,nextChatDraftNamespace,observeChatDrafts} from '../src/utils/localChatState';
+  window.draftRooms=[];
+  const updateDraftRooms=()=>listChatDraftRooms(nextChatDraftNamespace,'owner').then(rooms=>{window.draftRooms=[...rooms]});
+  observeChatDrafts(nextChatDraftNamespace,'owner',updateDraftRooms);
+  updateDraftRooms();
   window.calls=[];
   window.openRoom=(room,direct=true,removed=false,received=[])=>renderThread(document.querySelector('#log'),{
-   uid:'owner',room,direct,me:'owner',title:'試験',locked:false,waiting:false,
+   uid:'owner',room,direct,me:'owner',title:'試験 '+room,locked:false,waiting:false,
    rows:!removed&&['calendar','reply'].includes(room)?[{id:'12345678-1234-1234-1234-123456789abc',seq:1,mine:false,name:'friend',body:'日付確認',posted:Math.floor(Date.now()/1000),read:[],likes:[]}]:received,
    observer:new IntersectionObserver(()=>{}),
    send:(body,files,reply,id)=>new Promise(resolve=>{window.calls.push(body);window.lastId=id;window.finish=resolve})
@@ -27,10 +32,11 @@ const css=readFileSync(new URL('../../site/account.css',import.meta.url),'utf8')
 for(const engine of [chromium,firefox,webkit]){
  const browser=await engine.launch();
  try{
-  const page=await browser.newPage({viewport:{width:390,height:700},timezoneId:'Asia/Tokyo'});
+  const context=await browser.newContext({viewport:{width:390,height:700},timezoneId:'Asia/Tokyo'});
+  const page=await context.newPage();
   page.setDefaultTimeout(5000);
   page.on('pageerror',e=>console.error(e.message));
-  await page.route('**/*',route=>{
+  await page.context().route('**/*',route=>{
    const path=new URL(route.request().url()).pathname;
    if(path==='/thread.js')return route.fulfill({contentType:'text/javascript',body:outputFiles[0].text});
    if(path==='/account.css')return route.fulfill({contentType:'text/css',body:css});
@@ -67,6 +73,9 @@ for(const engine of [chromium,firefox,webkit]){
    await page.evaluate(()=>openRoom('other'));
    await restore.waitFor({state:'detached'});
    assert.equal(await input.inputValue(),'');
+   await page.evaluate(d=>openRoom(d?'a':'b',d),direct);
+   await page.waitForFunction(()=>document.querySelector('[data-timeline]')?.shadowRoot.querySelector('textarea')?.value==='先の本文');
+   await input.fill('');
    await page.evaluate(d=>openRoom('reply',d),direct);
    const parent=page.locator('p.covo-message-body').filter({hasText:'日付確認'});
    await parent.waitFor();
@@ -117,6 +126,31 @@ for(const engine of [chromium,firefox,webkit]){
    assert.equal(await page.evaluate(()=>calls.length),4);
    console.log(engine.name(),direct?'dm':'channel','composition, failed send, switch, reply limits, removed parent and late delivery passed');
   }
+  await page.evaluate(()=>openRoom('persist'));
+  const persisted=page.getByPlaceholder('試験 persist にメッセージ');
+  await persisted.fill('再起動後の下書き\n続き  ');
+  await page.waitForFunction(()=>draftRooms.includes('persist'));
+  const otherTab=await page.context().newPage();
+  await otherTab.goto('http://127.0.0.1:8915/');
+  await otherTab.evaluate(()=>openRoom('persist'));
+  await otherTab.waitForFunction(expected=>document.querySelector('[data-timeline]')?.shadowRoot.querySelector('textarea')?.value===expected,'再起動後の下書き\n続き  ');
+  await otherTab.close();
+  await page.reload();
+  await page.evaluate(()=>openRoom('persist'));
+  await page.waitForFunction(expected=>document.querySelector('[data-timeline]')?.shadowRoot.querySelector('textarea')?.value===expected,'再起動後の下書き\n続き  ');
+  const sendDraft=page.locator('.covo-composer .covo-send');
+  await sendDraft.click();
+  await page.waitForFunction(()=>calls.length===1);
+  await persisted.fill('送信中に書いた新しい下書き');
+  await page.evaluate(()=>finish(true));
+  await page.evaluate(()=>openRoom('elsewhere',false));
+  await page.evaluate(()=>openRoom('persist'));
+  await page.waitForFunction(()=>document.querySelector('[data-timeline]')?.shadowRoot.querySelector('textarea')?.value==='送信中に書いた新しい下書き');
+  await sendDraft.click();
+  await page.waitForFunction(()=>calls.length===2);
+  await page.evaluate(()=>finish(true));
+  await page.waitForFunction(()=>!draftRooms.includes('persist'));
+  console.log(engine.name(),'draft reload, second tab, newer text during send, and clearing on confirmation passed');
   await page.clock.install({time:new Date('2028-02-29T23:59:30+09:00')});
   await page.goto('http://127.0.0.1:8915/');
   await page.evaluate(()=>openRoom('calendar'));

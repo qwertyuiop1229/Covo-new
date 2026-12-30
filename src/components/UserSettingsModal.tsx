@@ -1,3 +1,6 @@
+import {MaintenanceSummary} from './ServiceStatus';
+import {useThreadPolicy} from '../../admission/useThreadPolicy';
+import {DisplayStudio} from '../../admission/DisplayStudio';
 import {getMessageGroupSpacing} from '../data/defaultAppSettings';
 import {NotificationHistory} from './AppNotifications';
 import {PublicContactCard} from './PublicContactCard';
@@ -25,7 +28,9 @@ import {
   EyeOff,
   Lock,
   AlertTriangle,
-  Activity,
+  Info,
+  Stethoscope,
+  RefreshCw,
   Palette,
 } from 'lucide-react';
 import type { CovoAction, CovoState } from '../state/covoReducer';
@@ -37,6 +42,7 @@ import type {
   User,
 } from '../types/covo';
 import type { User as FirebaseUser } from 'firebase/auth';
+import { ProfileBannerPhoto, ProfilePhoto } from './ProfilePhoto';
 import { AvatarWithStatus } from './AvatarWithStatus';
 import { getStatusLabelJa } from '../utils/covoLogic';
 import { AnimatedPresence, useAnimatedValue } from './AnimatedPresence';
@@ -103,8 +109,8 @@ const NAV_ITEMS: Array<{
   { id: 'text_images', label: 'メッセージ', section: 'app', icon: <MessageSquare className="w-4 h-4" /> },
   { id: 'notifications', label: '通知', section: 'app', icon: <Bell className="w-4 h-4" /> },
   { id: 'keybinds', label: 'キーボード操作', section: 'app', icon: <Keyboard className="w-4 h-4" /> },
-  { id: 'about', label: 'アプリ情報', section: 'app', icon: <Activity className="w-4 h-4" /> },
-  { id: 'diagnostics', label: '診断情報', section: 'app', icon: <Activity className="w-4 h-4" /> },
+  { id: 'about', label: 'アプリ情報', section: 'app', icon: <Info className="w-4 h-4" /> },
+  { id: 'diagnostics', label: '診断情報', section: 'app', icon: <Stethoscope className="w-4 h-4" /> },
 ];
 
 const THEMES: Array<{
@@ -269,6 +275,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
   const licenses = useRef<HTMLDialogElement>(null);
   const closeSettings = useRef<() => void>(() => {});
   const [updateStatus, setUpdateStatus] = useState<'idle' | 'checking' | 'latest' | 'available' | 'failed'>('idle');
+  const [updateVersion,setUpdateVersion]=useState<string>();
   const updateRequest = useRef<AbortController | null>(null);
   useEffect(() => () => updateRequest.current?.abort(), []);
 
@@ -276,12 +283,14 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
     if (updateRequest.current) return;
     const controller = new AbortController();
     updateRequest.current = controller;
+    setUpdateVersion(undefined);
     setUpdateStatus('checking');
     try {
       const release = await readRelease(AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]));
       if (controller.signal.aborted) return;
       const available = hasNewRelease(release, version);
       window.dispatchEvent(new CustomEvent(releaseAvailableEvent, { detail: release }));
+      if (available) setUpdateVersion(release.version);
       setUpdateStatus(available ? 'available' : 'latest');
     } catch {
       if (!controller.signal.aborted) setUpdateStatus('failed');
@@ -421,6 +430,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
   }, [tab, firebaseUser, pushChanged]);
 
   async function changePush(action:'enable'|'disable'|'test'|'update', next=choices) {
+    if(action==='update'&&policy?.pushUpdate||action==='enable'&&policy?.pushSave||action==='test'&&policy?.pushTest)return;
     if (!firebaseUser || checkingPush || pushBusy || !isFirebaseMode) return;
     ++pushVersion.current;
     setPushBusy(true);
@@ -497,9 +507,11 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
     return () => { active = false; };
   }, [accountVisible, isFirebaseMode, firebaseUser]);
 
+  const policy=useThreadPolicy(me?.id??'');
   if (!me) return null;
 
   const blockedUsers = state.friends.filter((relation) => relation.type === 'blocked');
+  const originalBannerColor = me.defaultBannerColor ?? me.bannerColor;
   const savedThemeColors = me.profileThemeColors ?? ['#292E49', '#536976'];
   const serverProfileDirty = Boolean(selectedServerId && serverNickname.trim() !== savedServerNickname);
   const userProfileDirty = (
@@ -658,7 +670,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
             {groups.map(({ heading, items }) => items.length > 0 && (
               <section key={heading} aria-label={heading}>
                 <h2 className="mb-1.5 px-3 text-xs font-semibold text-[var(--dc-text-muted)]">{heading}</h2>
-                <ul className="space-y-0.5">
+                <ul>
                   {items.map((item) => (
                     <li key={item.id}>
                       <button type="button" aria-current={tab === item.id ? 'page' : undefined}
@@ -690,6 +702,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
           className={`${mobileSection ? 'block' : 'hidden md:block'} covo-settings-content dc-scroll relative min-w-0 flex-1 overflow-y-auto overscroll-contain`}>
         <div className="covo-settings-content-inner mx-auto max-w-3xl space-y-7">
           {/* 1. MY ACCOUNT */}
+          <MaintenanceSummary uid={state.currentUserId} features={tab==='account'?['rename']:tab==='profile'?['profile','nickname']:tab==='security'?['backup']:tab==='notifications'?['mute','pushSave','pushUpdate','pushTest']:tab==='diagnostics'?['diagnostics']:[]}/>
           {tab === 'account' && (
             <>
               <h2 className="text-xl font-bold text-[var(--dc-text-primary)]">マイアカウント</h2>
@@ -700,16 +713,13 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                   borderColor: 'var(--dc-border-subtle)',
                 }}
               >
-                <div className="h-24 covo-profile-banner" style={{ backgroundColor: me.bannerColor }}>{me.bannerUrl&&<img src={me.bannerUrl} alt="" />}</div>
+                <div className="h-24 covo-profile-banner" style={{ backgroundColor: me.bannerColor }}><ProfileBannerPhoto source={me.bannerUrl} name={me.displayName} /></div>
                 <div className="px-5 pb-5">
                   <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2 -mt-10 mb-4">
                     <div className="flex min-w-0 max-w-full items-end gap-3.5">
-                      <AvatarWithStatus
-                        user={me}
-                        size={80}
-                        statusSize="lg"
-                        ringColor="var(--dc-bg-elevated)"
-                      />
+                      <ProfilePhoto source={me.avatarUrl} label={me.displayName + 'のアイコン'}>
+                        <AvatarWithStatus user={me} size={80} statusSize="lg" ringColor="var(--dc-bg-elevated)" />
+                      </ProfilePhoto>
                       <div className="min-w-0 break-words pb-1">
                         <div className="text-lg font-bold text-[var(--dc-text-primary)] leading-tight">
                           {me.displayName}
@@ -1102,6 +1112,8 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                             />
                           ))}
                           <ColorPaletteButton color={bannerColor} onChange={setBannerColor} label="カスタムバナーカラー" />
+                          {extendedProfile&&<button type="button" className="covo-secondary" disabled={bannerColor===originalBannerColor}
+                            onClick={()=>setBannerColor(originalBannerColor)}>初期のバナーカラーに戻す</button>}
                         </div>
                       </div>
 
@@ -1275,7 +1287,10 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                     </div>
                   </div>
                   {profileScope !== 'server' && <div className="covo-profile-image-controls">
-                    <AvatarEditor input={avatarInput} value={avatarUrl} change={setAvatarUrl} />
+                    <AvatarEditor input={avatarInput} value={avatarUrl} suggestBanner={extendedProfile} change={(url,color)=>{
+                      setAvatarUrl(url);
+                      if (extendedProfile && (color || !url)) setBannerColor(color ?? originalBannerColor);
+                    }} />
                     {extendedProfile && <AvatarEditor input={bannerInput} kind="banner" value={bannerUrl} change={setBannerUrl} />}
                   </div>}
                 </div>
@@ -1316,17 +1331,30 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
             </section>
           )}
 
-          {tab === 'about' && <section className="covo-section max-w-xl space-y-4">
+          {tab === 'about' && <section className="covo-section covo-settings-about max-w-xl">
             <div className="flex items-center gap-4"><img src="/pwa-192x192.png" alt="" className="size-12 rounded-xl"/>
               <div><h2 className="font-semibold">Covo</h2><p className="text-sm text-[var(--dc-text-secondary)]">バージョン {version}</p></div>
             </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <button type="button" className="covo-primary" disabled={updateStatus === 'checking'} onClick={() => void checkForUpdate()}>更新を確認する</button>
-              <p role="status" className="text-sm text-[var(--dc-text-secondary)]">
-                {updateStatus === 'checking' ? '確認しています…' : updateStatus === 'latest' ? '最新バージョンです。' : updateStatus === 'available' ? '利用できる更新があります。' : updateStatus === 'failed' ? '更新を確認できませんでした。通信状況を確認してください。' : ''}
-              </p>
+            <div className="covo-settings-release">
+              <button type="button" className="covo-secondary" disabled={updateStatus === 'checking'} onClick={() => void checkForUpdate()}>
+                <RefreshCw size={15} aria-hidden="true"/>更新を確認する
+              </button>
+              <div role="status" className="covo-settings-release-status" data-state={updateStatus}>
+                {updateStatus === 'latest' && <Check size={16} aria-hidden="true"/>}
+                {updateStatus === 'failed' && <AlertTriangle size={16} aria-hidden="true"/>}
+                <div>
+                  {updateStatus === 'checking' && '確認しています…'}
+                  {updateStatus === 'latest' && '最新バージョンです。'}
+                  {updateStatus === 'available' && <><strong>利用できる更新があります。</strong><span>バージョン {updateVersion}</span></>}
+                  {updateStatus === 'failed' && '更新を確認できませんでした。通信状況を確認してください。'}
+                </div>
+              </div>
             </div>
-            <div className="border-t border-[var(--dc-border-subtle)] pt-4">
+            <div className="covo-settings-about-footer">
+              <button type="button" className="covo-secondary" onClick={event=>{
+                const empty=window.dispatchEvent(new Event('covo-show-news',{cancelable:true}));
+                event.currentTarget.nextElementSibling!.textContent=empty?'現在配信中のお知らせはありません。':'';
+              }}>お知らせを確認</button><span role="status" />
               <button type="button" className="covo-secondary" onClick={() => licenses.current?.showModal()}>素材とライセンス</button>
             </div>
             <dialog ref={licenses} className="covo-history-dialog" aria-label="素材とライセンス">
@@ -1393,6 +1421,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                 aria-label="メッセージ表示のプレビュー"
                 data-layout={state.appSettings.bubbleMessageMode ? 'bubbles' : state.appSettings.compactMessageMode ? 'compact' : 'standard'}
                 style={{
+                  position:"relative",paddingBottom:48,
                   backgroundColor: 'var(--dc-bg-canvas)',
                   borderColor: 'var(--dc-border-strong)',
                 }}
@@ -1436,6 +1465,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                     </p>
                   </div>
                 </div>
+                <DisplayStudio state={state} me={me} peer={PREVIEW_YUKI_USER} dispatch={dispatch}/>
               </div>
 
               {/* Miniature Visual Theme Selector */}
@@ -1710,13 +1740,13 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                   <p className="text-sm">対応ブラウザーで開いてください。iPhoneではホーム画面に追加したCovoから設定できます。</p> :
                   <fieldset disabled={pushBusy || checkingPush} className="grid gap-3 min-w-0 disabled:opacity-70">
                     {pushSubscribed ? <>
-                      <SettingsSwitchRow label="ダイレクトメッセージ" description="個人宛の新着をお知らせします。" checked={choices.dm} onChange={dm=>void changePush('update',{...choices,dm})} />
-                      <SettingsSwitchRow label="サーバー" description="参加中のチャンネルが対象です。ミュート中の通知は届きません。" checked={choices.group} onChange={group=>void changePush('update',{...choices,group})} />
+                      <fieldset disabled={policy?.pushUpdate} className="grid gap-3 disabled:opacity-60"><SettingsSwitchRow label="ダイレクトメッセージ" description="個人宛の新着をお知らせします。" checked={choices.dm} onChange={dm=>void changePush('update',{...choices,dm})} />
+                      <SettingsSwitchRow label="サーバー" description="参加中のチャンネルが対象です。ミュート中の通知は届きません。" checked={choices.group} onChange={group=>void changePush('update',{...choices,group})} /></fieldset>
                       <div className="flex flex-wrap gap-2">
-                        <button className="covo-primary" type="button" onClick={()=>void changePush('test')}>テスト通知を送る</button>
+                        <button className="covo-primary" type="button" disabled={policy?.pushTest} onClick={()=>void changePush('test')}>テスト通知を送る</button>
                         <button className="covo-secondary" type="button" onClick={()=>void changePush('disable')}>この端末の通知を解除</button>
                       </div>
-                    </> : <button className="covo-primary justify-self-start" type="button" onClick={()=>void changePush('enable')}>通知を有効にする</button>}
+                    </> : <button className="covo-primary justify-self-start" type="button" disabled={policy?.pushSave} onClick={()=>void changePush('enable')}>通知を有効にする</button>}
                   </fieldset>}
                 {(pushBusy || checkingPush) && <p className="covo-loading" role="status"><span className="covo-spinner" />{checkingPush?'通知の登録を確認中…':'処理中…'}</p>}
                 {pushStatusNote && <p role="status" className="text-sm">{pushStatusNote}</p>}
@@ -1779,11 +1809,11 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                   </button>
                   <button
                     type="button"
-                    disabled={profileSaving}
+                    disabled={profileSaving||(profileScope==='server'?policy?.nickname:policy?.profile)}
                     onClick={saveProfileDraft}
                     className="px-4 py-1.5 rounded-md text-xs font-semibold bg-[#314969] hover:bg-[#415d85] text-white transition-colors cursor-pointer"
                   >
-                    {profileSaving ? '保存中…' : '変更を保存'}
+                    {(profileScope==='server'?policy?.nickname:policy?.profile)?'保存はメンテナンス中です':profileSaving ? '保存中…' : '変更を保存'}
                   </button>
                 </div>
               </div>
