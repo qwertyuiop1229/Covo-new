@@ -28,6 +28,8 @@ export interface User {
   avatarColor: string;
   avatarDecoration?: AvatarDecorationId;
   bannerColor: string;
+  defaultBannerColor?: string;
+  profileBannerPending?: boolean;
   bannerUrl?: string;
   profileThemeColors?: [string, string];
   status: UserStatus;

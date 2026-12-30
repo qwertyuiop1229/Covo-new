@@ -194,6 +194,22 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
  await dialog.getByText('プロフィール画像の位置を調整',{exact:true}).waitFor();
  await dialog.getByRole('button',{name:'適用',exact:true}).click();
  await avatar.locator('img[src^="data:image/"]').waitFor();
+ if(liveTest){
+  const restore=dialog.getByRole('button',{name:'初期のバナーカラーに戻す'});
+  assert.ok(await restore.isEnabled());
+  await dialog.getByRole('button',{name:'変更を保存',exact:true}).click();
+  await dialog.getByRole('button',{name:'保存中…',exact:true}).waitFor({state:'hidden'});
+  await dialog.getByRole('button',{name:'変更を保存',exact:true}).waitFor({state:'hidden'});
+  const generated=JSON.parse(await liveTest.db.prepare('SELECT profile FROM next_profiles').first('profile'));
+  assert.match(generated.defaultBannerColor,/^#[0-9a-f]{6}$/i);
+  assert.notEqual(generated.bannerColor,generated.defaultBannerColor);
+  await restore.click();
+  await dialog.getByRole('button',{name:'変更を保存',exact:true}).click();
+  await dialog.getByRole('button',{name:'保存中…',exact:true}).waitFor({state:'hidden'});
+  await dialog.getByRole('button',{name:'変更を保存',exact:true}).waitFor({state:'hidden'});
+  const restored=JSON.parse(await liveTest.db.prepare('SELECT profile FROM next_profiles').first('profile'));
+  assert.equal(restored.bannerColor,generated.defaultBannerColor);
+ }
  const theme=dialog.getByRole('button',{name:'ミッドナイト',exact:true});
  await theme.click();
  assert.equal(await theme.getAttribute('aria-pressed'),'true');
@@ -950,14 +966,23 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
    await resize.press('Home');
    assert.equal(await resize.getAttribute('aria-valuenow'),'232');
   }
-  assert.equal(profileRequests,0);
+  if(await resize.isVisible()){
+   const search=g.locator('.covo-dm-search-dock input');
+   await search.fill('プロフィールテスト');
+   await g.getByRole('region',{name:'メッセージ検索'}).waitFor();
+   await search.press('Escape');
+   await g.getByRole('region',{name:'メッセージ検索'}).waitFor({state:'hidden'});
+   const input=await composer.boundingBox(),card=await profilePane.locator('.covo-dm-profile-card').boundingBox();
+   assert.ok(card.x-input.x-input.width>=6&&card.x-input.x-input.width<=10);
+  }
+  const panelRequests=profileRequests;
   await profilePane.getByRole('button',{name:'プロフィール全体を表示'}).click();
   const profile=g.locator('dialog.covo-full-profile[open]');
   await profile.locator('dt').getByText('フレンドになった日').waitFor();
   await profile.locator('dt:has-text("フレンドになった日") + dd').filter({hasText:/\d{4}年\d{1,2}月\d{1,2}日/}).waitFor();
   await profile.getByRole('button',{name:'共通のサーバー 0'}).click();
   await profile.getByText('共通のサーバーはありません。').waitFor();
-  assert.equal(profileRequests,1);
+  assert.ok(profileRequests<=1 && profileRequests>=panelRequests);
   assert.deepEqual(noteRequests,[]);
   await profile.getByRole('button',{name:'プロフィール',exact:true}).click();
   await profile.locator('.covo-profile-note summary').click();
@@ -979,7 +1004,7 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   g.off('request',trackProfile);
   assert.deepEqual(noteRequests.map(row=>row.operation),['read','save','read']);
   console.log('Profile note request bodies',JSON.stringify(noteRequests));
-  console.log('DM profile panel used zero requests, details used one and showed the recorded acceptance date');
+  console.log('DM sidebar and full profile reused their shared details lookup');
  }
  if(process.env.COVO_ATTACHMENT_CHECK==='1')await verifyMediaTransport(g,mail,liveTest, process.env.COVO_STORAGE_ACTIONS==='1'?reviewer:undefined);
  if(process.env.COVO_ATTACHMENT_RACE==='1')await verifyAttachmentRace(g,mail);

@@ -18,6 +18,7 @@ import {SecureMessageSearch,type HistorySource} from './SecureMessageSearch';
 import {attachTouchMenus} from './touchMenus';
 import {attachQuietScrollbars} from '../src/utils/quietScrollbars';
 import {useLayoutEffect,useRef,useState,useEffect} from 'react';
+import {createPortal} from 'react-dom';
 import {createRoot} from 'react-dom/client';
 import {SendHorizontal,X,Download,Paperclip} from 'lucide-react';
 import {ChatTimeline,leaveTimeline,type PreviousPage,type TimelineHandle} from './ChatTimeline';
@@ -350,15 +351,18 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
  const peerId=m.direct?m.peer?.uid:undefined;
  const isIgnored=useCallback((row:Row)=>!row.mine&&ignoredProfiles.has(row.actor??peerId??''),[ignoredProfiles,peerId]);
  const searchText=useCallback((row:Row)=>isIgnored(row)?'':row.body,[isIgnored]);
+ const [searchDock,setSearchDock]=useState<HTMLElement|null>(null);
  const [profileShown,setProfileShown]=useState(()=>matchMedia('(min-width:1120px)').matches&&dmProfileOnDesktop(m.uid));
  useEffect(()=>{
   const update=(event:Event)=>{
-   const {room,shown}=(event as CustomEvent<{room:string;shown:boolean}>).detail;
-   if(m.room===room)setProfileShown(shown);
+   const {room,shown,dock}=(event as CustomEvent<{room:string;shown:boolean;dock?:HTMLElement|null}>).detail;
+   if(m.room===room){setProfileShown(shown);setSearchDock(dock??null);}
   };
+  if(!m.direct)return;
   window.addEventListener('covo-dm-profile-state',update);
+  window.dispatchEvent(new CustomEvent('covo-dm-profile-query',{detail:m.room}));
   return ()=>window.removeEventListener('covo-dm-profile-state',update);
- },[m.room]);
+ },[m.direct,m.room]);
  const [queuePreview]=useState(createAutomaticPreviews);
  const [imageCache]=useState(createImagePreviewCache);
  useLayoutEffect(()=>imageCache.prune(new Set(m.rows.filter(row=>row.open).map(row=>row.id))),[imageCache,m.rows]);
@@ -774,11 +778,12 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
    {!m.direct&&<button type="button" aria-label="メンバーリストを表示または非表示" className="covo-icon" onClick={e=>e.currentTarget.dispatchEvent(new CustomEvent('covo-members',{bubbles:true,composed:true}))}><Users size={20}/></button>}
    {!m.direct&&<button className="covo-icon" aria-label="メンバー管理" onClick={()=>m.nav?.('メンバー管理')}><Settings2 size={18}/></button>}
    {m.manage&&<button className="covo-icon" aria-label="サーバーの絵文字とスタンプ" onClick={()=>edit("emoji")}><SmilePlus size={18}/></button>}
-   <SecureMessageSearch history={m.history} messages={rows} messageText={searchText} author={r=>r.name} jump={jump}/>
    {(m.direct||m.loadPins)&&<SecurePins pins={rows.filter(r=>r.pinned).reverse().map(r=>({id:r.id,label:r.name+' · '+r.body}))}
     load={m.loadPins} canJump={id=>byId.has(id)||!!m.history} jump={jump}/>}
    {m.direct&&m.peer&&<button type="button" className="covo-icon" aria-label="プロフィール表示を切り替える" aria-expanded={profileShown}
     onClick={event=>event.currentTarget.dispatchEvent(new CustomEvent('covo-dm-profile',{bubbles:true,composed:true,detail:event.currentTarget}))}><Users size={18}/></button>}
+   {searchDock?createPortal(<SecureMessageSearch docked history={m.history} messages={rows} messageText={searchText} author={r=>r.name} jump={jump}/>,searchDock):
+    <SecureMessageSearch history={m.history} messages={rows} messageText={searchText} author={r=>r.name} jump={jump}/>}
   </header>
   <div className="relative min-h-0 flex-1"><div ref={scroll} {...swipe} tabIndex={-1} role="log" className={m.direct?"covo-history covo-message-list flex h-full w-full flex-col overflow-y-auto p-4":"covo-history h-full overflow-y-auto px-4 py-5 sm:px-7"}>
    <List {...(m.direct?{}:{className:"covo-message-list flex flex-col"})}>

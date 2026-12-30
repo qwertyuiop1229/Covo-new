@@ -15,6 +15,36 @@ type Controls = {user:User; state:CovoState; dispatch:Dispatch<CovoAction>; onCl
 type Section = 'overview'|'servers'|'friends';
 type Details = {accepted:number|null; servers:string[]; friends:string[]};
 
+const recentDetails = new Map<string,{expires:number;request:Promise<Details>}>();
+
+function useProfileDetails(state:CovoState,peer:string,enabled:boolean,retry=0){
+ const [result,setResult]=useState<{key:string;details?:Details}>();
+ const key=JSON.stringify([state.currentUserId,peer,
+  state.servers.map(server=>server.id).sort(),
+  state.friends.filter(item=>item.type==='friend').map(item=>item.userId).sort()]);
+ useEffect(()=>{
+  if(!enabled)return;
+  let active=true;
+  let entry=recentDetails.get(key);
+  if(retry||!entry||entry.expires<Date.now()){
+   const request=nextAction('profileDetails',{peer}).then(data=>{
+    if(!Array.isArray(data?.servers)||!Array.isArray(data?.friends))throw Error('profile details unavailable');
+    return data as Details;
+   });
+   entry={request,expires:Date.now()+15000};
+   if(recentDetails.size>=12)recentDetails.delete(recentDetails.keys().next().value!);
+   recentDetails.set(key,entry);
+  }
+  const current=entry;
+  void current.request.then(details=>{if(active)setResult({key,details})}).catch(()=>{
+   if(recentDetails.get(key)===current)recentDetails.delete(key);
+   if(active)setResult({key});
+  });
+  return ()=>{active=false};
+ },[enabled,key,peer,retry]);
+ return {details:enabled&&result?.key===key?result.details:undefined,failed:enabled&&result?.key===key&&!result.details};
+}
+
 const showProfile=(dispatch:Controls['dispatch'],userId:string,section?:'servers'|'friends')=>
  dispatch({type:'SET_MODAL',modal:{type:'full_profile',userId,section}});
 const statusLabels={online:'オンライン',idle:'離席中',dnd:'取り込み中',offline:'オフライン'};
@@ -83,8 +113,8 @@ export function ProfileMenu({user,state,dispatch,onClose,insideDetails}:Controls
 
 function Identity({user,expanded=false}:Pick<Controls,'user'> & {expanded?:boolean}){
  return <div className="covo-profile-identity">
-  <div className="covo-profile-banner" style={{background:user.bannerColor}}>
-   <ProfileBannerPhoto source={user.bannerUrl} name={user.displayName}/>
+  <div className="covo-profile-banner" style={{backgroundColor:user.profileBannerPending?undefined:user.bannerColor}}>
+   <ProfileBannerPhoto source={user.profileBannerPending?undefined:user.bannerUrl} name={user.displayName}/>
   </div>
   <div className="covo-profile-identity-body">
    <div className="covo-profile-avatar">
@@ -118,8 +148,14 @@ export function DmProfile({user,state,dispatch,container,room}:Controls & {conta
  const [mobile,setMobile]=useState(false);
  const {width,separator}=useRightPaneWidth('covo-dm-profile-width/'+state.currentUserId,272,232,380);
  const shown=wide?desktop:mobile;
+ const friend=state.friends.some(item=>item.userId===user.id&&item.type==='friend');
+ const {details}=useProfileDetails(state,user.id,shown&&friend);
+ const servers=state.servers.filter(server=>details?.servers.includes(server.id)).length;
+ const friends=state.friends.filter(item=>item.type==='friend'&&details?.friends.includes(item.userId)).length;
+ const related=servers?'servers':friends?'friends':undefined;
  const trigger=useRef<HTMLButtonElement>(null);
  const closeButton=useRef<HTMLButtonElement>(null);
+ const searchDock=useRef<HTMLDivElement>(null);
  useEffect(()=>{
   const toggle=(event:Event)=>{
    trigger.current=(event as CustomEvent<HTMLButtonElement>).detail;
@@ -131,8 +167,12 @@ export function DmProfile({user,state,dispatch,container,room}:Controls & {conta
  },[container,wide]);
  useEffect(()=>saveDmProfileOnDesktop(state.currentUserId,desktop),[state.currentUserId,desktop]);
  useEffect(()=>{
-  window.dispatchEvent(new CustomEvent('covo-dm-profile-state',{detail:{room,shown}}));
+  const publish=()=>window.dispatchEvent(new CustomEvent('covo-dm-profile-state',{detail:{room,shown,dock:shown&&wide?searchDock.current:null}}));
+  const query=(event:Event)=>{if((event as CustomEvent<string>).detail===room)publish()};
+  window.addEventListener('covo-dm-profile-query',query);
+  publish();
   if(!wide&&shown)closeButton.current?.focus({preventScroll:true});
+  return ()=>window.removeEventListener('covo-dm-profile-query',query);
  },[room,shown,wide]);
  useEffect(()=>{if(wide)setMobile(false)},[wide]);
  const close=()=>{
@@ -152,6 +192,7 @@ export function DmProfile({user,state,dispatch,container,room}:Controls & {conta
     }
    }}>
     {wide&&shown&&<div {...separator} aria-label="個チャのプロフィールの幅" className="covo-right-pane-resizer"/>}
+    {wide&&<div ref={searchDock} className="covo-dm-search-dock covo-channel-head"/>}
     <div className="covo-dm-profile-card">
      <div className="covo-profile-sidebar-tools">
       <ProfileMenu user={user} state={state} dispatch={dispatch}/>
@@ -160,9 +201,9 @@ export function DmProfile({user,state,dispatch,container,room}:Controls & {conta
      <div className="covo-profile-sidebar-scroll dc-scroll">
       <Identity user={user}/>
       <div className="covo-profile-sidebar-content">
-       <button type="button" className="covo-profile-related" onClick={()=>{if(!wide)close();showProfile(dispatch,user.id,'servers')}}>
-        <ServerIcon size={17}/>共通のサーバーを見る
-       </button>
+       {related&&<button type="button" className="covo-profile-related" onClick={()=>{if(!wide)close();showProfile(dispatch,user.id,related)}}>
+        {servers?<><ServerIcon size={17}/>共通のサーバーが{servers}つあります</>:<><UserRound size={17}/>共通のフレンドが{friends}人います</>}
+       </button>}
        {user.joinedAt&&<dl className="covo-profile-dates"><dt>Covo参加日</dt><dd>{user.joinedAt}</dd></dl>}
        {user.bio&&<p className="covo-profile-about">{user.bio}</p>}
       </div>
@@ -181,32 +222,18 @@ export function FullProfile({user,state,dispatch,onClose,section,isExiting}:Cont
  const content=useRef<HTMLElement>(null);
  const pull=useRef<{pointerId:number;y:number}|undefined>(undefined);
  const [tab,setTab]=useState<Section>(section??'overview');
- const [details,setDetails]=useState<Details>();
- const [failed,setFailed]=useState(false);
  const [retry,reload]=useState(0);
  const [requested,setRequested]=useState(!!section);
  const self=user.id===state.currentUserId;
  const relation=state.friends.find(item=>item.userId===user.id);
  const blocked=relation?.type==='blocked';
  const shouldLoad=!self&&!blocked&&(requested||relation?.type==='friend');
- const membershipKey=JSON.stringify(state.servers.map(server=>server.id).sort());
+ const {details,failed}=useProfileDetails(state,user.id,shouldLoad,retry);
  useEffect(()=>{
   const el=dialog.current;
   if(el&&!el.open)el.showModal();
   return ()=>{if(el?.open)el.close()};
  },[]);
- useEffect(()=>{
-  setDetails(undefined);
-  setFailed(false);
-  if(!shouldLoad)return;
-  const request=new AbortController();
-  void nextAction('profileDetails',{peer:user.id},request.signal).then(result=>{
-   if(request.signal.aborted)return;
-   if(!Array.isArray(result?.servers)||!Array.isArray(result?.friends))setFailed(true);
-   else setDetails(result);
-  }).catch(()=>{if(!request.signal.aborted)setFailed(true)});
-  return ()=>request.abort();
- },[state.currentUserId,user.id,shouldLoad,retry,membershipKey,relation?.type]);
  const acceptedDate=details?.accepted?friendDate.format(details.accepted*1000)
   :details?legacyFriendDate:failed?'取得できませんでした':'確認中…';
  const close=()=>onClose?.();

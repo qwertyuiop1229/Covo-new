@@ -13,6 +13,8 @@ const {outputFiles}=await build({bundle:true,write:false,jsx:'automatic',define:
  import {createRoot} from 'react-dom/client';
  import {useState} from 'react';
  import {DmProfile,FullProfile} from '../profile';
+ import {SecureMessageSearch} from '../../admission/SecureMessageSearch';
+ import {createPortal} from 'react-dom';
  import {UserProfilePopout} from '../../src/components/ModalsAndPopovers';
  import {bindNext} from '../actions';
  const photo=${JSON.stringify('data:image/png;base64,'+readFileSync(new URL('../../public/favicon-48x48.png',import.meta.url)).toString('base64'))};
@@ -20,6 +22,7 @@ const {outputFiles}=await build({bundle:true,write:false,jsx:'automatic',define:
  const state={currentUserId:'qa',users:{peer:user,friend:{...user,id:'friend',displayName:'共通の友人',avatarUrl:undefined,bannerUrl:undefined}},friends:[{userId:'peer',type:'friend'},{userId:'friend',type:'friend'}],
   activeNav:'dm',servers:[{id:'srv/team',name:'サーバーA',memberIds:['qa'],accentColor:'#246',shortName:'A'}]};
  window.actions=[];window.queries=[];
+ const mode=new URL(location.href).searchParams.get('related');
  let stored={body:'',revision:0};
  bindNext(async(op,data)=>{
   window.queries.push([op,data]);
@@ -30,8 +33,12 @@ const {outputFiles}=await build({bundle:true,write:false,jsx:'automatic',define:
    }
    return stored;
   }
-  return {accepted:new URL(location.href).searchParams.has('legacy')?null:1735689600,servers:['srv/team','srv/private'],friends:['friend','private']};},'qa');
+  return {accepted:new URL(location.href).searchParams.has('legacy')?null:1735689600,servers:mode?[]:['srv/team','srv/private'],friends:mode==='none'?[]:['friend','private']};},'qa');
+ let setDock;
+ window.addEventListener('covo-dm-profile-state',event=>setDock?.(event.detail.dock));
  function App(){
+  const [dock,updateDock]=useState(null);
+  setDock=updateDock;
   const [modal,setModal]=useState(null);
   const [popout,setPopout]=useState(null);
   const dispatch=action=>{
@@ -44,6 +51,7 @@ const {outputFiles}=await build({bundle:true,write:false,jsx:'automatic',define:
    <section style={{flex:1}}><button type="button" onClick={event=>event.currentTarget.dispatchEvent(new CustomEvent('covo-dm-profile',{bubbles:true,detail:event.currentTarget}))}>切り替え</button><button type="button" onClick={event=>setPopout(event.currentTarget.getBoundingClientRect())}>簡易プロフィールを開く</button></section>
    {popout&&<UserProfilePopout userId="peer" rect={popout} state={state} dispatch={dispatch} onClose={()=>setPopout(null)}/>}
    <DmProfile user={user} state={state} dispatch={dispatch} container={container} room="dm/test"/>
+   {dock&&createPortal(<SecureMessageSearch docked messages={[{id:'1',text:'履歴のテスト'}]} author={()=>'海野'} jump={id=>{window.jump=id}}/>,dock)}
    {modal&&<FullProfile key={modal.userId} user={state.users[modal.userId]} state={state} section={modal.section} dispatch={dispatch} onClose={()=>setModal(null)}/>}
   </div>;
  }
@@ -112,7 +120,7 @@ for(const engine of [chromium,webkit]){
     const banner=el.querySelector('.covo-profile-banner').getBoundingClientRect();
     const avatar=el.querySelector('.covo-profile-avatar').getBoundingClientRect();
     const footer=el.querySelector('footer').getBoundingClientRect();
-    return bounds.left>pane.left&&bounds.right<pane.right&&bounds.bottom<=pane.bottom&&
+    return bounds.left>=pane.left&&bounds.right<pane.right&&bounds.bottom<=pane.bottom&&
       Math.abs((avatar.top+avatar.bottom)/2-banner.bottom)<2&&Math.abs(footer.bottom-bounds.bottom)<2;
    }));
    const colors=new Set();
@@ -121,8 +129,18 @@ for(const engine of [chromium,webkit]){
     colors.add(await card.evaluate(el=>getComputedStyle(el).backgroundColor));
    }
    assert.equal(colors.size,4);
-   assert.deepEqual(await page.evaluate(()=>window.queries),[]);
+   await pane.getByRole('button',{name:'共通のサーバーが1つあります'}).waitFor();
+   assert.deepEqual(await page.evaluate(()=>window.queries.map(([op])=>op)),['profileDetails']);
    if(width>=1120){
+    const search=page.getByRole('textbox',{name:'メッセージ本文を検索'});
+    const searchBox=await search.boundingBox(),cardBox=await card.boundingBox();
+    assert.ok(searchBox.x>=cardBox.x&&searchBox.y+searchBox.height<cardBox.y);
+    await search.fill('履歴のテスト');
+    await page.getByRole('button',{name:/履歴のテスト/}).click();
+    assert.equal(await page.evaluate(()=>window.jump),'1');
+    await search.focus();
+    await search.press('Escape');
+    assert.equal(await page.getByRole('region',{name:'メッセージ検索'}).count(),0);
     const resize=pane.getByRole('separator',{name:'個チャのプロフィールの幅'});
     await page.waitForFunction(()=>Math.abs(document.querySelector('.covo-dm-profile-track').getBoundingClientRect().width-272)<.2);
     const bounds=await resize.boundingBox();
@@ -229,6 +247,27 @@ for(const engine of [chromium,webkit]){
    assert.deepEqual(requests,[]);
    await page.close();
   }
-  console.log(engine.name(),'profile photo, touch and wheel zoom, profile navigation, one details request and no additional HTTP');
+  for(const related of ['friends','none']){
+   const page=await browser.newPage({viewport:{width:1280,height:800}});
+   await page.route('https://covo.test/**',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><main class="covo-app-shell covo-surface dc-theme-surface" data-theme="light"></main>'}));
+   await page.goto('https://covo.test/?related='+related);
+   await page.addStyleTag({content:readFileSync(new URL('../../site/shell.css',import.meta.url),'utf8')});
+   await page.evaluate(()=>{window.fixtureGlob=()=>({});});
+   await page.addScriptTag({content:outputFiles[0].text});
+   const pane=page.getByRole('complementary');
+   await pane.waitFor();
+   await page.waitForFunction(()=>window.queries.length===1);
+   if(related==='friends'){
+    await pane.getByRole('button',{name:'共通のフレンドが1人います'}).click();
+    await page.getByRole('dialog').getByRole('button',{name:'共通の友人'}).waitFor();
+   }else{
+    await pane.getByRole('button',{name:'プロフィール全体を表示'}).click();
+    await page.getByRole('dialog').getByRole('button',{name:'共通のフレンド 0'}).waitFor();
+    assert.equal(await pane.locator('.covo-profile-related').count(),0);
+   }
+   assert.equal(await page.evaluate(()=>window.queries.length),1);
+   await page.close();
+  }
+  console.log(engine.name(),'profile photo, touch and wheel zoom, profile navigation, shared details request and no additional HTTP in the fixture');
  }finally{await browser.close()}
 }

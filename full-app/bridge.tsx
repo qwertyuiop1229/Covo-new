@@ -109,7 +109,8 @@ export function useCovoSession(){
  const [lastSeen,setLastSeen]=useState(()=>new Map(p.presence().lastSeen));
  const [localPresence,setLocalPresence]=useState<'online'|'idle'|'offline'>(()=>!document.hidden&&document.hasFocus()?'online':'offline');
  const [saved,save]=useState<{version:number,value:Partial<User>}>();
- const profiles=(data as typeof data & {profiles?:Record<string,{version:number,value:Partial<User>}>}).profiles??{};
+ const directoryProfiles=(data as typeof data & {profiles?:Record<string,{version:number,value:Partial<User>}>}).profiles;
+ const profiles=directoryProfiles??{};
  const own=(saved?.version??0)>(profiles[uid]?.version??0)?saved:profiles[uid];
  useLayoutEffect(()=>{
   const signal=(e:Event)=>{
@@ -184,7 +185,7 @@ export function useCovoSession(){
   const value=id===uid?own?.value:(serverProfile&&(serverProfile.version>(profiles[id]?.version??0))?serverProfile:profiles[id])?.value;
   const presence=id===uid?localPresence:online.get(id)??'offline';
   const status=presence;
-  return [id,{...user,...value,serverNicknames:nicknames[id],status,lastOnlineAt:lastSeen.get(id)}];
+  return [id,{...user,...value,profileBannerPending:!directoryProfiles&&!value,serverNicknames:nicknames[id],status,lastOnlineAt:lastSeen.get(id)}];
  }));
  const inbox=useSyncExternalStore(mentions.subscribe,mentions.current);
  useLayoutEffect(()=>{
@@ -324,7 +325,7 @@ export function useCovoSession(){
    const profile={...own?.value};
    if(a.type==='UPDATE_MY_PROFILE_FULL'){
     const {serverId,serverNickname,...rest}=a.payload;
-    Object.assign(profile,rest);
+    Object.assign(profile,rest,{defaultBannerColor:users[uid]?.defaultBannerColor});
    }else if(a.type==='UPDATE_MY_PROFILE')Object.assign(profile,{displayName:a.displayName,bio:a.bio});
    else if(a.type==='SET_CUSTOM_STATUS')profile.customStatus=a.text;
    void nextAction('profile',{version,profile}).then(r=>{

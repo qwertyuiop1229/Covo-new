@@ -27,9 +27,11 @@ export function profileColors(uid:string){
  const seed=hash>>>0;
  const {avatarColor,bannerColor}=palettes[seed%palettes.length];
  const tint=Math.floor(seed/palettes.length);
+ const defaultBannerColor=shade(bannerColor,Math.floor(tint/9)%13-6);
  return {
   avatarColor:shade(avatarColor,tint%9-4),
-  bannerColor:shade(bannerColor,Math.floor(tint/9)%13-6),
+  bannerColor:defaultBannerColor,
+  defaultBannerColor,
  };
 
 }

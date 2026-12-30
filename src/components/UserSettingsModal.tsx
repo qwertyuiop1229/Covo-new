@@ -501,6 +501,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
   if (!me) return null;
 
   const blockedUsers = state.friends.filter((relation) => relation.type === 'blocked');
+  const originalBannerColor = me.defaultBannerColor ?? me.bannerColor;
   const savedThemeColors = me.profileThemeColors ?? ['#292E49', '#536976'];
   const serverProfileDirty = Boolean(selectedServerId && serverNickname.trim() !== savedServerNickname);
   const userProfileDirty = (
@@ -1100,6 +1101,8 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                             />
                           ))}
                           <ColorPaletteButton color={bannerColor} onChange={setBannerColor} label="カスタムバナーカラー" />
+                          {extendedProfile&&<button type="button" className="covo-secondary" disabled={bannerColor===originalBannerColor}
+                            onClick={()=>setBannerColor(originalBannerColor)}>初期のバナーカラーに戻す</button>}
                         </div>
                       </div>
 
@@ -1273,7 +1276,10 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                     </div>
                   </div>
                   {profileScope !== 'server' && <div className="covo-profile-image-controls">
-                    <AvatarEditor input={avatarInput} value={avatarUrl} change={setAvatarUrl} />
+                    <AvatarEditor input={avatarInput} value={avatarUrl} suggestBanner={extendedProfile} change={(url,color)=>{
+                      setAvatarUrl(url);
+                      if (extendedProfile && (color || !url)) setBannerColor(color ?? originalBannerColor);
+                    }} />
                     {extendedProfile && <AvatarEditor input={bannerInput} kind="banner" value={bannerUrl} change={setBannerUrl} />}
                   </div>}
                 </div>

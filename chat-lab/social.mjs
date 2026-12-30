@@ -14,7 +14,7 @@ function clean(input){
    continue;
   }
   if((k==='avatarUrl'||k==='bannerUrl')&&v==='')continue;
-  if(!((k==='avatarColor'||k==='bannerColor')&&color(v)
+  if(!((k==='avatarColor'||k==='bannerColor'||k==='defaultBannerColor')&&color(v)
    ||k==='profileThemeColors'&&Array.isArray(v)&&v.length===2&&v.every(color)
    ||k==='avatarDecoration'&&['none','neon','sakura','aurora','gold','frost','orbit','tide','prism'].includes(v)
    ||k==='avatarUrl'&&profileImage(v,87000)||k==='bannerUrl'&&profileImage(v,32000)))return;

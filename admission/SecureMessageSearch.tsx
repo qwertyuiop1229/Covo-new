@@ -16,6 +16,7 @@ export type HistorySource = {
 };
 
 interface Props<T extends Message> {
+  docked?: boolean;
   history?: HistorySource;
   messages: readonly T[];
   author: (message: T) => string;
@@ -25,9 +26,10 @@ interface Props<T extends Message> {
 
 const defaultText=(message:Message)=>message.text??'';
 
-export function SecureMessageSearch<T extends Message>({ messages, author, jump, history, messageText=defaultText }: Props<T>) {
+export function SecureMessageSearch<T extends Message>({ messages, author, jump, history, docked, messageText=defaultText }: Props<T>) {
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -79,29 +81,35 @@ export function SecureMessageSearch<T extends Message>({ messages, author, jump,
   function close() {
     setOpen(false);
     setQuery('');
-    toggle.current?.focus();
+    if (docked) input.current?.blur();
+    else toggle.current?.focus();
   }
 
+  const updateQuery = (event: React.ChangeEvent<HTMLInputElement>) => { setQuery(event.target.value); setLimit(20); };
+  const composition = { onCompositionStart: () => setComposing(true), onCompositionEnd: () => setComposing(false) };
   return (
-    <div ref={root} className="shrink-0">
+    <div ref={root} className={docked ? 'covo-docked-search' : 'shrink-0'}>
+      {docked && <input ref={input} autoComplete="off" spellCheck={false} aria-label="メッセージ本文を検索"
+        placeholder="この会話を検索" maxLength={160} value={query} onFocus={()=>setOpen(true)} onChange={updateQuery} {...composition}
+        aria-expanded={open} aria-controls={open?id:undefined} onKeyDown={event=>{if(event.key==='Escape'&&!event.nativeEvent.isComposing){event.stopPropagation();close();}}}/> }
       <button ref={toggle} type="button" className="covo-icon" aria-label="復号済みメッセージを検索"
         aria-expanded={open} aria-controls={open ? id : undefined}
-        onClick={() => open ? close() : setOpen(true)}>
+        onClick={() => docked ? input.current?.focus() : open ? close() : setOpen(true)}>
         <Search size={18} aria-hidden="true" />
       </button>
       {open && (
         <section id={id} aria-label="メッセージ検索"
-          className="animate-dc-pop absolute inset-x-2 top-11 z-30 flex flex-col max-h-[min(65dvh,34rem)] gap-2 overflow-hidden rounded-xl border border-[var(--dc-border-subtle)] bg-[var(--dc-bg-elevated)] p-3 shadow-xl sm:left-auto sm:right-3 sm:w-88"
+          className={'covo-search-results animate-dc-pop absolute z-30 flex flex-col max-h-[min(65dvh,34rem)] gap-2 overflow-hidden rounded-xl border border-[var(--dc-border-subtle)] bg-[var(--dc-bg-elevated)] p-3 shadow-xl '+(docked?'':'inset-x-2 top-11 sm:left-auto sm:right-3 sm:w-88')}
           onKeyDown={(event) => { if (event.key === 'Escape') {
             event.stopPropagation();
             if (!event.nativeEvent.isComposing) close();
           } }}>
-          <div className="flex shrink-0 items-center gap-2">
+          {!docked&&<div className="flex shrink-0 items-center gap-2">
             <input autoFocus autoComplete="off" spellCheck={false} aria-label="メッセージ本文を検索"
               className="covo-field min-w-0 flex-1" placeholder="この会話のメッセージを検索"
-              onCompositionStart={()=>setComposing(true)} onCompositionEnd={()=>setComposing(false)} maxLength={160} value={query} onChange={(event) => { setQuery(event.target.value); setLimit(20); }} />
+              {...composition} maxLength={160} value={query} onChange={updateQuery} />
             <button type="button" className="covo-icon shrink-0" aria-label="検索を閉じる" onClick={close}><X size={17} /></button>
-          </div>
+          </div>}
           <p className="text-xs text-[var(--dc-text-muted)]">検索語は送信せず、この端末で検索</p>
           {hasQuery && (
             <>

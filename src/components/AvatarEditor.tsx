@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { avatarBannerColor } from '../utils/avatarBannerColor';
 import { Camera, Minus, Plus } from 'lucide-react';
 
 export function ProfileImageButton({ label, children, open, banner }: { label: string; children: ReactNode; open: () => void; banner?: boolean }) {
@@ -7,7 +8,7 @@ export function ProfileImageButton({ label, children, open, banner }: { label: s
   </button>;
 }
 
-export function AvatarEditor({ value, change, avatar, kind = 'avatar', input }: { value?: string; change: (url: string) => void; avatar?: ReactNode; kind?: 'avatar' | 'banner' | 'server'; input?: RefObject<HTMLInputElement | null> }) {
+export function AvatarEditor({ value, change, avatar, kind = 'avatar', input, suggestBanner }: { value?: string; change: (url: string, bannerColor?: string) => void; suggestBanner?: boolean; avatar?: ReactNode; kind?: 'avatar' | 'banner' | 'server'; input?: RefObject<HTMLInputElement | null> }) {
   const height = kind === 'banner' ? 112 : 320;
   const label = kind === 'banner' ? '背景画像' : kind === 'server' ? 'サーバーアイコン' : 'プロフィール画像';
   const [photo, setPhoto] = useState<HTMLCanvasElement>();
@@ -74,7 +75,21 @@ export function AvatarEditor({ value, change, avatar, kind = 'avatar', input }: 
       for (const quality of [.86, .7, .52]) {
         let url = output.toDataURL('image/webp', quality);
         if (!url.startsWith('data:image/webp')) url = output.toDataURL('image/jpeg', quality);
-        if (url.length <= (kind === 'banner' ? 32_000 : 8192)) { change(url); setPhoto(undefined); return; }
+        if (url.length <= (kind === 'banner' ? 32_000 : 8192)) {
+          let color: string | undefined;
+          if (suggestBanner) {
+            const sample = document.createElement('canvas');
+            sample.width = sample.height = 24;
+            const context = sample.getContext('2d');
+            if (context) {
+              context.drawImage(output, 0, 0, 24, 24);
+              color = avatarBannerColor(context.getImageData(0, 0, 24, 24).data);
+            }
+          }
+          change(url, color);
+          setPhoto(undefined);
+          return;
+        }
       }
     }
     setError('画像を縮小できませんでした。');
