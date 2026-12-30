@@ -20,20 +20,49 @@ const appAvailable = `NOT EXISTS(SELECT 1 FROM next_ops WHERE id=1 AND json_extr
     WHEN 'except' THEN a.uid NOT IN (SELECT value FROM json_each(coalesce(json_extract(config,'$.maintenanceUsers'),json_extract(config,'$.testers'))))
     ELSE 1 END)`;
 
-export async function unread(db:any,room:string,seq:number,targets:string[],allowRead=false){
+export async function unread(db:any,room:string,seq:number,targets:string[],allowRead=false,desktop=false){
  const dm=room.startsWith('dm/');
- const sql=dm?`SELECT a.uid,a.device,a.room server FROM access a
+ const session=desktop?',(SELECT cutoff FROM users WHERE uid=a.uid AND disabled=0) cutoff':'';
+ const sql=dm?`SELECT a.uid,a.device,a.room server${desktop?',e.id,e.epoch,e.actor':''}${session} FROM access a
  JOIN events e ON e.room=a.room AND e.seq=? AND e.kind='post' AND e.wire<>'' AND e.actor<>a.uid
  WHERE a.room=? AND a.frozen=0 AND a.uid IN (SELECT value FROM json_each(?))
  AND NOT EXISTS(SELECT 1 FROM next_mutes m WHERE m.uid=a.uid AND m.room=a.room)
  ${allowRead?'':'AND NOT EXISTS(SELECT 1 FROM dm_seen d WHERE d.room=a.room AND d.uid=a.uid AND d.seq>=e.seq)'}`:
- `SELECT a.uid,a.device,coalesce(c.server,a.room) server FROM channel_roster a
+ `SELECT a.uid,a.device,coalesce(c.server,a.room) server${desktop?',e.id,e.epoch,k.uid actor,a.since':''}${session} FROM channel_roster a
  JOIN channel_posts e ON e.room=a.room AND e.seq=? AND e.body<>'' AND e.epoch>=a.since
+ ${desktop?'JOIN channel_keys k ON k.device=e.device AND k.uid<>a.uid':''}
  LEFT JOIN team_channels c ON c.id=a.room
- WHERE NOT EXISTS(SELECT 1 FROM next_mutes m WHERE m.uid=a.uid AND m.room IN (a.room,'server:'||coalesce(c.server,a.room))) AND a.room=? AND a.uid IN (SELECT value FROM json_each(?))
+ WHERE ${desktop?'NOT EXISTS(SELECT 1 FROM blocks b WHERE (b.uid=a.uid AND b.peer=k.uid) OR (b.peer=a.uid AND b.uid=k.uid)) AND ':''}NOT EXISTS(SELECT 1 FROM next_mutes m WHERE m.uid=a.uid AND m.room IN (a.room,'server:'||coalesce(c.server,a.room))) AND a.room=? AND a.uid IN (SELECT value FROM json_each(?))
  AND json_extract(e.boxes,'$."'||a.device||'"') IS NOT NULL
  ${allowRead?'':'AND NOT EXISTS(SELECT 1 FROM channel_seen d WHERE d.room=a.room AND d.uid=a.uid AND d.seq>=e.seq AND d.since<=e.epoch)'}`;
  return (await db.prepare(sql+' AND '+appAvailable).bind(seq,room,JSON.stringify(targets)).all()).results;
+}
+// Desktop alerts cover each post, including bursts that Web Push coalesces.
+// Never forward plaintext, keys or another device's envelope.
+export async function desktopArrivals(db:any,sockets:Iterable<any>,room:string,seq:number,targets:string[]){
+ const allowed=new Set(targets);
+ const active=new Map<string,Map<string,any[]>>();
+ for(const socket of sockets){
+  if(socket.readyState!==1)continue;
+  const a=socket.deserializeAttachment();
+  if(!a?.desktop||!allowed.has(a.uid))continue;
+  const devices=active.get(a.uid)??new Map();
+  const list=devices.get(a.device)??[];
+  list.push({socket,client:a.client});
+  devices.set(a.device,list);
+  active.set(a.uid,devices);
+ }
+ if(!active.size)return;
+ const rows=await unread(db,room,seq,[...active.keys()],false,true);
+ for(const {uid,device,server,id,epoch,actor,since,cutoff} of rows){
+  for(const {socket,client} of active.get(uid)?.get(device)??[]){
+   try{
+    const a=socket.deserializeAttachment();
+    if(socket.readyState!==1||!a?.desktop||cutoff==null||!(a.at>cutoff)||a.uid!==uid||a.device!==device||a.client!==client)continue;
+    socket.send(JSON.stringify({desktopArrival:{room,seq,server,id,epoch,actor,since}}));
+   }catch{/* Socket closed while checking eligibility. */}
+  }
+ }
 }
 export class NextPush {
  sql:Sql;

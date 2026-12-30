@@ -9,6 +9,8 @@ export function PushOffer({uid}:{uid:string}){
  const [note,setNote]=useState('');
  const key='next-push-offer/'+uid;
  useEffect(()=>{
+  const host=(window as Window & {__COVO_DESKTOP__?:{version:number;notify?:unknown}}).__COVO_DESKTOP__;
+  if(host?.version===1&&typeof host.notify==='function')return;
   const user=auth.currentUser;
   if(!user||user.uid!==uid||!isPushSupported()||Notification.permission==='denied'||pushOwnedByAnother(user))return;
   try{if(sessionStorage.getItem(key))return}catch{return}

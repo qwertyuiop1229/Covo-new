@@ -227,6 +227,46 @@ const ToggleSwitch: React.FC<{
   </button>
 );
 
+function usesWindowsNotices(){
+  const host=(window as Window & {__COVO_DESKTOP__?:{version:number;notify?:unknown}}).__COVO_DESKTOP__;
+  return host?.version===1&&typeof host.notify==='function';
+}
+
+function WindowsNoticeSettings({uid}:{uid:string}){
+  const key='covo.desktop.notices.1/'+uid;
+  const [prefs,setPrefs]=useState(()=>{
+    let saved:Record<string,unknown>={};
+    try{saved=JSON.parse(localStorage.getItem(key)??'{}')??{}}catch{}
+    return {dm:saved.dm!==false,group:saved.group!==false,notifyOther:saved.notifyOther===true,
+      preview:saved.preview==='hidden'||saved.preview==='sender'?saved.preview:'detail'};
+  });
+  const [failed,setFailed]=useState(false);
+  function update(patch:Partial<typeof prefs>){
+    const next={...prefs,...patch};
+    try{
+      localStorage.setItem(key,JSON.stringify(next));
+      setPrefs(next);
+      setFailed(false);
+    }catch{setFailed(true)}
+  }
+  return <section className="covo-section space-y-4" aria-label="Windows 通知">
+    <h3 className="font-semibold flex items-center gap-2"><Bell size={18}/>Windows 通知</h3>
+    <p className="text-sm text-[var(--dc-text-secondary)]">トレイに格納している間も通知します。Covo を終了すると通知は止まります。</p>
+    <SettingsSwitchRow label="ダイレクトメッセージ" description="個人宛の新着をお知らせします。" checked={prefs.dm} onChange={dm=>update({dm})}/>
+    <SettingsSwitchRow label="サーバー" description="ミュート中のサーバーやチャンネルは除きます。" checked={prefs.group} onChange={group=>update({group})}/>
+    <SettingsSwitchRow label="操作中も別の会話を通知" description="オフの場合、Covo の操作中はアプリ内だけでお知らせします。" checked={prefs.notifyOther} onChange={notifyOther=>update({notifyOther})}/>
+    <label className="grid gap-2 text-sm">通知に表示する内容
+      <select className="covo-input w-full" value={prefs.preview} onChange={e=>update({preview:e.target.value})}>
+        <option value="detail">詳細（送信者・会話名・本文）</option>
+        <option value="sender">送信者のみ（送信者・会話名）</option>
+        <option value="hidden">非表示（新着のお知らせのみ）</option>
+      </select>
+    </label>
+    <p className="text-xs text-[var(--dc-text-secondary)]">PC のロック中に届いた新着は、送信者・会話名・本文を表示しません。</p>
+    {failed&&<p role="alert">保存できませんでした。設定は変更されていません。</p>}
+  </section>;
+}
+
 function SettingsSwitchRow({ label, description, checked, onChange }: {
   label: string; description: string; checked: boolean; onChange: (value: boolean) => void;
 }) {
@@ -402,7 +442,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
     return ()=>window.removeEventListener('next-push-updated',refresh);
   },[]);
   useEffect(() => {
-    if (tab !== 'notifications' || !firebaseUser || !isPushSupported()) return;
+    if (usesWindowsNotices() || tab !== 'notifications' || !firebaseUser || !isPushSupported()) return;
     if(pushBusy)return;
     const version=++pushVersion.current;
     const permission=Notification.permission;
@@ -1729,7 +1769,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
               <SettingsSwitchRow label="未読バッジを表示" description="サーバー一覧やトーク一覧、通知ボタンに未読の印を表示します。受信ボックスでは引き続き未読を確認できます。"
                 checked={state.appSettings.unreadBadge} onChange={(unreadBadge) => dispatch({ type: 'UPDATE_APP_SETTINGS', patch: { unreadBadge } })} />
 
-              <section className="covo-section space-y-4">
+              {usesWindowsNotices()?<WindowsNoticeSettings key={state.currentUserId} uid={state.currentUserId}/>: <section className="covo-section space-y-4">
                 <div className="flex gap-3 items-start">
                   <span className="rounded-xl bg-[var(--dc-bg-input)] p-2.5"><Bell size={20} /></span>
                   <div><h3 className="font-semibold">この端末のプッシュ通知</h3>
@@ -1750,7 +1790,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                   </fieldset>}
                 {(pushBusy || checkingPush) && <p className="covo-loading" role="status"><span className="covo-spinner" />{checkingPush?'通知の登録を確認中…':'処理中…'}</p>}
                 {pushStatusNote && <p role="status" className="text-sm">{pushStatusNote}</p>}
-              </section>
+              </section>}
             </>
           )}
 

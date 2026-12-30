@@ -10,7 +10,7 @@ import {moderate,submitCase,config,permitted,statusFor} from './moderator.mjs';
 import {authorize,authority} from './authority.mjs';
 import {erase} from './erase.mjs';
 import {presenceAudience,presenceDeliveryLimit,presenceLease,presencePulse,presenceRemaining,presenceSnapshotInterval,socketStatus} from './presence.mjs';
-import {NextPush} from './next-push.ts';
+import {NextPush,desktopArrivals} from './next-push.ts';
 import {control,report,pruneDiagnostics,blocked,revoke} from './control.mjs';
 import {channelFiles} from './channel-files.mjs';
 import {inspectStorage} from './storage-inspection.mjs';
@@ -491,8 +491,13 @@ export class DirectSignals{
     targets.get(uid).push([JSON.stringify(room),skip]);
    }
    if(data.reminder)await this.inbox.plan(data.reminder);
-   if(data.alert)this.inbox.schedule(data.alert.room,data.alert.seq,[...targets.keys()].filter(id=>id!==data.alert.author));
    const sockets=this.state.getWebSockets();
+   if(data.alert){
+    const {room,seq,author}=data.alert;
+    const recipients=[...targets.keys()].filter(id=>id!==author);
+    this.inbox.schedule(room,seq,recipients);
+    if(recipients.length)this.state.waitUntil(desktopArrivals(this.env.DIRECT,sockets,room,seq,recipients));
+   }
    if(packet){
     // Recheck after commit. A stale publish or failed check can only trigger
     // an authenticated history refresh, never deliver the recipient envelope.
@@ -614,7 +619,7 @@ export class DirectSignals{
    if(a.uid&&data==='leave'){delete a.reauth;ws.serializeAttachment({...a,room:null});return}
    if(a.pending||a.uid||a.started<Date.now()-30000||typeof data!=='string'||data.length>12000)throw Error();
    const {token,proof,body}=JSON.parse(data);
-   const {op,client,push,social,ownRead,presenceHistory,receiptBatch,coalesceReauth,presenceLease:clientLease}=JSON.parse(body);
+   const {op,client,push,desktop,social,ownRead,presenceHistory,receiptBatch,coalesceReauth,presenceLease:clientLease}=JSON.parse(body);
    if(op!=='watch'||!/^[-a-f0-9]{36}$/.test(client))throw Error();
    ws.serializeAttachment({pending:true});
    const s=await session(token,proof,policy(this.env),fetch,body);
@@ -623,7 +628,7 @@ export class DirectSignals{
    ws.serializeAttachment({pending:s.uid,device:s.device,at:s.at});
    if(await blocked(this.env.DIRECT,s.uid,s.at))return ws.close(4004,"access");
    if(ws.deserializeAttachment()?.pending!==s.uid)return;
-   ws.serializeAttachment({uid:s.uid,at:s.at,presenceAt:Date.now(),...(social?{friends:[],waitingForPresenceRoster:true}:{}),device:s.device,client,presenceHistory:presenceHistory===true,presenceLease:clientLease===true,ownRead:ownRead===true,receiptBatch:receiptBatch===true,coalesceReauth:coalesceReauth===true,push:push===true,linked:s.parent!==s.device});
+   ws.serializeAttachment({uid:s.uid,at:s.at,presenceAt:Date.now(),...(social?{friends:[],waitingForPresenceRoster:true}:{}),device:s.device,client,presenceHistory:presenceHistory===true,presenceLease:clientLease===true,ownRead:ownRead===true,receiptBatch:receiptBatch===true,coalesceReauth:coalesceReauth===true,push:push===true,...(desktop===true&&push===true?{desktop:true}:{}),linked:s.parent!==s.device});
    if(this._presenceIndexes)this.indexPresenceSocket(this._presenceIndexes.byUid,s.uid,ws);
    ws.send('null');
   }catch{ws.close(4003,'access')}

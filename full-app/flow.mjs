@@ -847,7 +847,12 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
  if(process.env.COVO_DESKTOP_CHECK==='1'){
   await mail.addInitScript(()=>{
    if(window.top===window && ['127.0.0.1','localhost'].includes(location.hostname)){
-    window.__COVO_DESKTOP__={version:1,window:async()=>true};
+    if(sessionStorage.getItem('test-web-only'))return;
+    window.testNotices=[];
+    window.__COVO_DESKTOP__={version:1,window:async()=>true,notify:async data=>{
+     window.testNotices.push(data);
+     return 'submitted';
+    }};
    }
   });
  }
@@ -989,6 +994,14 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   await g.locator('.covo-mobile-workspace .covo-dm-item .covo-directory-row').first().click();
  }
  await Promise.all([send(mail,g,'同時送信A'),send(g,mail,'同時送信B')]);
+ if(process.env.COVO_DESKTOP_CHECK==='1'&&liveTest){
+  await mail.waitForFunction(()=>window.testNotices?.some(n=>n.text==='同時送信B'),null,{timeout:6000});
+  const incoming=await mail.evaluate(()=>window.testNotices.filter(n=>n.text==='同時送信B'));
+  assert.equal(incoming.length,1);
+  assert.equal(incoming[0].current,true);
+  assert.match(incoming[0].tag,/^[a-zA-Z0-9_-]{16}$/);
+  console.log('desktop DM arrival decrypted once and reached native bridge');
+ }
  if(liveTest){
   await click(g,'一覧に戻る');
   await g.locator('.covo-mobile-workspace .covo-dm-item').getByRole('img',{name:'下書きあり'}).waitFor({state:'hidden'});
@@ -1015,7 +1028,23 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
  await mail.waitForTimeout(2000);assert.equal(requests,before);
  await idleEnd?.();
  console.log('shell encrypted roundtrip, reload, requests',before,'idle 0',liveTest?count():JSON.stringify(host.metrics()));
- await verifySticker(g,mail,true);
+ if(process.env.COVO_DESKTOP_CHECK==='1'&&liveTest){
+  const previous=await mail.evaluate(()=>{
+   Object.defineProperty(document,'hidden',{value:true,configurable:true});
+   document.dispatchEvent(new Event('visibilitychange'));
+   return window.testNotices.length;
+  });
+  try{
+   // Longer than the browser's ten-second background grace period.
+   await mail.waitForTimeout(11000);
+   await verifySticker(g,mail,true);
+   await mail.waitForFunction(n=>window.testNotices.length>n,previous,{timeout:6000});
+   assert.equal(await mail.evaluate(()=>window.testNotices.length),previous+1);
+   console.log('desktop notification after background grace period passed');
+  }finally{
+   await mail.evaluate(()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))});
+  }
+ }else await verifySticker(g,mail,true);
  if(process.env.COVO_MEMBER_TEST&&liveTest){
   await click(mail,'フレンド');
   const messages=['既読位置の確認1','既読位置の確認2'];
@@ -1994,6 +2023,15 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  const checkAuthorReceipt=async()=>{await authorReceipt.waitFor({timeout:8000});assert.equal(await authorReceipt.innerText(),'既読 1')};
  await checkAuthorReceipt();
  await channelDeliveryReadEnd?.();
+ if(process.env.COVO_DESKTOP_CHECK==='1'&&liveTest){
+  await mail.waitForFunction(()=>window.testNotices?.some(n=>n.text==='サーバーテストB'),null,{timeout:6000});
+  const arrivals=await mail.evaluate(()=>window.testNotices.filter(n=>n.text==='サーバーテストB'));
+  assert.equal(arrivals.length,1);
+  assert.equal(arrivals[0].current,true);
+  assert.ok(arrivals[0].sender);
+  assert.ok(arrivals[0].room);
+  console.log('desktop channel arrival decrypted once and reached native bridge');
+ }
  await sentForPin.click({button:'right'});
  await mail.getByLabel('メッセージの操作').getByRole('button',{name:'ピン留め',exact:true}).click();
  await pinToggle.click();
@@ -2914,6 +2952,23 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  console.log('hidden DM after reload passed');
  await click(mail,'フレンド');await click(mail,'すべて');await click(mail,'dev にメッセージ');
  await see(mail,'返信です');
+ if(process.env.COVO_DESKTOP_CHECK==='1'){
+  const openDesktopSettings=async()=>{
+   await mail.locator('.covo-app-shell').getByLabel('ユーザー設定',{exact:true}).click();
+   await mail.getByRole('button',{name:'通知',exact:true}).last().click();
+   return mail.getByRole('region',{name:'Windows 通知'});
+  };
+  const panel=await openDesktopSettings();
+  const preview=panel.getByRole('combobox');
+  await preview.selectOption('hidden');
+  await panel.getByLabel('操作中も別の会話を通知',{exact:true}).click();
+  assert.equal(await mail.getByRole('region',{name:'この端末の通知設定'}).count(),0);
+  await mail.reload();
+  await openDesktopSettings();
+  assert.equal(await preview.inputValue(),'hidden');
+  await mail.evaluate(()=>sessionStorage.setItem('test-web-only','1'));
+  console.log('desktop privacy settings and independent Web Push settings passed');
+ }
  await mail.addInitScript(()=>{
   const endpoint='mock-subscription';
   const browserPermission='mock-push-permission';

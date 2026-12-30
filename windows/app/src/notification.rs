@@ -165,20 +165,30 @@ pub fn desktop_notice(
     }
 }
 
+const APP_ID: &str = "dev.covo.windows";
 fn post(tag: &str, xml: &str) -> windows::core::Result<&'static str> {
+    submit(APP_ID, tag, xml, false)
+}
+fn submit(app: &str, tag: &str, xml: &str, silent: bool) -> windows::core::Result<&'static str> {
     use windows::{
         Data::Xml::Dom::XmlDocument,
         UI::Notifications::{NotificationSetting, ToastNotification, ToastNotificationManager},
     };
-    let notifier = ToastNotificationManager::CreateToastNotifierWithId(&"dev.covo.windows".into())?;
-    if notifier.Setting()? != NotificationSetting::Enabled {
-        return Ok("disabled");
+    let notifier = ToastNotificationManager::CreateToastNotifierWithId(&app.into())?;
+    match notifier.Setting() {
+        Ok(setting) if setting != NotificationSetting::Enabled => return Ok("disabled"),
+        // Windows can lack a settings record until the first successful Show.
+        Err(error) if error.code().0 as u32 != 0x80070490 => return Err(error),
+        _ => {}
     }
     let doc = XmlDocument::new()?;
     doc.LoadXml(&xml.into())?;
     let toast = ToastNotification::CreateToastNotification(&doc)?;
     toast.SetTag(&tag.into())?;
     toast.SetGroup(&"messages".into())?;
+    if silent {
+        toast.SetSuppressPopup(true)?;
+    }
     notifier.Show(&toast)?;
     // Show succeeds even when focus assist suppresses the banner.
     Ok("submitted")
@@ -187,6 +197,67 @@ fn post(tag: &str, xml: &str) -> windows::core::Result<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "uses an isolated Windows notification registration"]
+    fn notification_center() -> windows::core::Result<()> {
+        use windows::{
+            Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED},
+            UI::Notifications::ToastNotificationManager as Toast,
+        };
+        unsafe { RoInitialize(RO_INIT_MULTITHREADED)? }
+        let test_id = std::env::var("COVO_TEST_PID")
+            .expect("run notice-history.ps1")
+            .parse::<u32>()
+            .unwrap();
+        let app_id = format!("dev.covo.test.notices.{test_id}");
+        let app = app_id.as_str();
+        let history = Toast::History()?;
+        let msg = Arrival {
+            sender: "Alice",
+            room: "Club",
+            text: "Test <private> & message",
+            current: false,
+            eligible: true,
+        };
+        for (i, (preview, open)) in [
+            (Preview::Detail, true),
+            (Preview::Sender, true),
+            (Preview::Hidden, true),
+            (Preview::Detail, false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let tag = format!("CovoTest{:08}", i);
+            let Decision::Toast(xml) = decide_with(&msg, preview, false, false, || open) else {
+                panic!()
+            };
+            let quiet = xml.replace("</toast>", r#"<audio silent="true"/></toast>"#);
+            assert_eq!(submit(app, &tag, &quiet, true)?, "submitted");
+            let mut content = None;
+            for _ in 0..50 {
+                std::thread::sleep(std::time::Duration::from_millis(60));
+                let items = history.GetHistoryWithId(&app.into())?;
+                for j in 0..items.Size()? {
+                    let item = items.GetAt(j)?;
+                    if item.Tag()?.to_string() == tag {
+                        content = Some(item.Content()?.GetXml()?.to_string());
+                        break;
+                    }
+                }
+                if content.is_some() {
+                    break;
+                }
+            }
+            history.RemoveGroupedTagWithId(&tag.into(), &"messages".into(), &app.into())?;
+            let value = content.expect("notification missing in Windows history");
+            assert_eq!(value.contains("Alice"), i <= 1);
+            assert_eq!(value.contains("Club"), i <= 1);
+            assert_eq!(value.contains("private"), i == 0);
+        }
+        Ok(())
+    }
+
     #[test]
     fn policy_matrix() {
         for preview in [Preview::Detail, Preview::Sender, Preview::Hidden] {

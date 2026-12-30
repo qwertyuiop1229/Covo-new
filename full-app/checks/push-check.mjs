@@ -1,5 +1,5 @@
 import {DatabaseSync} from 'node:sqlite';
-import {NextPush} from '../../chat-lab/next-push.ts';
+import {NextPush,desktopArrivals} from '../../chat-lab/next-push.ts';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const db=new DatabaseSync(':memory:');
@@ -36,6 +36,48 @@ db.exec(`
  INSERT INTO events(seq,room,raw_id,actor,epoch,kind,target,wire) VALUES(1,'dm/1','post','p',1,'post','','body');
 `);
 
+{
+ const received=[];
+ const pc={uid:'u',device:'pc',client:'one',desktop:true,at:100};
+ const socket=a=>({readyState:1,deserializeAttachment:()=>a,send:value=>received.push(JSON.parse(value).desktopArrival)});
+ const web=socket({...pc,desktop:false});
+ const clients=[web,socket(pc),socket({...pc,device:'phone'})];
+ const dm=()=>desktopArrivals(push.db,clients,'dm/1',1,['u']);
+ const channel=()=>desktopArrivals(push.db,clients,'chn/1',4,['u']);
+ const before=lookups;
+ await desktopArrivals(push.db,[web],'dm/1',1,['u']);
+ await desktopArrivals(push.db,clients,'dm/1',1,['someone']);
+ assert.equal(lookups,before);
+ await dm();
+ assert.equal(lookups,before+1);
+ assert.equal(received.length,2);
+ assert.deepEqual(received[0],{room:'dm/1',seq:1,server:'dm/1',epoch:1,id:'post',actor:'p'});
+ received.length=0;
+ await channel();
+ assert.equal(received.length,2);
+ assert.deepEqual(received[0],{room:'chn/1',seq:4,server:'srv/1',since:1,epoch:2,id:'post',actor:'p'});
+ for(const change of [
+  "INSERT INTO blocks VALUES('u','p')",
+  "INSERT INTO blocks VALUES('p','u')",
+  "INSERT INTO next_mutes VALUES('u','dm/1'),('u','server:srv/1')",
+  "INSERT INTO dm_seen VALUES('dm/1','u',1);INSERT INTO channel_seen VALUES('chn/1','u','pc',1,4,'user',2)",
+  "UPDATE users SET cutoff=100 WHERE uid='u'",
+  "UPDATE users SET disabled=1 WHERE uid='u'",
+  "UPDATE devices SET revoked=1 WHERE uid='u'",
+  "UPDATE events SET wire='';UPDATE channel_posts SET body=''",
+  "UPDATE members SET role='ban' WHERE uid='u'"
+ ]){
+  db.exec('SAVEPOINT desktop;'+change);
+  received.length=0;
+  await dm();await channel();
+  assert.deepEqual(received,[],change);
+  db.exec('ROLLBACK TO desktop; RELEASE desktop');
+ }
+ afterLookup=()=>{pc.client='another'};
+ await dm();
+ assert.equal(received.length,1);
+ console.log('Desktop delivery eligibility, revocation, race and zero Web-only D1 calls passed');
+}
 const prefs={group:true,dm:true,quiet:false,muted:[]};
 const set=(device,muted=[])=>push.settings('u',device,{op:'save',endpoint:'https://fcm.googleapis.com/fcm/send/1234567890123456'+device,prefs:{...prefs,muted}});
 await set('pc',['srv/1']);await set('phone',['chn/1']);

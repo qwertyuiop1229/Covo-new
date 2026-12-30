@@ -575,6 +575,17 @@ export function channelUI({receiptPaused=()=>false,secondary,profiles,nickname=(
    }
   },1250);
   return true;
- },cancelTyping:room=>{if(state?.room===room){clearTimeout(state.typingTimer);state.typingUntil=0}},confirmSibling,pauseReceipts,resumeReceipts,starting,prepare,push,load,close,historyRequest,changed:queue.changed};
+ },cancelTyping:room=>{if(state?.room===room){clearTimeout(state.typingTimer);state.typingUntil=0}},confirmSibling,pauseReceipts,resumeReceipts,starting,prepare,push,load,close,historyRequest,changed:queue.changed,
+ async desktopPost({room,id,seq,epoch,actor,since}){
+  const existing=state?.room===room&&state.lines.find(l=>l.id===id&&l.seq===seq&&l.actor===actor&&l.epoch===epoch&&l.valid);
+  if(existing)return existing;
+  // Keep this lookup independent of the visible room, receipt queue and push binding.
+  const result=await request('channel',{cmd:'history',client,room,since,before:seq+1,floor:seq,scan:true});
+  const row=result.page?.find(r=>r.id===id&&r.seq===seq&&r.epoch===epoch&&r.uid===actor);
+  if(!live()||!row||result.since!==since)return null;
+  const body=await openPost(room,row,keys,agreement);
+  return {name:row.name,body:label(body)};
+ }};
+
 }
 function sameColor(mine){return mine?'color-mix(in srgb,#8692ff 65%,currentColor)':'var(--muted)'}

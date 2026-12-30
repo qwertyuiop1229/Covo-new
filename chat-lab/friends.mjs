@@ -1,5 +1,6 @@
 import {recordDmPost} from '../src/utils/recentDm.ts';
 import {pausedOperation} from '../src/types/serviceOperations.ts';
+import {desktopDelivery} from './desktop-notices.mjs';
 import {unpackReceiptFrame} from './channel-push.mjs';
 import {guildIconTag} from './guild-icons.mjs';
 import {retryFinish} from '../admission/retry-finish.ts';
@@ -80,6 +81,8 @@ export async function vault(scope){
 }
 export async function enter(user,keys,key,box,live,agreement,parent,directory,bindNext,endpoint){
  const client=crypto.randomUUID();
+ const host=window.__COVO_DESKTOP__;
+ const desktop=host?.version===1&&typeof host.notify==='function';
  const uid=user.uid,device=keys.deviceId,scope=JSON.stringify([uid,device]);
  const local=await navigator.locks.request(scope,()=>vault(scope));
  const sign=async data=>encode(await crypto.subtle.sign(alg,key,data));
@@ -823,7 +826,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   }
   accessDenied=false;
   home?.holdStartup?.();
-  if(!stream&&!document.hidden){
+  if(!stream&&(desktop||!document.hidden)){
    const saved=restore&&home&&!skipStartupWait&&resolvedNotice===undefined&&!selectedNotice
     &&!sessionStorage.getItem('next-notice')?previous():null;
    void watch();
@@ -1236,10 +1239,40 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   if(service.maintenance.all)window.dispatchEvent(new CustomEvent('next-maintenance',{detail:{uid,service}}));
   else if(me&&home){me.serviceStatus=service;home.show({...me,guilds:guilds??[]},servers.active?servers.room:current,false,servers.active&&!servers.room)}
  }
+ const activeRoom=(room,server)=>servers.active?servers.viewing(server,room):current===room;
+ async function previewPost(event,detail){
+  const {room,actor,id,seq,server}=event;
+  if(room.startsWith('dm/')){
+   const peer=me?.rows?.find(p=>p.accepted&&p.room===room&&p.uid===actor);
+   if(!peer||me.hiddenItems?.some(item=>item.room===room&&!item.id))return null;
+   if(!detail)return {sender:peer.name};
+   const state=await local.get(room);
+   let data=state;
+   if((state?.after??0)<seq)data=await sync(peer,null,false,undefined,true);
+   const line=data?.lines?.find(l=>!l.mine&&l.id===id&&l.seq===seq);
+   if(!line)return data?.waiting?{}:null;
+   const action=decodeSecureMessageAction(line.body);
+   if(action&&action.type!=='reply')return null;
+   return {sender:peer.name,text:label(action?.text??line.body)};
+  }
+  const guild=guilds?.find(g=>g.room===server&&!g.ticket);
+  const channel=guild?.channels?.find(ch=>ch.id===room);
+  const title=[guild?.title,channel?.title].filter(Boolean).join(' · ');
+  const member=guild?.people?.find(p=>p.uid===actor);
+  if(!detail&&member?.name)return {sender:member.name,title};
+  const row=await servers.desktopPost(event);
+  if(!row)return null;
+  return {sender:row.name,title,text:row.body};
+ }
  const displayedDm=new Map();
  let failures=0,reconnect;
  async function watch(){
   const c=stream=new AbortController();
+  const deliver=desktop&&desktopDelivery({uid,host,current:activeRoom,
+   live:()=>live()&&stream===c&&!accessDenied,
+   resolve:previewPost,
+   report:detail=>window.dispatchEvent(new CustomEvent('covo-desktop-result',{detail}))
+  });
   const invalidate=queueWatchRefresh(run,async rooms=>{
    if(stream!==c)return;
    if(home)window.dispatchEvent(new CustomEvent('next-invalid',{detail:[...rooms]}));
@@ -1259,7 +1292,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    if(peer&&rooms.has(current))await showPeer(peer);
   });
   try{
-   const r=await call('watch',{client,push:true,ownRead:true,receiptBatch:true,coalesceReauth:true,presenceLease:true,presenceHistory:true,social:!!home},c.signal);
+   const r=await call('watch',{client,push:true,...(desktop?{desktop:true}:{}),ownRead:true,receiptBatch:true,coalesceReauth:true,presenceLease:true,presenceHistory:true,social:!!home},c.signal);
    let carry='';const decoder=new TextDecoder();
    for(;;){
     const {done,value}=await r.read();if(done)break;
@@ -1276,6 +1309,11 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
      }
      if(event?.change?.actorUid===uid&&servers.active)servers.confirmSibling(event);
      if(event?.service){rooms.delete(event);applyService(event.service);continue}
+     if(event?.desktopArrival){
+      rooms.delete(event);
+      if(deliver)void run(()=>deliver(event.desktopArrival),false);
+      continue;
+     }
      if(event?.ownRead){
       if(dm&&event.room===current&&dm.room===current)dm.confirmed=Math.max(dm.confirmed??0,event.ownRead);
       confirmDmRead(event.room,event.ownRead,true);
@@ -1330,7 +1368,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
     if(rooms.has('guild')||rooms.has('profile')||rooms.has(null)||rooms.has(''))servers.invalidateOverview();
     invalidate(rooms);
    }
-  }catch{}finally{if(stream===c){stream=null;clearPresence();if(live()&&!document.hidden&&!accessDenied&&navigator.onLine){
+  }catch{}finally{if(stream===c){stream=null;clearPresence();if(live()&&(desktop||!document.hidden)&&!accessDenied&&navigator.onLine){
     if(c.ready&&Date.now()-c.opened>=15000)failures=0;
     const delays=[1200,2800,6000,12000,25000,50000,90000,120000];
     if(failures<delays.length){
@@ -1349,6 +1387,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   syncFocus();
   clearTimeout(background);
   if(document.hidden){
+   if(desktop)return;
    if(stream?.ready)background=setTimeout(()=>{if(document.hidden)stop()},10000);
    else stop();
   }else{
@@ -1359,11 +1398,11 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  let pendingResume,retryVisible=false,accessDenied=false;
  const finished=()=>{
   pendingResume=null;
-  if(retryVisible&&!stream&&live()&&!document.hidden&&navigator.onLine&&!reconnect&&!accessDenied)resume();
+  if(retryVisible&&!stream&&live()&&(desktop||!document.hidden)&&navigator.onLine&&!reconnect&&!accessDenied)resume();
   retryVisible=false;
  };
  const resume=()=>{
-  if(!live()||document.hidden||!navigator.onLine||accessDenied){stop();return}
+  if(!live()||(!desktop&&document.hidden)||!navigator.onLine||accessDenied){stop();return}
   if(pendingResume&&!stream)retryVisible=true;
   if(!stream&&!pendingResume){
    clearTimeout(reconnect);
