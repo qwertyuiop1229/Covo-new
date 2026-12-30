@@ -55,11 +55,24 @@ try{
   const {webSocket:ws}=await mf.dispatchFetch(url,{headers:{Upgrade:'websocket'}});
   ws.accept();sockets.push(ws);
   const ready=next(ws);
-  ws.send(JSON.stringify({token:JSON.stringify({uid,device,at:i===1?101:100,parent:i%2?'main':device}),body:JSON.stringify({op:'watch',push:true,client,receiptBatch:i!==0})}));
+  ws.send(JSON.stringify({token:JSON.stringify({uid,device,at:i===1?101:100,parent:i%2?'main':device}),body:JSON.stringify({op:'watch',push:true,client,desktop:i===0||i===2,receiptBatch:i!==0})}));
   assert.equal(await ready,null);
   if(i===1)renew={uid,device,client,room,epoch:4,renew:true,until:Date.now()+120000};
   await post({notices:[],bind:{uid,device,client,room,generation:'2026-12-21T12:00:00.000001Z',epoch:4,until:i===1?0:Date.now()+120000}});
   boxes[device]=String(i).padStart(151,'0');
+ }
+ {
+  const reports=[];
+  const listener=e=>reports.push(JSON.parse(e.data));
+  for(const ws of sockets.slice(0,3))ws.addEventListener('message',listener);
+  const done=next(sockets[0]);
+  const rows=[{room,seq:7},{room:'chn/2',seq:12}];
+  await post({notices:[],desktopRead:{uid:'u0',rows}});
+  assert.deepEqual(await done,{desktopRead:rows});
+  await new Promise(r=>setTimeout(r,50));
+  for(const ws of sockets.slice(0,3))ws.removeEventListener('message',listener);
+  assert.deepEqual(reports,[{desktopRead:rows}]);
+  console.log('Only the reader desktop receives batched cursors, other account and Web untouched');
  }
  const expired=next(sockets[1]);
  await post({notices:[],token:'2026-12-21T12:00:00.000001Z',packet:{

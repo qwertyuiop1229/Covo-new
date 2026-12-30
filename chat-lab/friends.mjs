@@ -279,6 +279,11 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    });
    return {room:result.room};
   }
+  if(desktop&&op==='readServer'){
+   const result=await call(op,{data,client},signal);
+   if(Array.isArray(result?.rows))void ledger.read(result.rows).catch(()=>{});
+   return result;
+  }
   return call(op,{data,client},signal);
  },uid);
  async function invite(name){
@@ -952,6 +957,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  }
  let dm,reader,ackTimer;
  const confirmDmRead=(room,seq,sibling=false)=>{
+  if(desktop)void ledger.read([{room,seq}]).catch(()=>{});
   if(home&&Number.isSafeInteger(seq))window.dispatchEvent(new CustomEvent('next-dm-read',{detail:{account:uid,room,seq,sibling}}));
  };
  async function openSelectedPeer(peer){
@@ -1276,7 +1282,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  let failures=0,reconnect;
  async function watch(){
   const c=stream=new AbortController();
-  const deliver=desktop&&desktopDelivery({uid,host,current:activeRoom,remember:ledger.remember,known:ledger.known,
+  const deliver=desktop&&desktopDelivery({uid,host,current:activeRoom,remember:ledger.remember,known:ledger.known,covered:ledger.covered,
    live:()=>live()&&stream===c&&!accessDenied,
    resolve:previewPost,
    report:detail=>window.dispatchEvent(new CustomEvent('covo-desktop-result',{detail}))
@@ -1317,6 +1323,11 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
      }
      if(event?.change?.actorUid===uid&&servers.active)servers.confirmSibling(event);
      if(event?.service){rooms.delete(event);applyService(event.service);continue}
+     if(Array.isArray(event?.desktopRead)){
+      rooms.delete(event);
+      if(desktop)void ledger.read(event.desktopRead).catch(()=>{});
+      continue;
+     }
      if(event?.desktopArrival){
       rooms.delete(event);
       if(deliver)void run(()=>deliver(event.desktopArrival),false);

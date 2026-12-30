@@ -1001,6 +1001,10 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   await draftMark.waitFor();
   await g.locator('.covo-mobile-workspace .covo-dm-item .covo-directory-row').first().click();
  }
+ if(process.env.COVO_DESKTOP_CHECK==='1'&&liveTest)await mail.evaluate(()=>{
+  Object.defineProperty(document,'hasFocus',{value:()=>false,configurable:true});
+  window.dispatchEvent(new Event('blur'));
+ });
  await Promise.all([send(mail,g,'同時送信A'),send(g,mail,'同時送信B')]);
  if(process.env.COVO_DESKTOP_CHECK==='1'&&liveTest){
   await mail.waitForFunction(()=>window.testNotices?.some(n=>n.text==='同時送信B'),null,{timeout:6000});
@@ -1010,11 +1014,15 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   assert.match(incoming[0].tag,/^[a-zA-Z0-9_-]{16}$/);
   await click(mail,'フレンド');
   await mail.getByRole('log').getByText('同時送信B',{exact:true}).waitFor({state:'hidden'});
+  await mail.evaluate(()=>{delete document.hasFocus;window.dispatchEvent(new Event('focus'))});
   await mail.evaluate(tag=>window.dispatchEvent(new CustomEvent('covo-native-activation',{detail:tag})),incoming[0].tag);
   await mail.getByRole('log').getByText('同時送信B',{exact:true}).waitFor({timeout:7000});
   const windowsTabs=mail.getByRole('tablist',{name:'会話タブ'}).getByRole('tab');
   assert.equal(await windowsTabs.count(),2);
   await windowsTabs.first().click({button:'middle'});
+  await mail.bringToFront();
+  await mail.waitForFunction(tag=>!JSON.parse(sessionStorage.getItem('mock-native-notices')||'[]').includes(tag),incoming[0].tag,{timeout:7000});
+  console.log('desktop DM visible receipt cleared the matching Windows notification');
   console.log('desktop DM decrypted once and authenticated notification opened the right conversation');
  }
  if(liveTest){
@@ -1052,8 +1060,12 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   try{
    // Longer than the browser's ten-second background grace period.
    await mail.waitForTimeout(11000);
-   await verifySticker(g,mail,true);
-   await mail.waitForFunction(n=>window.testNotices.length>n,previous,{timeout:6000});
+   await verifySticker(g,mail,true,async()=>{
+    await mail.waitForFunction(n=>window.testNotices.length>n,previous,{timeout:6000});
+    const tag=await mail.evaluate(()=>window.testNotices.at(-1).tag);
+    assert.ok(await mail.evaluate(t=>JSON.parse(sessionStorage.getItem('mock-native-notices')).includes(t),tag));
+    await mail.evaluate(()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))});
+   });
    assert.equal(await mail.evaluate(()=>window.testNotices.length),previous+1);
    console.log('desktop notification after background grace period passed');
   }finally{
@@ -3533,7 +3545,7 @@ async function composerOffsets(page){
   return Array.from(controls,node=>Math.round((form.getBoundingClientRect().bottom-node.getBoundingClientRect().bottom)*10));
  });
 }
-async function verifySticker(sender,recipient,tap){
+async function verifySticker(sender,recipient,tap,afterSend){
  const offsets=await composerOffsets(sender);
  assert.equal(offsets.length,4);
  const stickers=recipient.getByRole('log').locator('.covo-sticker-art');
@@ -3547,6 +3559,7 @@ async function verifySticker(sender,recipient,tap){
  assert.equal(await stickers.count(),before);
  if(tap)await draft.click();
  else await sender.locator('.covo-send').click();
+ await afterSend?.();
  await stickers.nth(before).waitFor();
  await draft.waitFor({state:'hidden'});
  console.log(tap?'DM sticker sent via preview':'Channel sticker sent via composer');

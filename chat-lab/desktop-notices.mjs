@@ -20,7 +20,7 @@ export async function noticeTag(uid,{room,id,seq,epoch}){
  return btoa(String.fromCharCode(...bytes.slice(0,12))).replaceAll('+','-').replaceAll('/','_');
 }
 
-export function desktopDelivery({uid,host,live,current,resolve,report,remember,known}){
+export function desktopDelivery({uid,host,live,current,resolve,report,remember,known,covered}){
  const sent=new Set();
  return async event=>{
   const {room,seq,id,epoch,actor,server}=event;
@@ -31,6 +31,7 @@ export function desktopDelivery({uid,host,live,current,resolve,report,remember,k
   if(sent.size>512)sent.delete(sent.values().next().value);
   const finish=status=>report({tag,seq,status});
   const allowed=p=>(room.startsWith('dm/')?p.dm:p.group)&&!p.muted.includes(room)&&!p.muted.includes(server);
+  if(covered?.(event))return finish('read');
   const initial=desktopPrefs(uid);
   if(!allowed(initial))return finish('muted');
   let data={};
@@ -40,6 +41,7 @@ export function desktopDelivery({uid,host,live,current,resolve,report,remember,k
    if(!data)return finish('stale');
   }
   if(!live())return finish('expired');
+  if(covered?.(event))return finish('read');
   const prefs=desktopPrefs(uid);
   if(!allowed(prefs))return finish('muted');
   const {preview,notifyOther}=prefs;
@@ -105,9 +107,25 @@ export function noticeLedger({local,host,call,live}){
   dismissed.add(tag);
   if(dismissed.size>1024)dismissed.delete(dismissed.values().next().value);
  }
+ const readThrough=new Map();
+ function covered({room,seq}){
+  return seq<=(readThrough.get(room)??0);
+ }
+ async function read(rows){
+  await ready;
+  if(closed||!live())return;
+  for(const {room,seq} of rows){
+   if(typeof room!=='string'||!Number.isSafeInteger(seq)||seq<=0)continue;
+   if(seq<=(readThrough.get(room)??0))continue;
+   readThrough.delete(room);
+   readThrough.set(room,seq);
+   if(readThrough.size>1024)readThrough.delete(readThrough.keys().next().value);
+  }
+  await remove([...routes].filter(([,route])=>covered(route)));
+ }
  async function remember(tag,{room,seq,id,epoch,server,since}){
   await ready;
-  if(closed||dismissed.has(tag)){
+  if(closed||covered({room,seq})||dismissed.has(tag)){
    await host?.history?.([tag]).catch(()=>{});
    return;
   }
@@ -149,6 +167,6 @@ export function noticeLedger({local,host,call,live}){
   dismissed.clear();
   await save();
  }
- return {ready,routes,remember,reconcile,clear,remove,
+ return {ready,routes,remember,reconcile,clear,remove,read,covered,
   known:tag=>dismissed.has(tag)||routes.has(tag)};
 }

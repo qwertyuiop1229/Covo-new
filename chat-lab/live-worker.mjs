@@ -407,6 +407,16 @@ export class DirectSignals{
   if(req.method==='POST'){
    const targets=new Map();
    const data=await req.json(),{bind,packet}=data;
+   // Only the reader's desktop endpoints need this cursor when not watching
+   // the room. The ordinary channel delta can be limited to active viewers.
+   if(data.desktopRead){
+    const {uid,rows}=data.desktopRead;
+    const frame=JSON.stringify({desktopRead:rows});
+    for(const ws of this.state.getWebSockets()){
+     const a=ws.deserializeAttachment();
+     if(ws.readyState===1&&a?.desktop&&a.uid===uid)try{ws.send(frame)}catch{}
+    }
+   }
    if(packet?.change?.seen&&!packet.change.likes&&data.token&&(!bind||bind.renew)&&
       !data.alert&&!data.reminder&&data.notices?.length===1&&data.notices[0][0]===null){
     await this.queueReceipt(data);
@@ -955,11 +965,15 @@ export default {
     renew:!bundledHistory&&p.cmd!=='history',generation:version,uid:s.uid,device:s.device,client:p.client,room:watchRoom,epoch:watchEpoch,
     until:Math.min(Date.now()+240000,JSON.parse(atob(token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/'))).exp*1000)}:null;
    const ack=p.op==='dmAction'&&p.cmd==='seen'&&result.cursor?{uid:s.uid,room:p.room,seq:result.cursor}:undefined;
+   const read=packet?.change??packet?.row;
+   const rows=p.op==='readServer'&&!result.error?result.rows:
+    (read?.actorUid??read?.uid)===s.uid&&Number.isSafeInteger(read.seen)?[{room:packet.room,seq:read.seen}]:undefined;
+   const desktopRead=rows?.length?{uid:s.uid,rows}:undefined;
    const seq=p.op==='send'&&p.event.kind==='post'?result.seq:packet&&!packet.change?packet.row?.seq:0;
    const alert=seq?{room:p.room,seq,author:s.uid}:undefined;
    const reminder=p.op==='guild'&&(result.room===p.room||result.removed?.includes(p.room))&&!result.error&&['eventAdd','eventDrop','destroy'].includes(p.cmd)?
     {room:p.room,id:p.cmd==='destroy'?'':p.id,start:p.cmd==='eventAdd'?Date.parse(p.startAt):0}:undefined;
-   if(notices.length||bind||reminder)ctx.waitUntil(signals.fetch('https://signals.internal/',{method:'POST',body:JSON.stringify({notices:notices.map(n=>n.slice(0,3)),ack,bind,packet,alert,reminder,token:packet?token:undefined})}));
+   if(notices.length||bind||reminder||desktopRead)ctx.waitUntil(signals.fetch('https://signals.internal/',{method:'POST',body:JSON.stringify({notices:notices.map(n=>n.slice(0,3)),ack,bind,packet,alert,reminder,desktopRead,token:packet?token:undefined})}));
    return Response.json(result,{headers});
   }catch(e){if(e.message?.includes('feature restricted'))return Response.json({error:e.service?.maintenance.all?'maintenance':'limited',...(e.service?.maintenance.all?{service:e.service}:{})},{headers});return reject(e.message==='reauth'?428:e.message==='grant-target-missing'?404:e.message==='grant-target-offline'?503:e.message==='diagnostic-changed'?409:['media-limit','diagnostic-limit'].includes(e.message)?429:e.message?.startsWith('D1_')?503:403)}
  }

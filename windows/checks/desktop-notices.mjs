@@ -143,3 +143,31 @@ await third.clear();
 assert.deepEqual([...os],['unrelated']);
 assert.deepEqual(record,{routes:[],dismissed:[]});
 console.log('70 routes across restarts, bounded snapshots, manual dismissal, network failure, account isolation passed');
+
+const activeTags=new Set();
+const readLedger=noticeLedger({live:()=>true,host:{history:async tags=>{
+ for(const tag of tags)activeTags.delete(tag);
+ return [...activeTags];
+}}});
+for(const room of ['dm/1','chn/1','chn/2']){
+ for(const seq of [1,2,3]){
+  const tag=room+'-'+seq;
+  activeTags.add(tag);
+  await readLedger.remember(tag,{room,seq,id:tag});
+ }
+}
+await readLedger.read([{room:'dm/1',seq:2}]);
+assert.equal(activeTags.size,7);
+assert.ok(activeTags.has('dm/1-3'));
+await readLedger.read([{room:'dm/1',seq:1}]);
+assert.ok(readLedger.covered({room:'dm/1',seq:2}));
+await readLedger.read([{room:'chn/1',seq:2},{room:'chn/2',seq:3}]);
+assert.deepEqual([...activeTags],['dm/1-3','chn/1-3']);
+const late=desktopDelivery({uid,host:{notify:()=>assert.fail('late delivery')},live:()=>true,current:()=>false,
+ resolve:async()=>{await readLedger.read([{room:'chn/1',seq:4}]);return preview},report:r=>reports.push(r),covered:readLedger.covered});
+await late({...fixture,room:'chn/1',seq:4});
+assert.equal(reports.at(-1).status,'read');
+activeTags.add('dm/1-2');
+await readLedger.remember('dm/1-2',{room:'dm/1',seq:2});
+assert.deepEqual([...activeTags],['dm/1-3']);
+console.log('Partial reads, delayed lower cursor, batch read, read during decryption and submission passed');
