@@ -11,6 +11,9 @@ const port=Number(process.env.COVO_TEST_LOAD_PORT??8795);
 const endpoint='http://127.0.0.1:'+port;
 const remote='https://covo-next-chat.astro-fray-server.workers.dev';
 export const plugin={name:'local',setup(b){
+ if(process.env.COVO_DESKTOP_CHECK==='1'){
+  b.onLoad({filter:/WindowsDownload\.tsx$/},a=>({loader:'tsx',contents:readFileSync(a.path,'utf8').replace("publishedWindowsVersion: string = ''","publishedWindowsVersion: string = '0.1.0'")}));
+ }
  b.onLoad({filter:/login-entry\.ts$/},()=>({contents:source('../admission/login-entry.ts')+`
  import {getAuth,GoogleAuthProvider,signInWithCredential,signInWithEmailAndPassword} from 'firebase/auth';
  globalThis.mockPassword=(email,password)=>signInWithEmailAndPassword(getAuth(),email,password);

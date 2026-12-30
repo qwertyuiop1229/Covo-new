@@ -943,9 +943,13 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   await message.waitFor({state:'hidden'});
   await tabs.getByRole('tab').first().click();
   await message.waitFor();
+  const waitDraft=()=>mail.waitForFunction(()=>document.querySelector('[data-timeline]')?.shadowRoot?.querySelector('textarea.covo-message-input')?.value==='タブ下書きの保持');
+  await waitDraft();
+  await tabs.getByRole('tab').last().click({button:'middle'});
+  await mail.reload();
+  await waitDraft();
   assert.equal(await input.inputValue(),'タブ下書きの保持');
   await input.fill('');
-  await tabs.getByRole('tab').last().click({button:'middle'});
   assert.equal(await tabs.getByRole('tab').count(),1);
   console.log('desktop tab DM draft and room restore passed');
  }

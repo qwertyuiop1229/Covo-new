@@ -1,4 +1,5 @@
-import {activateTab,clearDesktopSession,hasDesktopDrafts} from '../utils/desktopSession';
+import {activateTab,clearDesktopSession} from '../utils/desktopSession';
+import {ChatDraftRooms} from './ChatDraftRooms';
 import React, {useEffect, useRef, useState} from 'react';
 import {ArrowLeft, ArrowRight, Pin, MessageCircle, Minus, Plus, RefreshCw, Search, Square, X} from 'lucide-react';
 import type {CovoAction,CovoState} from '../state/covoReducer';
@@ -88,16 +89,23 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
   const [query,setQuery]=useState<string|null>(null);
   const [firstPage,setFirstPage]=useState(()=>{try{return localStorage.getItem(storage+'/initial')==='friends'}catch{return false}});
   const dialog=useRef<HTMLDialogElement>(null);
+  const drafts=React.useContext(ChatDraftRooms);
   useEffect(()=>{
     const idle=()=>{
       const root=dialog.current?.getRootNode() as ShadowRoot|undefined;
-      if(!root||hasDesktopDrafts()||root.querySelector('dialog[open],[role="dialog"],[aria-busy="true"],[contenteditable="true"]:not(:empty)'))return;
-      if(Array.from(root.querySelectorAll<HTMLInputElement|HTMLTextAreaElement>('textarea,input')).some(el=>el.value&&el.type!=='checkbox'&&el.type!=='radio'&&el.type!=='range'))return;
+      if(!root||!drafts||drafts.size)return;
+      const timeline=document.querySelector('[data-timeline]')?.shadowRoot;
+      for(const surface of [root,timeline]){
+        if(!surface)continue;
+        if(surface.querySelector('.covo-draft-attachments,dialog[open],[role="dialog"],[aria-busy="true"],[contenteditable="true"]:not(:empty)'))return;
+        const inputs=surface.querySelectorAll<HTMLInputElement|HTMLTextAreaElement>('textarea,input');
+        if(Array.from(inputs).some(el=>el.value&&!['checkbox','radio','range','hidden','color'].includes(el.type)))return;
+      }
       nativeAction('idle-update');
     };
     window.addEventListener('covo-idle-update',idle);
     return ()=>window.removeEventListener('covo-idle-update',idle);
-  },[]);
+  },[drafts]);
   const drag=useRef<string>('');
   const results=targets.filter(x=>x.label.toLowerCase().includes((query??'').toLowerCase())).slice(0,40);
   const lookup=(key:string)=>targets.find(t=>t.key===key);

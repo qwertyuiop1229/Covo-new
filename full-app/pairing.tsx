@@ -1,4 +1,5 @@
 import {useEffect,useState} from 'react';
+import {publishedWindowsVersion} from '../src/components/WindowsDownload';
 import {nextAction} from './actions';
 import {auth} from '../admission/auth-bridge';
 import {savedPush,subscription,pairedEndpoints} from './push';
@@ -24,7 +25,7 @@ export function PairPrompt({uid}:Props){
    const suggest=()=>{
     try{
      const user=auth.currentUser;
-     if(windows()&&user?.uid===uid&&savedPush(user)&&!localStorage.getItem(key)&&!(window as any).__COVO_DESKTOP__){
+     if(publishedWindowsVersion&&windows()&&user?.uid===uid&&savedPush(user)&&!localStorage.getItem(key)&&!(window as any).__COVO_DESKTOP__){
       localStorage.setItem(key,'1');
       setOffer(true);
      }
@@ -72,7 +73,7 @@ export function BrowserLink({uid}:Props){
   window.addEventListener('covo-link-status',refresh);
   return ()=>window.removeEventListener('covo-link-status',refresh);
  },[uid]);
- if(!windows())return null;
+ if(!publishedWindowsVersion||!windows())return null;
  async function change(op:string){
   setBusy(true);setNote('');
   try{

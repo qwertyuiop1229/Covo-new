@@ -1,4 +1,4 @@
-import {activeTabId,inDesktop,draftFor,rememberDraft} from '../src/utils/desktopSession';
+import {activeTabId,inDesktop} from '../src/utils/desktopSession';
 import {useThreadPolicy} from './useThreadPolicy';
 import {dayLabel,messageDay,messageTime,useSwipeReply,useThreadDay} from './thread-gestures';
 import {useLocalChatDraft} from '../src/hooks/useLocalChatDraft';
@@ -411,25 +411,13 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
   window.addEventListener('covo-timeline-switch',switchTab);
   return ()=>window.removeEventListener('covo-timeline-switch',switchTab);
  },[]);
- const draftKey=JSON.stringify([m.uid,m.room,m.epoch]);
+
 
  const paused=policy?.send||(m.direct?policy?.dmSend:policy?.channelSend);
  const unavailable=[(m.direct?policy?.dmSeen:policy?.channelSeen)&&'既読送信',removePaused&&'投稿の削除',!m.direct&&policy?.pinList&&'固定一覧',!m.direct&&policy?.activity&&'投稿の反応詳細',!m.direct&&policy?.artRead&&'サーバー素材',m.manage&&policy?.art&&'素材管理',paused&&'メッセージ送信',policy?.attachment&&'添付',(m.direct?policy?.dmReaction:policy?.reaction)&&'リアクション',(m.direct?policy?.dmPins:policy?.pins)&&'固定',policy?.fileGet&&'添付ファイルの取得'].filter(Boolean);
- // Desktop drafts stay in renderer memory, scoped to the current room epoch.
- const desktop=inDesktop();
  const enabled=!!m.send&&!m.locked;
- const [localDraft,setLocalDraft,draftStorageFailed,startLocalSend,draftLoading]=useLocalChatDraft(nextChatDraftNamespace,m.uid,m.room,enabled&&!desktop);
- const draft=desktop?(enabled?draftFor(draftKey):''):localDraft;
- const setDraft=(value:string)=>{
-  if(!desktop)return setLocalDraft(value);
-  rememberDraft(draftKey,value);
-  refreshTimeline(n=>n+1);
- };
- const beginDraftSend=()=>{
-  if(!desktop)return startLocalSend();
-  setDraft('');
-  return ()=>{};
- };
+ const draftScope=inDesktop()?JSON.stringify([m.direct?"dm":"channel",m.direct?m.epoch:m.viewScope]):undefined;
+ const [draft,setDraft,draftStorageFailed,beginDraftSend,draftLoading]=useLocalChatDraft(nextChatDraftNamespace,m.uid,m.room,enabled,draftScope);
  const [reply,answer]=useState<string>(),[busy,setBusy]=useState(false);
  const warn=(message:string)=>{if(message)window.dispatchEvent(new CustomEvent('next-system-notice',{detail:{uid:m.uid,message}}));};
  const signalDraftInput=(cancel:boolean)=>window.dispatchEvent(new CustomEvent('next-input',{detail:{room:m.room,uid:m.uid,cancel}}));

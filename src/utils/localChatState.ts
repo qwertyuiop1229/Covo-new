@@ -71,25 +71,27 @@ const draftDatabase = (namespace: string) => openDB('covo-chat-drafts-' + namesp
 });
 const writes = new Map<string, Promise<void>>();
 
-export function localChatDraft(namespace: string, uid: string, room: string) {
+export function localChatDraft(namespace: string, uid: string, room: string, scope?: string) {
   const key = JSON.stringify([uid, room]);
   const context = ['Covo chat draft v1', namespace, key];
   const queue = JSON.stringify(context);
+  if (scope !== undefined) context.push(scope);
+  type Draft = SealedBrowserSecret & {scope?: string};
   return {
     async read() {
       await writes.get(queue)?.catch(() => undefined);
       const db = await draftDatabase(namespace);
       try {
-        const saved = await db.get('drafts', key) as SealedBrowserSecret | undefined;
-        return saved ? await openBrowserSecret(saved, context) : '';
+        const saved = await db.get('drafts', key) as Draft | undefined;
+        return saved && saved.scope === scope ? await openBrowserSecret(saved, context) : '';
       } finally { db.close(); }
     },
     async capture(expected: string) {
       await writes.get(queue);
       const db = await draftDatabase(namespace);
       try {
-        const saved = await db.get('drafts', key) as SealedBrowserSecret | undefined;
-        return saved && await openBrowserSecret(saved, context) === expected ? saved.iv : undefined;
+        const saved = await db.get('drafts', key) as Draft | undefined;
+        return saved && saved.scope === scope && await openBrowserSecret(saved, context) === expected ? saved.iv : undefined;
       } finally { db.close(); }
     },
     async clearCaptured(iv: Uint8Array | undefined) {
@@ -98,7 +100,7 @@ export function localChatDraft(namespace: string, uid: string, room: string) {
       const db = await draftDatabase(namespace);
       try {
         const tx = db.transaction('drafts', 'readwrite', { durability: 'strict' });
-        const saved = await tx.store.get(key) as SealedBrowserSecret | undefined;
+        const saved = await tx.store.get(key) as Draft | undefined;
         const matches = saved?.iv.length === iv.length && iv.every((byte, index) => byte === saved.iv[index]);
         if (matches) await tx.store.delete(key);
         await tx.done;
@@ -112,7 +114,7 @@ export function localChatDraft(namespace: string, uid: string, room: string) {
         try {
           const tx = db.transaction('drafts', 'readwrite', { durability: 'strict' });
           const existed = await tx.store.getKey(key) !== undefined;
-          if (sealed) await tx.store.put(sealed, key);
+          if (sealed) await tx.store.put(scope === undefined ? sealed : {...sealed, scope}, key);
           else await tx.store.delete(key);
           await tx.done;
           if (existed !== Boolean(sealed)) notifyDraftChange(namespace, uid);

@@ -1,8 +1,8 @@
 import { useLayoutEffect, useMemo, useRef, useState, type SetStateAction } from 'react';
 import { localChatDraft } from '../utils/localChatState';
 
-export function useLocalChatDraft(namespace: string, uid: string, room: string, enabled: boolean) {
-  const store = useMemo(() => localChatDraft(namespace, uid, room), [namespace, uid, room]);
+export function useLocalChatDraft(namespace: string, uid: string, room: string, enabled: boolean, scope?: string) {
+  const store = useMemo(() => localChatDraft(namespace, uid, room, scope), [namespace, uid, room, scope]);
   const [text, setText] = useState('');
   const [storageFailed, setStorageFailed] = useState(false);
   const [loading, setLoading] = useState(enabled);

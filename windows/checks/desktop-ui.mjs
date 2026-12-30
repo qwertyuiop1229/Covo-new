@@ -7,6 +7,7 @@ const css=await styles();
 const bundle=await build({stdin:{resolveDir:process.cwd(),loader:'tsx',contents:`
 import React from 'react';
 import {createRoot} from 'react-dom/client';
+import {ChatDraftRooms} from './src/components/ChatDraftRooms';
 import {TitleBar} from './src/components/TitleBar';
 import {ChatTimeline} from './admission/ChatTimeline';
 import {activeTabId} from './src/utils/desktopSession';
@@ -35,7 +36,7 @@ function App(){
     setRoom(a.type==='OPEN_DM_WITH_USER'?'dm':a.type==='SELECT_DISCOVER'?'discover':
       a.type==='SELECT_SERVER'?'a':a.channelId||'home');
   }
-  return <><TitleBar state={state} dispatch={go}/><output>{room}</output>{room==="dm"&&<Conversation/>}</>;
+  return <><ChatDraftRooms.Provider value={new Set()}><TitleBar state={state} dispatch={go}/></ChatDraftRooms.Provider><output>{room}</output>{room==="dm"&&<Conversation/>}</>;
 }
 createRoot(document.querySelector('main')).render(<App/>);
 `},bundle:true,write:false,define:{'process.env.NODE_ENV':'"production"'}});
@@ -61,6 +62,17 @@ try{
     if(desktop){
       await button('Windows 版の更新と修復').click();
       assert.ok(await page.evaluate(()=>window.commands.includes('update')));
+      await page.evaluate(()=>{
+        const timeline=document.createElement('div');
+        timeline.dataset.timeline='';
+        document.body.appendChild(timeline);
+        timeline.attachShadow({mode:'open'}).innerHTML='<textarea>未送信</textarea>';
+        window.dispatchEvent(new Event('covo-idle-update'));
+        timeline.remove();
+      });
+      assert.ok(await page.evaluate(()=>!window.commands.includes('idle-update')));
+      await page.evaluate(()=>window.dispatchEvent(new Event('covo-idle-update')));
+      assert.ok(await page.evaluate(()=>window.commands.pop()==='idle-update'));
       const bar=page.locator('header').first();
       assert.ok(await bar.evaluate(el=>el.scrollWidth<=el.clientWidth));
       assert.equal((await bar.boundingBox()).height,38);
@@ -188,9 +200,20 @@ try{
       await tabs.last().click();
       await settle();
       assert.ok(Math.abs(await pos()-900)<2,'last tab position '+await pos());
+      const cdp=await page.context().newCDPSession(page);
+      await cdp.send('Network.enable');
+      await cdp.send('Network.emulateNetworkConditions',{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0});
+      await cdp.send('Page.setWebLifecycleState',{state:'frozen'});
+      await new Promise(resolve=>setTimeout(resolve,500));
+      await cdp.send('Page.setWebLifecycleState',{state:'active'});
+      await cdp.send('Network.emulateNetworkConditions',{offline:false,latency:350,downloadThroughput:64000,uploadThroughput:32000});
+      await settle();
+      assert.ok(Math.abs(await pos()-900)<2,'resume preserved position');
+      assert.equal(await tabs.count(),2);
       await notify('c:a');
       await page.locator('output').getByText('a',{exact:true}).waitFor();
       assert.equal(await tabs.count(),3);
+      await cdp.detach();
       await notify('c:b',false);
       await page.locator('output').getByText('b',{exact:true}).waitFor();
       assert.equal(await tabs.count(),3);

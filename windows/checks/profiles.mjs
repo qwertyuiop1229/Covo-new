@@ -1,0 +1,71 @@
+import {build} from 'esbuild';
+import {chromium} from 'playwright';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+
+const stub={
+  './actions':'export const nextAction=(kind,args,other,uid)=>window.action(uid,args)',
+  '../admission/auth-bridge':'export const auth=window.auth',
+  './push':'export const savedPush=()=>true,subscription=async()=>({endpoint:window.endpoint}),pairedEndpoints=new Map()'
+};
+async function bundle(published){
+  const result=await build({stdin:{resolveDir:process.cwd(),loader:'tsx',contents:`
+    import React from 'react';
+    import {createRoot} from 'react-dom/client';
+    import {PairPrompt} from './full-app/pairing';
+    const root=createRoot(document.querySelector('main'));
+    window.render=uid=>{
+      window.auth.currentUser={uid};
+      root.render(<PairPrompt key={uid} uid={uid}/>);
+    };
+    window.render('alex');
+  `},jsx:'automatic',bundle:true,write:false,define:{'process.env.NODE_ENV':'"production"'},plugins:[{name:'fixture',setup(b){
+    b.onResolve({filter:/.*/},a=>a.importer.endsWith('pairing.tsx')&&stub[a.path]?{path:a.path,namespace:'stub'}:undefined);
+    b.onLoad({filter:/.*/,namespace:'stub'},a=>({contents:stub[a.path]}));
+    b.onLoad({filter:/WindowsDownload\.tsx$/},async a=>({loader:'tsx',contents:(await readFile(a.path,'utf8')).replace(/publishedWindowsVersion: string = '[^']*'/,"publishedWindowsVersion: string = '"+(published?'0.1.0':'')+"'")}));
+  }}]});
+  return result.outputFiles[0].text;
+}
+const enabled=await bundle(true),disabled=await bundle(false);
+for(const channel of ['chrome','msedge']){
+  const browser=await chromium.launch({channel});
+  try{
+    const links=new Set();
+    const profiles=[];
+    for(const id of ['A','B']){
+      const ctx=await browser.newContext();
+      const page=await ctx.newPage();
+      page.setDefaultTimeout(5000);
+      await ctx.route('https://local.test/**',r=>r.fulfill({contentType:'text/html',body:'<!doctype html><main></main>'}));
+      await page.exposeFunction('action',(uid,{op,endpoint})=>{
+        assert.equal(endpoint,id);
+        const pair=uid+'/'+id;
+        if(op==='desktopOffer')return {paired:false,token:'12345678-1234-1234-1234-123456789abc'};
+        if(op==='desktopDetach')links.delete(pair);
+        return {paired:links.has(pair)};
+      });
+      await page.goto('https://local.test/');
+      await page.evaluate(value=>{window.auth={};window.endpoint=value},id);
+      await page.addScriptTag({content:disabled});
+      await page.waitForTimeout(200);
+      assert.equal(await page.locator('section').count(),0);
+      assert.equal(await page.evaluate(()=>localStorage.length),0);
+      await page.reload();
+      await page.evaluate(value=>{window.auth={};window.endpoint=value},id);
+      await page.addScriptTag({content:enabled});
+      await page.getByText('連携用の番号を発行').click();
+      await page.getByText('Windows 版を開く').waitFor();
+      links.add('alex/'+id);
+      await page.getByText('連携を確認').click();
+      await page.getByText('Windows 版と連携中').waitFor();
+      profiles.push(page);
+    }
+    await profiles[0].getByText('このブラウザーの連携を解除').click();
+    await profiles[0].getByText('連携用の番号を発行').waitFor();
+    assert.deepEqual([...links],['alex/B']);
+    await profiles[1].evaluate(()=>window.render('sam'));
+    await profiles[1].getByText('連携用の番号を発行').waitFor();
+    assert.equal(await profiles[1].getByText('Windows 版と連携中').count(),0);
+    console.log(channel,browser.version(),'isolated profile UI, release gate, unlink and account switch passed (mock endpoints)');
+  }finally{await browser.close()}
+}
