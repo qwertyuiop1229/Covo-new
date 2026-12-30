@@ -11,6 +11,7 @@ import {ChatDraftRoomsProvider} from '../src/components/ChatDraftRooms';
 import {nextAction} from './actions';
 import {PushOffer} from './push-offer';
 import {useEffect,useState} from 'react';
+import type {CSSProperties} from 'react';
 import type {User} from '../src/types/covo';
 import {DmProfile,FullProfile,ProfileMenu} from './profile';
 import {useRightPaneWidth} from './right-pane-width';
@@ -28,26 +29,51 @@ export function directory(...args:[HTMLElement,string,Props['perform'],HTMLEleme
 }
 export function ChatArea({onOpenMobileMenu,state,dispatch,onSelectProfilePopout}:{onOpenMobileMenu?:()=>void,state:Parameters<typeof MemberList>[0]['state'],dispatch:(a:CovoAction)=>void,onSelectProfilePopout:(uid:string,rect:DOMRect)=>void}){
  const [compactList,setList]=useState(false);
+ const [wide,setWide]=useState(()=>matchMedia('(min-width:1024px)').matches);
+ const [openedMemberServer,setOpenedMemberServer]=useState<string|null>(null);
+ const memberTrack=useRef<HTMLDivElement>(null);
  const memberSearch=useRef<HTMLDivElement>(null);
+ const memberToggle=useRef<HTMLElement|null>(null);
  const {width:memberWidth,separator:memberResize}=useRightPaneWidth('covo-member-width',240,184,380);
  const settings=state.activeModal?.type==='server_settings'?state.activeModal:undefined;
  const target=state.servers.find(server=>server.id===settings?.serverId);
 
  useLayoutEffect(()=>{setList(false)},[state.activeChannelId,state.activeServerId]);
+ useLayoutEffect(()=>{
+  const media=matchMedia('(min-width:1024px)');
+  const update=()=>{setWide(media.matches);setList(false)};
+  media.addEventListener('change',update);
+  return ()=>media.removeEventListener('change',update);
+ },[]);
  const p=useContext(Session);
  const serverThread=state.activeNav==='server'?p?.data.guilds.find(g=>g.room===p.room)?.selected:undefined;
- const desktopMembers=!!serverThread&&!compactList&&!onOpenMobileMenu&&state.showMemberList;
+ const memberDrawer=!!onOpenMobileMenu||!wide;
+ const membersShown=memberDrawer?compactList:state.showMemberList;
+ useLayoutEffect(()=>{
+  if(membersShown&&serverThread){setOpenedMemberServer(state.activeServerId);return}
+  if(!openedMemberServer)return;
+  const closing=serverThread&&state.activeServerId===openedMemberServer
+   ?memberTrack.current?.getAnimations().filter(animation=>
+    animation instanceof CSSTransition&&animation.transitionProperty==='visibility')??[]:[];
+  if(!closing.length){setOpenedMemberServer(null);return}
+  let current=true;
+  void Promise.allSettled(closing.map(animation=>animation.finished)).then(()=>{
+   if(current)setOpenedMemberServer(null);
+  });
+  return ()=>{current=false};
+ },[membersShown,serverThread,state.activeServerId,openedMemberServer]);
+ const closeMembers=()=>{
+  setList(false);
+  memberToggle.current?.focus({preventScroll:true});
+ };
  useEffect(()=>{
   if(!serverThread)return;
-  const wide=matchMedia('(min-width:1024px)');
-  const dock=memberSearch.current;
-  const publish=()=>window.dispatchEvent(new CustomEvent('covo-dm-profile-state',{detail:{room:serverThread,shown:compactList||desktopMembers&&wide.matches,dock:desktopMembers&&wide.matches?dock:null}}));
+  const publish=()=>window.dispatchEvent(new CustomEvent('covo-dm-profile-state',{detail:{room:serverThread,shown:membersShown,dock:membersShown&&!memberDrawer?memberSearch.current:null}}));
   const query=(event:Event)=>{if((event as CustomEvent<string>).detail===serverThread)publish()};
   window.addEventListener('covo-dm-profile-query',query);
-  wide.addEventListener('change',publish);
   publish();
-  return ()=>{window.removeEventListener('covo-dm-profile-query',query);wide.removeEventListener('change',publish)};
- },[serverThread,desktopMembers,compactList]);
+  return ()=>window.removeEventListener('covo-dm-profile-query',query);
+ },[serverThread,membersShown,memberDrawer]);
  useLayoutEffect(()=>{
   if(!p)return;
   const node=p.container;
@@ -56,7 +82,11 @@ export function ChatArea({onOpenMobileMenu,state,dispatch,onSelectProfilePopout}
    if(onOpenMobileMenu)onOpenMobileMenu();
    else p.perform({type:'SELECT_HOME',subView:'friends'});
   };
-  const toggle=()=>{if(onOpenMobileMenu||window.innerWidth<1024)setList(x=>!x);else dispatch({type:'TOGGLE_MEMBER_LIST'})};
+  const toggle=(event:Event)=>{
+   const trigger=event.composedPath()[0];
+   memberToggle.current=trigger instanceof HTMLElement?trigger:null;
+   if(memberDrawer)setList(x=>!x);else dispatch({type:'TOGGLE_MEMBER_LIST'});
+  };
   const profile=(event:Event)=>{
    const {uid,rect}=(event as CustomEvent<{uid:string;rect:DOMRect}>).detail;
    if(state.users[uid])onSelectProfilePopout(uid,rect);
@@ -65,7 +95,7 @@ export function ChatArea({onOpenMobileMenu,state,dispatch,onSelectProfilePopout}
   node.addEventListener('covo-members',toggle);
   node.addEventListener('covo-back',back);
   return ()=>{node.removeEventListener('covo-thread-profile',profile);node.removeEventListener('covo-members',toggle);node.removeEventListener('covo-back',back)};
- },[p,onOpenMobileMenu,dispatch,onSelectProfilePopout,state.users]);
+ },[p,onOpenMobileMenu,dispatch,onSelectProfilePopout,state.users,memberDrawer]);
  const loading=useSyncExternalStore(useCallback((notify:()=>void)=>{
   if(!p?.room)return ()=>{};
   const o=new MutationObserver(notify);
@@ -89,17 +119,23 @@ export function ChatArea({onOpenMobileMenu,state,dispatch,onSelectProfilePopout}
  const peer=dmProfile&&state.users[dmProfile.userId];
  return p?.room?<>{loading?<ChatLoading bubbles={state.appSettings.bubbleMessageMode} compact={state.appSettings.compactMessageMode}/>:<slot name="thread"/>}
  {dmProfile&&peer&&p&&<DmProfile key={dmProfile.id} user={peer} state={state} dispatch={dispatch} container={p.container} room={dmProfile.id}/> }
- {state.activeNav==='server'&&p.data.guilds.some(g=>g.room===p.room&&g.selected)&&(compactList||(!onOpenMobileMenu&&state.showMemberList))&&<>
-  {compactList&&<button aria-label="メンバー一覧を閉じる" className="absolute inset-0 z-10 bg-black/30" onClick={()=>setList(false)}/>}
-  {compactList?<MemberList state={state} compactOpen onSelectUser={onSelectProfilePopout}
-   onContextMenuUser={(targetId,x,y)=>dispatch({type:'SET_CONTEXT_MENU',menu:{x,y,kind:'user',targetId}})}/>:
-   <div className="covo-server-members-pane relative hidden min-h-0 shrink-0 flex-col lg:flex" style={{width:memberWidth}}>
-    <div ref={memberSearch} className="covo-dm-search-dock covo-channel-head"/>
-    <div {...memberResize} aria-label="メンバー一覧の幅" className="covo-right-pane-resizer"/>
-    {loading?<aside className="covo-member-list border-l px-2 py-4"><LoadingRows label="メンバーを読み込んでいます" count={4}/></aside>:
-     <MemberList state={state} width={memberWidth} onSelectUser={onSelectProfilePopout}
-      onContextMenuUser={(targetId,x,y)=>dispatch({type:'SET_CONTEXT_MENU',menu:{x,y,kind:'user',targetId}})}/>}
-   </div>}
+ {serverThread&&<>
+  {memberDrawer&&membersShown&&<button type="button" aria-label="メンバー一覧を閉じる" className="covo-member-drawer-scrim" onClick={closeMembers}/>}
+  <div ref={memberTrack} className="covo-server-members-track" data-open={membersShown||undefined} data-drawer={memberDrawer||undefined}
+   data-resizing={memberResize['data-dragging']} aria-hidden={!membersShown} inert={!membersShown}
+   style={memberDrawer?undefined:{'--covo-member-width':memberWidth+'px'} as CSSProperties}
+   onKeyDown={event=>{if(memberDrawer&&event.key==='Escape'){event.stopPropagation();closeMembers()}}}>
+   <div className="covo-server-members-pane">
+    {!memberDrawer&&<>
+     <div ref={memberSearch} className="covo-dm-search-dock covo-channel-head"/>
+     <div {...memberResize} aria-label="メンバー一覧の幅" className="covo-right-pane-resizer"/>
+    </>}
+    {(membersShown||openedMemberServer===state.activeServerId)&&(loading?
+     <aside className="covo-member-list border-l px-2 py-4"><LoadingRows label="メンバーを読み込んでいます" count={4}/></aside>:
+     <MemberList state={state} onSelectUser={onSelectProfilePopout}
+      onContextMenuUser={(targetId,x,y)=>dispatch({type:'SET_CONTEXT_MENU',menu:{x,y,kind:'user',targetId}})}/>)}
+   </div>
+  </div>
  </>}</>:null;
 }
 const remote=new Set(['BLOCK_USER','ADD_SERVER','ADD_FRIEND_REQUEST','ACCEPT_FRIEND','REMOVE_FRIEND_RELATION','OPEN_DM_WITH_USER','SELECT_SERVER','SELECT_CHANNEL']);

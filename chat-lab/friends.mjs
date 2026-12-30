@@ -330,9 +330,10 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    for(;;){
     const checkpoint=[s.after,s.epoch];
     const times=firstPage&&!background?(s.lines??[]).filter(line=>line.posted===undefined).slice(-200).map(line=>line.id):[];
-    const page=await call('pull',{room,...(times.length?{times}:{}),version:2,multi:true,prepareDevices:true,preparePeer:!background,after:s.after,epoch:s.epoch,resume:!background&&roomShown!==room&&firstPage});
+    const page=await call('pull',{room,...(times.length?{times}:{}),version:2,rc:1,multi:true,prepareDevices:true,preparePeer:!background,after:s.after,epoch:s.epoch,resume:!background&&roomShown!==room&&firstPage});
     firstPage=false;
-    s.pins=page.pins??[];s.reactions=page.reactions??[];s.reads=page.reads??[];
+    s.pins=page.pins??[];s.reactions=page.reactions??[];
+    s.reads=page.rc?[{uid,seq:page.rc[0]},{uid:peer.uid,seq:page.rc[1]}]:page.reads??[];
     if(page.times){
      const found=new Map(page.times.map(item=>[item.id,item.posted]));
      const requested=new Set(times);
@@ -920,8 +921,8 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   return open;
  }
  let dm,reader,ackTimer;
- const confirmDmRead=(room,seq)=>{
-  if(home&&Number.isSafeInteger(seq))window.dispatchEvent(new CustomEvent('next-dm-read',{detail:{account:uid,room,seq}}));
+ const confirmDmRead=(room,seq,sibling=false)=>{
+  if(home&&Number.isSafeInteger(seq))window.dispatchEvent(new CustomEvent('next-dm-read',{detail:{account:uid,room,seq,sibling}}));
  };
  async function openSelectedPeer(peer){
   if(home)panel.dataset.dmView='';
@@ -1223,9 +1224,8 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
      if(event?.service){rooms.delete(event);applyService(event.service);continue}
      if(event?.ownRead){
       if(dm&&event.room===current&&dm.room===current)dm.confirmed=Math.max(dm.confirmed??0,event.ownRead);
-      confirmDmRead(event.room,event.ownRead);
+      confirmDmRead(event.room,event.ownRead,true);
       rooms.delete(event);
-      if(home)window.dispatchEvent(new CustomEvent('next-invalid',{detail:[event.room]}));
       continue;
      }
      if(Number.isSafeInteger(event?.dmArrival)&&event.room?.startsWith('dm/')){

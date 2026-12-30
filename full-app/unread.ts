@@ -42,15 +42,20 @@ export function useUnread(uid:string,handle:string,active?:string){
   const pending=new Set<string>();
   // Keep confirmed positions while an inbox request may still have an older snapshot.
   const dmRead=new Map<string,number>();
+  let dmHeads=new Map<string,number|undefined>();
   const visibleDms=(rows:Summary['dms'])=>rows.filter(({room,unreadSeq})=>
    !unreadSeq||unreadSeq>(dmRead.get(room)??0));
   const confirmDm=(e:Event)=>{
-   const {account,room,seq}=(e as CustomEvent<{account:string;room:string;seq:number}>).detail;
+   const {account,room,seq,sibling}=(e as CustomEvent<{account:string;room:string;seq:number;sibling?:boolean}>).detail;
    if(account!==uid||!Number.isSafeInteger(seq)||seq<=(dmRead.get(room)??0))return;
    dmRead.delete(room);
    dmRead.set(room,seq);
    if(dmRead.size>256)dmRead.delete(dmRead.keys().next().value!);
    set(old=>({...old,dms:visibleDms(old.dms)}));
+   const head=dmHeads.get(room);
+   // A receipt covering the inbox's known unread head can clear the badge locally.
+   // A partial read still needs the server's count of what remains.
+   if(sibling&&(opened||selected.current!==room&&(head===undefined||seq<head)))refresh();
   };
   let resume:(()=>void)|undefined;
   function nextPage(){resume?.()}
@@ -82,6 +87,7 @@ export function useUnread(uid:string,handle:string,active?:string){
      const {channels,dms,roles=[]}=first;
      let page=first;
      if(generation!==id||!channels||!dms)return;
+     dmHeads=new Map((dms as Summary['dms']).map(({room,unreadSeq})=>[room,unreadSeq]));
      const totals=[...(dms as Summary['dms']).map(item=>({...item,marker:item.unread,server:undefined,title:undefined})),
       ...(channels as Summary['channels']).map(item=>({...item,marker:item.unreadSeq??item.unread}))];
      const arrivals=previous?totals.flatMap(item=>{

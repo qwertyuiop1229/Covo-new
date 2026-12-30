@@ -58,27 +58,32 @@ for(const engine of [chromium,webkit]){
   await dm.click();
   const summary=page.locator('output');
   await page.waitForFunction(()=>document.querySelector('output').textContent==='[[7],1]');
-  const confirm=(account,seq)=>page.evaluate(([account,seq])=>window.dispatchEvent(
-   new CustomEvent('next-dm-read',{detail:{account,room:'dm/test',seq}})),[account,seq]);
+  const confirm=(account,seq,sibling=false)=>page.evaluate(([account,seq,sibling])=>window.dispatchEvent(
+   new CustomEvent('next-dm-read',{detail:{account,room:'dm/test',seq,sibling}})),[account,seq,sibling]);
   await confirm('other',8);
   assert.equal(await summary.textContent(),'[[7],1]');
   const beforeRead=await page.evaluate(()=>window.summaryRequests);
-  await confirm('test',7);
+  await confirm('test',7,true);
   await page.waitForFunction(()=>document.querySelector('output').textContent==='[[],1]');
+  await page.waitForTimeout(350);
   assert.equal(await page.evaluate(()=>window.summaryRequests),beforeRead);
   await page.evaluate(()=>window.dispatchEvent(new CustomEvent('next-invalid',{detail:['dm/test']})));
   await page.waitForFunction(before=>window.summaryRequests>before,beforeRead);
   assert.equal(await summary.textContent(),'[[],1]');
   await page.evaluate(()=>{
-   window.snapshot={...window.snapshot,dms:[{room:'dm/test',unread:1,unreadSeq:8}]};
+   window.snapshot={...window.snapshot,dms:[{room:'dm/test',unread:2,unreadSeq:9}]};
    window.dispatchEvent(new CustomEvent('next-invalid',{detail:['dm/test']}));
   });
-  await page.waitForFunction(()=>document.querySelector('output').textContent==='[[8],1]');
+  await page.waitForFunction(()=>document.querySelector('output').textContent==='[[9],1]');
+  const beforePartial=await page.evaluate(()=>window.summaryRequests);
+  await confirm('test',8,true);
+  await page.waitForFunction(before=>window.summaryRequests===before+1,beforePartial);
+  assert.equal(await summary.textContent(),'[[9],1]');
   assert.deepEqual(await page.evaluate(()=>actions.at(-1)),{type:'SELECT_HOME',subView:{threadId:'dm/test'}});
   assert.equal(await page.evaluate(()=>window.inboxClosed),true);
   await page.evaluate(()=>window.showDm(0));
   await page.getByText('未読のメッセージはありません').waitFor();
   assert.equal(await dm.count(),0);
-  console.log(engine.name(),'server read-all and DM-only inbox, open, and empty state passed');
+  console.log(engine.name(),'server read-all and DM-only inbox; covered sibling read 1→0 requests, partial read 1 request');
  }finally{await browser.close()}
 }

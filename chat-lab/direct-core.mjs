@@ -321,9 +321,11 @@ export async function dispatch(store,notify,s,p){
      sql("SELECT uid,seq,NULL post FROM dm_seen WHERE room=?1 UNION ALL SELECT NULL,seq,post FROM next_dm_pins WHERE room=?1 ORDER BY seq DESC",room),
     ]);
     const pins=receipts.filter(r=>r.post).map(r=>r.post),reads=receipts.filter(r=>r.uid).map(({uid,seq})=>({uid,seq}));
+    // Position 0 belongs to the caller, position 1 to this room's other member.
+    const readThrough=p.rc===1?[reads.find(r=>r.uid===uid)?.seq??0,reads.find(r=>r.uid===peer)?.seq??0]:undefined;
     const timed=Array.isArray(p.times)&&p.times.length>0&&p.times.length<=200&&p.times.every(id=>typeof id==='string'&&/^[0-9a-f-]{36}$/.test(id));
     const times=timed?await store.dmTimes(s,room,p.times):undefined;
-    return {pins,reads,reactions,times,events:events.filter(e=>e.epoch<=access.epoch),epoch:access.epoch,updates:updates.map(r=>JSON.parse(r.payload)),frozen:access.frozen,
+    return {pins,reads:readThrough?undefined:reads,rc:readThrough?.some(Boolean)?readThrough:undefined,reactions,times,events:events.filter(e=>e.epoch<=access.epoch),epoch:access.epoch,updates:updates.map(r=>JSON.parse(r.payload)),frozen:access.frozen,
      // The two-device renderer implicitly evicts an existing sibling. Let a
      // current replica coordinate every change it cannot represent.
      add:p.version===2&&pending&&!pending.proposal&&(p.multi===true||

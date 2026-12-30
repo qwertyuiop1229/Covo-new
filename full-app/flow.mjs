@@ -927,6 +927,21 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
  await mail.waitForTimeout(2000);assert.equal(requests,before);
  console.log('shell encrypted roundtrip, reload, requests',before,'idle 0',liveTest?count():JSON.stringify(host.metrics()));
  await verifySticker(g,mail,true);
+ if(process.env.COVO_MEMBER_TEST&&liveTest){
+  await click(mail,'フレンド');
+  const messages=['既読位置の確認1','既読位置の確認2'];
+  for(const text of messages){
+   await g.getByLabel('メッセージ',{exact:true}).fill(text);
+   await click(g,'暗号化して送信');
+   await g.getByRole('log').getByText(text,{exact:true}).waitFor();
+  }
+  const receipt=text=>g.locator('article.covo-message').filter({has:g.getByText(text,{exact:true})}).locator('.covo-read-label');
+  assert.equal(await receipt(messages[1]).count(),0);
+  await mail.bringToFront();
+  await open(mail,'dev');
+  for(const text of messages)await receipt(text).waitFor();
+  console.log('Latest DM read position marks both recent posts read');
+ }
  if(liveTest&&process.env.COVO_DEVICE_FOCUS_TEST==='1'){
   const extra=await newBrowser(390);
   try{
@@ -2327,12 +2342,33 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  if(process.env.COVO_MEMBER_TEST){
   const toggle=mail.getByLabel('メンバーリストを表示または非表示');
   const members=mail.getByLabel('メンバーリスト',{exact:true}).first();
-  await members.waitFor();await toggle.click();await members.waitFor({state:'hidden'});
-  await toggle.click();await members.waitFor();
+  const track=mail.locator('.covo-server-members-track');
+  const widthTransition=()=>track.evaluate(el=>el.getAnimations().some(a=>a.transitionProperty==='width'));
+  await members.waitFor();
+  await toggle.click();
+  assert.ok(await widthTransition(),'desktop closing animates the width');
+  assert.equal(await track.evaluate(el=>el.inert),true);
+  await members.waitFor({state:'hidden'});
+  await track.locator('.covo-member-list').waitFor({state:'detached'});
+  await toggle.click();
+  assert.ok(await widthTransition(),'desktop opening animates the width');
+  await track.evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
+  await members.waitFor();
   await mail.setViewportSize({width:375,height:800});
   await members.waitFor({state:'hidden'});await toggle.click();await members.waitFor();
+  const pane=track.locator('.covo-server-members-pane');
+  assert.ok(Math.abs((await track.boundingBox()).width-304)<1);
+  assert.ok(await pane.evaluate(el=>el.getAnimations().some(a=>a.transitionProperty==='transform')));
   await mail.getByLabel('メンバー一覧を閉じる').click({position:{x:10,y:100}});
   await members.waitFor({state:'hidden'});
+  await mail.emulateMedia({reducedMotion:'reduce'});
+  await toggle.click();await members.waitFor();
+  assert.equal(await pane.evaluate(el=>getComputedStyle(el).transitionDuration),'0s');
+  await members.getByRole('button').first().focus();
+  await mail.keyboard.press('Escape');
+  await members.waitFor({state:'hidden'});
+  assert.ok(await toggle.evaluate(el=>el===el.getRootNode().activeElement));
+  await mail.emulateMedia({reducedMotion:null});
   await mail.setViewportSize({width:1280,height:800});
   console.log('member list opened and closed');
  }
