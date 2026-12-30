@@ -328,7 +328,13 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
  await ask();await click(g,'sora を承認');
  if(liveTest){
   await mail.locator('body[data-connected=yes]').waitFor({timeout:7000});
-  console.log('friend online via active sockets');
+  const activeFriends=mail.getByRole('complementary',{name:'アクティブなフレンド'});
+  const devCard=activeFriends.getByRole('button',{name:/dev/});
+  const previousViewport=mail.viewportSize();
+  await mail.setViewportSize({width:1500,height:800});
+  await devCard.getByText('オンライン',{exact:true}).waitFor({timeout:7000});
+  await mail.setViewportSize(previousViewport);
+  console.log('friend online via active sockets, shown in the Active Friends panel');
   if(process.env.COVO_PRESENCE_TEST==='1'){
    await mail.evaluate(()=>window.addEventListener('next-signal',event=>{
     if(event.detail.name==='dev'&&event.detail.status)document.body.dataset.friendStatus=event.detail.status;
@@ -337,10 +343,14 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
     if(hidden)Object.defineProperty(document,'hidden',{configurable:true,value:true});else delete document.hidden;
     document.dispatchEvent(new Event('visibilitychange'));
    },hidden);
+   await mail.setViewportSize({width:1500,height:800});
    await visibility(true);
    await mail.locator('body[data-friend-status=offline]').waitFor({timeout:5000});
+   await activeFriends.getByText('現在オンラインのフレンドはいません。').waitFor();
    await visibility(false);
    await mail.locator('body[data-friend-status=online]').waitFor({timeout:5000});
+   await devCard.getByText('オンライン',{exact:true}).waitFor();
+   await mail.setViewportSize(previousViewport);
    console.log('hidden tab immediately disappeared from friend presence and resumed on return');
    const foreground=()=>{
     Object.defineProperty(document,'hasFocus',{configurable:true,value:()=>true});

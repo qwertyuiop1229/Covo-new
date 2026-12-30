@@ -42,7 +42,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({ state, dispatch, onOpe
   const activeFriends = state.friends
     .filter((f) => f.type === 'friend')
     .map((f) => state.users[f.userId])
-    .filter((u) => u && u.activity);
+    .filter((u) => u && u.status !== 'offline');
 
   return (
     <div
@@ -332,6 +332,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({ state, dispatch, onOpe
 
         {/* Active Now Panel */}
         <aside
+          aria-label="アクティブなフレンド"
           className="covo-active-friends w-[340px] shrink-0 p-4 hidden xl:block overflow-y-auto overflow-x-hidden dc-scroll"
           style={{ borderColor: 'var(--dc-border-subtle)' }}
         >
@@ -344,11 +345,8 @@ export const FriendsView: React.FC<FriendsViewProps> = ({ state, dispatch, onOpe
               style={{ borderColor: 'var(--dc-border-subtle)' }}
             >
               <div className="text-sm font-semibold text-[var(--dc-text-primary)]">
-                今は静かなようです…
+                現在オンラインのフレンドはいません。
               </div>
-              <p className="text-xs text-[var(--dc-text-muted)] mt-1">
-                フレンドがゲームや通話に参加するとここに表示されます。
-              </p>
             </div>
           ) : (
             <div className="space-y-3">
@@ -375,7 +373,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({ state, dispatch, onOpe
                         {friend.displayName}
                       </div>
                       <div className="text-xs text-[var(--dc-text-secondary)] truncate">
-                        {friend.activity?.name}
+                        {friend.activity?.name || getStatusLabelJa(friend.status)}
                       </div>
                     </div>
                   </div>
