@@ -42,7 +42,7 @@ import {attributes,load,useDisplay} from './display';
 type Gap={cursor:string;load():Promise<boolean>;forward():Promise<boolean>};
 type Row={gap?:Gap,actor?:string,id:string,seq:number,readSeq?:number,mine:boolean,name:string,body:string,reply?:string,read:string[],likes:string[],pinned?:boolean,
  posted?:number,pending?:boolean,uploading?:string,open?:(signal?:AbortSignal)=>Promise<Blob>,thumbnail?:(signal?:AbortSignal)=>Promise<Blob>,remove?:()=>Promise<boolean>,pin?:()=>void,batch?:string,album?:Row[],masks?:[string,number][],react?:(bit:number,on:boolean)=>Promise<boolean>};
-type Model={history?:HistorySource,older?:PreviousPage,nameColors?:Record<string,string|undefined>,profiles?:Record<string,Partial<User>|undefined>,loadPins?:PinPageSource,archive?:LegacyHistorySource,backup?:()=>void,retry?:()=>void,decryptFailed?:boolean,recoveryNote?:string,rights?:number,manage?:boolean,epoch?:number,art?:ExpressionScope["call"],title?:string,nav?:(name:string)=>void,uid:string,room:string,direct:boolean,me:string,selfName?:string,peer?:{uid:string;name:string;profile?:Partial<User>},readThrough?:number,rows:Row[],locked:boolean,observer:IntersectionObserver,
+type Model={history?:HistorySource,older?:PreviousPage,nameColors?:Record<string,string|undefined>,profiles?:Record<string,Partial<User>|undefined>,loadPins?:PinPageSource,archive?:LegacyHistorySource,backup?:()=>void,retry?:()=>void,decryptFailed?:boolean,recoveryNote?:string,rights?:number,manage?:boolean,epoch?:number,viewScope?:number,art?:ExpressionScope["call"],title?:string,nav?:(name:string)=>void,uid:string,room:string,direct:boolean,me:string,selfName?:string,peer?:{uid:string;name:string;profile?:Partial<User>},readThrough?:number,rows:Row[],locked:boolean,observer:IntersectionObserver,
  send?:(body:string,files:File[],reply?:string,id?:string,attachmentStatus?:true | ((position:number,total:number)=>void))=>Promise<boolean|'pending'|'attachments-sent'>,waiting:boolean,attachmentWarning?:string,waitingFiles?:{name:string,remove:()=>void}[]};
 function createAutomaticPreviews(){
  const pending=new Set<()=>Promise<void>>();
@@ -358,7 +358,6 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
    const {room,shown,dock}=(event as CustomEvent<{room:string;shown:boolean;dock?:HTMLElement|null}>).detail;
    if(m.room===room){setProfileShown(shown);setSearchDock(dock??null);}
   };
-  if(!m.direct)return;
   window.addEventListener('covo-dm-profile-state',update);
   window.dispatchEvent(new CustomEvent('covo-dm-profile-query',{detail:m.room}));
   return ()=>window.removeEventListener('covo-dm-profile-state',update);
@@ -402,7 +401,8 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
   return ()=>{for(const p of people.values())clearTimeout(p.timer);window.removeEventListener('next-signal',show)};
  },[m.room,m.uid]);
  const [draft,setDraft,draftStorageFailed,beginDraftSend,draftLoading]=useLocalChatDraft(nextChatDraftNamespace,m.uid,m.room,!!m.send&&!m.locked);
- const [reply,answer]=useState<string>(),[busy,setBusy]=useState(false),[notice,warn]=useState('');
+ const [reply,answer]=useState<string>(),[busy,setBusy]=useState(false);
+ const warn=(message:string)=>{if(message)window.dispatchEvent(new CustomEvent('next-system-notice',{detail:{uid:m.uid,message}}));};
  const signalDraftInput=(cancel:boolean)=>window.dispatchEvent(new CustomEvent('next-input',{detail:{room:m.room,uid:m.uid,cancel}}));
  const editDraft=(value:string)=>{
   if(value===draft)return;
@@ -778,11 +778,11 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
    {m.archive&&!m.locked&&<LegacyHistoryView source={m.archive}/>}
    {m.backup&&<button type="button" className="covo-icon" aria-label="履歴のバックアップ" onClick={m.backup}><Archive size={18}/></button>}
    {!m.direct&&!m.send&&<span className="covo-chip">閲覧のみ</span>}
-   {!m.direct&&<button type="button" aria-label="メンバーリストを表示または非表示" className="covo-icon" onClick={e=>e.currentTarget.dispatchEvent(new CustomEvent('covo-members',{bubbles:true,composed:true}))}><Users size={20}/></button>}
    {!m.direct&&<button className="covo-icon" aria-label="メンバー管理" onClick={()=>m.nav?.('メンバー管理')}><Settings2 size={18}/></button>}
    {m.manage&&<button className="covo-icon" aria-label="サーバーの絵文字とスタンプ" onClick={()=>edit("emoji")}><SmilePlus size={18}/></button>}
    {(m.direct||m.loadPins)&&<SecurePins pins={rows.filter(r=>r.pinned).reverse().map(r=>({id:r.id,label:r.name+' · '+r.body}))}
     load={m.loadPins} canJump={id=>byId.has(id)||!!m.history} jump={jump}/>}
+   {!m.direct&&<button type="button" aria-label="メンバーリストを表示または非表示" className="covo-icon" aria-expanded={profileShown} onClick={e=>e.currentTarget.dispatchEvent(new CustomEvent('covo-members',{bubbles:true,composed:true}))}><Users size={20}/></button>}
    {m.direct&&m.peer&&<button type="button" className="covo-icon" aria-label="プロフィール表示を切り替える" aria-expanded={profileShown}
     onClick={event=>event.currentTarget.dispatchEvent(new CustomEvent('covo-dm-profile',{bubbles:true,composed:true,detail:event.currentTarget}))}><Users size={18}/></button>}
    {searchDock?createPortal(<SecureMessageSearch docked history={m.history} messages={rows} messageText={searchText} author={searchAuthor} authorProfile={authorFor} jump={jump}/>,searchDock):
@@ -810,7 +810,6 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
   {m.retry&&<button type="button" className="covo-secondary self-start mx-4 my-2" onClick={m.retry}>もう一度確認</button>}
   {attachmentError&&(m.direct?<p role="alert" className="px-4 py-2 text-sm">{attachmentError}</p>:
    <div className="covo-feedback mx-4 sm:mx-6"><p role="alert">{attachmentError}</p></div>)}
-  {notice&&<p role="status">{notice}</p>}
   {m.send&&firstFailed&&<div className="covo-feedback mx-4 sm:mx-6">
    <p role="status">送信できませんでした。接続と送信状況を確認してください。</p>
    <p className="truncate">{firstFailed.stamp?'スタンプ':firstFailed.body}</p>
@@ -878,7 +877,7 @@ export function renderThread(log:HTMLElement,m:Model){
  existing.viewport=()=>shadow.querySelector('[role="log"]');
  existing.renderThread=model=>{
   latest=model;
-  if(styled)root.render(<Thread key={JSON.stringify([model.uid,model.room,model.epoch])} m={{...model,nav}} painted={painted}/>);
+  if(styled)root.render(<Thread key={JSON.stringify([model.uid,model.room,model.direct?model.epoch:model.viewScope])} m={{...model,nav}} painted={painted}/>);
  };
  existing.renderThread(m);
 }

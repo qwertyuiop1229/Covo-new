@@ -751,7 +751,18 @@ export default {
       try{await syncAdmission(env.DIRECT,env.NEXT_AUTH_ADMIN,pending)}
       catch(error){if(error.message!=='offline')throw error;admissionSyncPending=true}
      };
-     const work=moderate(env.DIRECT,actor,p,flags,sync).then(async result=>{
+     const readOperations=p.cmd==='operations'&&p.data?.op==='read';
+     const deferSync=async pending=>{
+      let timeout;
+      const task=sync(pending).catch(()=>{admissionSyncPending=true});
+      ctx.waitUntil(task);
+      // Keep the settings readable even if the separate intake service stalls.
+      await Promise.race([task,new Promise(resolve=>{
+       timeout=setTimeout(()=>{admissionSyncPending=true;resolve()},1200);
+      })]);
+      clearTimeout(timeout);
+     };
+     const work=moderate(env.DIRECT,actor,p,flags,readOperations?deferSync:sync).then(async result=>{
       if(p.cmd==='operations'&&p.data?.op==='save'){
        const serviceUpdate=await config(env.DIRECT);
        ctx.waitUntil(signals.fetch('https://signals.internal/',{method:'POST',body:JSON.stringify({serviceUpdate})}));

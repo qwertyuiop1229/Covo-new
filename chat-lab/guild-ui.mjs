@@ -5,7 +5,7 @@ const notices={membership:'参加状況や権限が変わりました。最新�
 export function guildUI({secondary,profiles,local,leave,uid,client,call,keys,agreement,sign,live,run,action,form,header,list,chat,hint,back,navigate,connection}){
  let room=null,active=false,draft='',share;
  let displayNames=new Map(),nameColors={},serverProfiles={},renderedRoom,renderedRevision;
- const channel=channelUI({secondary,profiles:()=>Object.fromEntries(Object.entries({...profiles?.(),...serverProfiles}).map(([id,p])=>[id,p.value])),nickname:actor=>displayNames.get(actor),nameColors:()=>nameColors,local,leave,client,call,keys,agreement,sign,live,run,chat,hint,form,action});
+ const channel=channelUI({secondary,notify:message=>{if(chat.parentElement.renderThread)window.dispatchEvent(new CustomEvent('next-system-notice',{detail:{uid,message}}));else hint.textContent=message;},profiles:()=>Object.fromEntries(Object.entries({...profiles?.(),...serverProfiles}).map(([id,p])=>[id,p.value])),nickname:actor=>displayNames.get(actor),nameColors:()=>nameColors,local,leave,client,call,keys,agreement,sign,live,run,chat,hint,form,action});
  let talking=false,selected=null,overviewGeneration=0,roleCatalog;
  const overviews=new Map();
  function invalidateOverview(){overviews.clear();overviewGeneration++}

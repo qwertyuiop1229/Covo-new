@@ -150,8 +150,10 @@ export function DmProfile({user,state,dispatch,container,room}:Controls & {conta
  const shown=wide?desktop:mobile;
  const friend=state.friends.some(item=>item.userId===user.id&&item.type==='friend');
  const {details}=useProfileDetails(state,user.id,shown&&friend);
- const servers=state.servers.filter(server=>details?.servers.includes(server.id)).length;
- const friends=state.friends.filter(item=>item.type==='friend'&&details?.friends.includes(item.userId)).length;
+ const sharedServers=state.servers.filter(server=>details?.servers.includes(server.id));
+ const sharedFriends=state.friends.filter(item=>item.type==='friend'&&details?.friends.includes(item.userId));
+ const servers=sharedServers.length;
+ const friends=sharedFriends.length;
  const related=servers?'servers':friends?'friends':undefined;
  const trigger=useRef<HTMLButtonElement>(null);
  const closeButton=useRef<HTMLButtonElement>(null);
@@ -202,7 +204,13 @@ export function DmProfile({user,state,dispatch,container,room}:Controls & {conta
       <Identity user={user}/>
       <div className="covo-profile-sidebar-content">
        {related&&<button type="button" className="covo-profile-related" onClick={()=>{if(!wide)close();showProfile(dispatch,user.id,related)}}>
-        {servers?<><ServerIcon size={17}/>共通のサーバーが{servers}つあります</>:<><UserRound size={17}/>共通のフレンドが{friends}人います</>}
+        <span className="covo-profile-related-icons" aria-hidden="true">
+         {servers?sharedServers.slice(0,3).map(server=><span key={server.id} className="covo-profile-related-icon" style={{backgroundColor:server.accentColor}}>
+          {server.iconUrl?<img src={server.iconUrl} alt="" referrerPolicy="no-referrer"/>:<ServerIcon size={11}/>}
+         </span>):sharedFriends.slice(0,3).map(friend=>state.users[friend.userId]?
+          <AvatarWithStatus key={friend.userId} user={state.users[friend.userId]} size={18} showStatus={false}/>:<UserRound key={friend.userId} size={17}/>)}
+        </span>
+        {servers?'共通のサーバーが'+servers+'つあります':'共通のフレンドが'+friends+'人います'}
        </button>}
        {user.joinedAt&&<dl className="covo-profile-dates"><dt>Covo参加日</dt><dd>{user.joinedAt}</dd></dl>}
        {user.bio&&<p className="covo-profile-about">{user.bio}</p>}

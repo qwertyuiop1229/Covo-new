@@ -10,7 +10,7 @@ import {ForumView} from './forum';
 import {ChatDraftRoomsProvider} from '../src/components/ChatDraftRooms';
 import {nextAction} from './actions';
 import {PushOffer} from './push-offer';
-import {useState} from 'react';
+import {useEffect,useState} from 'react';
 import type {User} from '../src/types/covo';
 import {DmProfile,FullProfile,ProfileMenu} from './profile';
 import {useRightPaneWidth} from './right-pane-width';
@@ -28,12 +28,26 @@ export function directory(...args:[HTMLElement,string,Props['perform'],HTMLEleme
 }
 export function ChatArea({onOpenMobileMenu,state,dispatch,onSelectProfilePopout}:{onOpenMobileMenu?:()=>void,state:Parameters<typeof MemberList>[0]['state'],dispatch:(a:CovoAction)=>void,onSelectProfilePopout:(uid:string,rect:DOMRect)=>void}){
  const [compactList,setList]=useState(false);
+ const memberSearch=useRef<HTMLDivElement>(null);
  const {width:memberWidth,separator:memberResize}=useRightPaneWidth('covo-member-width',240,184,380);
  const settings=state.activeModal?.type==='server_settings'?state.activeModal:undefined;
  const target=state.servers.find(server=>server.id===settings?.serverId);
 
  useLayoutEffect(()=>{setList(false)},[state.activeChannelId,state.activeServerId]);
  const p=useContext(Session);
+ const serverThread=state.activeNav==='server'?p?.data.guilds.find(g=>g.room===p.room)?.selected:undefined;
+ const desktopMembers=!!serverThread&&!compactList&&!onOpenMobileMenu&&state.showMemberList;
+ useEffect(()=>{
+  if(!serverThread)return;
+  const wide=matchMedia('(min-width:1024px)');
+  const dock=memberSearch.current;
+  const publish=()=>window.dispatchEvent(new CustomEvent('covo-dm-profile-state',{detail:{room:serverThread,shown:compactList||desktopMembers&&wide.matches,dock:desktopMembers&&wide.matches?dock:null}}));
+  const query=(event:Event)=>{if((event as CustomEvent<string>).detail===serverThread)publish()};
+  window.addEventListener('covo-dm-profile-query',query);
+  wide.addEventListener('change',publish);
+  publish();
+  return ()=>{window.removeEventListener('covo-dm-profile-query',query);wide.removeEventListener('change',publish)};
+ },[serverThread,desktopMembers,compactList]);
  useLayoutEffect(()=>{
   if(!p)return;
   const node=p.container;
@@ -77,13 +91,15 @@ export function ChatArea({onOpenMobileMenu,state,dispatch,onSelectProfilePopout}
  {dmProfile&&peer&&p&&<DmProfile key={dmProfile.id} user={peer} state={state} dispatch={dispatch} container={p.container} room={dmProfile.id}/> }
  {state.activeNav==='server'&&p.data.guilds.some(g=>g.room===p.room&&g.selected)&&(compactList||(!onOpenMobileMenu&&state.showMemberList))&&<>
   {compactList&&<button aria-label="メンバー一覧を閉じる" className="absolute inset-0 z-10 bg-black/30" onClick={()=>setList(false)}/>}
-  {!compactList&&<div className="relative z-10 hidden lg:block w-0">
-   <div {...memberResize} aria-label="メンバー一覧の幅" className="covo-right-pane-resizer"/>
-  </div>}
-  {loading&&!compactList?<aside style={{width:memberWidth}} className="covo-member-list w-60 shrink-0 border-l hidden lg:block px-2 py-4">
-   <LoadingRows label="メンバーを読み込んでいます" count={4}/>
-  </aside>:<MemberList state={state} width={compactList?undefined:memberWidth} compactOpen={compactList} onSelectUser={onSelectProfilePopout}
-   onContextMenuUser={(targetId,x,y)=>dispatch({type:'SET_CONTEXT_MENU',menu:{x,y,kind:'user',targetId}})}/>}
+  {compactList?<MemberList state={state} compactOpen onSelectUser={onSelectProfilePopout}
+   onContextMenuUser={(targetId,x,y)=>dispatch({type:'SET_CONTEXT_MENU',menu:{x,y,kind:'user',targetId}})}/>:
+   <div className="covo-server-members-pane relative hidden min-h-0 shrink-0 flex-col lg:flex" style={{width:memberWidth}}>
+    <div ref={memberSearch} className="covo-dm-search-dock covo-channel-head"/>
+    <div {...memberResize} aria-label="メンバー一覧の幅" className="covo-right-pane-resizer"/>
+    {loading?<aside className="covo-member-list border-l px-2 py-4"><LoadingRows label="メンバーを読み込んでいます" count={4}/></aside>:
+     <MemberList state={state} width={memberWidth} onSelectUser={onSelectProfilePopout}
+      onContextMenuUser={(targetId,x,y)=>dispatch({type:'SET_CONTEXT_MENU',menu:{x,y,kind:'user',targetId}})}/>}
+   </div>}
  </>}</>:null;
 }
 const remote=new Set(['BLOCK_USER','ADD_SERVER','ADD_FRIEND_REQUEST','ACCEPT_FRIEND','REMOVE_FRIEND_RELATION','OPEN_DM_WITH_USER','SELECT_SERVER','SELECT_CHANNEL']);

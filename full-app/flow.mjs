@@ -186,6 +186,9 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
  const reviewButton=deviceTools.getByRole('button',{name:'端末の申請を確認',exact:true});
  const [reviewBox,signOutBox]=await Promise.all([reviewButton.boundingBox(),signOutButton.boundingBox()]);
  assert.ok(signOutBox.y-reviewBox.y-reviewBox.height>=8);
+ await reviewButton.click();
+ await deviceTools.locator('[data-device-action-notice]').getByText('確認が必要な端末はありません。',{exact:true}).waitFor();
+ assert.ok((await deviceTools.locator('[data-device-action-notice]').boundingBox()).y<64);
  await deviceTools.getByRole("button",{name:"閉じる",exact:true}).click();
  await dialog.getByRole("button",{name:"プロフィール",exact:true}).click();
  const avatar=dialog.getByRole('button',{name:'プロフィール画像を変更'});
@@ -781,7 +784,7 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   await reviewer.getByText('返信です',{exact:true}).waitFor({timeout:6000});
   await reviewer.locator('[aria-labelledby=platform-reports] select').first().selectOption('reviewing');
   await click(reviewer,'対応状況を保存');
-  await reviewer.getByText('対応状況を更新しました。').waitFor({timeout:7000});
+  await reviewer.getByRole('complementary',{name:'システム通知'}).getByText('対応状況を更新しました。').waitFor({timeout:7000});
   console.log('report via message menu passed');
   await mail.getByRole('log').getByText('返信です',{exact:true}).click({button:'right'});
  }
@@ -1421,8 +1424,45 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  const invite=(await liveTest.db.prepare("SELECT ticket FROM guild_invites").first()).ticket;
  await click(g,'公開サーバーを発見');
  await g.getByPlaceholder(/招待コード/).fill(invite);
- await click(g,'参加する');
- await g.locator('.covo-server-title').waitFor({timeout:6500});
+ if(process.env.COVO_EPOCH_RACE==='1'){
+  await click(mail,'チャンネルに戻る');
+  const editor=mail.getByLabel('グループメッセージ',{exact:true});
+  const retained=await editor.elementHandle();
+  let release,observed;
+  const gate=new Promise(resolve=>{release=resolve});
+  const first=new Promise(resolve=>{observed=resolve});
+  const sent=[];
+  const direct='http://127.0.0.1:8795/direct';
+  const hold=async route=>{
+   const data=route.request().postDataJSON();
+   if(data.op==='channel'&&data.cmd==='publish'){
+    sent.push(data.post);
+    if(sent.length===1){observed();await gate;}
+   }
+   await route.continue();
+  };
+  await mail.route(direct,hold);
+  try{
+   await post(mail,'参加と同時の送信');
+   await Promise.race([first,new Promise((_,reject)=>setTimeout(()=>reject(Error('publish not sent')),7000))]);
+   await click(g,'参加する');
+   await g.locator('.covo-server-title').waitFor({timeout:6500});
+   release();
+   await mail.getByRole('log').getByText('参加と同時の送信',{exact:true}).waitFor();
+   await g.getByRole('log').getByText('参加と同時の送信',{exact:true}).waitFor();
+   assert.equal(sent.length,2);
+   assert.equal(sent[0].id,sent[1].id);
+   assert.ok(sent[1].epoch>sent[0].epoch);
+   assert.equal(await retained.evaluate(el=>el.isConnected),true);
+   const committed=await liveTest.db.prepare('SELECT count(*) n FROM channel_posts WHERE id=?').bind(sent[0].id).first('n');
+   assert.equal(committed,1);
+   console.log('join during publish: one retry, same post id and editor, both clients received the message');
+   await click(mail,'メンバー管理');
+  }finally{release();await mail.unroute(direct,hold);}
+ }else{
+  await click(g,'参加する');
+  await g.locator('.covo-server-title').waitFor({timeout:6500});
+ }
  console.log('discovery join passed');
  await g.locator('.covo-server-title').click();
  await click(g,'サーバーから脱退');
@@ -2499,7 +2539,7 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await g.getByRole('log').waitFor({state:'detached'});
  assert.equal(await g.getByText('サーバーテストA',{exact:true}).count(),0);
  const posts=(await liveTest.db.prepare("SELECT * FROM channel_posts WHERE room LIKE 'srv/%'").all()).results;
- assert.equal(posts.length,(process.env.COVO_SETTINGS_TEST?6:4)+1+(process.env.COVO_ATTACHMENT_CHECK==='1'?7:0)+(process.env.COVO_UPLOAD_RESUME==='1'?3:0)+(process.env.COVO_ROLE_COLOR_TEST==='1'?1:0)+(process.env.COVO_GUILD_HISTORY_TEST==='1'?(process.env.COVO_GUILD_HISTORY_BASELINE==='1'?5:9):0)+(liveTest.mixedLoad?6:0));
+ assert.equal(posts.length,(process.env.COVO_SETTINGS_TEST?6:4)+1+(process.env.COVO_EPOCH_RACE==='1'?1:0)+(process.env.COVO_ATTACHMENT_CHECK==='1'?7:0)+(process.env.COVO_UPLOAD_RESUME==='1'?3:0)+(process.env.COVO_ROLE_COLOR_TEST==='1'?1:0)+(process.env.COVO_GUILD_HISTORY_TEST==='1'?(process.env.COVO_GUILD_HISTORY_BASELINE==='1'?5:9):0)+(liveTest.mixedLoad?6:0));
  assert.doesNotMatch(JSON.stringify(posts),/サーバーテスト|参加前の本文|@sora|の未読確認|のEnter送信|ロール色の確認|再認可の新着/);
  await click(mail,'ダイレクトメッセージ');
  await see(mail,'返信です');
@@ -2896,6 +2936,19 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await click(reviewer,'変更内容を確認');
  await saveOperation();
  await activeLimits.getByText('アプリ全体を停止中').waitFor();
+ const rejectRead=async route=>{
+  if(route.request().postDataJSON()?.cmd==='operations'&&route.request().postDataJSON()?.data?.op==='read')await route.fulfill({status:503});
+  else await route.continue();
+ };
+ const controlRoute='http://127.0.0.1:8795/direct';
+ await reviewer.route(controlRoute,rejectRead);
+ try {
+  await activeLimits.getByRole('button',{name:'更新',exact:true}).click();
+  await operations.getByRole('alert').filter({hasText:/運用設定を読み込めません/}).waitFor();
+  await activeLimits.getByText('アプリ全体を停止中').waitFor();
+ }finally{await reviewer.unroute(controlRoute,rejectRead);}
+ await activeLimits.getByRole('button',{name:'更新',exact:true}).click();
+ await operations.getByRole('alert').waitFor({state:'hidden'});
  assert.equal(await operations.getByLabel('アプリ全体を停止').count(),0);
  assert.equal(await liveTest.paused(),true);
  const until=(await liveTest.db.prepare("SELECT json_extract(config,'$.maintenanceUntil') until FROM next_ops WHERE id=1").first()).until;

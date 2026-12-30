@@ -1,6 +1,6 @@
 import {advanceSplash} from './splash';
 import {notificationAccount,selectedAccount,switchAccount} from './account-slots';
-import {openDeviceDialog} from './device-dialog';
+import {openDeviceDialog,showDeviceActionNotice} from './device-dialog';
 import {retryFinish} from './retry-finish';
 import {deviceLabel,deviceNameLimit,registrationDeviceName,sameDeviceName,suggestedDeviceName} from './device-name';
 import {prepareHistory,rememberHistory} from '../full-app/history-key';
@@ -880,8 +880,13 @@ async function refresh(){
   const row=(await withRequestDeadline(new AbortController().signal,()=>readServer(readDoc(readDb,'secondDevice',u.uid)),8000)).data() as Pair|undefined;
   const p=pending(row);
   if(!p||p.method==='admin'&&!reviewer){
-   const feedback=box.querySelector<HTMLElement>('dialog[open] [data-device-feedback]')??alert;
-   feedback.textContent='確認が必要な端末はありません。';return;
+   const message='確認が必要な端末はありません。';
+   const dialog=box.querySelector<HTMLDialogElement>('dialog[open][data-device-tools]');
+   if(dialog){
+    showDeviceActionNotice(dialog,message);
+    window.dispatchEvent(new CustomEvent('next-system-notice',{detail:{uid:u.uid,message}}));
+   }else alert.textContent=message;
+   return;
   }
   await present(p);
  },true);

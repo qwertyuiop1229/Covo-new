@@ -132,7 +132,7 @@ export function Management({children,canSign}:{children:React.ReactNode,canSign:
  {notice&&<p role="alert">{notice}</p>}
  {!active&&!notice&&<p role="status">{loaded?'利用できる項目はありません。':'運営権限を確認しています…'}</p>}
  <div hidden={active!=='登録申請'} className="space-y-4">{children}</div>
- {active==='通報センター'&&auth.currentUser&&<PlatformReports user={auth.currentUser} canManage={!!rights.manageReports}/>}
+ {active==='通報センター'&&auth.currentUser&&<PlatformReports user={auth.currentUser} canManage={!!rights.manageReports} notify={notify}/>}
  {active==='サービス運用'&&auth.currentUser&&<PlatformOperations user={auth.currentUser} notify={notify}/>}
  {active==='復旧支援'&&auth.currentUser&&<PlatformRecoverySupport user={auth.currentUser}/>}
  {active==='サーバー'&&auth.currentUser&&<ServerList user={auth.currentUser}/>}
@@ -140,5 +140,5 @@ export function Management({children,canSign}:{children:React.ReactNode,canSign:
  {active==='監査ログ'&&auth.currentUser&&<PlatformAudit user={auth.currentUser}/>}
  {active==='アカウント制限'&&<Accounts/>}
  {active==='ストレージ'&&rights.readStorage===true&&auth.currentUser&&<PlatformStorage user={auth.currentUser} categorized/>}
- {active==='診断情報'&&auth.currentUser&&<PlatformDiagnostics user={auth.currentUser} canExport={rights.exportDiagnostics===true} canManage={rights.manageDiagnostics===true} canDelete={rights.manageDiagnostics===true}/>}</section>{user&&<AppNotifications key={user.uid} account={user.uid} systemMessages={messages} clearSystemMessages={clearMessages}/>}</div>
+ {active==='診断情報'&&auth.currentUser&&<PlatformDiagnostics user={auth.currentUser} canExport={rights.exportDiagnostics===true} canManage={rights.manageDiagnostics===true} canDelete={rights.manageDiagnostics===true} notify={notify}/>}</section>{user&&<AppNotifications key={user.uid} account={user.uid} systemMessages={messages} clearSystemMessages={clearMessages}/>}</div>
 }

@@ -1161,15 +1161,19 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   chain=chain.then(()=>navigator.locks.request(scope,async()=>{if(live()){if(clearHint)hint.textContent='';await fn()}})).catch(e=>{
    if(e.message==='channelChanged')return;
    home?.cancelStartup?.();
-   if(servers.active){servers.clear();list.replaceChildren();chat.replaceChildren()}
+   if(servers.active&&(e.message==='membership'||e.message==='access')){servers.clear();list.replaceChildren();chat.replaceChildren()}
    if(e.message==='access'){
     accessDenied=true;servers.exit();delete panel.dataset.dmView;home?.hide();stop();
     admissionCard('chat-access','端末と利用権限の確認が必要です','この端末の登録や利用許可を確認してから再接続してください。');
     guilds=[];dirty=true;list.replaceChildren();chat.replaceChildren();current=roomShown=null;
    }
    console.warn('direct',e.message.slice(0,70));
-   hint.textContent=({limited:'この操作は管理者により制限されています。',changed:'IDが使用中か、承認待ちの申請があります。',membership:'参加状況が変わりました。サーバー一覧を開き直してください。',code:'この会話の復元コードを確認してください。',empty:'この会話には保存された履歴がありません。',name:'半角英数字と _ で3〜24文字にしてください。',taken:'このIDは使用中です。',unknown:'相手のIDを確認してください。',exists:'すでに申請済みか、フレンドになっています。'})[e.message]??'接続と利用許可を確認してください。';
-   if(!['limited','changed','name','taken','unknown','exists','code','empty'].includes(e.message))action(hint,'再接続',refresh);
+   const message=({limited:'この操作は管理者により制限されています。',changed:'IDが使用中か、承認待ちの申請があります。',membership:'参加状況が変わりました。サーバー一覧を開き直してください。',code:'この会話の復元コードを確認してください。',empty:'この会話には保存された履歴がありません。',name:'半角英数字と _ で3〜24文字にしてください。',taken:'このIDは使用中です。',unknown:'相手のIDを確認してください。',exists:'すでに申請済みか、フレンドになっています。'})[e.message]??'接続と利用許可を確認してください。';
+   if(home&&!['membership','access'].includes(e.message))window.dispatchEvent(new CustomEvent('next-system-notice',{detail:{uid,message}}));
+   else {
+    hint.textContent=message;
+    if(!['limited','changed','name','taken','unknown','exists','code','empty'].includes(e.message))action(hint,'再接続',refresh);
+   }
   });return chain;
  }
  function applyService(service){

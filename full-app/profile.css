@@ -35,6 +35,9 @@
   position:relative; z-index:5; display:flex; flex:none; align-items:center; justify-content:flex-end;
   height:3rem; width:var(--covo-profile-layout-width); padding-inline:2px 8px;
 }
+.covo-server-members-pane > .covo-dm-search-dock { width:100%; }
+.covo-server-members-pane > .covo-member-list { flex:1; min-height:0; }
+.covo-server-members-pane > .covo-right-pane-resizer { inset-block-start:3rem; }
 .covo-docked-search {
   position:relative; display:flex; align-items:center; width:100%; min-width:0;
   background:var(--dc-bg-input); border:1px solid var(--dc-border-subtle); border-radius:9px;
@@ -78,7 +81,11 @@
 }
 .covo-profile-sidebar-content { padding:4px 18px 18px; }
 .covo-profile-sidebar-content > * + * { margin-top:16px; }
-.covo-profile-sidebar-content .covo-profile-related { min-height:32px; padding:4px 8px; margin-inline:-8px; border-radius:8px; }
+.covo-profile-sidebar-content .covo-profile-related-icons { display:flex; align-items:center; flex:none; }
+.covo-profile-related-icons > * + * { margin-inline-start:-4px; }
+.covo-profile-related-icon { display:grid; place-items:center; width:18px; height:18px; overflow:hidden; border-radius:6px; color:white; }
+.covo-profile-related-icon img { width:100%; height:100%; object-fit:cover; }
+.covo-profile-related { min-height:32px; padding:4px 8px; margin-inline:-8px; border-radius:8px; }
 .covo-profile-sidebar-content .covo-profile-related:is(:hover,:focus-visible) { background:var(--dc-bg-modifier-hover); }
 .covo-profile-sidebar-content .covo-profile-about { padding-top:12px; border-top:1px solid var(--dc-border-subtle); }
 .covo-profile-dates { display:grid; gap:3px; }

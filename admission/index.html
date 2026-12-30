@@ -106,7 +106,9 @@ nav:not([hidden]){display:flex;gap:6px;margin-top:18px}nav i{height:4px;border-r
 .covo-device-dialog .covo-device-tools-header h2{padding:0;margin:0}
 .covo-device-dialog .covo-device-tools-header .covo-utility-close{position:static;flex:none;min-height:36px;padding:6px 12px;margin:0}
 .covo-device-dialog[data-device-tools] > p{margin:10px 0 14px;line-height:1.55}
-.covo-device-dialog [data-device-feedback]:empty{display:none}
+.covo-device-dialog [data-device-action-notice]{position:fixed;z-index:1;top:calc(env(safe-area-inset-top) + 12px);right:max(12px,env(safe-area-inset-right));width:min(22rem,calc(100vw - 24px));box-sizing:border-box;border:1px solid var(--dc-border-strong);border-radius:12px;background:var(--dc-bg-elevated);color:var(--dc-text-primary);padding:14px;box-shadow:0 6px 24px #0004;animation:device-notice-in .18s ease-out}
+@keyframes device-notice-in{from{opacity:0;transform:translateY(-8px)}}
+@media(prefers-reduced-motion:reduce){.covo-device-dialog [data-device-action-notice]{animation:none}}
 .covo-device-dialog .covo-device-tool-options{margin:0;border:0;background:none}
 .covo-device-dialog .covo-device-tool-options > button{display:block;width:100%;margin:0;min-height:44px}
 .covo-device-dialog .covo-device-tool-options > button + button{margin-block-start:10px}

@@ -18,7 +18,7 @@ export function coverHistory(gaps,start,end){
   ...(hi>end?[[end,hi]]:[]),...(start>lo?[[lo,start]]:[])
  ]);
 }
-export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=()=>({}),local,leave,call:request,client,keys,agreement,sign,live,run,chat,hint,form,action}){
+export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=()=>({}),notify=message=>{hint.textContent=message},local,leave,call:request,client,keys,agreement,sign,live,run,chat,hint,form,action}){
  let state;
  const call=(op,p,...args)=>request(op,op==="channel"?carry(state,p,Date.now()):p,...args);
  const queue=changes(run,()=>state&&live()&&!document.hidden?load(state.room):undefined);
@@ -49,9 +49,20 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
   const s=state;
   if(!s||document.hidden||!live())return;
   if(s.running){s.again=true;return}
+  const epoch=s.epoch;
   void prepareChannel(s,keys,sign,call,()=>state===s&&live()&&!document.hidden,
    reload=>{if(state===s&&live()&&!document.hidden)void run(()=>reload?load(s.room):prepare())})
-   .catch(()=>{if(state===s&&live())hint.textContent='鍵の準備は次に開いたときに再開します。'})
+   .catch(error=>{
+    if(state!==s||!live()||document.hidden||s.epoch!==epoch)return;
+    if(error.message==='changed'){
+     if(s.prepareRefreshEpoch===epoch)return;
+     s.prepareRefreshEpoch=epoch;
+     void run(()=>state===s&&s.epoch===epoch?load(s.room,{catchUp:true}):undefined,false);
+    }else if(error.message!=='membership'&&s.prepareNoticeEpoch!==epoch){
+     s.prepareNoticeEpoch=epoch;
+     notify('鍵の準備を再開できませんでした。');
+    }
+   })
    .finally(()=>{if(s.again){s.again=false;if(state===s)prepare()}});
  }
  function notice(s,c){
@@ -245,8 +256,10 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
   }
   if(result.error){
    if(result.error==='changed'){
-    hint.textContent='メンバーか端末が変わりました。内容を確認してもう一度送信してください。';
-    if(post||edit){s.epoch=null;await load(room);return false}
+    if(post||edit){
+     await load(room,{catchUp:true});
+     return false;
+    }
    }
    close();throw Error('membership');
   }
@@ -270,9 +283,9 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
   if(around&&!result.reset&&!result.contextEnd)return false;
   if(s.since!==result.since||s.epoch!==result.epoch){clearTimeout(s.flush);s.flush=null;clearTimeout(s.tail);s.sent=s.seen=s.nextAck=s.burst=s.typingUntil=0;s.hasOwnCursor=false;s.lastAckDevice=null;s.typists?.clear()}
   if(result.reset||s.epoch!==result.epoch){
-   if(s.epoch!==result.epoch&&s.files?.length){s.files=[];s.draw();hint.textContent="参加状況が変わったため添付を選び直してください。";s.log=null;chat.replaceChildren()}
+   if(s.epoch!==result.epoch&&s.files?.length){s.files=[];await s.checkpoint().catch(()=>{});s.draw();notify("参加状況が変わったため添付を選び直してください。")}
    if(s.panel){s.panel.replaceChildren();s.panel.hidden=true}
-   if(s.reply){
+   if(s.reply&&s.since!==result.since){
     s.reply=null;s.quote?.replaceChildren();s.replyExpired=true;
     if(s.quote)s.quote.textContent='投稿や参加状況が変わりました。もう一度返信元を選んでください。';
    }
@@ -333,7 +346,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
    s.first=cut;s.older=true;
   }
   if(append&&result.more)return load(room,{catchUp});
-  if(!s.log?.isConnected||s.role!==result.role){
+  if(!s.log?.isConnected||(s.role==='reader')!==(result.role==='reader')){
    s.role=result.role;chat.replaceChildren();
    if(!chat.parentElement.renderThread){
     s.panel=document.createElement('section');s.panel.hidden=true;
@@ -391,12 +404,20 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
      }
     }
     if(!body){s.lastFile=null;return}
-    const outgoing=await sealPost(room,s.epoch,s.roster,keys,sign,body,s.lastFile||s.reply,id);
-    if(await load(room,{post:outgoing})===false)throw Error('channelChanged');
+    const epoch=s.epoch,since=s.since,reply=s.lastFile||s.reply;
+    const postId=id??crypto.randomUUID();
+    const linkedAttachment=!!s.lastFile;
+    const publish=async()=>load(room,{post:await sealPost(room,s.epoch,s.roster,keys,sign,body,reply,postId)});
+    if(await publish()===false){
+     if(state===s&&s.lines.some(line=>line.id===postId&&line.mine&&line.valid))return;
+     // Retry only after an explicit conflict and a newly authorized roster.
+     if(linkedAttachment||state!==s||!live()||s.role==='reader'||s.since!==since||s.epoch===epoch||
+      !s.roster.some(member=>member.device===keys.deviceId)||await publish()===false)throw Error('channelChanged');
+    }
     s.lastFile=null;s.reply=null;s.quote.replaceChildren();
    });
    if(s.role!=='reader')await attachmentPicker(s,hint,action);
-  }
+  }else s.role=result.role;
   const panel=chat.parentElement;
   if(panel.renderThread){
    const valid=()=>state===s&&live()&&s.log?.isConnected;
@@ -434,7 +455,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
      })(),
      searching:on=>{if(valid())s.scanning=on}
     }:undefined;
-    panel.renderThread(s.log,{uid:keys.uid,me,selfName:me,profiles:profiles?.(),nameColors:nameColors(),room,title:chat.dataset.channelName,direct:false,readThrough:s.hasOwnCursor?s.sent:undefined,history,older:s.older&&edge?{cursor:edge,load:page([0,edge])}:undefined,manage:!!s.rights,rights:s.rights,epoch,art:async data=>{if(!valid()||epoch!==s.epoch)throw Error("changed");const r=await call("channel",{...data,room,epoch,cmd:"art",client});if(!valid()||epoch!==s.epoch||r.error)throw Error("changed");return r},observer:s.observer,locked:false,
+    panel.renderThread(s.log,{uid:keys.uid,me,selfName:me,profiles:profiles?.(),nameColors:nameColors(),room,viewScope:s.since,title:chat.dataset.channelName,direct:false,readThrough:s.hasOwnCursor?s.sent:undefined,history,older:s.older&&edge?{cursor:edge,load:page([0,edge])}:undefined,manage:!!s.rights,rights:s.rights,epoch,art:async data=>{if(!valid()||epoch!==s.epoch)throw Error("changed");const r=await call("channel",{...data,room,epoch,cmd:"art",client});if(!valid()||epoch!==s.epoch||r.error)throw Error("changed");return r},observer:s.observer,locked:false,
      loadPins:async before=>{
       let result;
       // Share the operation queue with pin/unpin so the list never reads ahead of a local edit.

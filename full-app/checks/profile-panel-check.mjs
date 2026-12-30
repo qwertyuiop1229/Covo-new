@@ -20,7 +20,7 @@ const {outputFiles}=await build({bundle:true,write:false,jsx:'automatic',define:
  const photo=${JSON.stringify('data:image/png;base64,'+readFileSync(new URL('../../public/favicon-48x48.png',import.meta.url)).toString('base64'))};
  const user={avatarUrl:photo,bannerUrl:photo,id:'peer',displayName:'海野',username:'umino',status:'offline',lastOnlineAt:1735689600,joinedAt:'2025年1月1日',avatarColor:'#365567',bannerColor:'#567887',bio:'自己紹介'};
  const state={currentUserId:'qa',users:{peer:user,friend:{...user,id:'friend',displayName:'共通の友人',avatarUrl:undefined,bannerUrl:undefined}},friends:[{userId:'peer',type:'friend'},{userId:'friend',type:'friend'}],
-  activeNav:'dm',servers:[{id:'srv/team',name:'サーバーA',memberIds:['qa'],accentColor:'#246',shortName:'A'}]};
+  activeNav:'dm',servers:[{id:'srv/team',name:'サーバーA',iconUrl:photo,memberIds:['qa'],accentColor:'#246',shortName:'A'}]};
  window.actions=[];window.queries=[];
  const mode=new URL(location.href).searchParams.get('related');
  let stored={body:'',revision:0};
@@ -129,7 +129,7 @@ for(const engine of [chromium,webkit]){
     colors.add(await card.evaluate(el=>getComputedStyle(el).backgroundColor));
    }
    assert.equal(colors.size,4);
-   await pane.getByRole('button',{name:'共通のサーバーが1つあります'}).waitFor();
+   await pane.getByRole('button',{name:'共通のサーバーが1つあります'}).locator('img').waitFor();
    assert.deepEqual(await page.evaluate(()=>window.queries.map(([op])=>op)),['profileDetails']);
    if(width>=1120){
     const search=page.getByRole('textbox',{name:'メッセージ本文を検索'});

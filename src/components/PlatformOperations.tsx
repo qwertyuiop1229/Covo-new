@@ -38,13 +38,18 @@ export function PlatformOperations({ user, notify }: { user: User; notify?: (mes
     const controller = new AbortController();
     void requestPlatform<ServiceOperations>(user, 'operations', controller.signal, { op: 'read' }).then((state) => {
       if (controller.signal.aborted) return;
+      setError('');
       setCurrent(state);
       setDraft(state);
       editMaintenance(false);
       setTimed(!!state.maintenanceUntil&&Object.values(state.maintenance).some(Boolean));
       setLoading(false);
-    }).catch(() => {
+    }).catch((failure) => {
       if (controller.signal.aborted) return;
+      if(failure instanceof PlatformControlError&&[401,403].includes(failure.status)){
+        setCurrent(undefined);
+        setDraft(undefined);
+      }
       setError('運用設定を読み込めませんでした。権限と接続を確認してください。');
       setLoading(false);
     });
@@ -64,8 +69,6 @@ export function PlatformOperations({ user, notify }: { user: User; notify?: (mes
   function reload() {
     setError('');
     setNotice('');
-    setCurrent(undefined);
-    setDraft(undefined);
     setPending(undefined);
     setLoading(true);
     setRefresh((value) => value + 1);
@@ -73,7 +76,7 @@ export function PlatformOperations({ user, notify }: { user: User; notify?: (mes
 
   function preview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!draft || !current || pending || busy) return;
+    if (!draft || !current || pending || busy || loading) return;
     const data = new FormData(event.currentTarget);
     const testers = String(data.get('testers') ?? '').trim().split(/\s+/).filter(Boolean);
     if (testers.length > 64 || testers.join(',').length > 3000 || new Set(testers).size !== testers.length || testers.some((uid) => !/^[A-Za-z0-9_-]{1,128}$/.test(uid))) {
@@ -175,15 +178,15 @@ export function PlatformOperations({ user, notify }: { user: User; notify?: (mes
     {!loading && !draft && <button type="button" className="covo-secondary min-h-11" onClick={reload}>再読み込み</button>}
     {current && <section className="space-y-2 rounded-xl border border-[var(--dc-border-subtle)] p-3" aria-label="施行中の制限">
       <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">施行中の制限</h3>
-        <button type="button" className="covo-secondary" onClick={reload} disabled={busy||!!pending}>更新</button></div>
+        <button type="button" className="covo-secondary" onClick={reload} disabled={loading||busy||!!pending}>更新</button></div>
       {current.admissionSyncPending&&<p className="text-sm text-[var(--dc-text-secondary)]">新規申請の受付は同期待ちです。</p>}
       {active ? <>
         <ul className="flex flex-wrap gap-2">{Object.entries(maintenanceLabels).filter(([key]) => current.maintenance[key as keyof ServiceOperations['maintenance']]).map(([key,label]) => <li key={key} className="covo-chip">{label}を停止中</li>)}</ul>
         <p className="text-sm">{maintenanceAudienceLabels[current.maintenanceAudience ?? 'all']}</p>
         <p className="text-sm">{current.maintenanceUntil ? '解除予定 '+new Date(current.maintenanceUntil).toLocaleString('ja-JP') : '手動で解除するまで有効'}</p>
         {!editingMaintenance && <div className="flex flex-wrap justify-end gap-2">
-          <button type="button" className="covo-secondary min-h-11" disabled={busy||!!pending} onClick={() => editMaintenance(true)}>施行内容を変更</button>
-          <button type="button" className="covo-secondary min-h-11" disabled={busy||!!pending} onClick={() => setPending({id:crypto.randomUUID(),intent:'release',data:{...current,maintenance:{all:false,registration:false,send:false,attachment:false,serverCreate:false},maintenanceUntil:null}})}>制限を解除</button>
+          <button type="button" className="covo-secondary min-h-11" disabled={loading||busy||!!pending} onClick={() => editMaintenance(true)}>施行内容を変更</button>
+          <button type="button" className="covo-secondary min-h-11" disabled={loading||busy||!!pending} onClick={() => setPending({id:crypto.randomUUID(),intent:'release',data:{...current,maintenance:{all:false,registration:false,send:false,attachment:false,serverCreate:false},maintenanceUntil:null}})}>制限を解除</button>
         </div>}
       </> : <p className="text-sm text-[var(--dc-text-secondary)]">施行中のメンテナンス制限はありません。</p>}
       {Object.values(current.rollout).some(value=>value!=='all') && <ul className="space-y-1 text-sm">
@@ -194,7 +197,7 @@ export function PlatformOperations({ user, notify }: { user: User; notify?: (mes
       </ul>}
     </section>}
     {draft && current && <form onChange={() => { setNotice(''); setError(''); }} key={current.revision} onSubmit={preview} className="space-y-5">
-      {(!active || editingMaintenance) && <fieldset disabled={busy || !!pending} className="space-y-2">
+      {(!active || editingMaintenance) && <fieldset disabled={loading || busy || !!pending} className="space-y-2">
         <legend className="mb-1 font-semibold">メンテナンス</legend>
         {Object.entries(maintenanceLabels).map(([key, label]) => {
           const feature = key as keyof ServiceOperations['maintenance'];
@@ -215,7 +218,7 @@ export function PlatformOperations({ user, notify }: { user: User; notify?: (mes
           </label>}
         </div>}
       </fieldset>}
-      <fieldset disabled={busy || !!pending} className="space-y-3">
+      <fieldset disabled={loading || busy || !!pending} className="space-y-3">
         <legend className="mb-1 font-semibold">機能の公開範囲</legend>
         <div className="grid gap-2 sm:grid-cols-2">
           {Object.entries(rolloutLabels).map(([key, label]) => {
@@ -236,7 +239,7 @@ export function PlatformOperations({ user, notify }: { user: User; notify?: (mes
         </label>
         {current.serverNow!==undefined&&<p className="text-sm text-[var(--dc-text-secondary)]">メンテナンスと機能の公開範囲で「リスト内」「リスト外」を選ぶと、この一覧を使います。</p>}
       </fieldset>
-      <fieldset disabled={busy || !!pending} className="space-y-3">
+      <fieldset disabled={loading || busy || !!pending} className="space-y-3">
         <legend className="mb-1 font-semibold">お知らせ</legend>
         <label className="flex min-h-11 items-center gap-2 text-sm">
           <input type="checkbox" checked={!!draft.notice} onChange={(event) => setDraft({
@@ -255,7 +258,7 @@ export function PlatformOperations({ user, notify }: { user: User; notify?: (mes
           </div>
         </>}
       </fieldset>
-      <button type="submit" className="covo-secondary min-h-11" disabled={busy || !!pending}>変更内容を確認</button>
+      <button type="submit" className="covo-secondary min-h-11" disabled={loading || busy || !!pending}>変更内容を確認</button>
     </form>}
     {pending && <form onSubmit={(event) => void save(event)} className="space-y-3 rounded-xl border border-[var(--dc-border-subtle)] p-3">
       <h3 ref={review} tabIndex={-1} className="font-semibold">運用設定の変更を確認</h3>

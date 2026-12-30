@@ -38,13 +38,14 @@ function readFilters(element: HTMLFormElement) {
     .filter(([, value]) => value)) as DiagnosticFilters;
 }
 
-export function PlatformDiagnostics({ user, canExport, canManage, canDelete=false }: { user: User; canExport: boolean; canManage: boolean; canDelete?:boolean }) {
+export function PlatformDiagnostics({ user, canExport, canManage, canDelete=false, notify }: { user: User; canExport: boolean; canManage: boolean; canDelete?:boolean; notify?: (message:string)=>void }) {
   const [query, setQuery] = useState<Query>({ filters: {} });
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [clock, setClock] = useState(0);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState('');
   const [notice, setNotice] = useState('');
+  const report=(message:string)=>{if(notify)notify(message);else setNotice(message);};
   const [denied, setDenied] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [confirmDelete,setConfirmDelete]=useState<string>();
@@ -147,7 +148,7 @@ export function PlatformDiagnostics({ user, canExport, canManage, canDelete=fals
             ?navigator.clipboard.write([new ClipboardItem({'text/plain':prepared.then(text=>new Blob([text],{type:'text/plain'}))})])
             :prepared.then(text=>navigator.clipboard.writeText(text));
           await Promise.all([prepared,clipboard]);
-          setNotice('診断情報をコピーしました。');return;
+          report('診断情報をコピーしました。');return;
         }
         const text=await prepared;
         const file = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
@@ -159,13 +160,13 @@ export function PlatformDiagnostics({ user, canExport, canManage, canDelete=fals
         link.click();
         link.remove();
         window.setTimeout(() => URL.revokeObjectURL(file), 30_000);
-        setNotice('診断レポートを出力しました。');
+        report('診断レポートを出力しました。');
       } else {
         await withDiagnosticDeadline(controller.signal, (signal) =>
           requestPlatform<void>(user, 'diagnostics', signal, action));
         if (controller.signal.aborted) return;
         navigate({ ...query });
-        setNotice(action.op==='delete'?'確認済みとして削除しました。':'対応状況を更新しました。');
+        report(action.op==='delete'?'確認済みとして削除しました。':'対応状況を更新しました。');
       }
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -179,12 +180,12 @@ export function PlatformDiagnostics({ user, canExport, canManage, canDelete=fals
         }
         if (action.op !== 'export' && [404, 409].includes(error.status)) {
           navigate({ ...query });
-          setNotice('診断の期限が切れたか、別の運営者が対応状況を変更しました。');
+          report('診断の期限が切れたか、別の運営者が対応状況を変更しました。');
           return;
         }
       }
       if(error instanceof Error&&error.message==='empty-diagnostics'){
-        setNotice('出力できる診断がありません。');return;
+        report('出力できる診断がありません。');return;
       }
       setFailure(action.op === 'status' ? '変更結果を確認できません。「更新」で対応状況を確認してください。'
         : '診断の操作を完了できませんでした。接続を確認してお試しください。');

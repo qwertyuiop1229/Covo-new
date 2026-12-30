@@ -449,13 +449,15 @@ for(const engine of [chromium,webkit]){
     await received.click({button:'right'});
     await page.getByLabel('メッセージの操作',{exact:true}).waitFor();
    };
+   await page.evaluate(()=>window.addEventListener('next-system-notice',event=>{window.latestNotice=event.detail}));
    await openMenu();
    await page.getByRole('button',{name:'👍 でリアクション'}).click();
    const reaction=page.getByRole('button',{name:'👍 1件'});
    await reaction.waitFor();
    await page.evaluate(()=>window.finishReaction(false));
    await reaction.waitFor({state:'hidden'});
-   await page.getByText('リアクションを更新できませんでした。').waitFor();
+   await page.waitForFunction(message=>window.latestNotice?.uid==='qa'&&window.latestNotice?.message===message,'リアクションを更新できませんでした。');
+   assert.equal(await page.getByText('リアクションを更新できませんでした。').count(),0);
    await openMenu();
    const recall=page.getByRole('button',{name:'送信を取り消す',exact:true});
    await recall.first().waitFor();
@@ -469,7 +471,8 @@ for(const engine of [chromium,webkit]){
    await received.waitFor({state:'hidden'});
    await page.evaluate(()=>window.finishRecall(false));
    await received.waitFor();
-   await page.getByText('送信を取り消せませんでした。').waitFor();
+   await page.waitForFunction(message=>window.latestNotice?.uid==='qa'&&window.latestNotice?.message===message,'送信を取り消せませんでした。');
+   assert.equal(await page.getByText('送信を取り消せませんでした。').count(),0);
    if(engine===chromium){
     const rect=await received.boundingBox();
     await received.dispatchEvent('pointerdown',{composed:true,bubbles:true,isPrimary:true,pointerType:'touch',clientX:rect.x+rect.width/2,clientY:rect.y+rect.height/2});

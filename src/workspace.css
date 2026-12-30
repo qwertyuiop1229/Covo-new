@@ -6,6 +6,7 @@
 .covo-settings-nav-inner { display:grid; grid-template-columns:minmax(0,1fr); gap:19px; }
 .covo-settings-nav-inner section > ul { display:grid; gap:4px; }
 .covo-search-result { display:flex; align-items:flex-start; gap:9px; }
+@media (min-width:1024px) { .covo-thread-surface .covo-chat-header:has([aria-label="メンバーリストを表示または非表示"][aria-expanded="true"]) { padding-inline-end:4px; } }
 @media (min-width:1120px) { .covo-thread-surface .covo-chat-header:has([aria-label="プロフィール表示を切り替える"][aria-expanded="true"]) { padding-inline-end:4px; } }
 @media (max-width:47.999rem) {
   .covo-settings-content .covo-settings-appearance-title { position:absolute; inline-size:1px; block-size:1px; overflow:hidden; clip-path:inset(50%); }
