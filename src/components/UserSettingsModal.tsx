@@ -237,7 +237,7 @@ function WindowsNoticeSettings({uid}:{uid:string}){
   const [prefs,setPrefs]=useState(()=>{
     let saved:Record<string,unknown>={};
     try{saved=JSON.parse(localStorage.getItem(key)??'{}')??{}}catch{}
-    return {dm:saved.dm!==false,group:saved.group!==false,notifyOther:saved.notifyOther===true,
+    return {dm:saved.dm!==false,group:saved.group!==false,notifyOther:saved.notifyOther===true,newTab:saved.newTab!==false,
       preview:saved.preview==='hidden'||saved.preview==='sender'?saved.preview:'detail'};
   });
   const [failed,setFailed]=useState(false);
@@ -255,6 +255,7 @@ function WindowsNoticeSettings({uid}:{uid:string}){
     <SettingsSwitchRow label="ダイレクトメッセージ" description="個人宛の新着をお知らせします。" checked={prefs.dm} onChange={dm=>update({dm})}/>
     <SettingsSwitchRow label="サーバー" description="ミュート中のサーバーやチャンネルは除きます。" checked={prefs.group} onChange={group=>update({group})}/>
     <SettingsSwitchRow label="操作中も別の会話を通知" description="オフの場合、Covo の操作中はアプリ内だけでお知らせします。" checked={prefs.notifyOther} onChange={notifyOther=>update({notifyOther})}/>
+    <SettingsSwitchRow label="通知を新しいタブで開く" description="すでに開いている会話はそのタブに移動します。オフの場合、未表示の会話は現在のタブで開きます。" checked={prefs.newTab} onChange={newTab=>update({newTab})}/>
     <label className="grid gap-2 text-sm">通知に表示する内容
       <select className="covo-input w-full" value={prefs.preview} onChange={e=>update({preview:e.target.value})}>
         <option value="detail">詳細（送信者・会話名・本文）</option>

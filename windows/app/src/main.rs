@@ -46,6 +46,10 @@ fn desktop_window(window: WebviewWindow, action: String) -> Result<bool, String>
             }
             return Ok(true);
         }
+        "restore" => {
+            resident::restore(window.app_handle());
+            return Ok(true);
+        }
         "custom" => window.set_decorations(false),
         "standard" => window.set_decorations(true),
         "minimize" => window.minimize(),
@@ -78,6 +82,7 @@ fn main() {
         }));
     }
     builder
+        .manage(notification::ActiveToasts::default())
         .on_window_event(|win, event| {
             if win.label() == "main" {
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {

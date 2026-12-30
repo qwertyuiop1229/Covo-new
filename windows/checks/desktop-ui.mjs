@@ -26,11 +26,12 @@ function Conversation(){
 }
 function App(){
   const [room,setRoom]=React.useState('home');
-  const state={servers:[{id:'s',name:'放課後',channels:[{id:'a',name:'一般',mentionCount:2},{id:'b',name:'部室'}]}],
+  const state={servers:[{id:'s',name:'放課後',channels:[{id:'c',name:'連絡'},{id:'a',name:'一般',mentionCount:2},{id:'b',name:'部室'}]}],
     currentUserId:'test',friends:[],dmThreads:[{id:'dm',userId:'peer',unreadCount:0}],users:{peer:{id:'peer',displayName:'yuki'}},
     activeNav:room==='home'||room==='dm'?'dm':room==='discover'?'discover':'server',
     activeServerId:'s',activeChannelId:room,dmSubView:room==='dm'?{threadId:'dm'}:'friends',appSettings:{unreadBadge:true}};
   function go(a){
+    if(a.type==="SHOW_TOAST")return;
     setRoom(a.type==='OPEN_DM_WITH_USER'?'dm':a.type==='SELECT_DISCOVER'?'discover':
       a.type==='SELECT_SERVER'?'a':a.channelId||'home');
   }
@@ -73,7 +74,7 @@ try{
       await input.fill('yuki');
       await input.press('Enter');
       await page.locator('output').getByText('dm',{exact:true}).waitFor();
-      await page.locator('dialog').waitFor({state:'hidden'});
+      await page.getByRole('dialog',{name:'会話を検索'}).waitFor({state:'hidden'});
       const tabs=page.getByRole('tab');
       await button('新しいタブ').click();
       await input.fill('部室');
@@ -103,6 +104,34 @@ try{
       assert.equal(await tabs.count(),9);
       assert.equal(await button('新しいタブ').isDisabled(),true);
       assert.ok(await bar.evaluate(el=>el.scrollWidth<=el.clientWidth));
+      const notify=(key,newTab=true,uid='test',allowed=true)=>page.evaluate(({key,newTab,uid,allowed})=>{
+        window.dispatchEvent(new CustomEvent('covo-desktop-destination',{detail:{
+          uid,key,server:'s',newTab,valid:()=>true,check:async()=>allowed
+        }}));
+      },{key,newTab,uid,allowed});
+      const choose=page.getByRole('dialog',{name:'通知を開くタブを選択'});
+      await notify('dm:dm');
+      await page.locator('output').getByText('dm',{exact:true}).waitFor();
+      assert.equal(await choose.count(),0);
+      await notify('c:c',false,'other');
+      assert.equal(await choose.count(),0);
+      await notify('c:c',false);
+      await choose.getByText('キャンセル').click();
+      await choose.waitFor({state:'hidden'});
+      assert.equal(await tabs.count(),9);
+      assert.equal(await page.locator('output').innerText(),'dm');
+      await notify('c:c',true,'test',false);
+      await choose.getByRole('button').nth(7).click();
+      await choose.waitFor({state:'hidden'});
+      assert.equal(await tabs.count(),9);
+      assert.equal(await page.locator('output').innerText(),'dm');
+      assert.equal(await tabs.first().getAttribute('aria-selected'),'true');
+      await notify('c:c');
+      await choose.getByRole('button').nth(8).click();
+      await page.locator('output').getByText('c',{exact:true}).waitFor();
+      assert.equal(await tabs.nth(8).getAttribute('aria-selected'),'true');
+      await notify('dm:dm');
+      await page.locator('output').getByText('dm',{exact:true}).waitFor();
       await tabs.first().click({button:'right'});
       await button('ほかのタブを閉じる').click();
       assert.equal(await tabs.count(),2);
@@ -154,8 +183,15 @@ try{
       await tabs.last().click();
       await settle();
       assert.ok(Math.abs(await pos()-900)<2,'last tab position '+await pos());
+      await notify('c:a');
+      await page.locator('output').getByText('a',{exact:true}).waitFor();
+      assert.equal(await tabs.count(),3);
+      await notify('c:b',false);
+      await page.locator('output').getByText('b',{exact:true}).waitFor();
+      assert.equal(await tabs.count(),3);
+      await page.waitForFunction(()=>window.commands.includes('restore'));
       for(const name of ['最小化','最大化または元に戻す','ウィンドウを閉じる'])await button(name).click();
-      assert.deepEqual(await page.evaluate(()=>window.commands),['custom','minimize','maximize','close']);
+      assert.deepEqual(await page.evaluate(()=>window.commands.filter(x=>x!=='restore')),['custom','minimize','maximize','close']);
     }
     assert.deepEqual(errors,[]);
     await page.close();

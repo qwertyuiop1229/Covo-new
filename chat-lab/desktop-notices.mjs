@@ -8,6 +8,7 @@ export function desktopPrefs(uid){
  return {
   preview:['sender','hidden'].includes(prefs.preview)?prefs.preview:'detail',
   notifyOther:prefs.notifyOther===true,
+  newTab:prefs.newTab!==false,
   dm:prefs.dm!==false,
   group:prefs.group!==false,
   muted
@@ -19,7 +20,7 @@ export async function noticeTag(uid,{room,id,seq,epoch}){
  return btoa(String.fromCharCode(...bytes.slice(0,12))).replaceAll('+','-').replaceAll('/','_');
 }
 
-export function desktopDelivery({uid,host,live,current,resolve,report}){
+export function desktopDelivery({uid,host,live,current,resolve,report,remember}){
  const sent=new Set();
  return async event=>{
   const {room,seq,id,epoch,actor,server}=event;
@@ -47,7 +48,40 @@ export function desktopDelivery({uid,host,live,current,resolve,report}){
    const status=await host.notify({tag,preview,notifyOther,current:current(room,server),
     sender:preview==='hidden'?'':clip(data.sender,64),room:preview==='hidden'?'':clip(data.title,80),
     text:preview==='detail'?clip(data.text,240):''});
+   if(status==='submitted'&&live())remember?.(tag,event);
    finish(status);
   }catch{sent.delete(tag);finish('os-error')}
  };
+}
+
+export function desktopRouting({uid,live,call}){
+ const routes=new Map();
+ const remember=(tag,{room,seq,id,epoch,server,since})=>{
+  routes.set(tag,{room,seq,id,epoch,server,since});
+  if(routes.size>512)routes.delete(routes.keys().next().value);
+ };
+ let generation=0;
+ const activate=async({detail:tag})=>{
+  const route=routes.get(tag);
+  if(!live()||!route)return;
+  const ticket=++generation;
+  const valid=()=>ticket===generation&&live()&&routes.get(tag)===route;
+  const check=async()=>{
+   if(!valid())return false;
+   try{
+    const answer=await call('push',{data:{op:'desktopDestination',...route}});
+    return valid()&&answer?.ok===true;
+   }catch{return false}
+  };
+  if(!await check())return;
+  const key=(route.room.startsWith('dm/')?'dm:':'c:')+route.room;
+  window.dispatchEvent(new CustomEvent('covo-desktop-destination',{detail:{
+   uid,key,server:route.server,newTab:desktopPrefs(uid).newTab,check,valid
+  }}));
+ };
+ window.addEventListener('covo-native-activation',activate);
+ return {remember,dispose(){
+  window.removeEventListener('covo-native-activation',activate);
+  routes.clear();
+ }};
 }

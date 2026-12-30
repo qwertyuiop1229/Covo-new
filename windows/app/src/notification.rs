@@ -1,3 +1,8 @@
+use tauri::Manager;
+use windows::UI::Notifications::ToastNotification;
+#[derive(Default)]
+pub struct ActiveToasts(std::sync::Mutex<std::collections::VecDeque<(String, ToastNotification)>>);
+
 use windows::{
     core::PWSTR,
     Win32::System::RemoteDesktop::{
@@ -161,15 +166,20 @@ pub fn desktop_notice(
         Decision::Excluded => Ok("excluded"),
         Decision::Reading => Ok("reading"),
         Decision::InApp => Ok("in-app"),
-        Decision::Toast(xml) => post(&event.tag, &xml).map_err(|_| "os-error"),
+        Decision::Toast(xml) => {
+            submit(APP_ID, &event.tag, &xml, false, Some(&window)).map_err(|_| "os-error")
+        }
     }
 }
 
 const APP_ID: &str = "dev.covo.windows";
-fn post(tag: &str, xml: &str) -> windows::core::Result<&'static str> {
-    submit(APP_ID, tag, xml, false)
-}
-fn submit(app: &str, tag: &str, xml: &str, silent: bool) -> windows::core::Result<&'static str> {
+fn submit(
+    app: &str,
+    tag: &str,
+    xml: &str,
+    silent: bool,
+    main: Option<&tauri::WebviewWindow>,
+) -> windows::core::Result<&'static str> {
     use windows::{
         Data::Xml::Dom::XmlDocument,
         UI::Notifications::{NotificationSetting, ToastNotification, ToastNotificationManager},
@@ -189,7 +199,28 @@ fn submit(app: &str, tag: &str, xml: &str, silent: bool) -> windows::core::Resul
     if silent {
         toast.SetSuppressPopup(true)?;
     }
+    if let Some(win) = main {
+        use windows::{core::IInspectable, Foundation::TypedEventHandler};
+        let target = win.clone();
+        let key = tag.to_owned();
+        toast.Activated(&TypedEventHandler::<ToastNotification,IInspectable>::new(move |_,_|{
+            if valid_tag(&key) {
+                let key=serde_json::to_string(&key).unwrap();
+                let _=target.eval(format!(r#"if(location.origin==='https://covo-talk.web.app')window.dispatchEvent(new CustomEvent('covo-native-activation',{{detail:{key}}}))"#));
+            }
+            Ok(())
+        }))?;
+    }
     notifier.Show(&toast)?;
+    if let Some(win) = main {
+        let state = win.state::<ActiveToasts>();
+        let mut active = state.0.lock().unwrap_or_else(|e| e.into_inner());
+        active.retain(|(id, _)| id != tag);
+        active.push_back((tag.to_owned(), toast));
+        while active.len() > 512 {
+            active.pop_front();
+        }
+    }
     // Show succeeds even when focus assist suppresses the banner.
     Ok("submitted")
 }
@@ -233,7 +264,7 @@ mod tests {
                 panic!()
             };
             let quiet = xml.replace("</toast>", r#"<audio silent="true"/></toast>"#);
-            assert_eq!(submit(app, &tag, &quiet, true)?, "submitted");
+            assert_eq!(submit(app, &tag, &quiet, true, None)?, "submitted");
             let mut content = None;
             for _ in 0..50 {
                 std::thread::sleep(std::time::Duration::from_millis(60));

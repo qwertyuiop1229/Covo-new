@@ -1,5 +1,5 @@
 import {DatabaseSync} from 'node:sqlite';
-import {NextPush,desktopArrivals} from '../../chat-lab/next-push.ts';
+import {NextPush,desktopArrivals,desktopDestination} from '../../chat-lab/next-push.ts';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const db=new DatabaseSync(':memory:');
@@ -52,10 +52,19 @@ db.exec(`
  assert.equal(lookups,before+1);
  assert.equal(received.length,2);
  assert.deepEqual(received[0],{room:'dm/1',seq:1,server:'dm/1',epoch:1,id:'post',actor:'p'});
+ const dmRoute=received[0];
  received.length=0;
  await channel();
  assert.equal(received.length,2);
  assert.deepEqual(received[0],{room:'chn/1',seq:4,server:'srv/1',since:1,epoch:2,id:'post',actor:'p'});
+ const channelRoute=received[0];
+ const verify=async(route,session=pc)=>(await desktopDestination(push.db,session,route)).ok===true;
+ for(const route of [dmRoute,channelRoute]){
+  assert.ok(await verify(route));
+  for(const patch of [{seq:20},{epoch:4},{id:'other'},{server:'other'},{since:9}])assert.ok(!await verify({...route,...patch}));
+  assert.ok(!await verify(route,{...pc,uid:'other'}));
+  assert.ok(!await verify(route,{...pc,device:'unknown'}));
+ }
  for(const change of [
   "INSERT INTO blocks VALUES('u','p')",
   "INSERT INTO blocks VALUES('p','u')",
@@ -71,6 +80,9 @@ db.exec(`
   received.length=0;
   await dm();await channel();
   assert.deepEqual(received,[],change);
+  const read=change.startsWith('INSERT INTO dm_seen');
+  assert.equal(await verify(dmRoute),read,change);
+  assert.equal(await verify(channelRoute),read,change);
   db.exec('ROLLBACK TO desktop; RELEASE desktop');
  }
  afterLookup=()=>{pc.client='another'};

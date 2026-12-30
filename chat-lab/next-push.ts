@@ -37,6 +37,17 @@ export async function unread(db:any,room:string,seq:number,targets:string[],allo
  ${allowRead?'':'AND NOT EXISTS(SELECT 1 FROM channel_seen d WHERE d.room=a.room AND d.uid=a.uid AND d.seq>=e.seq AND d.since<=e.epoch)'}`;
  return (await db.prepare(sql+' AND '+appAvailable).bind(seq,room,JSON.stringify(targets)).all()).results;
 }
+export async function desktopDestination(db:any,session:{uid:string;device:string;at:number},data:any){
+ const {room,seq,id,epoch,server,since}=data;
+ if(typeof room!=='string'||room.length>256||typeof id!=='string'||id.length>128||
+   !Number.isSafeInteger(seq)||seq<=0||!Number.isSafeInteger(epoch))return {};
+ const {uid,device,at}=session;
+ const rows=await unread(db,room,seq,[uid],true,true);
+ const valid=rows.some((r:any)=>r.uid===uid&&r.device===device&&r.cutoff!=null&&at>r.cutoff&&
+  r.id===id&&r.epoch===epoch&&r.server===server&&r.since===since);
+ return valid?{ok:true}:{};
+}
+
 // Desktop alerts cover each post, including bursts that Web Push coalesces.
 // Never forward plaintext, keys or another device's envelope.
 export async function desktopArrivals(db:any,sockets:Iterable<any>,room:string,seq:number,targets:string[]){

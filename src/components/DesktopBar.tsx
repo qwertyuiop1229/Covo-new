@@ -48,6 +48,7 @@ function current(s:CovoState){
   return s.activeChannelId ? 'c:'+s.activeChannelId : 's:'+s.activeServerId;
 }
 type Props={state:CovoState;dispatch:React.Dispatch<CovoAction>;title:string;icon:React.ReactNode};
+type NoticeRoute={uid:string;key:string;server:string;newTab:boolean;valid:()=>boolean;check:()=>Promise<boolean>};
 type Tab = {id:string;keys:string[];at:number;pinned:boolean};
 const latest=(t:Tab)=>t.keys[t.at];
 const fresh=(key:string):Tab=>({id:crypto.randomUUID(),keys:[key],at:0,pinned:false});
@@ -113,6 +114,74 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
       return {...old,tabs:old.tabs.map(item=>item===t?visit({...t,pinned:false},active):item)};
     });
   },[active]);
+  const [choice,setChoice]=useState<NoticeRoute>();
+  const picker=useRef<HTMLDialogElement>(null);
+  const awaiting=useRef<NoticeRoute|undefined>(undefined);
+  const choosing=useRef(false);
+  const pendingOpen=useRef<NoticeRoute|undefined>(undefined);
+  function dismissChoice(){
+    awaiting.current=undefined;
+    choosing.current=false;
+    setChoice(undefined);
+  }
+  function routeNotice(route:NoticeRoute,index?:number){
+    if(route.uid!==state.currentUserId||!route.valid())return;
+    const {key}=route;
+    const destination=lookup(key);
+    const channel=key.startsWith('c:')&&state.servers.some(s=>s.id===route.server);
+    if(!destination&&!channel)return;
+    setMenu(undefined);
+    setQuery(null);
+    const existing=latest(tab)===key?selected:tabs.findIndex(t=>latest(t)===key);
+    if(existing<0&&tabs.length===9&&index===undefined){
+      awaiting.current=route;
+      choosing.current=false;
+      setChoice(route);
+      return;
+    }
+    dismissChoice();
+    const at=existing>=0?existing:index??(route.newTab?tabs.length:selected);
+    const next=[...tabs];
+    if(existing<0){
+      const slot=next[at]??{...tab,id:crypto.randomUUID()};
+      next[at]=visit({...slot,pinned:false},key);
+    }
+    activateTab(next[at].id,key===active);
+    update(next,at);
+    if(key===active)nativeAction('restore');
+    else{
+      pendingOpen.current=route;
+      dispatch(destination?.action??{type:'SELECT_CHANNEL',serverId:route.server,channelId:key.slice(2)});
+    }
+  }
+  useEffect(()=>{
+    const route=pendingOpen.current;
+    if(!route)return;
+    pendingOpen.current=undefined;
+    if(route.valid()&&active===route.key)nativeAction('restore');
+  },[active]);
+  useEffect(()=>{
+    const receive=(e:Event)=>routeNotice((e as CustomEvent<NoticeRoute>).detail);
+    window.addEventListener('covo-desktop-destination',receive);
+    return ()=>window.removeEventListener('covo-desktop-destination',receive);
+  });
+  useEffect(()=>{
+    if(choice){
+      if(!picker.current?.open)picker.current?.showModal();
+      nativeAction('restore');
+    }else picker.current?.close();
+  },[choice]);
+  async function choose(index:number){
+    if(!choice||choosing.current)return;
+    choosing.current=true;
+    const ok=await choice.check();
+    if(awaiting.current!==choice)return;
+    if(ok&&choice.valid())routeNotice(choice,index);
+    else{
+      dismissChoice();
+      dispatch({type:'SHOW_TOAST',message:'この通知のメッセージは現在開けません。'});
+    }
+  }
   function move(delta:number){
     const at=tab.at+delta,target=lookup(tab.keys[at]);
     if(!target)return;
@@ -175,7 +244,7 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
       if(!e.composedPath().some(t=>t instanceof Element&&t.classList.contains('covo-tab-menu')))setMenu(undefined);
     };
     const key=(e:KeyboardEvent)=>{
-      if(e.isComposing||e.defaultPrevented||e.repeat||state.activeModal)return;
+      if(choice||e.isComposing||e.defaultPrevented||e.repeat||state.activeModal)return;
       if(e.key==='Escape'){setMenu(undefined);return}
       if(query!==null)return;
       if(e.altKey && ['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();move(e.key==='ArrowLeft'?-1:1);return}
@@ -241,6 +310,16 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
     </div>
     <div className="covo-drag" onDoubleClick={()=>nativeAction('maximize')}
       onMouseDown={e=>{if(e.button===0 && e.detail===1)nativeAction('drag')}}/>
+    <dialog ref={picker} aria-label="通知を開くタブを選択" className="covo-desktop-search" onCancel={dismissChoice}>
+      <div>
+        <h3 className="font-semibold">通知を開くタブを選択</h3>
+        <p className="text-sm">9枚のタブが開いています。選んだタブで会話を開きます。</p>
+        {choice&&tabs.map((t,i)=><button key={t.id} onClick={()=>void choose(i)}>
+          {i+1}. {t.pinned?'固定 · ':''}{lookup(latest(t))?.label??'利用できない会話'}
+        </button>)}
+        <button onClick={dismissChoice}>キャンセル</button>
+      </div>
+    </dialog>
     <dialog ref={dialog} aria-label="会話を検索" className="covo-desktop-search" onCancel={()=>setQuery(null)}
       onClick={e=>{if(e.target===dialog.current)setQuery(null)}}>
       <div>

@@ -1000,7 +1000,14 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   assert.equal(incoming.length,1);
   assert.equal(incoming[0].current,true);
   assert.match(incoming[0].tag,/^[a-zA-Z0-9_-]{16}$/);
-  console.log('desktop DM arrival decrypted once and reached native bridge');
+  await click(mail,'フレンド');
+  await mail.getByRole('log').getByText('同時送信B',{exact:true}).waitFor({state:'hidden'});
+  await mail.evaluate(tag=>window.dispatchEvent(new CustomEvent('covo-native-activation',{detail:tag})),incoming[0].tag);
+  await mail.getByRole('log').getByText('同時送信B',{exact:true}).waitFor({timeout:7000});
+  const windowsTabs=mail.getByRole('tablist',{name:'会話タブ'}).getByRole('tab');
+  assert.equal(await windowsTabs.count(),2);
+  await windowsTabs.first().click({button:'middle'});
+  console.log('desktop DM decrypted once and authenticated notification opened the right conversation');
  }
  if(liveTest){
   await click(g,'一覧に戻る');

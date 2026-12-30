@@ -1,6 +1,6 @@
 import {recordDmPost} from '../src/utils/recentDm.ts';
 import {pausedOperation} from '../src/types/serviceOperations.ts';
-import {desktopDelivery} from './desktop-notices.mjs';
+import {desktopDelivery,desktopRouting} from './desktop-notices.mjs';
 import {unpackReceiptFrame} from './channel-push.mjs';
 import {guildIconTag} from './guild-icons.mjs';
 import {retryFinish} from '../admission/retry-finish.ts';
@@ -1264,11 +1264,12 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   if(!row)return null;
   return {sender:row.name,title,text:row.body};
  }
+ const routing=desktop?desktopRouting({uid,call,live:()=>live()&&!accessDenied&&user.auth.currentUser===user}):null;
  const displayedDm=new Map();
  let failures=0,reconnect;
  async function watch(){
   const c=stream=new AbortController();
-  const deliver=desktop&&desktopDelivery({uid,host,current:activeRoom,
+  const deliver=desktop&&desktopDelivery({uid,host,current:activeRoom,remember:routing.remember,
    live:()=>live()&&stream===c&&!accessDenied,
    resolve:previewPost,
    report:detail=>window.dispatchEvent(new CustomEvent('covo-desktop-result',{detail}))
@@ -1458,6 +1459,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  const activityOptions={passive:true,capture:true};
  for(const type of activityEvents)window.addEventListener(type,activity,activityOptions);
  const dispose=()=>{
+  routing?.dispose();
   clearTimeout(receiptDeadline);
   if(window.covoThreadPolicy?.uid===uid&&window.covoThreadPolicy.received===policyReceived)delete window.covoThreadPolicy;
   clearTimeout(startupRestoreTimer);clearTimeout(presenceTimeout);for(const type of activityEvents)window.removeEventListener(type,activity,activityOptions);window.removeEventListener('focus',syncFocus);window.removeEventListener('blur',syncFocus);window.removeEventListener('next-notice',onNotice);window.removeEventListener('next-input',typing);unbind?.();home?.dispose();stop();observer.disconnect();document.removeEventListener('visibilitychange',visibility);window.removeEventListener('offline',stop);window.removeEventListener('online',online);window.removeEventListener('pagehide',stop);window.removeEventListener('pageshow',resume)};

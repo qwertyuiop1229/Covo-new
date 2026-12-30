@@ -10,7 +10,7 @@ import {moderate,submitCase,config,permitted,statusFor} from './moderator.mjs';
 import {authorize,authority} from './authority.mjs';
 import {erase} from './erase.mjs';
 import {presenceAudience,presenceDeliveryLimit,presenceLease,presencePulse,presenceRemaining,presenceSnapshotInterval,socketStatus} from './presence.mjs';
-import {NextPush,desktopArrivals} from './next-push.ts';
+import {NextPush,desktopArrivals,desktopDestination} from './next-push.ts';
 import {control,report,pruneDiagnostics,blocked,revoke} from './control.mjs';
 import {channelFiles} from './channel-files.mjs';
 import {inspectStorage} from './storage-inspection.mjs';
@@ -887,6 +887,7 @@ export default {
    }
    if(['app','diagnostic','push'].includes(p.op)&&await blocked(env.DIRECT,s.uid,s.at,p.op==='app'?cutoff=>ctx.waitUntil(settleSession(env.DIRECT,signals,env.NEXT_AUTH_ADMIN,s.uid,cutoff)):undefined))return reject(401);
    if(p.op==='push'){
+    if(p.data?.op==='desktopDestination')return Response.json(await desktopDestination(env.DIRECT,s,p.data),{headers});
     const answer=await signals.fetch('https://signals.internal/',{method:'POST',body:JSON.stringify({uid:s.uid,device:s.device,settings:p.data})});
     return answer.ok?Response.json(await answer.json(),{headers}):reject();
    }
