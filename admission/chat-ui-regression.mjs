@@ -926,6 +926,14 @@ for(const engine of [chromium,webkit]){
     const target=layout.locator('#next-reference');
     const row=target.locator('[data-id="reference"]');
     if(bubble){
+     const bounds=await layout.locator('[role=log]').evaluate(log=>{
+      const rect=log.getBoundingClientRect();
+      const peer=log.querySelector('#next-answer .covo-thread-profile-trigger').getBoundingClientRect();
+      const own=log.querySelector('#next-reference .covo-message-body').getBoundingClientRect();
+      return {start:peer.left-rect.left,end:rect.right-own.right,client:log.clientWidth,scroll:log.scrollWidth};
+     });
+     assert.ok(bounds.start>=8&&bounds.start<=18&&bounds.end>=10&&bounds.end<=20,JSON.stringify(bounds));
+     assert.equal(bounds.client,bounds.scroll);
      const [normal,selected]=await target.evaluate(el=>{
       const body=el.querySelector('.covo-message-body');
       body.style.transition='none';

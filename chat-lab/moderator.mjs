@@ -128,12 +128,13 @@ export async function moderate(db,actor,p,flags,onPending){
   batch.push(q('UPDATE guilds SET title=?,description=?,accent=?,rev=rev+1 WHERE id=? AND rev=? AND title=? AND description=? AND accent=? AND EXISTS(SELECT 1 FROM servers WHERE id=? AND closed=0)',name,description,accentColor,p.uid,e.revision,e.name,e.description,e.accentColor,p.uid),changed(),audit(db,actor,p.uid,'platformServerChanged',{serverId:p.uid,reason:d.reason,fields:Object.keys({name,description,accentColor}).filter(k=>e[k]!==d.change.overview[k])}));
  }else{
   check(p.cmd==='operations'&&d.op==='save');
-  const {revision,maintenance,rollout,testers,notice,maintenanceUntil=null,maintenanceAudience='all'}=d.settings;
-  check(Number.isSafeInteger(revision)&&revision>=0&&Array.isArray(testers)&&testers.length<=64&&testers.every(uid)&&new Set(testers).size===testers.length&&testers.join(',').length<=3000);
-  check(Object.keys(maintenanceLabels).every(k=>typeof maintenance[k]==='boolean')&&Object.keys(rolloutLabels).every(k=>['all','test','except','off'].includes(rollout[k])));
-  check(['all','only','except'].includes(maintenanceAudience));
-  check(Object.keys(maintenance).length===Object.keys(maintenanceLabels).length&&Object.keys(rollout).length===Object.keys(rolloutLabels).length);
-  if(notice!==null)check(Object.keys(notice).length===5&&text(notice.title,80)&&text(notice.text,600)&&['all','test'].includes(notice.audience)&&Number.isSafeInteger(notice.start)&&Number.isSafeInteger(notice.end)&&notice.end>notice.start&&notice.end-notice.start<=90*86400000);
+  const {revision,maintenance,rollout,testers,notice,maintenanceUntil=null,maintenanceAudience='all'}=d.settings??{};
+  const requireSettings=valid=>{if(!valid)throw Error('operations-invalid')};
+  requireSettings(Number.isSafeInteger(revision)&&revision>=0&&Array.isArray(testers)&&testers.length<=64&&testers.every(uid)&&new Set(testers).size===testers.length&&testers.join(',').length<=3000);
+  requireSettings(!!maintenance&&!!rollout&&Object.keys(maintenanceLabels).every(k=>typeof maintenance[k]==='boolean')&&Object.keys(rolloutLabels).every(k=>['all','test','except','off'].includes(rollout[k])));
+  requireSettings(['all','only','except'].includes(maintenanceAudience));
+  requireSettings(Object.keys(maintenance).length===Object.keys(maintenanceLabels).length&&Object.keys(rollout).length===Object.keys(rolloutLabels).length);
+  if(notice!==null)requireSettings(!!notice&&Object.keys(notice).length===5&&text(notice.title,80)&&text(notice.text,600)&&['all','test'].includes(notice.audience)&&Number.isSafeInteger(notice.start)&&Number.isSafeInteger(notice.end)&&notice.end>notice.start&&notice.end-notice.start<=90*86400000);
   const before=await config(db);
   if(before.revision!==revision)throw Error('operations-conflict');
   const now=Date.now(),effective=activeMaintenance(before,now);
@@ -144,8 +145,8 @@ export async function moderate(db,actor,p,flags,onPending){
    ||active&&((before.maintenanceAudience??'all')!==maintenanceAudience||maintenanceAudience!=='all'&&listChanged);
   const intent=active?nextActive?'edit':'release':nextActive?'start':undefined;
   if(d.maintenanceIntent&&d.maintenanceIntent!==intent||active&&changesMaintenance&&d.maintenanceIntent!==intent)throw Error('operations-conflict');
-  check(maintenanceUntil===null||nextActive&&Number.isSafeInteger(maintenanceUntil)&&maintenanceUntil>now&&maintenanceUntil-now<=90*86400000);
-  check(!nextActive||maintenanceAudience==='all'||testers.length>0);
+  requireSettings(maintenanceUntil===null||nextActive&&Number.isSafeInteger(maintenanceUntil)&&maintenanceUntil>now&&maintenanceUntil-now<=90*86400000);
+  requireSettings(!nextActive||maintenanceAudience==='all'||testers.length>0);
   const next={revision:revision+1,maintenance,maintenanceUntil,maintenanceAudience:nextActive?maintenanceAudience:'all',rollout,testers,notice};
   const admissionValue=c=>c.maintenance.all||c.maintenance.registration?c.maintenanceUntil??1:0;
   if(admissionValue(before)!==admissionValue(next)||admissionValue(next)&&((before.maintenanceAudience??'all')!==next.maintenanceAudience||next.maintenanceAudience!=='all'&&listChanged))

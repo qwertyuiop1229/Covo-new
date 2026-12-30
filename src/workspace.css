@@ -315,6 +315,10 @@
   :where(.covo-app-shell, .covo-thread-surface) :is(.overflow-y-auto,.overflow-auto,.dc-scroll,.covo-history,.covo-rich-draft,.covo-emoji-library-content) { transition-property:none; }
 }
 .covo-thread-surface .covo-history { overflow-x:hidden; width:calc(100% - 4px); margin-inline-end:4px; }
+.covo-thread-surface[data-bubbles] .covo-history {
+  padding-inline-start:max(clamp(8px, 1.2vw, 13px), calc(env(safe-area-inset-left) / var(--covo-ui-zoom, 1)));
+  padding-inline-end:max(clamp(11px, 1.3vw, 15px), calc(env(safe-area-inset-right) / var(--covo-ui-zoom, 1)));
+}
 .covo-thread-scrollbar {
   position:absolute;
   inset:3px 3px 3px auto;

@@ -152,6 +152,9 @@ export function PlatformOperations({ user, notify }: { user: User; notify?: (mes
       if (error instanceof PlatformControlError && error.status === 409) {
         reload();
         reportSaveError('別の操作で設定が変わりました。最新の設定を確認してください。');
+      } else if (error instanceof PlatformControlError && error.code==='operations-invalid') {
+        setPending(undefined);
+        reportSaveError('運用設定を保存できませんでした。停止範囲と時刻、お知らせの入力内容を確認してください。');
       } else if (error instanceof PlatformControlError && [401, 403].includes(error.status) && error.code !== 'reauthentication-required') {
         setPending(undefined);
         setCurrent(undefined);

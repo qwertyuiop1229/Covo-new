@@ -61,6 +61,8 @@ await isolated(async store=>{
  await assert.rejects(run('recovery',{uid:'missing',...request()}));
  record('mixed');
  const settings=await config(db);record('no policy');
+ await assert.rejects(run('operations',{op:'save',settings:{...settings,testers:['invalid@example.test']},...request()}),/operations-invalid/);
+ assert.equal((await config(db)).revision,settings.revision);
  settings.maintenance.send=true;settings.maintenance.registration=true;
  const save={op:'save',settings,...request()};
  await run('operations',save);await run('operations',save);

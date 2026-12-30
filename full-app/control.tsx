@@ -5,33 +5,43 @@ import {PlatformReports} from '../src/components/PlatformReports';
 import {PlatformRecoverySupport} from '../src/components/PlatformRecoverySupport';
 import {ServerList} from './server-list';
 import {PlatformGrants,PlatformAudit} from '../src/components/PlatformManagement';
-export {confirmPlatformUser,providerFor as platformReauthentication} from './removal';
+import {PlatformControlError} from '../src/platformError';
+export {PlatformControlError};
 import {PlatformStorage} from '../src/components/PlatformStorage';
 export {requestPlatform as requestPlatformWithTimeout};
 import {restrictedFeatures} from '../src/types/accountAccess';
 import {useState,useEffect,useCallback} from 'react';
 
-import {reauthenticateWithPopup} from 'firebase/auth';
+import {reauthenticateWithPopup,type User} from 'firebase/auth';
 import {auth,googleProvider} from '../admission/auth-bridge';
 import {PlatformDiagnostics} from '../src/components/PlatformDiagnostics';
 declare const LOCAL:boolean;
-export class PlatformControlError extends Error{constructor(public status:number){super('権限と接続を確認してください。')}}
+// Reviewer documents require a verified Google session, including accounts
+// that also have a password linked for ordinary chat.
+export const platformReauthentication=(user:User)=>user.providerData.some(provider=>provider.providerId==='google.com')?'google':undefined;
+export async function confirmPlatformUser(user:User,_password:string){
+ if(auth.currentUser!==user||!platformReauthentication(user))throw new PlatformControlError(401,'reauthentication-required');
+ await reauthenticateWithPopup(user,googleProvider);
+ if(auth.currentUser!==user)throw new PlatformControlError(401,'reauthentication-required');
+ await user.getIdToken(true);
+}
 async function invoke(data:{cmd:string;[key:string]:unknown},signal?:AbortSignal){
  const user=auth.currentUser;
  if(!user)throw Error('login');
  if(requiresRecentControl(data)){
   const info=await user.getIdTokenResult();
   if(auth.currentUser!==user||signal?.aborted)throw Error('login');
-  if(Date.now()-Date.parse(info.authTime)>=285000){
-   await reauthenticateWithPopup(user,googleProvider);
-   await user.getIdToken(true);
-  }
+  if(info.signInProvider!=='google.com'||Date.now()-Date.parse(info.authTime)>=285000)await confirmPlatformUser(user,'');
  }
  const token=await user.getIdToken();
  if(auth.currentUser!==user||signal?.aborted)throw Error('login');
  const url=LOCAL?'http://127.0.0.1:8795':'https://covo-next-chat.astro-fray-server.workers.dev';
  const response=await fetch(url+'/direct',{method:'POST',body:JSON.stringify({...data,op:'control'}),headers:{Authorization:'Bearer '+token},redirect:'error',cache:'no-store',signal:signal??AbortSignal.timeout(12000)});
- if(!response.ok||auth.currentUser!==user)throw new PlatformControlError(response.status);
+ if(auth.currentUser!==user)throw new PlatformControlError(401,'reauthentication-required');
+ if(!response.ok){
+  const result=await response.json().catch(()=>undefined);
+  throw new PlatformControlError(response.status,response.status===428?'reauthentication-required':typeof result?.error==='string'?result.error:undefined);
+ }
  return response.json();
 }
 export function requestPlatform(user:unknown,cmd:string,signal:AbortSignal,data?:object){

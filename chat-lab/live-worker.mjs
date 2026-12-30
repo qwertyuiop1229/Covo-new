@@ -772,7 +772,7 @@ export default {
      });
      if(p.cmd==='operations')ctx.waitUntil(work.catch(()=>{}));
      try{return Response.json(await work,{headers})}
-     catch(error){if(error.message==='offline')return reject(503);if(error.message==='operations-conflict')return reject(409);throw error}
+     catch(error){if(error.message==='offline')return reject(503);if(error.message==='operations-conflict')return reject(409);if(error.message==='operations-invalid')return Response.json({error:'operations-invalid'},{status:400,headers});throw error}
     }
     const result=await control(env.DIRECT,actor,p,uid=>signals.fetch('https://signals.internal/',{method:'POST',body:JSON.stringify({disconnect:uid})}));
     if(p.includeAccount===true&&result.ok&&['limit','restrict'].includes(p.cmd)){

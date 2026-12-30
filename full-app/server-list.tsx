@@ -97,8 +97,6 @@ export function ServerList({user}:{user:User}){
           <label className="grid gap-1 text-sm">チャンネルID<input className="covo-field w-full" name="channel" maxLength={128} required disabled={busy} /></label>
           <label className="grid gap-1 text-sm">メッセージID<input className="covo-field w-full" name="target" maxLength={36} required disabled={busy} /></label>
           <label className="grid gap-1 text-sm">削除理由<input className="covo-field w-full" name="reason" maxLength={200} required disabled={busy} /></label>
-          {provider === 'password' && <label className="grid gap-1 text-sm">ログインパスワード<input className="covo-field w-full"
-            name="password" type="password" autoComplete="current-password" required disabled={busy} /></label>}
           <div className="flex flex-wrap justify-end gap-2">
             <button type="button" className="covo-secondary min-h-11" disabled={busy} onClick={() => setSelected(undefined)}>キャンセル</button>
             <button type="submit" className="covo-primary min-h-11" disabled={busy}>本人確認して削除</button>
