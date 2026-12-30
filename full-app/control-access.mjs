@@ -11,7 +11,7 @@ export function requiresRecentControl({cmd,data}){
   case 'reports':
    return data?.op!=='list';
   case 'operations':
-   return data?.op!=='read';
+   return data?.op!=='read'&&data?.op!=='tester';
   case 'grants': case 'serverAdmin': case 'serverDelete':
    return data!=null;
   default:

@@ -61,6 +61,16 @@ await isolated(async store=>{
  await assert.rejects(run('recovery',{uid:'missing',...request()}));
  record('mixed');
  const settings=await config(db);record('no policy');
+ assert.deepEqual(await run('operations',{op:'tester',id:'a'}),{uid:'a'});
+ record('one tester lookup');
+ assert.deepEqual(await run('operations',{op:'tester',id:'missing'}),{uid:null});
+ for(const [key,op,cmd] of [['dmPins','dmAction','pin'],['roles','guild','grant'],['friendAccept','accept'],['reaction','channel','like'],['channelSend','channel','publish'],['profile','profile'],['diagnostics','diagnostic']]){
+  const c={...settings,maintenance:{...settings.maintenance,[key]:true}};
+  assert.equal(permitted(c,'a',{op,cmd}),false,key);
+  assert.equal(permitted(c,'a',{op:'list'}),true);
+  assert.equal(permitted({...c,maintenanceAudience:'except',testers:['a']},'a',{op,cmd}),true);
+ }
+
  await assert.rejects(run('operations',{op:'save',settings:{...settings,testers:['invalid@example.test']},...request()}),/operations-invalid/);
  assert.equal((await config(db)).revision,settings.revision);
  settings.maintenance.send=true;settings.maintenance.registration=true;

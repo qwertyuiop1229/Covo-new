@@ -69,6 +69,14 @@ for(const engine of [chromium,webkit]){
    await logo.waitFor({state:'hidden',timeout:2000});
    assert.equal(await page.evaluate(()=>document.getAnimations().filter(a=>a.playState==='running'&&a.effect?.target?.closest('[data-covo-splash]')).length),0);
    assert.ok(await page.locator('main').isVisible());
+   await page.evaluate(()=>{
+    splash.resetSplash();
+    document.documentElement.setAttribute('data-covo-starting','');
+    splash.advanceSplash(96);
+    splash.releaseSplash('data-covo-starting');
+   });
+   assert.equal(await page.locator('[data-covo-splash]').getAttribute('data-progress'),'100');
+   await logo.waitFor({state:'hidden',timeout:2000});
    await page.emulateMedia({reducedMotion:'reduce'});
    await page.evaluate(()=>{splash.resetSplash();document.documentElement.setAttribute('data-covo-starting','');splash.advanceSplash(25)});
    assert.ok(Math.abs(await level.evaluate(el=>new DOMMatrix(getComputedStyle(el).transform).m42)/height-.70)<.001);

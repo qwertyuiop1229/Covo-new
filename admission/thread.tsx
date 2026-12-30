@@ -1,3 +1,4 @@
+import {useThreadPolicy} from './useThreadPolicy';
 import {dayLabel,messageDay,messageTime,useSwipeReply,useThreadDay} from './thread-gestures';
 import {useLocalChatDraft} from '../src/hooks/useLocalChatDraft';
 import {nextChatDraftNamespace} from '../src/utils/localChatState';
@@ -400,6 +401,9 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
   window.addEventListener('next-signal',show);
   return ()=>{for(const p of people.values())clearTimeout(p.timer);window.removeEventListener('next-signal',show)};
  },[m.room,m.uid]);
+ const policy=useThreadPolicy(m.uid);
+ const paused=policy?.send||(m.direct?policy?.dmSend:policy?.channelSend);
+ const unavailable=[paused&&'メッセージ送信',policy?.attachment&&'添付',(m.direct?policy?.dmReaction:policy?.reaction)&&'リアクション',(m.direct?policy?.dmPins:policy?.pins)&&'固定',policy?.fileGet&&'添付ファイルの取得'].filter(Boolean);
  const [draft,setDraft,draftStorageFailed,beginDraftSend,draftLoading]=useLocalChatDraft(nextChatDraftNamespace,m.uid,m.room,!!m.send&&!m.locked);
  const [reply,answer]=useState<string>(),[busy,setBusy]=useState(false);
  const warn=(message:string)=>{if(message)window.dispatchEvent(new CustomEvent('next-system-notice',{detail:{uid:m.uid,message}}));};
@@ -550,7 +554,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
   </div>;
  }
  function submit(){
-  if(!m.send||hold.current||m.locked||reply&&!target)return;
+  if(paused||policy?.attachment&&(files.length||m.waiting)||!m.send||hold.current||m.locked||reply&&!target)return;
   const send=m.send,body=draft.trim(),selected=sticker;
   if(!body&&!files.length&&!selected&&!m.waiting)return;
   const clearSentDraft=beginDraftSend();
@@ -610,8 +614,8 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
   setRetracted(current=>{const next=new Set(current);next.delete(r.id);return next});
   if(!ok)warn('送信を取り消せませんでした。');
  }
- const disabled=busy||m.locked||draftLoading;
- const canAttach=!!m.send&&!disabled&&!m.waiting;
+ const disabled=busy||m.locked||draftLoading||!!paused;
+ const canAttach=!policy?.attachment&&!!m.send&&!disabled&&!m.waiting;
  const [fileDrag,setFileDrag]=useState(false);
  const fileDragDepth=useRef(0);
  const clearFileDrag=()=>{fileDragDepth.current=0;setFileDrag(false)};
@@ -656,6 +660,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
      if(users.size)reacts.set(emoji,users);
     });
     const react=async(emoji:string)=>{
+     if(m.direct?policy?.dmReaction:policy?.reaction)return;
      const i=reactionChoices.findIndex(e=>e===emoji),key=r.id+'/'+i;
      if(i<0||!r.react||editing.current.has(key))return;
      const on=!reacts.get(emoji)?.has(m.me);
@@ -729,7 +734,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
       <SecureReactions reactions={reacts} uid={m.me} busy={!r.react||disabled} toggle={react}/>
      </div>
      <span className="covo-swipe-reply" aria-hidden="true"><CornerUpLeft size={21}/></span>
-     {!r.pending&&(m.send||r.remove)&&<SecureMessageControls busy={disabled} direct={m.direct} readOnly={!m.send} pinned={!!r.pinned} onPin={r.pin}
+     {!r.pending&&(m.send||r.remove)&&<SecureMessageControls reactionPaused={m.direct?policy?.dmReaction:policy?.reaction} busy={busy||m.locked||draftLoading} direct={m.direct} readOnly={!m.send} pinned={!!r.pinned} onPin={(m.direct?policy?.dmPins:policy?.pins)?undefined:r.pin}
       attachmentRemoval={r.open?'storage':undefined} onRetract={r.remove?()=>void retract(r):undefined}
       onReply={()=>{answer(r.id);focusChatComposer(input.current)}} onReact={react}/>}
     </article>;
@@ -828,13 +833,14 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
     setFailed(items=>items.slice(1));
    }}>破棄</button>
   </div>}
+  {!!unavailable.length&&<div role="status" className="covo-feedback mx-4 my-2 text-sm">{unavailable.join('・')}はメンテナンス中です。</div>}
   {m.send&&draftStorageFailed&&<p role="status" className="covo-feedback">下書きをこの端末に保存できません。入力中の文章を確認してください。</p>}
   {m.send&&<form className="relative covo-composer mx-4 my-4 flex flex-wrap items-end gap-1 sm:mx-6" onSubmit={e=>{e.preventDefault();void submit()}}>
    {reply&&<SecureReplyDraft name={target?.name} cancel={()=>answer(undefined)}/>}
    {stickerDraft()}
    {waitingAttachmentDraft()}
    <AttachmentBatchDraft draft={batch} disabled={disabled}/>
-   <AttachmentBatchPicker draft={batch} disabled={disabled||m.waiting}/>
+   <AttachmentBatchPicker draft={batch} disabled={disabled||m.waiting||!!policy?.attachment}/>
    <EmojiComposer expressionScope={scope} ref={input} setValue={editDraft} rows={1} enterKeyHint={prefs.appSettings.enterToSend?"send":"enter"} aria-label={m.direct?'メッセージ':'一般のメッセージ'} className="covo-field covo-message-input min-w-0 flex-1" maxLength={reply||files.length?1900:2000}
     onKeyDown={e=>submitOnComposerEnter(e,prefs.appSettings.enterToSend||!!sticker)} value={draft} onChange={e=>editDraft(e.target.value)} disabled={disabled} placeholder={destination ? `${destination} にメッセージ` : 'メッセージを入力'}/>
    <ChatEmojiPicker expressionScope={scope} disabled={disabled} onSticker={chooseSticker} selectedSticker={sticker??null} onEmoji={value=>!!input.current&&insertChatEmoji(input.current,value)}/>

@@ -834,7 +834,7 @@ export default {
     ctx.waitUntil(task.catch(()=>{}));
     return Response.json(await task,{headers});
    }
-   if(['reports','app','file','status','register'].includes(p.op)){
+   if(['reports','app','file','status','register','diagnostic'].includes(p.op)){
     const policyState=await config(env.DIRECT);
     if(p.op==='status'){
      if(await blocked(env.DIRECT,s.uid,s.at))return reject();
@@ -843,7 +843,10 @@ export default {
     if(!permitted(policyState,s.uid,p)){
      if(p.op==='app'&&await blocked(env.DIRECT,s.uid,s.at))return reject(401);
      const service=statusFor(policyState,s.uid);
-     return Response.json({error:service.maintenance.all?'maintenance':'limited',service},{status:503,headers:{...headers,'Cache-Control':'no-store'}});
+     if(p.op==='app'&&service.maintenance.all&&req.headers.get('Accept')?.includes('application/vnd.covo.status+json')){
+      return Response.json({error:'maintenance',service},{headers:{...headers,'Cache-Control':'no-store','Content-Type':'application/vnd.covo.status+json'}});
+     }
+     return Response.json({error:service.maintenance.all?'maintenance':'limited',service},{status:p.op==='app'||p.op==='register'?503:200,headers:{...headers,'Cache-Control':'no-store'}});
     }
    }
    if(p.op==='reports')return Response.json(await submitCase(env.DIRECT,s,p.data),{headers});

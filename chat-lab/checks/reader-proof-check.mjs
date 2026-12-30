@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import {mergeReaderProof,applyReceipt} from '../channel-ui.mjs';
+const row=(seq,epoch,names=[])=>({mine:true,valid:true,actor:'writer',seq,epoch,read:new Set(names)});
+const rows=[row(1,1),row(3,2,['first']),row(4,2,['first','second']),row(5,2)];
+mergeReaderProof(rows);
+assert.deepEqual(rows.map(r=>r.read.size),[0,2,2,0]);
+rows.splice(1,0,row(2,2));
+mergeReaderProof(rows);
+applyReceipt(rows,{actorUid:'second',actor:'second',seen:4},2);
+assert.deepEqual(rows.map(r=>r.read.size),[0,2,2,2,0]);
+console.log('older page and replay within the same recipient roster passed');

@@ -4,6 +4,19 @@ import {sender,downloadFor,attachmentPicker,attachmentView,upload,attachmentPend
 import {fileInfo,label} from './media-file.mjs';
 import {changes} from './channel-window.mjs';
 import {sealPost,openPost,postKeyCache} from './channel-crypto.mjs';
+// History pages can carry per-row proof without a cursor (older pages,
+ // incremental publishes). Propagate that proof only inside one roster.
+export function mergeReaderProof(lines){
+ const byEpoch=new Map();
+ for(let i=lines.length-1;i>=0;i--){
+  const line=lines[i];
+  if(!line.mine||!line.valid||!line.epoch)continue;
+  let readers=byEpoch.get(line.epoch);
+  if(!readers)byEpoch.set(line.epoch,readers=new Set());
+  for(const name of line.read)readers.add(name);
+  for(const name of readers)line.read.add(name);
+ }
+}
 export function applyReceipt(lines,c,epoch){
  for(const line of lines){
   // A later snapshot can advance an already rendered row even if its
@@ -199,7 +212,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
   const info=document.createElement('small');
   info.style.cssText='display:block;color:var(--muted);padding:8px 0';
   info.textContent='既読 '+r.seen.length+'　'+r.seen.map(n=>'@'+n).join('、')+'\nいいね '+r.likes.length+'　'+r.likes.map(n=>'@'+n).join('、');
-  options.append(info);l.info=info;l.read=new Set(r.seen);l.account=r.account;notice(s,{...r,seq:l.seq});badges(s);
+  options.append(info);l.info=info;for(const reader of r.seen??[])l.read.add(reader);mergeReaderProof(s.lines);l.account=r.account;notice(s,{...r,seq:l.seq});badges(s);
   if(s.role!=='reader'){
    action(options,l.likes.has(l.account)?'いいねを取り消す':'♡ いいね',()=>details(s,l,options,!l.likes.has(l.account)));
    l.toggle=options.lastElementChild;
@@ -335,6 +348,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
   s.after=Math.max(s.after,result.last||0);
   for(const [epoch,readers] of s.readCursors)for(const cursor of readers.values())applyReceipt(lines,cursor,epoch);
   s.lines=before?[...lines,...s.lines].sort((a,b)=>a.seq-b.seq):[...s.lines,...lines];
+  if(lines.length)mergeReaderProof(s.lines);
   if(result.cursors||result.receiptVersion!==undefined)s.receiptVersion=result.receiptVersion;
   if(result.cursors&&!result.receiptDelta)s.receiptSize=result.receiptSize;
   if(result.cursors){s.nextCursors=Date.now()+120000;for(const c of result.cursors)notice(s,{seen:c.seq,actor:c.name,actorUid:c.uid,snapshot:true,epoch:c.epoch})}
@@ -484,7 +498,7 @@ export function channelUI({secondary,profiles,nickname=()=>undefined,nameColors=
        if(!valid())return false;
        if(r.error||r.id!==l.id){await load(room);return false}
        if(seen)s.sent=Math.max(s.sent,seen);
-       l.read=new Set(r.seen);notice(s,{...r,seq:l.seq});badges(s);
+       for(const reader of r.seen??[])l.read.add(reader);mergeReaderProof(s.lines);notice(s,{...r,seq:l.seq});badges(s);
       })():undefined
      }))
     })

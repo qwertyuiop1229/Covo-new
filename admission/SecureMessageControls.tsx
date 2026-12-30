@@ -7,8 +7,8 @@ import { ChatEmojiText } from './ChatEmojiPicker';
 import {touchContextEvents} from './touchMenus';
 import { reactionChoices } from '../src/utils/secureMessageActions';
 
-export function SecureMessageControls({ pinned, busy, readOnly, onReply, onPin, onReact, onHide, onRetract, onModerate, onReport, direct, attachmentRemoval }: {
-  pinned: boolean; busy: boolean; onReply: () => void; onPin?: () => void; onReact: (emoji: string) => void;
+export function SecureMessageControls({ pinned, busy, readOnly, onReply, onPin, reactionPaused, onReact, onHide, onRetract, onModerate, onReport, direct, attachmentRemoval }: {
+  pinned: boolean; busy: boolean; onReply: () => void; onPin?: () => void; reactionPaused?:boolean; onReact: (emoji: string) => void;
   readOnly?: boolean; onHide?: () => void; onRetract?: () => void; direct?: boolean;
   attachmentRemoval?: 'storage' | 'expiry';
   onModerate?: (reason: string) => void; onReport?: () => MessageReportDraft;
@@ -127,7 +127,7 @@ export function SecureMessageControls({ pinned, busy, readOnly, onReply, onPin, 
     if (open && event.key === "Escape") { event.stopPropagation(); choose(() => undefined); }
   }}>
     {!readOnly && <div className="covo-message-hover-tools">
-      <button type="button" className="covo-icon" disabled={busy} aria-label="リアクションを選ぶ"
+      <button type="button" className="covo-icon" disabled={busy||reactionPaused} aria-label="リアクションを選ぶ"
         title="リアクションを選ぶ" aria-expanded={open} aria-controls={open ? id : undefined}
         onClick={(event) => {
           if (open) setAnchorPoint(undefined);
@@ -143,7 +143,7 @@ export function SecureMessageControls({ pinned, busy, readOnly, onReply, onPin, 
         <SmilePlus size={15} aria-hidden="true" />リアクション
       </div>
       <div className="covo-quick-reactions grid grid-cols-7 gap-1">
-        {reactionChoices.map((emoji) => <button key={emoji} type="button" disabled={busy} className="covo-icon !p-1"
+        {reactionChoices.map((emoji) => <button key={emoji} type="button" disabled={busy||reactionPaused} className="covo-icon !p-1"
           aria-label={emoji + ' でリアクション'} onClick={() => choose(() => onReact(emoji))}><ChatEmojiText text={emoji} inline /></button>)}
       </div>
       <button type="button" disabled={busy} className="covo-secure-action" onClick={() => choose(onReply)}>

@@ -12,7 +12,7 @@ import './workspace.css';
 import { attachTouchMenus } from './utils/touchMenus';
 import { attachQuietScrollbars } from './utils/quietScrollbars';
 import { useRestrictionTime } from './hooks/useRestrictionTime';
-import { ServiceAnnouncement, ServiceStatusPanel } from './components/ServiceStatus';
+import { MaintenanceSummary, ServiceAnnouncement, ServiceStatusPanel } from './components/ServiceStatus';
 import { isFeatureReleased } from './types/serviceOperations';
 import { restrictedFeatures, type RestrictedFeature } from './types/accountAccess';
 import { canOpenServerChannel } from './utils/covoModel';
@@ -354,8 +354,8 @@ export default function App({ preview, serverDirectory, pushOffer, FullProfile, 
         return <SecureDm enterToSend={state.appSettings.enterToSend} key={firebaseUser.uid + ':' + threadId} user={firebaseUser} peerId={dm.userId}
           thread={threadId} name={state.users[dm.userId]?.displayName ?? 'ダイレクトメッセージ'} profiles={state.users}
           legacy={state.messages[threadId]?.length ? <LegacyHistory path={'dmThreads/' + threadId + '/messages'} /> : null}
-          sendRestricted={serviceStatus?.maintenance.send || activeLimits.some(([feature]) => feature === 'send')}
-          reportingAllowed={isFeatureReleased(serviceStatus, 'reports')}
+          sendRestricted={serviceStatus?.maintenance.send || serviceStatus?.maintenance.dmSend || activeLimits.some(([feature]) => feature === 'send')}
+          reportingAllowed={!serviceStatus?.maintenance.reports && isFeatureReleased(serviceStatus, 'reports')}
           attachmentRestricted={serviceStatus?.maintenance.attachment || !isFeatureReleased(serviceStatus, 'attachments') || activeLimits.some(([feature]) => feature === 'attachment')}
           blocked={state.friends.some((item) => item.userId === dm.userId && item.type === 'blocked')} menu={openMobile}
           onOpenSecurity={openDeviceSecurity} />;
@@ -390,7 +390,7 @@ export default function App({ preview, serverDirectory, pushOffer, FullProfile, 
       if (!isFeatureReleased(serviceStatus, 'groups')) return <ServiceStatusPanel title="サーバーのチャットは現在利用できません" onBack={openMobile} />;
       if (chatLock) return renderChatLock(firebaseUser, chatLock);
       return <SecureGroupChat sessionRestrictions={{ current: observedAccountRestrictions }} enterToSend={state.appSettings.enterToSend} key={state.currentUserId + ':' + server.id + ':' + channel.id}
-        sendingPaused={serviceStatus?.maintenance.send || activeLimits.some(([feature]) => feature === 'send')} reportingAllowed={isFeatureReleased(serviceStatus, 'reports')}
+        sendingPaused={serviceStatus?.maintenance.send || serviceStatus?.maintenance.channelSend || activeLimits.some(([feature]) => feature === 'send')} reportingAllowed={!serviceStatus?.maintenance.reports && isFeatureReleased(serviceStatus, 'reports')}
         attachmentRestricted={serviceStatus?.maintenance.attachment || !isFeatureReleased(serviceStatus, 'attachments') || activeLimits.some(([feature]) => feature === 'attachment')}
         server={server.id} channel={channel.id} serverName={server.name} name={channel.name}
         user={firebaseUser} profiles={state.users} serverState={server}
@@ -434,6 +434,11 @@ export default function App({ preview, serverDirectory, pushOffer, FullProfile, 
     >
       {!compact && <TitleBar state={state} dispatch={dispatch} />}
       {pushOffer}
+      {serviceStatus&&<MaintenanceSummary uid={state.currentUserId} features={[
+       'inbox','serverCreate','joining','reports','folders','mute','typing',
+       ...(state.activeNav==='server'?['channels','events','overview','audit','roles','nickname','readServer','invitations'] as const:
+         ['friendRequests','friendAccept','invitations'] as const)
+      ]}/>}
       {!demoMode && serviceStatus?.notice && <ServiceAnnouncement key={firebaseUser?.uid + ':' + serviceStatus.revision} status={serviceStatus} />}
       {!demoMode && serviceStatus?.maintenance.send && <p role="status" className="px-4 py-2 text-sm">メンテナンスのため送信を停止しています。</p>}
       {!demoMode && (accountRestrictions?.warning || activeLimits.length > 0) && <div role="status"
@@ -497,7 +502,7 @@ export default function App({ preview, serverDirectory, pushOffer, FullProfile, 
         <QuickSwitcherModal state={state} dispatch={dispatchFromOverlay} isExiting={modalExiting} />
       )}
 
-      {renderedModal?.type === 'create_server' && (!demoMode && serviceStatus?.maintenance.serverCreate
+      {renderedModal?.type === 'create_server' && (serviceStatus?.maintenance.serverCreate
         ? <div role="dialog" aria-modal="true" aria-label="サーバーの新規作成" className="fixed inset-0 z-50 grid place-items-center bg-black/55 p-4">
           <div className="covo-section w-full max-w-md space-y-4">
             <p role="status">サーバーの新規作成はメンテナンス中です。</p>

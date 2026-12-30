@@ -1,5 +1,6 @@
+import {noticeContent} from './noticeContent';
 import {advanceSplash} from './splash';
-import {notificationAccount,selectedAccount,switchAccount} from './account-slots';
+import {accountSlots,savedAccount,notificationAccount,selectedAccount,switchAccount} from './account-slots';
 import {openDeviceDialog,showDeviceActionNotice} from './device-dialog';
 import {retryFinish} from './retry-finish';
 import {deviceLabel,deviceNameLimit,registrationDeviceName,sameDeviceName,suggestedDeviceName} from './device-name';
@@ -755,7 +756,9 @@ async function refresh(){
  if(auth.currentUser!==u||locked(u))return;
  if(reviewer&&(!personal||personalConsole)&&(wantsConsole||(!preferChat&&location.hash!=='#talk'))){
   consoleUid=u.uid;
-  return admin(u,wantsConsole);
+  await admin(u,wantsConsole);
+  if(auth.currentUser===u)advanceSplash(96);
+  return;
  }
  if(reviewer&&!personal)box.dataset.reviewer=u.uid;else delete box.dataset.reviewer;
  advanceSplash(25);
@@ -949,6 +952,20 @@ function maintenanceScreen(user:User,service: {serverNow:number; maintenanceUnti
  announcement.setAttribute('aria-label','運営のお知らせ');
  announcement.hidden=true;box.append(announcement);
  button('状態を再確認',refresh,true);
+ const picker=document.createElement('details');
+ const toggle=document.createElement('summary');
+ toggle.textContent='アカウントを切り替える';
+ picker.append(toggle);
+ for(const slot of accountSlots){
+  if(slot===selectedAccount())continue;
+  const saved=savedAccount(slot);
+  const choice=document.createElement('button');
+  choice.type='button';
+  choice.textContent=saved?.name||saved?.email||('アカウント '+(slot+1)+' でログイン');
+  choice.onclick=()=>switchAccount(slot);
+  picker.append(choice);
+ }
+ box.append(picker);
  const manage=document.createElement('a');
  manage.textContent='運営コンソールを開く';
  manage.href=consoleUrl().href;
@@ -965,8 +982,7 @@ function maintenanceScreen(user:User,service: {serverNow:number; maintenanceUnti
   const notice=service.notice;
   if(notice&&now>=notice.start&&now<notice.end){
    if(announcement.hidden){
-    const heading=document.createElement('h2'),body=document.createElement('p');
-    heading.textContent=notice.title;body.textContent=notice.text;announcement.replaceChildren(heading,body);announcement.hidden=false;
+    noticeContent(announcement,notice);announcement.hidden=false;
    }
   }else if(!announcement.hidden){announcement.hidden=true;announcement.replaceChildren()}
   if(service.maintenanceUntil&&now>=service.maintenanceUntil&&!retried){
@@ -1071,9 +1087,9 @@ async function chat(u:User,keys:Entry['keys'],key:CryptoKey,agreement:CryptoKey,
     if(!live())throw Error('changed');
     signal.throwIfAborted();
     const directSignal=bundled?AbortSignal.any([signal,AbortSignal.timeout(4500)]):signal;
-    const standard=()=>fetch(chatEndpoint,{method:'POST',body,headers:{Authorization:'Bearer '+token,'X-Device':proof},
+    const standard=()=>fetch(chatEndpoint,{method:'POST',body,headers:{Accept:'application/vnd.covo.status+json, */*',Authorization:'Bearer '+token,'X-Device':proof},
      cache:'no-store',redirect:'error',signal:directSignal});
-    const fallback=()=>fetch(pagesStartup,{method:'POST',
+    const fallback=()=>fetch(pagesStartup,{method:'POST',headers:{Accept:'application/vnd.covo.status+json, */*'},
      body:JSON.stringify({token,proof}),credentials:'omit',redirect:'error',signal});
     if(alternate)return log.run('fallback',fallback);
     try{return await log.run('request',standard)}
@@ -1094,7 +1110,7 @@ async function chat(u:User,keys:Entry['keys'],key:CryptoKey,agreement:CryptoKey,
    status=response.status;
    stage='startup-response';
    if(response.status===401&&auth.currentUser===u){await auth.signOut();return}
-   if(response.status===503){
+   if(response.status===503||response.headers.get('content-type')?.startsWith('application/vnd.covo.status+json')){
     const value=await response.json().catch(()=>null);
     if(live()&&value?.error==='maintenance'&&value.service?.maintenance?.all){listener.abort();maintenanceScreen(u,value.service);return}
    }

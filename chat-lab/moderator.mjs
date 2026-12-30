@@ -1,5 +1,5 @@
 import {audit} from './authority.mjs';
-import {defaultServiceStatus,isFeatureReleased,maintenanceLabels,rolloutLabels} from '../src/types/serviceOperations.ts';
+import {defaultServiceStatus,isFeatureReleased,pausedOperation,maintenanceLabels,rolloutLabels} from '../src/types/serviceOperations.ts';
 import {reportReasons,reportStates} from '../src/types/reports.ts';
 const check=x=>{if(!x)throw Error('access')};
 const uid=x=>typeof x==='string'&&/^[-\w]{1,128}$/.test(x);
@@ -52,7 +52,7 @@ function appliesTo(c,tester){
 export function permitted(c,user,p){
  const tester=c.testers.includes(user),m=appliesTo(c,tester)?activeMaintenance(c):defaultServiceStatus().maintenance;
  const feature=p.op==='file'?'attachments':p.op==='reports'?'reports':p.op==='channel'?'groups':['send','pull','dmAction','restore','restored'].includes(p.op)?'dm':null;
- return !m.all&&!(m.registration&&p.op==='register')&&!(m.send&&(p.op==='send'&&p.event?.kind==='post'||p.op==='channel'&&p.cmd==='publish'||p.op==='guild'&&p.cmd==='channelAdd'&&p.forumTopic===true))&&!(m.attachment&&p.op==='file'&&['put','status'].includes(p.cmd))&&!(m.serverCreate&&p.op==='guild'&&p.cmd==='create')&&(!feature||isFeatureReleased({rollout:c.rollout,tester},feature));
+ return !m.all&&!(m.registration&&p.op==='register')&&!pausedOperation(m,p.op,p.cmd,p.event?.kind,p.forumTopic,p.data)&&(!feature||isFeatureReleased({rollout:c.rollout,tester},feature));
 }
 export async function moderate(db,actor,p,flags,onPending){
  const q=(sql,...args)=>db.prepare(sql).bind(...args);
@@ -76,6 +76,11 @@ export async function moderate(db,actor,p,flags,onPending){
  if(p.cmd==='servers'){
   const rows=(await q("SELECT g.id,s.closed,g.title name,g.description,g.accent accentColor,g.rev revision,s.owner ownerId,(SELECT count(*) FROM members m WHERE m.room=g.id AND m.role NOT IN ('ban','out')) memberCount FROM guilds g JOIN servers s USING(id) WHERE g.id LIKE 'srv/%' AND s.closed IN (0,2) AND g.id>? ORDER BY g.id LIMIT 26",p.after??'').all()).results;
   return {servers:rows.slice(0,25).map(({id,name,ownerId,memberCount,description,accentColor,revision,closed})=>({id,name,ownerId,memberCount,suspended:closed===2,management:{name,description,accentColor,revision,suspended:closed===2}})),next:rows.length>25?rows[24].id:null,canModerate:flags.deleteMessages,canDeleteServers:flags.deleteServers,canSuspendServers:flags.suspendServers,canAdministerServers:flags.manageChannels||flags.manageRoles||flags.manageMembers,canManageServers:flags.manageServers};
+ }
+ if(p.cmd==='operations'&&d.op==='tester'){
+  check(uid(d.id));
+  const row=await q('SELECT uid FROM users WHERE uid=? UNION SELECT uid FROM handles WHERE name=? LIMIT 2',d.id,d.id).all();
+  return {uid:row.results.length===1?row.results[0].uid:null};
  }
  if(p.cmd==='operations'&&d.op==='read'){
   const current=await config(db,onPending),serverNow=Date.now();
@@ -131,16 +136,16 @@ export async function moderate(db,actor,p,flags,onPending){
   const {revision,maintenance,rollout,testers,notice,maintenanceUntil=null,maintenanceAudience='all'}=d.settings??{};
   const requireSettings=valid=>{if(!valid)throw Error('operations-invalid')};
   requireSettings(Number.isSafeInteger(revision)&&revision>=0&&Array.isArray(testers)&&testers.length<=64&&testers.every(uid)&&new Set(testers).size===testers.length&&testers.join(',').length<=3000);
-  requireSettings(!!maintenance&&!!rollout&&Object.keys(maintenanceLabels).every(k=>typeof maintenance[k]==='boolean')&&Object.keys(rolloutLabels).every(k=>['all','test','except','off'].includes(rollout[k])));
+  requireSettings(!!maintenance&&!!rollout&&Object.keys(defaultServiceStatus().maintenance).every(k=>typeof maintenance[k]==='boolean')&&Object.keys(rolloutLabels).every(k=>['all','test','except','off'].includes(rollout[k])));
   requireSettings(['all','only','except'].includes(maintenanceAudience));
-  requireSettings(Object.keys(maintenance).length===Object.keys(maintenanceLabels).length&&Object.keys(rollout).length===Object.keys(rolloutLabels).length);
+  requireSettings(Object.keys(maintenance).every(k=>Object.hasOwn(maintenanceLabels,k)&&typeof maintenance[k]==='boolean')&&Object.keys(rollout).length===Object.keys(rolloutLabels).length);
   if(notice!==null)requireSettings(!!notice&&Object.keys(notice).length===5&&text(notice.title,80)&&text(notice.text,600)&&['all','test'].includes(notice.audience)&&Number.isSafeInteger(notice.start)&&Number.isSafeInteger(notice.end)&&notice.end>notice.start&&notice.end-notice.start<=90*86400000);
   const before=await config(db);
   if(before.revision!==revision)throw Error('operations-conflict');
   const now=Date.now(),effective=activeMaintenance(before,now);
   const active=Object.values(effective).some(Boolean),nextActive=Object.values(maintenance).some(Boolean);
   const listChanged=before.testers.length!==testers.length||testers.some(id=>!before.testers.includes(id));
-  const changesMaintenance=Object.keys(maintenanceLabels).some(key=>effective[key]!==maintenance[key])
+  const changesMaintenance=Object.keys(maintenanceLabels).some(key=>!!effective[key]!==!!maintenance[key])
    ||(active?before.maintenanceUntil??null:null)!==maintenanceUntil
    ||active&&((before.maintenanceAudience??'all')!==maintenanceAudience||maintenanceAudience!=='all'&&listChanged);
   const intent=active?nextActive?'edit':'release':nextActive?'start':undefined;

@@ -1,3 +1,4 @@
+import {useThreadPolicy} from '../admission/useThreadPolicy';
 import {Archive, Ellipsis, MessageCircle, Pencil, Server as ServerIcon, ShieldBan, UserRound, X} from 'lucide-react';
 import {useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type Dispatch} from 'react';
 import {AvatarWithStatus} from '../src/components/AvatarWithStatus';
@@ -18,6 +19,8 @@ type Details = {accepted:number|null; servers:string[]; friends:string[]};
 const recentDetails = new Map<string,{expires:number;request:Promise<Details>}>();
 
 function useProfileDetails(state:CovoState,peer:string,enabled:boolean,retry=0){
+ const paused=!!useThreadPolicy(state.currentUserId)?.profileDetails;
+ enabled=enabled&&!paused;
  const [result,setResult]=useState<{key:string;details?:Details}>();
  const key=JSON.stringify([state.currentUserId,peer,
   state.servers.map(server=>server.id).sort(),
@@ -42,7 +45,7 @@ function useProfileDetails(state:CovoState,peer:string,enabled:boolean,retry=0){
   });
   return ()=>{active=false};
  },[enabled,key,peer,retry]);
- return {details:enabled&&result?.key===key?result.details:undefined,failed:enabled&&result?.key===key&&!result.details};
+ return {paused,details:enabled&&result?.key===key?result.details:undefined,failed:enabled&&result?.key===key&&!result.details};
 }
 
 const showProfile=(dispatch:Controls['dispatch'],userId:string,section?:'servers'|'friends')=>
@@ -149,7 +152,7 @@ export function DmProfile({user,state,dispatch,container,room}:Controls & {conta
  const {width,separator}=useRightPaneWidth('covo-dm-profile-width/'+state.currentUserId,272,232,380);
  const shown=wide?desktop:mobile;
  const friend=state.friends.some(item=>item.userId===user.id&&item.type==='friend');
- const {details}=useProfileDetails(state,user.id,shown&&friend);
+ const {details,paused}=useProfileDetails(state,user.id,shown&&friend);
  const sharedServers=state.servers.filter(server=>details?.servers.includes(server.id));
  const sharedFriends=state.friends.filter(item=>item.type==='friend'&&details?.friends.includes(item.userId));
  const servers=sharedServers.length;
@@ -203,6 +206,7 @@ export function DmProfile({user,state,dispatch,container,room}:Controls & {conta
      <div className="covo-profile-sidebar-scroll dc-scroll">
       <Identity user={user}/>
       <div className="covo-profile-sidebar-content">
+       {paused&&friend&&<p role="status">共通の情報はメンテナンス中です。</p>}
        {related&&<button type="button" className="covo-profile-related" onClick={()=>{if(!wide)close();showProfile(dispatch,user.id,related)}}>
         <span className="covo-profile-related-icons" aria-hidden="true">
          {servers?sharedServers.slice(0,3).map(server=><span key={server.id} className="covo-profile-related-icon" style={{backgroundColor:server.accentColor}}>
@@ -236,14 +240,14 @@ export function FullProfile({user,state,dispatch,onClose,section,isExiting}:Cont
  const relation=state.friends.find(item=>item.userId===user.id);
  const blocked=relation?.type==='blocked';
  const shouldLoad=!self&&!blocked&&(requested||relation?.type==='friend');
- const {details,failed}=useProfileDetails(state,user.id,shouldLoad,retry);
+ const {details,failed,paused}=useProfileDetails(state,user.id,shouldLoad,retry);
  useEffect(()=>{
   const el=dialog.current;
   if(el&&!el.open)el.showModal();
   return ()=>{if(el?.open)el.close()};
  },[]);
  const acceptedDate=details?.accepted?friendDate.format(details.accepted*1000)
-  :details?legacyFriendDate:failed?'取得できませんでした':'確認中…';
+  :paused?'メンテナンス中':details?legacyFriendDate:failed?'取得できませんでした':'確認中…';
  const close=()=>onClose?.();
  const send=()=>{close();dispatch({type:'OPEN_DM_WITH_USER',userId:user.id})};
  const choose=(next:Section)=>{
@@ -308,7 +312,7 @@ export function FullProfile({user,state,dispatch,onClose,section,isExiting}:Cont
       {tab==='overview'?<div className="covo-full-profile-about">
        <h3>自己紹介</h3>
        {user.bio?<p className="covo-profile-about">{user.bio}</p>:<p className="covo-profile-empty">自己紹介はまだありません。</p>}
-      </div>:failed?<div role="status"><p>共通の情報を取得できませんでした。</p><button className="covo-secondary" type="button" onClick={()=>reload(value=>value+1)}>再試行</button></div>
+      </div>:paused?<p role="status">共通の情報はメンテナンス中です。</p>:failed?<div role="status"><p>共通の情報を取得できませんでした。</p><button className="covo-secondary" type="button" onClick={()=>reload(value=>value+1)}>再試行</button></div>
       :!details?<span role="status">読み込み中…</span>
       :tab==='servers'?(serverRows.length?<ul className="covo-profile-links">{serverRows.map(server=><li key={server.id}>
        <button type="button" onClick={()=>{close();dispatch({type:'SELECT_SERVER',serverId:server.id})}}>

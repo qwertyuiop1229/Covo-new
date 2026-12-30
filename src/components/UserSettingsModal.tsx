@@ -1,3 +1,6 @@
+import {MaintenanceSummary} from './ServiceStatus';
+import {useThreadPolicy} from '../../admission/useThreadPolicy';
+import {DisplayStudio} from '../../admission/DisplayStudio';
 import {getMessageGroupSpacing} from '../data/defaultAppSettings';
 import {NotificationHistory} from './AppNotifications';
 import {PublicContactCard} from './PublicContactCard';
@@ -503,6 +506,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
     return () => { active = false; };
   }, [accountVisible, isFirebaseMode, firebaseUser]);
 
+  const policy=useThreadPolicy(me?.id??'');
   if (!me) return null;
 
   const blockedUsers = state.friends.filter((relation) => relation.type === 'blocked');
@@ -697,6 +701,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
           className={`${mobileSection ? 'block' : 'hidden md:block'} covo-settings-content dc-scroll relative min-w-0 flex-1 overflow-y-auto overscroll-contain`}>
         <div className="covo-settings-content-inner mx-auto max-w-3xl space-y-7">
           {/* 1. MY ACCOUNT */}
+          <MaintenanceSummary uid={state.currentUserId} features={tab==='account'?['rename']:tab==='profile'?['profile','nickname']:tab==='notifications'?['mute']:tab==='diagnostics'?['diagnostics']:[]}/>
           {tab === 'account' && (
             <>
               <h2 className="text-xl font-bold text-[var(--dc-text-primary)]">マイアカウント</h2>
@@ -1345,6 +1350,10 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
               </div>
             </div>
             <div className="covo-settings-about-footer">
+              <button type="button" className="covo-secondary" onClick={event=>{
+                const empty=window.dispatchEvent(new Event('covo-show-news',{cancelable:true}));
+                event.currentTarget.nextElementSibling!.textContent=empty?'現在配信中のお知らせはありません。':'';
+              }}>お知らせを確認</button><span role="status" />
               <button type="button" className="covo-secondary" onClick={() => licenses.current?.showModal()}>素材とライセンス</button>
             </div>
             <dialog ref={licenses} className="covo-history-dialog" aria-label="素材とライセンス">
@@ -1411,6 +1420,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                 aria-label="メッセージ表示のプレビュー"
                 data-layout={state.appSettings.bubbleMessageMode ? 'bubbles' : state.appSettings.compactMessageMode ? 'compact' : 'standard'}
                 style={{
+                  position:"relative",paddingBottom:48,
                   backgroundColor: 'var(--dc-bg-canvas)',
                   borderColor: 'var(--dc-border-strong)',
                 }}
@@ -1454,6 +1464,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                     </p>
                   </div>
                 </div>
+                <DisplayStudio state={state} me={me} peer={PREVIEW_YUKI_USER} dispatch={dispatch}/>
               </div>
 
               {/* Miniature Visual Theme Selector */}
@@ -1797,11 +1808,11 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                   </button>
                   <button
                     type="button"
-                    disabled={profileSaving}
+                    disabled={profileSaving||(profileScope==='server'?policy?.nickname:policy?.profile)}
                     onClick={saveProfileDraft}
                     className="px-4 py-1.5 rounded-md text-xs font-semibold bg-[#314969] hover:bg-[#415d85] text-white transition-colors cursor-pointer"
                   >
-                    {profileSaving ? '保存中…' : '変更を保存'}
+                    {(profileScope==='server'?policy?.nickname:policy?.profile)?'保存はメンテナンス中です':profileSaving ? '保存中…' : '変更を保存'}
                   </button>
                 </div>
               </div>

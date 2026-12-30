@@ -201,7 +201,6 @@ export function ReleaseUpdate() {
       </div>
       <button type="button" className="covo-icon" aria-label="更新通知を閉じる" disabled={status === 'applying'} onClick={() => setStatus('idle')}><X size={17}/></button>
     </div>
-    <p className="covo-release-notice-message">更新すると画面を再読み込みします。</p>
     {offline ? <p role="alert" className="covo-release-notice-message">オフラインです。接続が戻ってから更新してください。</p>
       : failed && <p role="alert" className="covo-release-notice-message">更新を確認できませんでした。接続を確認してもう一度お試しください。</p>}
     <div className="covo-release-notice-actions">

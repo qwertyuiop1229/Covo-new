@@ -115,3 +115,11 @@
  .next-control-panel .covo-section {padding-inline:12px}
 }
 .admission-empty ::slotted(button) { margin-block-start:12px; }
+
+.operations-editor fieldset,.operations-live{min-width:0;border:1px solid var(--dc-border-subtle);border-radius:16px;padding:clamp(12px,2vw,24px);background:var(--dc-bg-secondary)}
+.operations-editor legend{font-size:17px;padding-inline:8px}
+.operations-editor h4{font-size:13px;margin:16px 0 8px;color:var(--dc-text-secondary)}
+.operations-editor label:has(input[type=checkbox]:checked){background:var(--dc-bg-modifier-hover);border-color:var(--dc-text-link)}
+.operations-editor :is(select,input,textarea){min-width:0;max-width:100%}
+.operations-live{display:grid;gap:10px;overflow-wrap:anywhere}
+.operations-live button{justify-self:start}

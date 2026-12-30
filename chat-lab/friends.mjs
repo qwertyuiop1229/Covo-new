@@ -1,3 +1,4 @@
+import {pausedOperation} from '../src/types/serviceOperations.ts';
 import {unpackReceiptFrame} from './channel-push.mjs';
 import {guildIconTag} from './guild-icons.mjs';
 import {retryFinish} from '../admission/retry-finish.ts';
@@ -119,7 +120,19 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  };
  const guildProfiles=new Map();
  const iconTags=new WeakMap();
+ function isPaused(op,fields={}){
+  const policy=me?.serviceStatus;
+  if(!policy||policy.maintenanceUntil&&policy.maintenanceUntil<=(policy.serverNow??Date.now())+performance.now()-policyReceived)return false;
+  return pausedOperation(policy.maintenance,op,fields.cmd,fields.event?.kind,fields.forumTopic,fields.data);
+ }
  async function call(op,fields={},signal,binary){
+  if(isPaused(op,fields)){
+   if(op==='typing')return {ok:true};
+   if(!(op==='file'&&fields.cmd==='get'&&fields.availability))
+    window.dispatchEvent(new CustomEvent('next-system-notice',{detail:{uid,message:'この機能はメンテナンス中です。終了後にお試しください。'}}));
+   throw Error('limited');
+  }
+  if(fields.typing&&isPaused('typing'))fields={...fields,typing:false};
   const activeGuild=op==='list'?fields.activeGuild:undefined;
   const guildRoom=activeGuild?.room??fields.room;
   const withProfiles=activeGuild||op==='guild'&&(fields.cmd==='show'||fields.view);
@@ -180,6 +193,11 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   if(r.status===403)throw Error('access');check(live()&&r.ok);
   if(op==='watch')return r.body.getReader();
   if(op==='file'&&fields.cmd==='get'){
+   if(r.headers.get('Content-Type')?.includes('application/json')){
+    const denied=await r.json();
+    if(denied.service)applyService(denied.service);
+    throw Error('limited');
+   }
    if(r.status===202)throw Error('attachment-pending');
    if(r.status===204)return null;
    return r.arrayBuffer();
@@ -211,7 +229,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    }
   }
   if(result.error==='maintenance'&&result.service?.maintenance.all){applyService(result.service);throw Error('channelChanged')}
-  if(result.error==='limited')throw Error('limited');
+  if(result.error==='limited'){if(result.service)applyService(result.service);throw Error('limited')}
   if(result.error&&op!=='guild'&&op!=='channel')throw Error(result.error);
   return result;
  }
@@ -260,12 +278,14 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   return call(op,{data,client},signal);
  },uid);
  async function invite(name){
+  if(isPaused('invite'))throw Error('limited');
   const room='dm/multi/'+crypto.randomUUID(),pack=await newMlsPackage(uid,device);
   const offer={join:pack.join,sig:await sign(binding(room,uid,name,pack.join))};
   await local.save(room,{pack});
   await call('invite',{room,name,offer});
  }
  async function accept(peer){
+  if(isPaused('accept'))throw Error('limited');
   const {room}=peer,{offer,welcome:existing}=await call('handshake',{room});
   check(!existing);
   const pub=await crypto.subtle.importKey('spki',decode(peer.pub),{name:'ECDSA',namedCurve:'P-256'},false,['verify']);
@@ -411,6 +431,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    if(retry){message=s.pending.body;delete s.pending}
   }
   if(message){
+   if(isPaused('send',{event:{kind:'post'}}))throw Error('limited');
    check(!s.pending);
    const id=idOverride??crypto.randomUUID(),group={epoch:s.epoch,roster:s.roster,joins:[],removals:[],closed:false};
    const enc=await encryptMlsMessage(room,s.state,group,id,uid,message);
@@ -488,6 +509,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  summary.style.cursor='pointer';summary.style.color='var(--muted)';
  panel.style.textAlign='left';
  hint.setAttribute('role','status');
+ let policyReceived=0;
  let me,current,stream,chain=Promise.resolve(),input,log,roomShown;
  function action(parent,name,fn,primary=false){
   const b=document.createElement('button');b.textContent=name;b.type='button';
@@ -731,6 +753,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   const {guildView,...directory}=await call('list',{social:!!home,versions,client,channels:!registeredForChannels,prepareDevices:dirty||!registeredForChannels,directory:!!home&&dirty,
    cached:cached.length?cached:undefined,activeGuild});check(live());
   me=directory;
+  publishPolicy(me.serviceStatus);
   if(me.name&&me.rows){
    // A complete directory already contains the caller's DM visibility.
    // Never upload the private list of cached DM identifiers on reconnect.
@@ -1168,8 +1191,8 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
     admissionCard('chat-access','端末と利用権限の確認が必要です','この端末の登録や利用許可を確認してから再接続してください。');
     guilds=[];dirty=true;list.replaceChildren();chat.replaceChildren();current=roomShown=null;
    }
-   console.warn('direct',e.message.slice(0,70));
-   const message=({limited:'この操作は管理者により制限されています。',changed:'IDが使用中か、承認待ちの申請があります。',membership:'参加状況が変わりました。サーバー一覧を開き直してください。',code:'この会話の復元コードを確認してください。',empty:'この会話には保存された履歴がありません。',name:'半角英数字と _ で3〜24文字にしてください。',taken:'このIDは使用中です。',unknown:'相手のIDを確認してください。',exists:'すでに申請済みか、フレンドになっています。'})[e.message]??'接続と利用許可を確認してください。';
+   if(e.message!=='limited')console.warn('direct',e.message.slice(0,70));
+   const message=({limited:'この機能はメンテナンスまたは利用制限のため使えません。',changed:'IDが使用中か、承認待ちの申請があります。',membership:'参加状況が変わりました。サーバー一覧を開き直してください。',code:'この会話の復元コードを確認してください。',empty:'この会話には保存された履歴がありません。',name:'半角英数字と _ で3〜24文字にしてください。',taken:'このIDは使用中です。',unknown:'相手のIDを確認してください。',exists:'すでに申請済みか、フレンドになっています。'})[e.message]??'接続と利用許可を確認してください。';
    if(home&&!['membership','access'].includes(e.message))window.dispatchEvent(new CustomEvent('next-system-notice',{detail:{uid,message}}));
    else {
     hint.textContent=message;
@@ -1177,8 +1200,16 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    }
   });return chain;
  }
+ function publishPolicy(service){
+  policyReceived=performance.now();
+  window.covoThreadPolicy={uid,service:service&&{
+   maintenance:service.maintenance,maintenanceUntil:service.maintenanceUntil,serverNow:service.serverNow
+  },received:policyReceived};
+  window.dispatchEvent(new Event('covo-thread-policy'));
+ }
  function applyService(service){
   if(!live())return;
+  publishPolicy(service);
   if(service.maintenance.all)window.dispatchEvent(new CustomEvent('next-maintenance',{detail:{uid,service}}));
   else if(me&&home){me.serviceStatus=service;home.show({...me,guilds:guilds??[]},servers.active?servers.room:current,false,servers.active&&!servers.room)}
  }
@@ -1362,7 +1393,9 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  const activityEvents=['pointerdown','pointermove','keydown','touchstart','wheel'];
  const activityOptions={passive:true,capture:true};
  for(const type of activityEvents)window.addEventListener(type,activity,activityOptions);
- const dispose=()=>{clearTimeout(startupRestoreTimer);clearTimeout(presenceTimeout);for(const type of activityEvents)window.removeEventListener(type,activity,activityOptions);window.removeEventListener('focus',syncFocus);window.removeEventListener('blur',syncFocus);window.removeEventListener('next-notice',onNotice);window.removeEventListener('next-input',typing);unbind?.();home?.dispose();stop();observer.disconnect();document.removeEventListener('visibilitychange',visibility);window.removeEventListener('offline',stop);window.removeEventListener('online',online);window.removeEventListener('pagehide',stop);window.removeEventListener('pageshow',resume)};
+ const dispose=()=>{
+  if(window.covoThreadPolicy?.uid===uid&&window.covoThreadPolicy.received===policyReceived)delete window.covoThreadPolicy;
+  clearTimeout(startupRestoreTimer);clearTimeout(presenceTimeout);for(const type of activityEvents)window.removeEventListener(type,activity,activityOptions);window.removeEventListener('focus',syncFocus);window.removeEventListener('blur',syncFocus);window.removeEventListener('next-notice',onNotice);window.removeEventListener('next-input',typing);unbind?.();home?.dispose();stop();observer.disconnect();document.removeEventListener('visibilitychange',visibility);window.removeEventListener('offline',stop);window.removeEventListener('online',online);window.removeEventListener('pagehide',stop);window.removeEventListener('pageshow',resume)};
  const observer=new MutationObserver(()=>{if(!live())dispose()});observer.observe(box,{childList:true});
  window.addEventListener('focus',syncFocus);window.addEventListener('blur',syncFocus);
  document.addEventListener('visibilitychange',visibility);window.addEventListener('offline',stop);window.addEventListener('online',online);window.addEventListener('pagehide',stop);window.addEventListener('pageshow',resume);

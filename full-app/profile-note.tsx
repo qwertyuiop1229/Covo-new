@@ -1,3 +1,4 @@
+import {useThreadPolicy} from '../admission/useThreadPolicy';
 import {Pencil} from 'lucide-react';
 import {useEffect,useRef,useState} from 'react';
 import {saveProfilePreference,useProfilePreference} from '../src/utils/profilePreferences';
@@ -10,6 +11,7 @@ function isNote(value:unknown):value is Note {
 }
 
 export function ProfileNote({account,peer}:{account:string;peer:string}) {
+ const paused=useThreadPolicy(account)?.profileNote;
  const legacy=useProfilePreference(account,peer,'note');
  const request=useRef<AbortController|null>(null);
  const [saved,setSaved]=useState<Note>();
@@ -19,7 +21,7 @@ export function ProfileNote({account,peer}:{account:string;peer:string}) {
  useEffect(()=>()=>request.current?.abort(),[]);
 
  async function perform(save:boolean) {
-  if(request.current||save&&!saved)return;
+  if(request.current||save&&(!saved||paused))return;
   const controller=new AbortController();
   request.current=controller;
   setBusy(true);
@@ -55,6 +57,7 @@ export function ProfileNote({account,peer}:{account:string;peer:string}) {
   if(event.currentTarget.open&&!saved&&!status)void perform(false);
  }}>
   <summary><Pencil size={14}/>メモ<span>自分だけに表示</span></summary>
+  {paused&&<p role="status">メモの保存はメンテナンス中です。</p>}
   {busy&&!saved&&<p role="status">メモを読み込み中…</p>}
   {saved&&<form onSubmit={event=>{event.preventDefault();if(status!=='changed'&&status!=='unavailable')void perform(true)}}>
    <textarea className="covo-field" aria-label="メモ（自分だけに表示）" maxLength={500} rows={3}
@@ -63,7 +66,7 @@ export function ProfileNote({account,peer}:{account:string;peer:string}) {
    {saved.revision>0&&legacy&&legacy!==saved.body&&draft!==legacy&&<button className="covo-secondary" type="button" disabled={busy}
     onClick={()=>setDraft(legacy)}>端末の旧メモを入力欄に入れる</button>}
    <button className="covo-secondary" type="submit"
-    disabled={busy||status==='changed'||status==='unavailable'||draft.trim()===saved.body&&!(saved.revision===0&&legacy)}>メモを保存</button>
+    disabled={paused||busy||status==='changed'||status==='unavailable'||draft.trim()===saved.body&&!(saved.revision===0&&legacy)}>メモを保存</button>
   </form>}
   {description&&<p role="status">{description}</p>}
   {(status==='load'||status==='changed')&&<button className="covo-secondary" type="button" disabled={busy}
