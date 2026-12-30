@@ -19,9 +19,9 @@ export function mergeReaderProof(lines){
 }
 export function applyReceipt(lines,c,epoch){
  for(const line of lines){
-  // A later snapshot can advance an already rendered row even if its
-  // original reader list was empty. Never infer across roster epochs.
-  if(line.seq<=c.seen&&line.epoch===epoch&&(c.actorUid?line.actor!==c.actorUid:line.name!==c.actor))line.read.add(c.actor);
+  // Cross a roster change only with proof for this exact reading device.
+  const covered=line.epoch===epoch||(line.mine&&line.valid&&line.epoch<epoch&&c.readerDevice&&line.readableBy?.has(c.readerDevice));
+  if(line.seq<=c.seen&&covered&&(c.actorUid?line.actor!==c.actorUid:line.name!==c.actor))line.read.add(c.actor);
  }
 }
 // Missing half-open sequence ranges, newest first. A targeted window can
@@ -102,7 +102,7 @@ export function channelUI({receiptPaused=()=>false,secondary,profiles,nickname=(
    if(epoch===undefined)return;
    let readers=s.readCursors.get(epoch);
    if(!readers)s.readCursors.set(epoch,readers=new Map());
-   const key=c.actorUid??c.actor;
+   const key=(c.actorUid??c.actor)+':'+(c.readerDevice??'');
    if((readers.get(key)?.seen??0)<=c.seen)readers.set(key,c);
    applyReceipt(s.lines,c,epoch);
   }
@@ -130,7 +130,7 @@ export function channelUI({receiptPaused=()=>false,secondary,profiles,nickname=(
    return;
   }
   if(delta.row&&delta.revision===s.revision&&delta.row.epoch===s.epoch){
-   if(delta.row.seen){notice(s,{actorUid:delta.row.uid,actor:delta.row.name,seen:delta.row.seen,epoch:delta.row.seenEpoch});badges(s)}
+   if(delta.row.seen){notice(s,{actorUid:delta.row.uid,actor:delta.row.name,seen:delta.row.seen,readerDevice:delta.row.device,epoch:delta.row.seenEpoch});badges(s)}
    if(delta.row.seq<=s.after)return;
    if(delta.row.seq===s.after+1){arrival(s,Date.now());return load(s.room,{delta})}
   }
@@ -248,7 +248,7 @@ export function channelUI({receiptPaused=()=>false,secondary,profiles,nickname=(
   finally{delete chat.dataset.nextLoading}
  }
  function catchUpFields(s){
-  return s?.after?{compactKeys:true,emptyDelta:true,receiptDelta:true,receiptVersion:s.receiptVersion??null,receiptSize:s.receiptSize??null}:{};
+  return s?.after?{...(s.lines.some(l=>l.readableBy)?{cross:true}:{}),compactKeys:true,emptyDelta:true,receiptDelta:true,receiptVersion:s.receiptVersion??null,receiptSize:s.receiptSize??null}:{};
  }
  function historyRequest(room){
   const s=state?.room===room?state:undefined;
@@ -259,7 +259,7 @@ export function channelUI({receiptPaused=()=>false,secondary,profiles,nickname=(
   if(state?.room!==room){close();state={room,local,lines:[],readCursors:new Map(),after:0,seen:0,sent:0}}
   const s=state;
   const seen=initialHistory?initialSeen:(!edit&&!before&&!delta)?pending(s):undefined;
-  let result=initialHistory??(delta?{revision:s.revision,epoch:s.epoch,since:s.since,role:s.role,page:[delta.row],last:delta.row.seq}:await call('channel',{room,push:true,seen,cursors:before?'page':Date.now()>=(s.nextCursors??0),cmd:post?'publish':'history',client,post,...edit,revision:s.revision,epoch:s.epoch,since:s.since,after:before?0:s.after,before,around,floor,scan,compactKeys:!!before||undefined,forward,...(catchUp?catchUpFields(s):{})}));
+  let result=initialHistory??(delta?{revision:s.revision,epoch:s.epoch,since:s.since,role:s.role,page:[delta.row],last:delta.row.seq}:await call('channel',{room,push:true,seen,cursors:before?'page':Date.now()>=(s.nextCursors??0),cmd:post?'publish':'history',client,post,...edit,...(s.lines.some(l=>l.readableBy)?{cross:true}:{}),revision:s.revision,epoch:s.epoch,since:s.since,after:before?0:s.after,before,around,floor,scan,compactKeys:!!before||undefined,forward,...(catchUp?catchUpFields(s):{})}));
   if(!live()||state!==s)return;
   if(!delta&&!before&&!post&&!edit)s.refreshOnFocus=false;
   if(!delta){
@@ -320,6 +320,10 @@ export function channelUI({receiptPaused=()=>false,secondary,profiles,nickname=(
    if(post||s.after>0)queue.marked(s.roster.length);
    else queue.reset();
   }
+  const eligibility=new Map();
+  for(const row of result.page)if(row.readableBy){
+   eligibility.set(row.epoch,new Set(row.readableBy.map(i=>s.roster[i]?.device).filter(Boolean)));
+  }
   const known=before?new Set(s.lines.map(line=>line.id)):null;
   const pendingRows=result.page.filter(row=>!known?.has(row.id));
   const lines=[];
@@ -331,7 +335,7 @@ export function channelUI({receiptPaused=()=>false,secondary,profiles,nickname=(
     let body,valid=true;
     try{body=await openPost(room,result.scanKeys?{...row,pub:result.scanKeys[row.device]}:row,keys,agreement,keyCache)}
     catch{valid=false;body='この投稿を確認できませんでした。'}
-    return {valid,actor:row.uid,posted:row.posted,batch:fileInfo(body)?.batch,epoch:row.epoch,read:new Set(row.readers),version:row.likes_version??0,masks:JSON.parse(row.likes||'[]'),likes:new Set(JSON.parse(row.likes||'[]').filter(([,mask])=>mask&2).map(([name])=>name)),reply:row.reply,seq:row.seq,id:row.id,pinned:!!row.pinned,name:row.name,mine:row.uid===keys.uid,body:label(body),payload:fileInfo(body)?body:null};
+    return {valid,readableBy:eligibility.get(row.epoch),actor:row.uid,posted:row.posted,batch:fileInfo(body)?.batch,epoch:row.epoch,read:new Set(row.readers),version:row.likes_version??0,masks:JSON.parse(row.likes||'[]'),likes:new Set(JSON.parse(row.likes||'[]').filter(([,mask])=>mask&2).map(([name])=>name)),reply:row.reply,seq:row.seq,id:row.id,pinned:!!row.pinned,name:row.name,mine:row.uid===keys.uid,body:label(body),payload:fileInfo(body)?body:null};
    }));
    lines.push(...batch);
   }
@@ -352,7 +356,7 @@ export function channelUI({receiptPaused=()=>false,secondary,profiles,nickname=(
   if(lines.length)mergeReaderProof(s.lines);
   if(result.cursors||result.receiptVersion!==undefined)s.receiptVersion=result.receiptVersion;
   if(result.cursors&&!result.receiptDelta)s.receiptSize=result.receiptSize;
-  if(result.cursors){s.nextCursors=Date.now()+120000;for(const c of result.cursors)notice(s,{seen:c.seq,actor:c.name,actorUid:c.uid,snapshot:true,epoch:c.epoch})}
+  if(result.cursors){s.nextCursors=Date.now()+120000;for(const c of result.cursors)notice(s,{seen:c.seq,readerDevice:c.readerDevice,actor:c.name,actorUid:c.uid,snapshot:true,epoch:c.epoch})}
   const viewport=s.log?.viewport?s.log.viewport():s.log;
   if(append&&lines.length&&!s.scanning&&s.lines.length>150&&(!s.log||viewport&&viewport.scrollHeight-viewport.clientHeight-viewport.scrollTop<36)){
    s.lines=s.lines.slice(-120);
@@ -470,7 +474,7 @@ export function channelUI({receiptPaused=()=>false,secondary,profiles,nickname=(
      })(),
      searching:on=>{if(valid())s.scanning=on}
     }:undefined;
-    panel.renderThread(s.log,{uid:keys.uid,me,selfName:me,profiles:profiles?.(),nameColors:nameColors(),room,viewScope:s.since,title:chat.dataset.channelName,direct:false,readThrough:s.hasOwnCursor?s.sent:undefined,history,older:s.older&&edge?{cursor:edge,load:page([0,edge])}:undefined,manage:!!s.rights,rights:s.rights,epoch,art:async data=>{if(!valid()||epoch!==s.epoch)throw Error("changed");const r=await call("channel",{...data,room,epoch,cmd:"art",client});if(!valid()||epoch!==s.epoch||r.error)throw Error("changed");return r},observer:s.observer,locked:false,
+    panel.renderThread(s.log,{linkCard:(url,signal)=>call("linkCard",{url},signal),uid:keys.uid,me,selfName:me,profiles:profiles?.(),nameColors:nameColors(),room,viewScope:s.since,title:chat.dataset.channelName,direct:false,readThrough:s.hasOwnCursor?s.sent:undefined,history,older:s.older&&edge?{cursor:edge,load:page([0,edge])}:undefined,manage:!!s.rights,rights:s.rights,epoch,art:async data=>{if(!valid()||epoch!==s.epoch)throw Error("changed");const r=await call("channel",{...data,room,epoch,cmd:"art",client});if(!valid()||epoch!==s.epoch||r.error)throw Error("changed");return r},observer:s.observer,locked:false,
      loadPins:async before=>{
       let result;
       // Share the operation queue with pin/unpin so the list never reads ahead of a local edit.

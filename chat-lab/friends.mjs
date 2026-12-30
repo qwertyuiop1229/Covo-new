@@ -1088,7 +1088,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    const render=()=>{
     if(!active()||store.lines!==s.lines)return;
     input.disabled=!!s.pending;
-    panel.renderThread(log,{uid,title:peer.name,room:peer.room,epoch:s.epoch,direct:true,me:uid,profiles:{[uid]:me.profiles?.[uid]?.value},peer:{uid:peer.uid,name:peer.name,profile:me.profiles?.[peer.uid]?.value},readThrough:dm.confirmed??0,observer:reader,locked:!!s.pending,...attachmentPending(store,active,run),
+    panel.renderThread(log,{linkCard:(url,signal)=>call("linkCard",{url},signal),uid,title:peer.name,room:peer.room,epoch:s.epoch,direct:true,me:uid,profiles:{[uid]:me.profiles?.[uid]?.value},peer:{uid:peer.uid,name:peer.name,profile:me.profiles?.[peer.uid]?.value},readThrough:dm.confirmed??0,observer:reader,locked:!!s.pending,...attachmentPending(store,active,run),
      backup:store.backup,
      send:sender(store,active,run,()=>store.repaint?.()),
      rows:s.lines.map(line=>{

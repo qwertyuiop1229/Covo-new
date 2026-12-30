@@ -43,7 +43,7 @@ import {attributes,load,useDisplay} from './display';
 type Gap={cursor:string;load():Promise<boolean>;forward():Promise<boolean>};
 type Row={gap?:Gap,actor?:string,id:string,seq:number,readSeq?:number,mine:boolean,name:string,body:string,reply?:string,read:string[],likes:string[],pinned?:boolean,
  posted?:number,pending?:boolean,uploading?:string,open?:(signal?:AbortSignal)=>Promise<Blob>,thumbnail?:(signal?:AbortSignal)=>Promise<Blob>,remove?:()=>Promise<boolean>,pin?:()=>void,batch?:string,album?:Row[],masks?:[string,number][],react?:(bit:number,on:boolean)=>Promise<boolean>};
-type Model={history?:HistorySource,older?:PreviousPage,nameColors?:Record<string,string|undefined>,profiles?:Record<string,Partial<User>|undefined>,loadPins?:PinPageSource,archive?:LegacyHistorySource,backup?:()=>void,retry?:()=>void,decryptFailed?:boolean,recoveryNote?:string,rights?:number,manage?:boolean,epoch?:number,viewScope?:number,art?:ExpressionScope["call"],title?:string,nav?:(name:string)=>void,uid:string,room:string,direct:boolean,me:string,selfName?:string,peer?:{uid:string;name:string;profile?:Partial<User>},readThrough?:number,rows:Row[],locked:boolean,observer:IntersectionObserver,
+type Model={linkCard?:import('../src/security/linkCard').FetchCard,history?:HistorySource,older?:PreviousPage,nameColors?:Record<string,string|undefined>,profiles?:Record<string,Partial<User>|undefined>,loadPins?:PinPageSource,archive?:LegacyHistorySource,backup?:()=>void,retry?:()=>void,decryptFailed?:boolean,recoveryNote?:string,rights?:number,manage?:boolean,epoch?:number,viewScope?:number,art?:ExpressionScope["call"],title?:string,nav?:(name:string)=>void,uid:string,room:string,direct:boolean,me:string,selfName?:string,peer?:{uid:string;name:string;profile?:Partial<User>},readThrough?:number,rows:Row[],locked:boolean,observer:IntersectionObserver,
  send?:(body:string,files:File[],reply?:string,id?:string,attachmentStatus?:true | ((position:number,total:number)=>void))=>Promise<boolean|'pending'|'attachments-sent'>,waiting:boolean,attachmentWarning?:string,waitingFiles?:{name:string,remove:()=>void}[]};
 function createAutomaticPreviews(){
  const pending=new Set<()=>Promise<void>>();
@@ -717,8 +717,8 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
     </div>;
     const content=()=>r.uploading?<span className="covo-thread-attachment-pending">{r.uploading}</span>
      :r.open?<Media key={r.id} row={r} queuePreview={queuePreview} imageCache={imageCache}/>
-     :<p className="covo-message-body whitespace-pre-wrap break-words"><SafeTextLinks text={r.body}
-      renderText={text=>scope?<ServerExpressionText scope={scope} text={text}/>:<ChatEmojiText text={text}/>}/></p>;
+     :<SafeTextLinks message linkCard={ignored||r.pending||policy?.attachment||policy?.fileGet?undefined:m.linkCard} text={r.body}
+      renderText={text=>scope?<ServerExpressionText scope={scope} text={text}/>:<ChatEmojiText text={text}/>}/>;
     return <article data-thread-row="" data-grouped={grouped||undefined} data-reply-id={!r.pending&&m.send?r.id:undefined} data-mine={r.mine} data-dm={m.direct?'':undefined} key={r.id} id={'next-'+r.id} tabIndex={-1} className="covo-message min-w-0" style={tile?{padding:0,margin:0}:undefined}>
      {tile?<span hidden/>:<span className="covo-thread-avatar">{avatarControl}</span>}
      {quote&&<div className="covo-thread-quote">{quote}</div>}

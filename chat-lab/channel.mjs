@@ -28,17 +28,18 @@ const receiptSources=`channel_seen s JOIN members m ON m.room=s.room AND m.uid=s
 function receiptVisible(epoch,devicePath){
  return `(s.observed=${epoch} OR EXISTS(SELECT 1 FROM channel_posts t WHERE t.room=s.room AND t.seq=s.seq AND t.body<>'' AND json_extract(t.boxes,${devicePath}) IS NOT NULL))`;
 }
-const receiptProjection=visible=>`SELECT json_group_array(json_object('uid',s.uid,'name',h.name,'seq',s.seq,'epoch',s.observed,'visible',${visible}))`;
+const receiptProjection=(visible,cross)=>`SELECT json_group_array(json_object('uid',s.uid,'name',h.name,'seq',s.seq,'epoch',s.observed,'visible',${visible}${cross?", 'device',s.device":''}))`;
 function receiptSize(positions){
  return [positions.length,new Set(positions.map(position=>position.uid)).size];
 }
-function historyCursors(positions){
+function historyCursors(positions,current){
  if(!positions)return;
  const latest=new Map();
- for(const {uid,name,seq,epoch,visible} of positions){
+ for(const {uid,name,seq,epoch,visible,device} of positions){
   if(!visible)continue;
-  const key=uid+':'+epoch;
-  if((latest.get(key)?.seq??-1)<seq)latest.set(key,{uid,name,seq,epoch});
+  const readerDevice=epoch===current?device:undefined;
+  const key=uid+':'+epoch+':'+(readerDevice??'');
+  if((latest.get(key)?.seq??-1)<seq)latest.set(key,{uid,name,seq,epoch,...(readerDevice?{readerDevice}:{})});
  }
  return [...latest.values()];
 }
@@ -101,12 +102,12 @@ export async function channel(store,notify,s,p){
   )`:''}
   SELECT r.*,CASE WHEN caughtUp AND (receiptVersion IS NULL OR receiptVersion IS NOT ${knownVersion}) THEN
    ${tryReceiptDelta?`CASE WHEN r.receiptDelta THEN (
-    ${receiptProjection('1')}
+    ${receiptProjection('1',p.cross===true)}
     FROM (SELECT DISTINCT uid FROM changedReceipts) changes
     CROSS JOIN ${receiptSources}
     WHERE s.room=r.room AND s.uid=changes.uid AND s.observed=r.epoch AND s.observed>=r.since
    ) ELSE`:''} (
-    ${receiptProjection(receiptVisible('r.epoch',devicePath))}
+    ${receiptProjection(receiptVisible('r.epoch',devicePath),p.cross===true)}
     FROM ${receiptSources} WHERE s.room=r.room AND s.observed>=r.since
    ) ${tryReceiptDelta?'END':''}
   END AS positions,
@@ -121,7 +122,7 @@ export async function channel(store,notify,s,p){
   return {scanKeys:undefined,contextEnd:undefined,rights:me.rights??0,guildRevision:undefined,
    ...(useReceiptVersion?{receiptVersion:me.receiptVersion}:{}),...(me.receiptDelta?{receiptDelta:true}:{}),
    ...(useReceiptSize&&positions&&!me.receiptDelta?{receiptSize:receiptSize(positions)}:{}),
-   cursors:historyCursors(positions),epoch,since,role,remaining:me.remaining,revision:me.revision,
+   cursors:historyCursors(positions,p.cross===true?epoch:undefined),epoch,since,role,remaining:me.remaining,revision:me.revision,
    reset:false,roster:undefined,poolJoin:undefined,page:[],first:undefined,last:undefined,more:false};
  }
  if(cmd==='art')return artwork(run,p,me);
@@ -173,7 +174,7 @@ export async function channel(store,notify,s,p){
    const seq=cmd==='like'?p.seq:me.ack;
    const [target]=await run("SELECT t.id,t.boxes,h.name,coalesce((SELECT revision FROM channel_versions WHERE room=t.room),0) revision FROM channel_posts t JOIN handles h ON h.uid=? WHERE t.room=? AND t.seq=? AND t.body<>'' AND EXISTS("+access+" AND epoch=?)",uid,room,seq,...self,epoch);
    if(target){
-    const change={seq,id:target.id,actorUid:uid,actor:target.name,seen:me.ack,epoch:me.ackEpoch,...(cmd==='like'?{masks:r.masks,likes:r.likes,version:r.version}:{})};
+    const change={seq,id:target.id,actorUid:uid,actor:target.name,seen:me.ack,readerDevice:me.ack?device:undefined,epoch:me.ackEpoch,...(cmd==='like'?{masks:r.masks,likes:r.likes,version:r.version}:{})};
     notify(null,room,undefined,{room,change,row:{epoch},boxes:Object.fromEntries(Object.keys(JSON.parse(target.boxes)).map(d=>[d,true])),revision:target.revision});
    }
   }
@@ -206,7 +207,7 @@ export async function channel(store,notify,s,p){
  }
  let roster;
  if(cmd==='publish'||epoch!==p.epoch){
-  roster=await run(`SELECT ${cmd==='publish'&&epoch===p.epoch?'m.uid,k.device':'m.uid,k.device,k.pub,k.agreement'} FROM rooms r
+  roster=await run(`SELECT ${cmd==='publish'&&epoch===p.epoch?'m.uid,k.device':'m.uid,k.device,k.pub,k.agreement,m.since'} FROM rooms r
    CROSS JOIN members m ON m.room=r.id
    CROSS JOIN users u ON u.uid=m.uid AND u.disabled=0
    CROSS JOIN channel_keys k INDEXED BY channel_slot ON k.uid=m.uid AND k.retired=0
@@ -297,6 +298,16 @@ export async function channel(store,notify,s,p){
   const [empty]=await run("SELECT coalesce(max(seq),0) AS cursor FROM channel_posts WHERE room=? HAVING NOT EXISTS(SELECT 1 FROM channel_posts WHERE room=? AND body<>'' AND epoch>=?)",room,room,since);
   last=empty?.cursor;
  }
+ // Only the author's own earlier posts need a roster intersection. Never
+ // send archived device lists or the envelopes belonging to other users.
+ let eligible=roster;
+ if((cmd==='history'||edit)&&page.some(t=>t.epoch<epoch&&t.box&&t.receiptBoxes)&&!eligible){
+  // Match the ordering of the original roster even when a page is loaded later.
+  eligible=await run(`SELECT k.device,m.since FROM members m JOIN users u ON u.uid=m.uid AND u.disabled=0
+   JOIN channel_keys k ON k.uid=m.uid AND k.retired=0
+   WHERE m.room=? AND m.role NOT IN ('out','ban') AND EXISTS(${access} AND epoch=?) ORDER BY k.device`,room,...self,epoch);
+ }
+ const issued=new Set();
  const readable=page.filter(row=>row.box).map(({receiptBoxes,...row})=>{
   if(!receiptBoxes||!positions)return row;
   const boxes=JSON.parse(receiptBoxes);
@@ -306,6 +317,10 @@ export async function channel(store,notify,s,p){
   for(const reader of positions){
    if(reader.uid!==uid&&reader.seq>=row.seq&&reader.since<=row.epoch&&Object.hasOwn(boxes,reader.device))
     readers.add(reader.name);
+  }
+  if((cmd==='history'||edit)&&row.epoch<epoch&&eligible&&!issued.has(row.epoch)){
+   issued.add(row.epoch);
+   row.readableBy=eligible.flatMap((member,i)=>member.since<=row.epoch&&Object.hasOwn(boxes,member.device)?[i]:[]);
   }
   return {...row,readers:[...readers]};
  });
@@ -319,9 +334,9 @@ export async function channel(store,notify,s,p){
    for(const row of readable)delete row.pub;
   }
  }
- const cursors=pageOnly?undefined:historyCursors(positions);
+ const cursors=pageOnly?undefined:historyCursors(positions,p.cross===true?epoch:undefined);
  const target=seek&&readable.find(row=>row.id===p.around);
  const contextEnd=target?Math.min(before,target.seq+16):undefined;
  return {scanKeys,contextEnd,rights,guildRevision,cursors,...(receiptVersion===undefined?{}:{receiptVersion}),
-  ...(useReceiptSize&&positions?{receiptSize:receiptSize(positions)}:{}),epoch,since,role,remaining:me.remaining,revision,reset,roster:epoch===p.epoch?undefined:roster,poolJoin:cmd==='history'&&epoch!==p.epoch?true:undefined,page:readable,first:page[0]?.seq,last,more:rows.length>limit};
+  ...(useReceiptSize&&positions?{receiptSize:receiptSize(positions)}:{}),epoch,since,role,remaining:me.remaining,revision,reset,roster:epoch===p.epoch?undefined:roster?.map(({since,...member})=>member),poolJoin:cmd==='history'&&epoch!==p.epoch?true:undefined,page:readable,first:page[0]?.seq,last,more:rows.length>limit};
 }

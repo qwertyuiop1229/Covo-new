@@ -30,11 +30,13 @@ const {outputFiles:[fixture]}=await build({
   const createObjectURL=URL.createObjectURL.bind(URL);
   window.blobTypes=new Map();
   URL.createObjectURL=blob=>{const url=createObjectURL(blob);window.blobTypes.set(url,blob.type);return url};
-  window.draw=direct=>renderThread(document.querySelector('#chat'),{
+  window.cardRequests=[];window.draw=direct=>renderThread(document.querySelector('#chat'),{
+   linkCard:async url=>{window.cardRequests.push(url);return {image:'data:image/png;base64,${png}',title:markup,description:'紹介'}},
    direct,me:'me',uid:'me',title:'会話',room:String(direct),waiting:false,locked:false,
    observer:new IntersectionObserver(()=>{}), send:async text=>{window.sent=text;return true},
    rows:[{seq:1,id:'raw',name:markup,body:text,read:[],likes:[]},
-    ...files.map(([name,file],i)=>({seq:i+2,id:name,name:'peer',body:name,read:[],likes:[],open:async()=>file}))],
+    {seq:2,id:'video',name:'peer',body:'見て！https://youtube.com/shorts/abcdefghijk?si=test。次はhttps://github.com/openai。',read:[],likes:[]},
+    ...files.map(([name,file],i)=>({seq:i+3,id:name,name:'peer',body:name,read:[],likes:[],open:async()=>file}))],
   });
   window.draw(true);
  `},
@@ -82,6 +84,21 @@ try{
     if(!direct)await page.evaluate(()=>window.draw(false));
     const log=page.getByRole('log');
     const row=log.locator('#next-raw');
+    const video=log.locator('#next-video');
+    const cards=video.locator('.covo-link-card');
+    await cards.first().waitFor();
+    assert.equal(await cards.count(),2);
+    assert.equal(await page.evaluate(()=>window.cardRequests.length),direct?0:1);
+    assert.equal(await cards.first().locator('a').getAttribute('target'),'_blank');
+    await cards.first().getByRole('button').click();
+    await cards.first().locator('img').waitFor();
+    assert.equal(await cards.first().locator('[data-draft-proof]').count(),0);
+    assert.equal(await page.evaluate(()=>window.cardRequests.at(-1)),'https://www.youtube.com/watch?v=abcdefghijk');
+    for(const width of [320,390,1024]){
+     await page.setViewportSize({width,height:820});
+     await video.evaluate((node,b)=>node.closest('.covo-thread-surface').toggleAttribute('data-bubbles',b),direct);
+     assert.ok(await video.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    }
     const body=row.locator('.covo-message-body');
     assert.ok((await body.textContent()).startsWith(markup));
     assert.equal(await row.locator('[data-draft-proof]').count(),0);

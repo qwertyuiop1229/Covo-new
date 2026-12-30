@@ -25,6 +25,10 @@ for(const [key,[op,cmd,kind,data,action]] of Object.entries(paths)){
  const initial=defaultServiceStatus();
  const policy={...initial,maintenance:{...initial.maintenance,[key]:true},testers:['target'],maintenanceAudience:'only'};
  const request={op,cmd,event:{kind},data,action};
+ if(['attachment','fileGet','all'].includes(key)){
+  assert.equal(permitted(policy,'target',{op:'linkCard'}),false);
+  assert.equal(permitted(policy,'other',{op:'linkCard'}),true);
+ }
  assert.equal(permitted(policy,'target',request),false,key);
  assert.equal(permitted(policy,'other',request),true,key);
  assert.equal(permitted({...policy,maintenanceUntil:Date.now()-1},'target',request),true,key);

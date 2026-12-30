@@ -52,6 +52,7 @@ function appliesTo(c,user){
 }
 export function permitted(c,user,p){
  const tester=c.testers.includes(user),m=appliesTo(c,user)?activeMaintenance(c):defaultServiceStatus().maintenance;
+ if(p.op==='linkCard')return !m.attachment&&!m.fileGet&&permitted(c,user,{op:'file',cmd:'get'});
  const feature=p.op==='file'?'attachments':p.op==='reports'?'reports':p.op==='channel'?'groups':['send','pull','dmAction','restore','restored'].includes(p.op)?'dm':null;
  return !m.all&&!(m.registration&&p.op==='register')&&!pausedOperation(m,p.op,p.cmd,p.event?.kind,p.forumTopic,p.data,p.action)&&(!feature||isFeatureReleased({rollout:c.rollout,tester},feature));
 }

@@ -1,3 +1,4 @@
+import {linkCard} from './link-card.mjs';
 import {requiresRecentControl} from '../full-app/control-access.mjs';
 import {retireDevice} from './retire-linked.mjs';
 import {verifyChange} from '../admission/standby.ts';
@@ -894,8 +895,13 @@ export default {
    if(env.CHANNEL_MEDIA)store.pruneMedia=room=>ctx.waitUntil(channelFiles(store,env.CHANNEL_MEDIA,false).then(files=>files.prune(room)));
    store.dmRetention=true;
    if(env.CHANNEL_MEDIA)store.cleanDirect=(room,ids)=>ctx.waitUntil(channelFiles(store,env.CHANNEL_MEDIA,false,true).then(f=>f.clean(room,ids)));
-   store.checkPolicy=(c,uid,request)=>{const service=statusFor(c,uid);if(!permitted(c,uid,request))throw Object.assign(Error('feature restricted'),{service});return service};
+   store.checkPolicy=(c,uid,request)=>{const service=statusFor(c,uid);
+    if(!permitted(c,uid,request))throw Object.assign(Error('feature restricted'),{service});return service};
    const result=await dispatch(store,(...args)=>notices.push(args),s,p);
+   if(p.op==='linkCard'){
+    if(fileHeader||!result.ok)return reject();
+    return Response.json(await linkCard(p.url),{headers:{...headers,'Cache-Control':'no-store'}});
+   }
    if(p.op==='channel'&&p.typing===true&&!result.error&&['history','seen','like'].includes(p.cmd)){
     // A transient signal cannot invalidate an already committed receipt.
     const typing={op:'typing',client:p.client,data:{room:p.room}};

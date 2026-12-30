@@ -9,7 +9,7 @@ export async function dispatch(store,notify,s,p){
   const {uid,device,pub}=s;
   const one=async(q,...args)=>(await store.run(q,...args))[0];
   const child=device!==s.parent;
-  const extra=['relation','rename','moveFolder','serverOrder','folder','visibility','inbox','nickname','profile','profileDetails','profileNote','typing','mute','readServer'].includes(p.op);
+  const extra=['linkCard','relation','rename','moveFolder','serverOrder','folder','visibility','inbox','nickname','profile','profileDetails','profileNote','typing','mute','readServer'].includes(p.op);
   if(child&&!extra)requireOk(['rotate','peerTransition','dmAction','channel','guild','list','join','pull','send','restored','restore'].includes(p.op));
   if(p.op==='register'){
    requireOk(typeof p.name==='string'&&/^[a-z0-9_]{3,24}$/.test(p.name));
@@ -43,16 +43,17 @@ export async function dispatch(store,notify,s,p){
    return channel(store,notify,s,p);
   }
   if(child&&(extra||['guild','list'].includes(p.op)))requireOk(s.link===device&&!await one('SELECT 1 FROM devices WHERE id=? AND (uid<>? OR revoked=1 OR pub<>?)',device,uid,pub));
+  if(p.op==='linkCard')return {ok:true};
   if(extra)return social(store,notify,s,p);
   if(p.op==='guild'){
    const result=await guild(store,notify,s,p);
    if(p.cmd==='show'&&!result.error&&p.history){
-    const {room,epoch,since,revision,after,seen,cursors,compactKeys,emptyDelta,receiptDelta,receiptVersion,receiptSize}=p.history;
+    const {room,epoch,since,revision,after,seen,cursors,compactKeys,emptyDelta,receiptDelta,receiptVersion,receiptSize,cross}=p.history;
     const child=result.channels?.find(entry=>entry.id===room);
     if(room===p.room||child&&[null,undefined,'text','announcement'].includes(child.kind)){
      // The directory describes the selected channel. Its history still performs
      // the same independent device, membership and history-cursor checks.
-     const history=await channel(store,notify,s,{room,cmd:'history',client:p.client,epoch,since,revision,after,seen,cursors,compactKeys,emptyDelta,receiptDelta,receiptVersion,receiptSize});
+     const history=await channel(store,notify,s,{room,cmd:'history',client:p.client,epoch,since,revision,after,seen,cursors,compactKeys,emptyDelta,receiptDelta,receiptVersion,receiptSize,cross});
      return {...result,history};
     }
    }

@@ -946,10 +946,44 @@ await isolated(async(store,mf,restart)=>{
  assert.equal((await api(replacement,'history')).page.length,0);
  const oldPost=before.page.findLast(row=>row.uid===a.s.uid);
  assert.ok(oldPost&&oldPost.epoch<newView.epoch);
+ assert.ok((await dispatch(store,()=>{},a.s,{op:'linkCard'})).ok);
+ await assert.rejects(async()=>dispatch(store,()=>{},{...a.s,parent:'not-registered'},{op:'linkCard'}));
+ const oldProof=newView.page.find(row=>row.epoch===oldPost.epoch&&row.readableBy);
+ assert.ok(oldProof);
+ const eligible=new Set(oldProof.readableBy.map(i=>newView.roster[i].device));
+ assert.ok(eligible.has(b.s.device));
+ assert.ok(!eligible.has(replacement.s.device));
  const newPost=await a.seal(newView,'read after a device change');
  const published=await send(a,newPost);
  const readThrough=published.page.find(row=>row.id===newPost.id).seq;
- assert.ok((await dispatch(store,()=>{},b.s,{op:'channel',cmd:'seen',room,epoch:newView.epoch,seen:readThrough})).ok);
+ const packets=[];
+ assert.ok((await dispatch(store,(...args)=>packets.push(args[3]),b.s,{op:'channel',cmd:'seen',room,epoch:newView.epoch,seen:readThrough})).ok);
+ const across=await api(a,'history',{epoch:newView.epoch,since:newView.since,after:readThrough,revision:newView.revision,emptyDelta:true,cross:true});
+ assert.ok(across.cursors.some(c=>c.readerDevice===b.s.device&&c.seq===readThrough));
+ {
+  const {channelUI}=await import('../channel-ui.mjs');
+  const node=()=>({style:{},dataset:{},isConnected:true,setAttribute(){},replaceChildren(){},append(){},querySelectorAll(){return []}});
+  const chat=node();
+  let model;
+  chat.parentElement={closest(){},renderThread(_,view){model=view}};
+  const previous=[globalThis.document,globalThis.IntersectionObserver];
+  globalThis.document={hidden:true,createElement:node};
+  globalThis.IntersectionObserver=class{disconnect(){}};
+  try{
+   const initial=await api(a,'history');
+   for(const replay of [false,true]){
+    const ui=channelUI({chat,keys:a.keys,agreement:a.agreement,leave(){},live:()=>true,run:fn=>fn(),call:()=>assert.fail('unexpected receipt request')});
+    await ui.load(room,{initialHistory:{...initial,more:false,role:'reader',cursors:[],page:initial.page.map(r=>({...r,readers:['existing']}))}});
+    const counts=()=>[oldPost,newPost].map(post=>model.rows.find(row=>row.id===post.id).read.length);
+    assert.deepEqual(counts(),[1,1]);
+    if(replay)await ui.load(room,{initialHistory:{...across,role:'reader'}});
+    else await ui.push({...packets[0],epoch:newView.epoch});
+    assert.deepEqual(counts(),[2,2]);
+    ui.close();
+   }
+  }finally{[globalThis.document,globalThis.IntersectionObserver]=previous}
+  console.log('two readers on both sides of a device change via push and reconnect passed');
+ }
  const oldPage=await api(a,'history',{epoch:newView.epoch,since:newView.since,before:oldPost.seq+1});
  const oldRow=oldPage.page.find(row=>row.id===oldPost.id);
  {
