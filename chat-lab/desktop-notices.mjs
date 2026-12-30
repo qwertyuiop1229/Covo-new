@@ -20,7 +20,7 @@ export async function noticeTag(uid,{room,id,seq,epoch}){
  return btoa(String.fromCharCode(...bytes.slice(0,12))).replaceAll('+','-').replaceAll('/','_');
 }
 
-export function desktopDelivery({uid,host,live,current,resolve,report,remember,known,covered}){
+export function desktopDelivery({uid,host,live,current,resolve,report,acknowledge,remember,known,covered}){
  const sent=new Set();
  return async event=>{
   const {room,seq,id,epoch,actor,server}=event;
@@ -50,6 +50,7 @@ export function desktopDelivery({uid,host,live,current,resolve,report,remember,k
    const status=await host.notify({tag,preview,notifyOther,current:current(room,server),
     sender:preview==='hidden'?'':clip(data.sender,64),room:preview==='hidden'?'':clip(data.title,80),
     text:preview==='detail'?clip(data.text,240):''});
+   if(live()&&event.receipt&&['reading','in-app','submitted'].includes(status))acknowledge?.(event.receipt);
    if(status==='submitted')await remember?.(tag,event);
    finish(status);
   }catch{sent.delete(tag);finish('os-error')}

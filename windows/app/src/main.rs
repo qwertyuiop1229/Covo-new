@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod notification;
+mod pairing;
 mod resident;
 use tauri::{
     webview::NewWindowResponse, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
@@ -67,7 +68,7 @@ fn desktop_window(window: WebviewWindow, action: String) -> Result<bool, String>
 fn main() {
     let check = smoke();
     let verify_tray = std::env::args().nth(1).as_deref() == Some("--verify-resident");
-    let mut builder = tauri::Builder::default();
+    let mut builder = tauri::Builder::default().manage(pairing::Pending::default());
     if !check {
         builder = builder.plugin(tauri_plugin_single_instance::init(move |app, args, _| {
             if args.iter().any(|s| s == "--verify-resident") {
@@ -77,6 +78,7 @@ fn main() {
                 return;
             }
             if !args.iter().any(|s| s == "--tray") {
+                pairing::receive(app, args.get(1).map(String::as_str));
                 resident::restore(app)
             }
         }));
@@ -93,12 +95,14 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            pairing::desktop_pair,
             desktop_window,
             notification::desktop_notice,
             notification::desktop_history
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
+            pairing::receive(&handle, std::env::args().nth(1).as_deref());
             let tray = !check && resident::install(app).is_ok();
             let visible = !check
                 && !verify_tray

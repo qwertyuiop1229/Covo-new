@@ -14,6 +14,7 @@ const permitted=()=>true,generation=async token=>{generationReads++;if(!token)th
  session=JSON.parse,blocked=async()=>false,policy=()=>({});
 class NextPush{
  constructor(_state,_db,_foreground,deadline,writeAlarm){this.deadline=deadline;this.writeAlarm=writeAlarm}
+ acknowledge(token,ws){ws.send(JSON.stringify({accepted:this.issued===ws,token}))}
  purge(){}
  nextReminderAlarm(){return Infinity}
  async remind(){await this.writeAlarm(this.deadline())}
@@ -25,6 +26,10 @@ DirectSignals.prototype.receiptRoom=function(...args){roomReads++;return readRoo
 const fetchSignals=DirectSignals.prototype.fetch;
 DirectSignals.prototype.fetch=function(req){
  const path=new URL(req.url).pathname;
+ if(path==='/test-desktop-receipt'){
+  this.inbox.issued=this.state.getWebSockets().find(ws=>ws.deserializeAttachment()?.device==='d0');
+  return Response.json(!!this.inbox.issued);
+ }
  if(path==='/test-receipt-metrics')return Response.json({roomReads,generationReads});
  if(path==='/test-alarm')return this.state.storage.getAlarm().then(value=>Response.json(value));
  if(path==='/test-alarm-memory'){
@@ -60,6 +65,16 @@ try{
   if(i===1)renew={uid,device,client,room,epoch:4,renew:true,until:Date.now()+120000};
   await post({notices:[],bind:{uid,device,client,room,generation:'2026-12-21T12:00:00.000001Z',epoch:4,until:i===1?0:Date.now()+120000}});
   boxes[device]=String(i).padStart(151,'0');
+ }
+ {
+  const token=crypto.randomUUID();
+  assert.ok(await (await mf.dispatchFetch(url+'test-desktop-receipt')).json());
+  for(const i of [2,0]){
+   const done=next(sockets[i]);
+   sockets[i].send('desktop-ok:'+token);
+   assert.deepEqual(await done,{accepted:i===0,token});
+  }
+  console.log('Confirmed receipt is tied to original hibernatable WebSocket');
  }
  {
   const reports=[];

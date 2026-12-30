@@ -1,4 +1,5 @@
 import {buildPushPayload} from '@block65/webcrypto-web-push';
+type Batch = { queue:Map<string,number>; tokens:Set<string>; accepted:Set<string> };
 type Row = { endpoint:string; uid:string; prefs:string; last:number; event:string };
 type Sql = { exec<T = Row>(sql:string,...args:(string|number)[]):{toArray():T[]} };
 const encoder = new TextEncoder();
@@ -72,7 +73,7 @@ export async function desktopDestination(db:any,session:{uid:string;device:strin
 
 // Desktop alerts cover each post, including bursts that Web Push coalesces.
 // Never forward plaintext, keys or another device's envelope.
-export async function desktopArrivals(db:any,sockets:Iterable<any>,room:string,seq:number,targets:string[]){
+export async function desktopArrivals(db:any,sockets:Iterable<any>,room:string,seq:number,targets:string[],receipt?:(uid:string,device:string,socket:any)=>string|undefined){
  const allowed=new Set(targets);
  const active=new Map<string,Map<string,any[]>>();
  for(const socket of sockets){
@@ -92,7 +93,7 @@ export async function desktopArrivals(db:any,sockets:Iterable<any>,room:string,s
    try{
     const a=socket.deserializeAttachment();
     if(socket.readyState!==1||!a?.desktop||cutoff==null||!(a.at>cutoff)||a.uid!==uid||a.device!==device||a.client!==client)continue;
-    socket.send(JSON.stringify({desktopArrival:{room,seq,server,id,epoch,actor,since}}));
+    socket.send(JSON.stringify({desktopArrival:{room,seq,server,id,epoch,actor,since,receipt:receipt?.(uid,device,socket)}}));
    }catch{/* Socket closed while checking eligibility. */}
   }
  }
@@ -154,10 +155,37 @@ export class NextPush {
  async settings(uid:string,device:string,data:any){
   const {op,endpoint,prefs}=data;
   if(op==='key')return {key:(await this.key()).pub};
+  if(['desktopPair','desktopLinks','desktopUnlink'].includes(op)){
+   const rows=this.sql.exec('SELECT endpoint,prefs FROM subscribers WHERE uid=?',uid).toArray();
+   const links=[];
+   for(const sub of rows){
+    const p=JSON.parse(sub.prefs);
+    if(op==='desktopPair'&&typeof data.token==='string'&&p.offer?.token===data.token&&p.offer.until>Date.now()){
+     p.link={device,id:crypto.randomUUID(),at:Date.now()};
+     delete p.offer;
+     this.sql.exec('UPDATE subscribers SET prefs=? WHERE endpoint=?',JSON.stringify(p),sub.endpoint);
+     return {paired:true};
+    }
+    if(p.link?.device!==device)continue;
+    if(op==='desktopUnlink'&&p.link.id===data.id){
+     delete p.link;delete p.offer;
+     this.sql.exec('UPDATE subscribers SET prefs=? WHERE endpoint=?',JSON.stringify(p),sub.endpoint);
+    }else links.push({id:p.link.id,at:p.link.at});
+   }
+   return op==='desktopPair'?{paired:false}:{links};
+  }
   if(typeof endpoint!=='string'||!allowed.test(endpoint))throw Error('endpoint');
   if(op==='remove'){this.sql.exec('DELETE FROM subscribers WHERE endpoint=? AND uid=? AND device=?',endpoint,uid,device);return {}}
   const subscription=()=>this.sql.exec('SELECT prefs,last,event FROM subscribers WHERE endpoint=? AND uid=? AND device=?',endpoint,uid,device).toArray()[0];
   const row=subscription();
+  if(row&&['desktopOffer','desktopStatus','desktopDetach'].includes(op)){
+   const p=JSON.parse(row.prefs);
+   if(op==='desktopStatus')return {paired:!!p.link};
+   if(op==='desktopOffer')p.offer={token:crypto.randomUUID(),until:Date.now()+120000};
+   else{delete p.offer;delete p.link}
+   this.sql.exec('UPDATE subscribers SET prefs=? WHERE endpoint=?',JSON.stringify(p),endpoint);
+   return {token:p.offer?.token,paired:!!p.link};
+  }
   if(op==='destination'){
    const route=(sub:Row|undefined)=>{
     if(!sub)return;
@@ -196,8 +224,8 @@ export class NextPush {
   }
   if(op==='status'){
    if(!row)return {enabled:false,routing:false};
-   const {keys,dm,group}=JSON.parse(row.prefs);
-   return {enabled:true,routing:!!keys,choices:{dm,group}};
+   const {keys,dm,group,link}=JSON.parse(row.prefs);
+   return {enabled:true,routing:!!keys,...(link?{paired:true}:{}),choices:{dm,group}};
   }
   if(op==='test'&&row&&row.last<Date.now()-30000){
    this.sql.exec('UPDATE subscribers SET last=? WHERE endpoint=?',Date.now(),endpoint);
@@ -211,7 +239,11 @@ export class NextPush {
   const old=row?JSON.parse(row.prefs):{};
   const keys=data.keys??old.keys;
   if(keys&&(!/^[\w-]{22}$/.test(keys.auth)||!/^B[\w-]{86}$/.test(keys.p256dh)))throw Error('subscription keys');
-  delete prefs.routes;delete prefs.keys;
+  delete prefs.routes;delete prefs.keys;delete prefs.link;delete prefs.offer;
+  const prior=previous&&!row?this.sql.exec('SELECT prefs FROM subscribers WHERE endpoint=? AND uid=? AND device=?',previous,uid,device).toArray()[0]:undefined;
+  const link=old.link??(prior&&JSON.parse(prior.prefs).link);
+  if(link)prefs.link=link;
+  if(old.offer)prefs.offer=old.offer;
   if(keys){prefs.keys={auth:keys.auth,p256dh:keys.p256dh};if(old.routes)prefs.routes=old.routes}
   if(row&&row.prefs===JSON.stringify(prefs))return {};
   const changed=this.sql.exec('INSERT INTO subscribers VALUES(?,?,?,?,0,?) ON CONFLICT(endpoint) DO UPDATE SET prefs=excluded.prefs WHERE subscribers.uid=excluded.uid AND subscribers.device=excluded.device RETURNING 1 AS saved',endpoint,uid,device,JSON.stringify(prefs),'').toArray();
@@ -220,7 +252,14 @@ export class NextPush {
   return {};
  }
  purge(uid:string){this.sql.exec('DELETE FROM subscribers WHERE uid=?',uid)}
- private pending=new Map<string,Map<string,number>>();
+ private receipts=new Map<string,{socket:any;accept:()=>void}>();
+ acknowledge(token:string,socket:any){
+  const entry=this.receipts.get(token);
+  if(!entry||entry.socket!==socket)return;
+  this.receipts.delete(token);
+  entry.accept();
+ }
+ private pending=new Map<string,Batch>();
  private reminderAt?:number;
  nextReminderAlarm(){
   return this.reminderAt??=this.sql.exec<{start:number}>('SELECT start FROM reminders ORDER BY start LIMIT 1').toArray()[0]?.start??Infinity;
@@ -269,22 +308,36 @@ export class NextPush {
   if(!targets.length)return;
   // Skip only endpoints that cannot receive this event even at the end of the batch.
   // D1 still checks membership, revocation, deletion, mute and read state at delivery.
-  const active=this.sql.exec(`SELECT DISTINCT uid FROM subscribers
+  const active=this.sql.exec<Row & {desktop?:string}>(`SELECT DISTINCT uid,json_extract(prefs,'$.link.device') desktop FROM subscribers
    WHERE uid IN (SELECT value FROM json_each(?))
    AND event<>? AND json_extract(prefs,'$.quiet')=0
    AND json_extract(prefs,?)=1`,JSON.stringify(targets),room+'/'+seq,room.startsWith('dm/')?'$.dm':'$.group').toArray();
   if(!active.length)return;
   const waiting=this.pending.get(room);
-  const queue=waiting??new Map<string,number>();
+  const batch=waiting??{queue:new Map<string,number>(),tokens:new Set<string>(),accepted:new Set<string>()};
+  const {queue,tokens,accepted}=batch;
   for(const {uid} of active)queue.set(uid,Math.max(seq,queue.get(uid)??0));
-  if(waiting)return;
-  this.pending.set(room,queue);
+  // Never delay Web Push beyond its normal coalescing window. Missing receipts fail open.
+  const linked=new Set(active.filter(a=>a.desktop).map(a=>JSON.stringify([a.uid,a.desktop])));
+  const issue=linked.size?(uid:string,device:string,socket:any)=>{
+   const pair=JSON.stringify([uid,device]);
+   if(!linked.has(pair)||this.pending.get(room)!==batch||this.receipts.size>=4096)return;
+   const token=crypto.randomUUID();
+   const key=JSON.stringify([uid,device,seq]);
+   tokens.add(token);
+   this.receipts.set(token,{socket,accept:()=>accepted.add(key)});
+   return token;
+  }:undefined;
+  if(waiting)return issue;
+  this.pending.set(room,batch);
   this.state.waitUntil(new Promise<void>(resolve=>setTimeout(resolve,1100)).then(async()=>{
    this.pending.delete(room);
-   for(const n of new Set(queue.values()))await this.flush(room,n,[...queue].filter(([,i])=>i===n).map(([uid])=>uid));
+   for(const token of tokens)this.receipts.delete(token);
+   for(const n of new Set(queue.values()))await this.flush(room,n,[...queue].filter(([,i])=>i===n).map(([uid])=>uid),accepted);
   }));
+  return issue;
  }
- async flush(room:string,seq:number,targets:string[]){
+ async flush(room:string,seq:number,targets:string[],accepted?:Set<string>){
   const candidates=await unread(this.db,room,seq,targets);
   const now=Date.now(),event=room+'/'+seq;
   const work:Promise<boolean>[]=[];
@@ -292,6 +345,7 @@ export class NextPush {
    if(this.isForeground(uid,device,room,seq))continue;
    for(const row of this.sql.exec('SELECT * FROM subscribers WHERE uid=? AND device=?',uid,device).toArray()){
     const p=JSON.parse(row.prefs);
+    if(p.link&&accepted?.has(JSON.stringify([uid,p.link.device,seq])))continue;
     if(p.quiet||row.event===event||(!room.startsWith('dm/')&&row.last>now-5000&&row.event.slice(0,row.event.lastIndexOf('/'))===room)||!(room.startsWith('dm/')?p.dm:p.group&&!p.muted.includes(room)&&!p.muted.includes(server)))continue;
     work.push(this.deliver(row,p,event,now));
    }

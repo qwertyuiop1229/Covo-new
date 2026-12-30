@@ -1285,6 +1285,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   const deliver=desktop&&desktopDelivery({uid,host,current:activeRoom,remember:ledger.remember,known:ledger.known,covered:ledger.covered,
    live:()=>live()&&stream===c&&!accessDenied,
    resolve:previewPost,
+   acknowledge:token=>{try{if(socket?.readyState===1)socket.send('desktop-ok:'+token)}catch{}},
    report:detail=>window.dispatchEvent(new CustomEvent('covo-desktop-result',{detail}))
   });
   const invalidate=queueWatchRefresh(run,async rooms=>{

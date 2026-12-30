@@ -871,7 +871,11 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
      sessionStorage.setItem(historyKey,JSON.stringify(tags));
      return tags;
     };
-    window.__COVO_DESKTOP__={version:1,window:async()=>true,history,notify:async data=>{
+    window.__COVO_DESKTOP__={version:1,pair:async()=>{
+     const token=sessionStorage.getItem('test-pair');
+     sessionStorage.removeItem('test-pair');
+     return token;
+    },window:async()=>true,history,notify:async data=>{
      const tags=await history();
      sessionStorage.setItem(historyKey,JSON.stringify([...new Set([...tags,data.tag])]));
      window.testNotices.push(data);
@@ -3112,6 +3116,26 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await enableAgain.click();
  await removePush.waitFor();
  await mail.locator('.covo-push-offer').waitFor({state:'detached'});
+ if(process.env.COVO_DESKTOP_CHECK==='1'){
+  const button=name=>mail.getByRole('button',{name,exact:true});
+  await button('連携用の番号を発行').click();
+  const href=await mail.getByRole('link',{name:'Windows 版を開く'}).getAttribute('href');
+  assert.match(href,/^covo:\/\/pair\/[a-f0-9-]{36}$/);
+  await mail.evaluate(token=>{
+   sessionStorage.setItem('test-pair',token);
+   sessionStorage.removeItem('test-web-only');
+  },href.slice(12));
+  await mail.reload();
+  await button('番号が一致したので連携').click();
+  await mail.getByText(/^連携しました。/).waitFor();
+  await mail.evaluate(()=>sessionStorage.setItem('test-web-only','1'));
+  await mail.reload();
+  await mail.locator('.covo-app-shell').getByLabel('ユーザー設定',{exact:true}).click();
+  await button('通知').last().click();
+  await button('このブラウザーの連携を解除').click();
+  await button('連携用の番号を発行').waitFor();
+  console.log('Web to desktop pairing and detaching with original Web subscription passed');
+ }
  await removePush.click();
  await enableAgain.waitFor();
  console.log('push offer, permission changes, expiry, recovery, settings enrollment and removal passed');

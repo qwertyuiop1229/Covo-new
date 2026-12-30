@@ -96,6 +96,49 @@ db.exec(`
 }
 const prefs={group:true,dm:true,quiet:false,muted:[]};
 const set=(device,muted=[])=>push.settings('u',device,{op:'save',endpoint:'https://fcm.googleapis.com/fcm/send/1234567890123456'+device,prefs:{...prefs,muted}});
+{
+ const url='https://fcm.googleapis.com/fcm/send/1234567890123456';
+ const profile=name=>name==='extra'?'pc':name;
+ const save=name=>push.settings('u',profile(name),{op:'save',endpoint:url+name,prefs:{...prefs}});
+ const web=(name,op)=>push.settings('u',profile(name),{op,endpoint:url+name});
+ const desktop=(op,opts={})=>push.settings('u','pc',{op,...opts});
+ for(const name of ['pc','extra','phone'])await save(name);
+ for(const name of ['pc','extra']){
+  const {token}=await web(name,'desktopOffer');
+  assert.equal((await push.settings('p','pc',{op:'desktopPair',token})).paired,false);
+  assert.equal((await desktop('desktopPair',{token})).paired,true);
+  assert.equal((await desktop('desktopPair',{token})).paired,false);
+  await save(name);
+  assert.equal((await web(name,'desktopStatus')).paired,true);
+ }
+ const {links}=await desktop('desktopLinks');
+ assert.equal(links.length,2);
+ assert.equal((await push.settings('u','phone',{op:'desktopLinks'})).links.length,0);
+ const ws={readyState:1,deserializeAttachment:()=>({uid:'u',device:'pc',at:100,desktop:true}),send:s=>ws.event=JSON.parse(s).desktopArrival};
+ for(const mode of ['accepted','wrong socket','timeout','detach']){
+  db.exec("UPDATE subscribers SET last=0,event=''");
+  const room=mode==='accepted'?'chn/1':'dm/1',seq=room==='dm/1'?1:4;
+  const issue=push.schedule(room,seq,['u']);
+  assert.equal(issue('u','phone',ws),undefined);
+  await desktopArrivals(push.db,[ws],room,seq,['u'],issue);
+  const {receipt}=ws.event;
+  assert.equal(receipt.length,36);
+  if(mode!=='timeout')push.acknowledge(receipt,mode==='wrong socket'?{}:ws);
+  if(mode==='detach')await web('extra','desktopDetach');
+  await tasks.pop();
+  push.acknowledge(receipt,ws);
+  assert.equal(push.receipts.size,0);
+  assert.deepEqual(sent.splice(0).sort(),(mode==='accepted'?['phone']:mode==='detach'?['extra','phone']:['extra','pc','phone']).map(n=>url+n));
+ }
+ const last=(await desktop('desktopLinks')).links[0];
+ assert.deepEqual(await desktop('desktopUnlink',{id:last.id}),{links:[]});
+ assert.equal((await web('pc','status')).enabled,true);
+ const {token}=await web('pc','desktopOffer');
+ db.exec("UPDATE subscribers SET prefs=json_set(prefs,'$.offer.until',0)");
+ assert.equal((await desktop('desktopPair',{token})).paired,false);
+ push.purge('u');
+ console.log('Two profiles, unlinked phone, wrong account, expired and reused pairing, timeout, socket binding and detach passed');
+}
 await set('pc',['srv/1']);await set('phone',['chn/1']);
 const channel=()=>push.flush('chn/1',4,['u']);
 const dm=()=>push.flush('dm/1',1,['u']);

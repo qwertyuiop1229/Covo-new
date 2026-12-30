@@ -35,6 +35,8 @@ try{
   assert.deepEqual(await page.evaluate(()=>window.calls[1]),{command:'desktop_notice',event});
   await page.evaluate(tag=>window.__COVO_DESKTOP__.history([tag]),event.tag);
   assert.deepEqual(await page.evaluate(()=>window.calls[2]),{command:'desktop_history',remove:[event.tag]});
+  await page.evaluate(()=>window.__COVO_DESKTOP__.pair());
+  assert.deepEqual(await page.evaluate(()=>window.calls[3]),{command:'desktop_pair'});
   await page.getByText('switch',{exact:true}).click();
   await page.waitForURL(home+'?accountSlot=2#chat');
   assert.equal(ctx.pages().length,1);

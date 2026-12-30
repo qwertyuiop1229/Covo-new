@@ -505,8 +505,8 @@ export class DirectSignals{
    if(data.alert){
     const {room,seq,author}=data.alert;
     const recipients=[...targets.keys()].filter(id=>id!==author);
-    this.inbox.schedule(room,seq,recipients);
-    if(recipients.length)this.state.waitUntil(desktopArrivals(this.env.DIRECT,sockets,room,seq,recipients));
+    const receipt=this.inbox.schedule(room,seq,recipients);
+    if(recipients.length)this.state.waitUntil(desktopArrivals(this.env.DIRECT,sockets,room,seq,recipients,receipt));
    }
    if(packet){
     // Recheck after commit. A stale publish or failed check can only trigger
@@ -613,6 +613,10 @@ export class DirectSignals{
    const pulse=a.uid&&a.presenceLease&&typeof data==='string'&&/^presence:(online|idle|offline)(?::(\d{1,4}))?$/.exec(data);
    if(pulse){
     await this.pulsePresence(ws,a,pulse[1],Number(pulse[2]??0));
+    return;
+   }
+   if(a.uid&&a.desktop&&typeof data==='string'&&data.startsWith('desktop-ok:')&&data.length===47){
+    this.inbox.acknowledge(data.slice(11),ws);
     return;
    }
    if(a.uid&&typeof data==='string'&&data.startsWith('dm-shown:')&&data.length<280){

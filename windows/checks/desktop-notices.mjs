@@ -205,3 +205,11 @@ for(const room of ['dm/1','chn/1']){
  assert.deepEqual([...shown],[tags[3]]);
  console.log(room,'ABCD → ACD → CD → D and deletion before decrypt or registration passed');
 }
+
+for(const status of ['submitted','reading','in-app','excluded','os-error']){
+ const receipts=[];
+ const notify=async()=>{if(status==='os-error')throw Error();return status};
+ await make({host:{notify},acknowledge:value=>receipts.push(value)})({...fixture,receipt:'single'});
+ assert.deepEqual(receipts,['submitted','reading','in-app'].includes(status)?['single']:[]);
+}
+console.log('Only successful native or in-app handling acknowledges a Web Push replacement');

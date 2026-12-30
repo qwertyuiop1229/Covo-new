@@ -2,6 +2,7 @@ import type { User } from 'firebase/auth';
 import {auth} from '../admission/auth-bridge';
 import {sendPush} from './actions';
 
+export const pairedEndpoints=new Map<string,boolean>();
 export type Choices = { dm:boolean; group:boolean };
 type Preferences = Choices & { quiet:boolean; muted:string[] };
 const defaults:Preferences={dm:true,group:true,quiet:false,muted:[]};
@@ -67,6 +68,8 @@ export async function registeredPush(user:User) {
   const sub=await subscription();
   if(!sub)return false;
   const status=await call(user,{op:'status',endpoint:sub.endpoint});
+  pairedEndpoints.set(user.uid,!!status.paired);
+  window.dispatchEvent(new Event('covo-link-status'));
   if(!status.enabled)return false;
   const saved=savedPush(user);
   const prefs={...(saved??defaults),...status.choices};
