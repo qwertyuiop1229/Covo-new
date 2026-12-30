@@ -70,6 +70,8 @@ fn set_startup(mode: &str) -> io::Result<()> {
 }
 
 pub fn restore(app: &AppHandle) {
+    crate::update::active();
+    crate::update::check(app.clone());
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.show();
         let _ = win.unminimize();

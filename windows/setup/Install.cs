@@ -68,7 +68,7 @@ namespace Covo {
             return Path.Combine(Root,"versions",hash,"CovoDesktop.exe");
         }
         static string Active(){
-            var hash=File.ReadAllText(Pointer);
+            var hash=Installed(Pointer).Hash;
             var path=Payload(hash);
             if(Digest(File.ReadAllBytes(path))!=hash)throw new InvalidDataException();
             return path;
@@ -127,9 +127,7 @@ namespace Covo {
             using(var data=Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
             using(var mem=new MemoryStream()){
                 if(data==null)throw new InvalidDataException();
-                if(name=="app"){
-                    using(var zip=new GZipStream(data,CompressionMode.Decompress))zip.CopyTo(mem);
-                }else data.CopyTo(mem);
+                data.CopyTo(mem);
                 return mem.ToArray();
             }
         }
@@ -173,7 +171,10 @@ namespace Covo {
             if(!File.Exists(marker))Atomic(marker,Encoding.ASCII.GetBytes(Identity));
             var versions=Path.Combine(Root,"versions");EnsureFolder(versions);
             progress("ファイルを確認中",10);
-            var bytes=Resource("app");
+            var package=new Package(Resource("release"));
+            if(package.Number!=new Version(Build.Version)||Digest(Resource("launcher"))!=package.Shell)throw new InvalidDataException();
+            if(File.Exists(Pointer)&&Installed(Pointer).Number>package.Number)throw new InvalidDataException();
+            var bytes=package.Expand(Resource("app"));
             string hash=Digest(bytes),path=Payload(hash);
             if(new DriveInfo(Path.GetPathRoot(Root)).AvailableFreeSpace<bytes.Length+8388608L)throw new IOException("space");
             EnsureFolder(Path.GetDirectoryName(path));
@@ -189,6 +190,8 @@ namespace Covo {
 #endif
             progress("Windows に登録中",85);
             Register(startup,Build.Version);
+            Atomic(Record(hash),package.Data);
+            File.Delete(Pending);
             Atomic(Pointer,Encoding.ASCII.GetBytes(hash));
             progress("完了",100);
         }
@@ -214,6 +217,7 @@ namespace Covo {
                 foreach(var dir in Directory.GetDirectories(versions)){
                     if(!Regex.IsMatch(Path.GetFileName(dir),@"\A[a-f0-9]{64}\z"))continue;
                     EnsureFolder(dir);
+                    File.Delete(Path.Combine(dir,"release"));File.Delete(Path.Combine(dir,"CovoDesktop.exe.shell"));
                     File.Delete(Payload(Path.GetFileName(dir)));EmptyFolder(dir);
                 }
                 EmptyFolder(versions);
@@ -227,6 +231,7 @@ namespace Covo {
             if(auto==Quote(Launcher)||auto==Quote(Launcher)+" --tray")Write(Run,Name,null);
             foreach(string key in new[]{Protocol,AppId,Remove})
                 if(Read(key,"CovoOwner")==Launcher)Registry.CurrentUser.DeleteSubKeyTree(Scope+key,false);
+            foreach(var file in new[]{Stamp,Mode,Pending,Path.Combine(Root,"previous")})File.Delete(file);
             File.Delete(Pointer);File.Delete(Path.Combine(Root,"Covo.png"));
             if(Launcher.Equals(Application.ExecutablePath,StringComparison.OrdinalIgnoreCase))
                 File.Move(Launcher,RetiredPath());

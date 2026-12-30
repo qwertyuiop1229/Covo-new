@@ -18,6 +18,7 @@ namespace Covo {
             int enable=1;
             DwmSetWindowAttribute(Handle,20,ref enable,4);
         }
+        readonly ContextMenuStrip menu=new ContextMenuStrip();
         readonly Button startup=new Button();
         int selected;
         readonly string[] choices={"サインイン時に起動しない","サインイン時にトレイに常駐","サインイン時にウィンドウを開く"};
@@ -49,7 +50,7 @@ namespace Covo {
             title.Font=heading; title.SetBounds(14,166,492,46);
             detail.ForeColor=Color.FromArgb(191,198,219); detail.SetBounds(24,216,472,52);
             amount.SetBounds(30,276,460,36);
-            var menu=new ContextMenuStrip();
+
             menu.Font=normal;menu.ShowImageMargin=false;
             for(int i=0;i<choices.Length;i++){
                 int index=i;
@@ -84,6 +85,12 @@ namespace Covo {
             Shown+=(s,e)=>timer.Start();
             AutoScaleDimensions=new SizeF(96,96);
             AutoScaleMode=AutoScaleMode.Dpi;
+        }
+        public void UpdateChoices(){
+            choices[0]="自動取得し、終了・再起動時に更新";
+            choices[1]="自動取得し、非操作時に更新";
+            choices[2]="手動で更新";
+            for(int i=0;i<choices.Length;i++)menu.Items[i].Text=choices[i];
         }
         public int Startup {get{return selected;}}
         public void Page(string caption,string message,string button,Action callback,int choice=-1,string back="キャンセル"){

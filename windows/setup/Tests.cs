@@ -25,6 +25,33 @@ namespace Covo {
                 Check(p.WaitForExit(50000)&&p.ExitCode==0,option);
             }
         }
+        static void TestUpdate(Action<string,int> log){
+            var dir=AppDomain.CurrentDomain.BaseDirectory;
+            int calls=0;
+            Func<string,int,byte[]> feed=(name,size)=>{
+                calls++;return File.ReadAllBytes(Path.Combine(dir,name.EndsWith(".release")?"0.1.1.release":"0.1.1.gz"));
+            };
+            Atomic(Mode,new byte[]{50});
+            Check(!Stage(false,feed,log)&&calls==0,"manual network");
+            Atomic(Mode,new byte[]{48});
+            var old=Active();
+            var corrupt=feed("x.release",0);corrupt[5]=(byte)(corrupt[5]==65?66:65);
+            try{Stage(true,(n,l)=>corrupt,log);throw new Exception("signature");}catch(InvalidDataException){}
+            try{Stage(true,(n,l)=>n.EndsWith(".release")?feed(n,l):new byte[1],log);throw new Exception("short");}catch(InvalidDataException){}
+            Check(!File.Exists(Pending)&&Active()==old,"rejected");
+            calls=0;
+            Check(Stage(false,feed,log)&&Active()==old&&calls==2,"stage");
+            Check(!Stage(false,feed,log)&&calls==2,"cache");
+            File.WriteAllText(Payload(Installed(Pending).Hash),"bad");
+            try{ApplyPending();throw new Exception("corrupt");}catch(InvalidDataException){}
+            Check(Active()==old&&Stage(true,feed,log),"retry");
+            RunInstalled("--finish");
+            Check(Active()!=old&&!File.Exists(Pending)&&Installed(Pointer).Number.ToString()=="0.1.1","apply");
+            Check(!Stage(true,feed,log),"unchanged");
+            try{Install(0,log);throw new Exception("downgrade");}catch(InvalidDataException){}
+            using(ui=new Window()){UpdatePage();Capture("update");}
+            Console.WriteLine("signature, interruption, retry, cache, exit apply and downgrade passed");
+        }
         static int Test(){
             Check(Supported()&&RuntimePresent(),"Windows/WebView2");
             Check(!Directory.Exists(Root),"Test isolation");
@@ -66,6 +93,7 @@ namespace Covo {
                 try{Active();throw new Exception("damage not detected");}catch(InvalidDataException){}
                 Install(1,log);Check(Active()==active,"repair");
                 RunInstalled("--installed-check");
+                TestUpdate(log);
                 string expected=Digest(File.ReadAllBytes(Launcher));
                 RunInstalled("--remove-check");
                 Check(Digest(File.ReadAllBytes(RetiredPath()))==expected,"retired launcher");

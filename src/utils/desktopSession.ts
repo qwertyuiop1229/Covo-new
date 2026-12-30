@@ -13,6 +13,7 @@ function update<T>(map:Map<string,T>,key:string,value:T|undefined){
 export function rememberDraft(key:string,value:string){
   update(text,key,value||undefined);
 }
+export function hasDesktopDrafts(){return text.size>0}
 export function draftFor(key:string){return text.get(key)??''}
 export function rememberPosition(key:string,value?:{id:string;top:number}){
   update(positions,key,value);

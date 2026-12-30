@@ -1,0 +1,153 @@
+using System;
+using System.IO;
+using System.IO.Compression;
+using System.Net;
+using System.Text;
+using System.Threading.Tasks;
+using System.Security.Cryptography;
+using System.Text.RegularExpressions;
+
+namespace Covo {
+    internal static partial class Program {
+        const string Releases="https://github.com/qwertyuiop1229/Covo-new/releases/";
+        static string Pending {get{return Path.Combine(Root,"pending");}}
+        static string Stamp {get{return Path.Combine(Root,"checked");}}
+        static string Mode {get{return Path.Combine(Root,"mode");}}
+        static string Record(string hash){return Path.Combine(Path.GetDirectoryName(Payload(hash)),"release");}
+        static int Policy(){
+            string value=File.Exists(Mode)?File.ReadAllText(Mode):"0";
+            return value=="0"?0:value=="1"?1:2;
+        }
+        sealed class Package {
+            public readonly string Hash,Packed,Shell;
+            public readonly Version Number,Floor;
+            public readonly int Size;
+            public readonly byte[] Data;
+            public Package(byte[] raw){
+                if(raw.Length>4096)throw new InvalidDataException();
+                string[] parts=Encoding.ASCII.GetString(raw).Split('\n');
+                if(parts.Length!=9||parts[1]!="covo.windows.x64.v1"||parts[7]!="1")throw new InvalidDataException();
+                var data=Encoding.ASCII.GetBytes(String.Join("\n",parts,1,8));
+                bool valid=false;
+                foreach(var anchor in Encoding.ASCII.GetString(Resource("trust")).Trim().Split('\n')){
+                    using(var key=CngKey.Import(Convert.FromBase64String(anchor),CngKeyBlobFormat.GenericPublicBlob))
+                    using(var rsa=new RSACng(key)){
+                        if(rsa.VerifyData(data,Convert.FromBase64String(parts[0]),HashAlgorithmName.SHA256,RSASignaturePadding.Pss)){valid=true;break;}
+                    }
+                }
+                if(!valid)throw new InvalidDataException();
+                Number=new Version(parts[2]);Floor=new Version(parts[3]);Size=int.Parse(parts[4]);
+                Packed=parts[5];Hash=parts[6];Shell=parts[8];Data=raw;
+                if(Number<Floor||Size<1||Size>64000000)throw new InvalidDataException();
+                Payload(Hash);
+            }
+            public byte[] Expand(byte[] bytes){
+                if(bytes.Length!=Size||Digest(bytes)!=Packed)throw new InvalidDataException();
+                using(var zip=new GZipStream(new MemoryStream(bytes),CompressionMode.Decompress)){
+                    var app=Limited(zip,128000000);
+                    if(Digest(app)!=Hash)throw new InvalidDataException();
+                    return app;
+                }
+            }
+        }
+        static byte[] Limited(Stream input,int limit){
+            using(var output=new MemoryStream()){
+                var buf=new byte[65536];int count;
+                while((count=input.Read(buf,0,buf.Length))>0){
+                    if(output.Length+count>limit)throw new InvalidDataException();
+                    output.Write(buf,0,count);
+                }
+                return output.ToArray();
+            }
+        }
+        static Package Installed(string pointer){
+            var hash=File.ReadAllText(pointer);
+            var pkg=new Package(File.ReadAllBytes(Record(hash)));
+            if(pkg.Hash!=hash)throw new InvalidDataException();
+            return pkg;
+        }
+        static byte[] Download(string name,int limit){
+            var request=(HttpWebRequest)WebRequest.Create(Releases+name);
+            request.Timeout=20000;request.ReadWriteTimeout=20000;
+            request.UserAgent="Covo-Windows/"+Build.Version;
+            request.MaximumAutomaticRedirections=5;
+            using(var response=(HttpWebResponse)request.GetResponse()){
+                if(response.StatusCode!=HttpStatusCode.OK||response.ResponseUri.Scheme!="https"||response.ContentLength>limit)
+                    throw new InvalidDataException();
+                using(var input=response.GetResponseStream())return Limited(input,limit);
+            }
+        }
+        static bool Stage(bool manual,Func<string,int,byte[]> fetch,Action<string,int> progress){
+            if(!Supported())throw new InvalidOperationException();
+            if(!manual&&(Policy()==2||File.Exists(Stamp)&&DateTime.UtcNow-File.GetLastWriteTimeUtc(Stamp)<TimeSpan.FromHours(12)))return false;
+            bool ready=false;
+            using(var guard=new System.Threading.Mutex(false,@"Local\CovoUpdate-"+Digest(Encoding.UTF8.GetBytes(Root)))){
+                try{if(!guard.WaitOne(0))throw new IOException("busy");}catch(System.Threading.AbandonedMutexException){}
+                try{
+                    var current=Installed(Pointer);
+                    progress("更新を確認中",10);
+                    var next=new Package(fetch("latest/download/windows.release",4096));
+                    if(next.Number<current.Number||next.Number==current.Number&&next.Hash!=current.Hash)throw new InvalidDataException();
+                    if(next.Number>current.Number){
+                        if(next.Hash==current.Hash)throw new InvalidDataException();
+                        if(new DriveInfo(Path.GetPathRoot(Root)).AvailableFreeSpace<next.Size*4L+8388608L)throw new IOException("space");
+                        var target=Payload(next.Hash);
+                        var prefix="download/windows-v"+next.Number+"/";
+                        progress("ダウンロード中",30);
+                        byte[] bytes=File.Exists(target)&&Digest(File.ReadAllBytes(target))==next.Hash?null:next.Expand(fetch(prefix+"app.gz",next.Size));
+                        var shell=Digest(File.ReadAllBytes(Launcher))==next.Shell||File.Exists(target+".shell")&&Digest(File.ReadAllBytes(target+".shell"))==next.Shell?null:fetch(prefix+"Covo.exe",4000000);
+                        if(shell!=null&&Digest(shell)!=next.Shell)throw new InvalidDataException();
+                        progress("署名とファイルを確認中",75);
+                        Exclusive(()=>{
+                            if(Installed(Pointer).Number>=next.Number)return;
+                            if(File.Exists(Pending)&&Installed(Pending).Number>next.Number)throw new InvalidDataException();
+                            EnsureFolder(Path.GetDirectoryName(target));
+                            if(bytes!=null)Atomic(target,bytes);
+                            if(shell!=null)Atomic(target+".shell",shell);
+                            Atomic(Record(next.Hash),next.Data);
+                            Atomic(Pending,Encoding.ASCII.GetBytes(next.Hash));
+                            ready=true;
+                        });
+                    }
+                    Atomic(Stamp,new byte[0]);
+                    return ready;
+                }finally{guard.ReleaseMutex();}
+            }
+        }
+        // Caller holds the same short-lived lock used to launch the desktop process.
+        static void ApplyPending(){
+            if(!File.Exists(Pending)||Running())return;
+            var next=Installed(Pending);
+            var current=Installed(Pointer);
+            if(next.Number<=current.Number||Digest(File.ReadAllBytes(Payload(next.Hash)))!=next.Hash)throw new InvalidDataException();
+            if(Digest(File.ReadAllBytes(Launcher))!=next.Shell){
+                var bytes=File.ReadAllBytes(Payload(next.Hash)+".shell");
+                if(Digest(bytes)!=next.Shell)throw new InvalidDataException();
+                Atomic(Launcher,bytes);
+            }
+            Atomic(Path.Combine(Root,"previous"),Encoding.ASCII.GetBytes(current.Hash));
+            Atomic(Pointer,Encoding.ASCII.GetBytes(next.Hash));
+            File.Delete(Pending);
+            Write(Remove,"DisplayVersion",next.Number.ToString());
+        }
+        static async void CheckNow(){
+            try{
+                var mode=ui.Startup;
+                if(mode>=0)Atomic(Mode,Encoding.ASCII.GetBytes(mode.ToString()));
+                ui.Progress("更新を確認中",1);
+                bool ready=await Task.Run(()=>Stage(true,Download,ui.Progress));
+                if(ready||File.Exists(Pending)){
+                    Exclusive(ApplyPending);
+                    ui.Page("更新の準備ができました",Running()?"トレイから Covo を終了すると更新されます。":"次の起動から新しいバージョンを使えます。","閉じる",()=>ui.Close(),-1,null);
+                }else{
+                    Active();
+                    ui.Page("最新のバージョンです","Windows 版 "+Installed(Pointer).Number,"閉じる",()=>ui.Close(),-1,null);
+                }
+            }catch(Exception){ui.Page("更新を確認できませんでした","通信状況または配布ファイルを確認してください。","戻る",UpdatePage);}
+        }
+        static void UpdatePage(){
+            ui.UpdateChoices();
+            ui.Page("Covo の更新と修復","Windows 版の更新方法を選択してください。","保存して更新を確認",CheckNow,Policy());
+        }
+    }
+}

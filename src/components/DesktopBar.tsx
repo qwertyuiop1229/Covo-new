@@ -1,6 +1,6 @@
-import {activateTab,clearDesktopSession} from '../utils/desktopSession';
+import {activateTab,clearDesktopSession,hasDesktopDrafts} from '../utils/desktopSession';
 import React, {useEffect, useRef, useState} from 'react';
-import {ArrowLeft, ArrowRight, Pin, MessageCircle, Minus, Plus, Search, Square, X} from 'lucide-react';
+import {ArrowLeft, ArrowRight, Pin, MessageCircle, Minus, Plus, RefreshCw, Search, Square, X} from 'lucide-react';
 import type {CovoAction,CovoState} from '../state/covoReducer';
 
 type Host = {version: number; window:(operation:string)=>Promise<boolean>};
@@ -88,6 +88,16 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
   const [query,setQuery]=useState<string|null>(null);
   const [firstPage,setFirstPage]=useState(()=>{try{return localStorage.getItem(storage+'/initial')==='friends'}catch{return false}});
   const dialog=useRef<HTMLDialogElement>(null);
+  useEffect(()=>{
+    const idle=()=>{
+      const root=dialog.current?.getRootNode() as ShadowRoot|undefined;
+      if(!root||hasDesktopDrafts()||root.querySelector('dialog[open],[role="dialog"],[aria-busy="true"],[contenteditable="true"]:not(:empty)'))return;
+      if(Array.from(root.querySelectorAll<HTMLInputElement|HTMLTextAreaElement>('textarea,input')).some(el=>el.value&&el.type!=='checkbox'&&el.type!=='radio'&&el.type!=='range'))return;
+      nativeAction('idle-update');
+    };
+    window.addEventListener('covo-idle-update',idle);
+    return ()=>window.removeEventListener('covo-idle-update',idle);
+  },[]);
   const drag=useRef<string>('');
   const results=targets.filter(x=>x.label.toLowerCase().includes((query??'').toLowerCase())).slice(0,40);
   const lookup=(key:string)=>targets.find(t=>t.key===key);
@@ -307,6 +317,7 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
           </div>
         })}
       </div>
+      <button aria-label="Windows 版の更新と修復" title="Windows 版の更新と修復" onClick={()=>nativeAction('update')}><RefreshCw size={15}/></button>
       <button aria-label="新しいタブ" disabled={tabs.length>=9} onClick={add}><Plus size={17}/></button>
     </div>
     <div className="covo-drag" onDoubleClick={()=>nativeAction('maximize')}

@@ -57,13 +57,18 @@ try{
     const button=name=>page.getByRole('button',{name,exact:true});
     await button('受信ボックス').waitFor();
     assert.equal(await button('最小化').count(),Number(desktop));
+    assert.equal(await button('Windows 版の更新と修復').count(),Number(desktop));
     if(desktop){
+      await button('Windows 版の更新と修復').click();
+      assert.ok(await page.evaluate(()=>window.commands.includes('update')));
       const bar=page.locator('header').first();
       assert.ok(await bar.evaluate(el=>el.scrollWidth<=el.clientWidth));
       assert.equal((await bar.boundingBox()).height,38);
       await page.keyboard.press('Control+k');
       const input=page.getByLabel('移動先');
       await input.fill('部室');
+      await page.evaluate(()=>window.dispatchEvent(new Event('covo-idle-update')));
+      assert.ok(await page.evaluate(()=>!window.commands.includes('idle-update')));
       await input.press('Enter');
       await page.locator('output').getByText('b',{exact:true}).waitFor();
       await button('戻る').click();

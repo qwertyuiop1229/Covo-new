@@ -80,14 +80,19 @@ namespace Covo {
                 if(args.Length==1&&args[0]=="--uninstall"){
                     ui=new Window();RemovePage();
                 }else if(args.Length==1&&args[0]=="--repair"){
-                    ui=new Window();
-                    ui.Page("Covo の更新と修復","インストール済みファイルの整合性を確認します。","確認",()=>{
-                        try{Active();ui.Page("確認が完了しました","Covo を起動できます。","閉じる",()=>ui.Close(),-1,null);}
-                        catch{ui.Page("ファイルを読み込めません","インストール先を確認してください。","閉じる",()=>ui.Close(),-1,null);}
-                    });
+                    ui=new Window();UpdatePage();
+                }else if(args.Length==1&&args[0]=="--check"){
+                    try{Stage(false,Download,(s,p)=>{});return 0;}catch{return 2;}
+                }else if(args.Length==1&&(args[0]=="--finish"||args[0]=="--idle")){
+                    try{
+                        for(int i=0;i<100&&Running();i++)System.Threading.Thread.Sleep(100);
+                        Exclusive(ApplyPending);
+                        return 0;
+                    }catch{return 2;}
+                    finally{if(args[0]=="--idle")Start(Launcher,"--tray");}
                 }else{
                     var command=Arguments(args);
-                    Exclusive(()=>Start(Active(),command));
+                    Exclusive(()=>{try{ApplyPending();}catch{}Start(Active(),command);});
                     return 0;
                 }
 #endif

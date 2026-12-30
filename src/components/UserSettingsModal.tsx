@@ -252,6 +252,10 @@ function WindowsNoticeSettings({uid}:{uid:string}){
   return <section className="covo-section space-y-4" aria-label="Windows 通知">
     <h3 className="font-semibold flex items-center gap-2"><Bell size={18}/>Windows 通知</h3>
     <p className="text-sm text-[var(--dc-text-secondary)]">トレイに格納している間も通知します。Covo を終了すると通知は止まります。</p>
+    <button type="button" className="text-sm hover:underline" onClick={()=>{
+      const host=(window as Window & {__COVO_DESKTOP__?:{window:(op:string)=>Promise<boolean>}}).__COVO_DESKTOP__;
+      void host?.window('update').catch(()=>setFailed(true));
+    }}>Windows 版の更新方法を選択・更新を確認</button>
     <SettingsSwitchRow label="ダイレクトメッセージ" description="個人宛の新着をお知らせします。" checked={prefs.dm} onChange={dm=>update({dm})}/>
     <SettingsSwitchRow label="サーバー" description="ミュート中のサーバーやチャンネルは除きます。" checked={prefs.group} onChange={group=>update({group})}/>
     <SettingsSwitchRow label="操作中も別の会話を通知" description="オフの場合、Covo の操作中はアプリ内だけでお知らせします。" checked={prefs.notifyOther} onChange={notifyOther=>update({notifyOther})}/>

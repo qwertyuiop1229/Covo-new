@@ -3,6 +3,7 @@
 mod notification;
 mod pairing;
 mod resident;
+mod update;
 use tauri::{
     webview::NewWindowResponse, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
@@ -51,6 +52,8 @@ fn desktop_window(window: WebviewWindow, action: String) -> Result<bool, String>
             resident::restore(window.app_handle());
             return Ok(true);
         }
+        "update" => return update::open(),
+        "idle-update" => return Ok(update::idle(&window)),
         "custom" => window.set_decorations(false),
         "standard" => window.set_decorations(true),
         "minimize" => window.minimize(),
@@ -97,6 +100,7 @@ fn main() {
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                     if win.app_handle().tray_by_id("covo").is_some() && win.hide().is_ok() {
                         api.prevent_close();
+                        update::hidden(win.app_handle().clone());
                     }
                 }
             }
@@ -174,10 +178,18 @@ fn main() {
                 });
             }
             view.build()?;
+            if !check && !verify_tray {
+                update::check(app.handle().clone());
+            }
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("Covo startup");
+        .build(tauri::generate_context!())
+        .expect("Covo startup")
+        .run(move |_, event| {
+            if !check && !verify_tray && matches!(event, tauri::RunEvent::Exit) {
+                update::finish();
+            }
+        });
 }
 
 #[cfg(test)]

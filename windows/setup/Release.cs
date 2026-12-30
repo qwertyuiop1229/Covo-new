@@ -1,0 +1,57 @@
+// Build-machine utility. Private key material stays in the Windows CNG store.
+using System;
+using System.IO;
+using System.Text;
+using System.Security.Cryptography;
+using System.Text.RegularExpressions;
+
+internal static class Release {
+    static CngKey Open(string name,bool initialize){
+        if(CngKey.Exists(name))return CngKey.Open(name);
+        if(!initialize)throw new InvalidOperationException("Missing signing key");
+        var options=new CngKeyCreationParameters{ExportPolicy=CngExportPolicies.None,KeyUsage=CngKeyUsages.Signing};
+        options.Parameters.Add(new CngProperty("Length",BitConverter.GetBytes(3072),CngPropertyOptions.None));
+        return CngKey.Create(CngAlgorithm.Rsa,name,options);
+    }
+    static string Hash(string path){
+        using(var file=File.OpenRead(path))
+        using(var sha=SHA256.Create())return BitConverter.ToString(sha.ComputeHash(file)).Replace("-","").ToLowerInvariant();
+    }
+    static void Main(string[] args){
+        var dir=args[1];
+        var version=args[2];
+        if(!Regex.IsMatch(version,@"\A\d+\.\d+\.\d+\z"))throw new InvalidDataException();
+        bool init=args[0]=="initialize",lab=args[0].StartsWith("lab");
+        if(!init&&!lab&&args[0]!="sign")throw new ArgumentException();
+        var anchors=args[3];
+        using(var key=lab?Open("Covo.Update.Test.1",true):Open("Covo.Update.Primary.1",init))
+        using(var other=lab?Open("Covo.Update.Test.2",true):Open("Covo.Update.Reserve.1",init))
+        using(var rsa=new RSACng(key))
+        using(var backup=new RSACng(other)){
+            var pub=Convert.ToBase64String(rsa.Key.Export(CngKeyBlobFormat.GenericPublicBlob))+"\n"+
+                Convert.ToBase64String(backup.Key.Export(CngKeyBlobFormat.GenericPublicBlob))+"\n";
+            if(init&&!File.Exists(anchors)||lab)File.WriteAllText(anchors,pub,Encoding.ASCII);
+            if(File.ReadAllText(anchors).Replace("\r","")!=pub)throw new CryptographicException("Public key mismatch");
+            if(init||args[0]=="lab-init")return;
+            string packed=Path.Combine(dir,"app.gz");
+            string binary=args[4];
+            string floor=args[5];
+            if(!Regex.IsMatch(floor,@"\A\d+\.\d+\.\d+\z")||new Version(floor)>new Version(version))throw new InvalidDataException();
+            foreach(string target in lab?new[]{version,"0.1.1","0.1.2"}:new[]{version}){
+                string source=target==version?binary:Path.Combine(dir,target+".exe");
+                if(target!=version){
+                    File.Copy(binary,source,true);
+                    using(var f=File.OpenWrite(source)){f.Position=f.Length;f.WriteByte((byte)new Version(target).Build);}
+                    packed=Path.Combine(dir,target+".gz");
+                    using(var zip=new System.IO.Compression.GZipStream(File.Create(packed),System.IO.Compression.CompressionMode.Compress))
+                    using(var f=File.OpenRead(source))f.CopyTo(zip);
+                }
+                string data=String.Join("\n",new[]{"covo.windows.x64.v1",target,floor,
+                    new FileInfo(packed).Length.ToString(),Hash(packed),Hash(source), "1",Hash(Path.Combine(dir,"Covo.exe"))});
+                byte[] message=Encoding.ASCII.GetBytes(data);
+                var signature=rsa.SignData(message,HashAlgorithmName.SHA256,RSASignaturePadding.Pss);
+                File.WriteAllText(Path.Combine(dir,target==version?"windows.release":target+".release"),Convert.ToBase64String(signature)+"\n"+data,Encoding.ASCII);
+            }
+        }
+    }
+}

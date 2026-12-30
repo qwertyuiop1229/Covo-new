@@ -21,14 +21,27 @@ try {
 }finally{$stream.Dispose()}
 $assets=Join-Path $workspace 'public'
 $common=@('/nologo','/codepage:65001','/platform:x64','/optimize+','/warnaserror+',"/win32manifest:$PSScriptRoot\manifest.xml","/win32icon:$assets\favicon.ico","/resource:$assets\covo-splash-mark.png,mark","/resource:$assets\apple-touch-icon.png,icon",'/reference:Microsoft.CSharp.dll','/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll')
-$files=@("$dir\Version.cs","$PSScriptRoot\Program.cs","$PSScriptRoot\Window.cs","$PSScriptRoot\Install.cs")
+& $compiler /nologo /platform:x64 /warnaserror+ "/out:$dir\Release.exe" "$PSScriptRoot\Release.cs"
+if($LASTEXITCODE){throw 'Release compiler'}
+$anchors="$PSScriptRoot\update-public.txt"
+$action='sign'
+if($Lab){
+ $anchors="$dir\test-public.txt"
+ $action='lab'
+ & "$dir\Release.exe" lab-init $dir $version $anchors
+ if($LASTEXITCODE){throw 'Test key'}
+}
+$common+="/resource:$anchors,trust"
+$files=@("$PSScriptRoot\Update.cs","$dir\Version.cs","$PSScriptRoot\Program.cs","$PSScriptRoot\Window.cs","$PSScriptRoot\Install.cs")
 if($Lab){
  $common+=@('/define:LAB','/target:exe')
  $files+="$PSScriptRoot\Tests.cs"
 }else{$common+='/target:winexe'}
 & $compiler @common "/out:$dir\Covo.exe" @files
 if($LASTEXITCODE){throw 'Launcher compilation failed'}
-& $compiler @common '/define:SETUP' "/resource:$payload,app" "/resource:$dir\Covo.exe,launcher" "/out:$dir\CovoSetup.exe" @files
+& "$dir\Release.exe" $action $dir $version $anchors $native '0.1.0'
+if($LASTEXITCODE){throw 'Signature failed'}
+& $compiler @common '/define:SETUP' "/resource:$dir\windows.release,release" "/resource:$payload,app" "/resource:$dir\Covo.exe,launcher" "/out:$dir\CovoSetup.exe" @files
 if($LASTEXITCODE){throw 'Installer compilation failed'}
 Get-Item "$dir\CovoSetup.exe" | Select-Object FullName,Length
 if($Lab){
