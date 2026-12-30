@@ -973,6 +973,7 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   }
   const resize=g.getByRole('separator',{name:'個チャのプロフィールの幅'});
   if(await resize.isVisible()){
+   await resize.hover({position:{x:3,y:30}});
    const before=Number(await resize.getAttribute('aria-valuenow'));
    const box=await resize.boundingBox();
    const logBox=await g.getByRole('log').boundingBox();
@@ -981,7 +982,13 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
    await g.mouse.down();
    await g.mouse.move(box.x-21,box.y+30,{steps:4});
    await g.mouse.up();
-   assert.ok(Number(await resize.getAttribute('aria-valuenow'))>before);
+   await resize.evaluate((el,before)=>new Promise((resolve,reject)=>{
+    const updated=()=>Number(el.getAttribute('aria-valuenow'))>before;
+    if(updated()){resolve();return;}
+    const observer=new MutationObserver(()=>{if(updated()){clearTimeout(end);observer.disconnect();resolve()}});
+    const end=setTimeout(()=>{observer.disconnect();reject(Error('Profile width did not increase'));},1500);
+    observer.observe(el,{attributes:true,attributeFilter:['aria-valuenow']});
+   }),before);
    await resize.press('Home');
    assert.equal(await resize.getAttribute('aria-valuenow'),'232');
   }
