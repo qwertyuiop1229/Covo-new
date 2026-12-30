@@ -310,6 +310,39 @@ fn submit(
 mod tests {
     use super::*;
     #[test]
+    #[ignore = "interactive Windows banner check, use banner.ps1"]
+    fn banner_activation() -> windows::core::Result<()> {
+        use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
+        unsafe { RoInitialize(RO_INIT_MULTITHREADED)? }
+        let pid = std::env::var("COVO_TEST_PID")
+            .expect("use banner.ps1")
+            .parse::<u32>()
+            .unwrap();
+        let app = format!("dev.covo.test.banner.{pid}");
+        let tag = "CovoTest12345678";
+        let xml = protocol_xml(
+            r#"<toast duration="long"><visual><binding template="ToastGeneric"><text>Covo 通知テスト</text><text>起動確認用のテスト通知です。</text></binding></visual><audio silent="true"/></toast>"#,
+            tag,
+        );
+        let silent = std::env::var_os("COVO_TEST_URI_ONLY").is_some();
+        assert_eq!(submit(&app, tag, &xml, silent, None)?, "submitted");
+        let mut seen = false;
+        for _ in 0..240 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            if tags(&app)?.iter().any(|value| value == tag) {
+                seen = true;
+                if silent {
+                    break;
+                }
+            } else if seen {
+                break;
+            }
+        }
+        remove_tag(&app, tag)?;
+        assert!(seen, "test banner was absent from history");
+        Ok(())
+    }
+    #[test]
     #[ignore = "uses an isolated Windows notification registration"]
     fn notification_center() -> windows::core::Result<()> {
         use windows::{

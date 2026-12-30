@@ -8,7 +8,7 @@ try {
   try {
     New-ItemProperty -LiteralPath $registration -Name DisplayName -Value 'Covo notification test' | Out-Null
     $env:COVO_TEST_PID=[string]$PID
-    if($Runner){ & $Runner notification_center --ignored --nocapture }else{cargo test --locked --release notification_center -- --ignored --nocapture}
+    if($Runner){ & $Runner notification_center --ignored --nocapture | Out-Host }else{cargo test --locked --release notification_center -- --ignored --nocapture}
     if ($LASTEXITCODE) {throw 'Notification history check failed'}
   } finally {
     Remove-Item -LiteralPath $registration

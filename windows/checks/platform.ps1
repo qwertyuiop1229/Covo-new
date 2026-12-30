@@ -11,7 +11,7 @@ try{
     }
     $env:COVO_SETUP_LAB=[Guid]::NewGuid().ToString('N')
     try{
-        & .\CovoSetup.exe --test
+        & .\CovoSetup.exe --test | Out-Host
         if($LASTEXITCODE){throw 'Installation test failed'}
     }finally{Remove-Item Env:\COVO_SETUP_LAB}
     & .\notice-history.ps1 -Runner "$PSScriptRoot\CovoChecks.exe"
