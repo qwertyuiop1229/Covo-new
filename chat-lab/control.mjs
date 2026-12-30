@@ -73,6 +73,7 @@ export async function control(db,actor,p,disconnect){
   return results;
  }
  if(p.cmd==='accounts'){
+  const limit=p.boundedPage===true&&Number.isInteger(p.pageSize)?Math.min(30,Math.max(1,p.pageSize)):30;
   const byName=typeof p.uid==='string'&&p.uid.startsWith('@');
   const condition=byName?'h.name=?':p.uid?'h.uid=?':'h.name>?';
   const {results}=await q(`SELECT u.uid,h.name,json_extract(pr.profile,'$.displayName') displayName,
@@ -80,9 +81,23 @@ export async function control(db,actor,p,disconnect){
    (SELECT until FROM next_account_expiry WHERE uid=u.uid AND revision=x.revision) until,
    (SELECT json_group_object(feature,until) FROM next_limits WHERE uid=u.uid AND until>unixepoch()) limits
    FROM handles h JOIN users u ON u.uid=h.uid LEFT JOIN next_profiles pr ON pr.uid=h.uid
-   LEFT JOIN next_restrictions x ON x.uid=u.uid WHERE u.uid<>? AND ${condition} ORDER BY h.name LIMIT 31`,
-   actor,byName?p.uid.slice(1).toLowerCase():p.uid||p.after||'').all();
-  if(results.length===31){results.pop();results[29].hasNext=true}
+   LEFT JOIN next_restrictions x ON x.uid=u.uid WHERE u.uid<>? AND ${condition} ORDER BY h.name LIMIT ?`,
+   actor,byName?p.uid.slice(1).toLowerCase():p.uid||p.after||'',limit+1).all();
+  // Avatars are inline base64. Keep the name cursor on the last delivered row.
+  if(!p.uid&&p.boundedPage===true){
+   let bytes=2;
+   const encoder=new TextEncoder();
+   for(let i=0;i<results.length;i++){
+    const size=encoder.encode(JSON.stringify(results[i])).length+1;
+    if(i===limit||(i>0&&bytes+size>256*1024-48)){
+     results.length=i;
+     results[i-1].hasNext=true;
+     results[i-1].nextSize=Math.min(30,Math.max(i,Math.floor(256*1024*i/bytes)));
+     break;
+    }
+    bytes+=size;
+   }
+  }else if(results.length===31){results.pop();results[29].hasNext=true}
   return results;
  }
  if(p.cmd==='limit'){

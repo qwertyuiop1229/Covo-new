@@ -199,7 +199,7 @@ await isolated(async store=>{
  await store.run("INSERT INTO users(uid) VALUES "+extra.map(id=>"('"+id+"')").join(','));
  await store.run("INSERT INTO devices(id,uid,pub) VALUES "+extra.map(id=>"('"+id+"','"+id+"','x')").join(','));
  await store.run("INSERT INTO handles VALUES "+extra.map(id=>"('"+id+"','"+id+"','"+id+"')").join(','));
- const accountPage=()=>control(db,'admin',{cmd:'accounts'});
+ const accountPage=(after='',pageSize=30)=>control(db,'admin',{cmd:'accounts',boundedPage:true,after,pageSize});
  const exact=await accountPage();
  assert.equal(exact.length,30);
  assert.ok(!exact.at(-1).hasNext);
@@ -210,5 +210,16 @@ await isolated(async store=>{
  assert.equal(first.length,30);
  assert.ok(first.at(-1).hasNext);
  assert.deepEqual((await control(db,'admin',{cmd:'accounts',after:first.at(-1).name})).map(row=>row.uid),['zzz']);
+ const photo=JSON.stringify({avatarUrl:'data:image/png;base64,'+'A'.repeat(84000)});
+ for(const id of extra.slice(0,7))await store.run('INSERT INTO next_profiles VALUES(?,1,?)',id,photo);
+ const received=[];
+ let chunk;
+ do{
+  chunk=await accountPage(received.at(-1)?.name,received.at(-1)?.nextSize);
+  assert.ok(chunk.length&&Buffer.byteLength(JSON.stringify(chunk))<=256*1024);
+  received.push(...chunk);
+  assert.ok(received.length<=31);
+ }while(chunk.at(-1).hasNext);
+ assert.deepEqual(received.map(x=>x.uid),[...first.map(x=>x.uid),'zzz']);
  console.log('moderator tests passed');
 });

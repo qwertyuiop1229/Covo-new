@@ -59,17 +59,18 @@ export function requestPlatform(user:unknown,cmd:string,signal:AbortSignal,data?
  }
  return invoke({cmd,data},signal);
 }
-type Row={hasNext?:boolean;displayName?:string;avatarUrl?:string;limits?:string;feature?:string;uid:string;name:string;disabled:number;until?:number;hours?:number;banned?:boolean;revision:number};
+type Row={nextSize?:number;hasNext?:boolean;displayName?:string;avatarUrl?:string;limits?:string;feature?:string;uid:string;name:string;disabled:number;until?:number;hours?:number;banned?:boolean;revision:number};
 function Accounts(){
- const [pages,setPages]=useState<string[]>([]);
+ const [pages,setPages]=useState<{after:string;pageSize:number}[]>([]);
  const [more,hasMore]=useState(false);
  const [rows,list]=useState<Row[]>([]),[selected,choose]=useState<Row>(),[busy,set]=useState(false),[message,note]=useState('');
  async function load(uid='',change?:Row,after='',previous=false){
+  const pageSize=previous?pages.at(-2)?.pageSize??30:after?rows.at(-1)?.nextSize??30:30;
   set(true);note('');
   try{
-   const data:Row[]=change?.feature?await invoke({cmd:'limit',includeAccount:true,uid:change.uid,revision:change.revision,feature:change.feature,hours:change.hours}):change?await invoke({cmd:'restrict',includeAccount:true,uid:change.uid,revision:change.revision,banned:change.banned,hours:change.hours??0}):await invoke({cmd:'accounts',uid,after});
+   const data:Row[]=change?.feature?await invoke({cmd:'limit',includeAccount:true,uid:change.uid,revision:change.revision,feature:change.feature,hours:change.hours}):change?await invoke({cmd:'restrict',includeAccount:true,uid:change.uid,revision:change.revision,banned:change.banned,hours:change.hours??0}):await invoke({cmd:'accounts',uid,after,boundedPage:true,pageSize});
    if(!change){
-    setPages(previous?pages.slice(0,-1):after?[...pages,after]:[]);
+    setPages(previous?pages.slice(0,-1):after?[...pages,{after,pageSize}]:[]);
     hasMore(!uid&&!!data.at(-1)?.hasNext);
     list(data);
    }else list(rows.map(r=>r.uid===uid?data[0]??r:r));
@@ -87,7 +88,7 @@ function Accounts(){
   <ul className="divide-y divide-[var(--dc-border-subtle)]">{rows.map(r=><li key={r.uid}><button className="control-account-row" aria-pressed={selected===r} onClick={()=>choose(r)}>
   <Identity person={r}/><small className="control-tag" data-tone={r.disabled?'warning':undefined}>{r.disabled?'利用停止中':r.limits&&r.limits!=='{}'?'一部制限中':'利用可能'}</small></button></li>)}</ul>
   {(!!pages.length||more)&&<div className="flex items-center gap-2 text-sm">
-   {!!pages.length&&<button className="covo-secondary" onClick={()=>void load("",undefined,pages.at(-2)??'',true)}>前のページ</button>}
+   {!!pages.length&&<button className="covo-secondary" onClick={()=>void load("",undefined,pages.at(-2)?.after??'',true)}>前のページ</button>}
    {pages.length+1} ページ
    {more&&<button className="covo-secondary" onClick={()=>void load("",undefined,rows.at(-1)?.name)}>次のページ</button>}
   </div>}
