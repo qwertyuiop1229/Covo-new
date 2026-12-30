@@ -47,7 +47,7 @@ export function guildUI({receiptPaused,secondary,profiles,local,leave,uid,client
   const historyRequest=bundled?.historyRequest??(!updated&&room&&talking&&!profileRefresh?channel.historyRequest(selected??room):undefined);
   const result=bundled?.view??updated??await api(room?'show':'index',profileRefresh?{profileRefresh:true}:{history:historyRequest});
   const {history,...overview}=result;
-  // Never retain a history page in the overview cache.
+  // Keep the directory separate from channel history.
   let data=history===undefined?result:overview;
   const fetchedHistory=historyRequest||updated?history:undefined;
   if(data.error){invalidateOverview();hint.textContent=notices.membership;room=null;data=await api('index')}
@@ -55,7 +55,20 @@ export function guildUI({receiptPaused,secondary,profiles,local,leave,uid,client
   if(!room||!reusable)invalidateOverview();
   else if(source&&source===connection()&&generation===overviewGeneration){
    overviews.delete(room);
-   overviews.set(room,{source,data});
+   // Only retain encrypted fields from the first page of the main channel.
+   // Bound to three live-session entries, at most 96 KiB each.
+   const posts=new Map();
+   const page=initialHistory??fetchedHistory;
+   if(selected===room&&talking&&!page?.error){
+    let budget=96*1024;
+    for(const {id,sig,box,body} of page?.page??[]){
+     if(!body||!box||!sig||posts.size>=30)continue;
+     budget-=body.length+box.length+sig.length+id.length;
+     if(budget<0)break;
+     posts.set(id,{sig,box,body});
+    }
+   }
+   overviews.set(room,{source,data,posts});
    if(overviews.size>3)overviews.delete(overviews.keys().next().value);
   }
   if(room&&Array.isArray(data.roles))
@@ -233,10 +246,20 @@ export function guildUI({receiptPaused,secondary,profiles,local,leave,uid,client
    if(returning&&id===which&&overview?.source&&overview.source===connection()&&
       !overview.data.people.some(person=>person.timeout)){
     const generation=overviewGeneration;
-    const history=await call('channel',{room:id,cmd:'history',client,push:true,cursors:true,after:0,overview:true});
+    const cachedPosts=overview.posts.size?[...overview.posts.keys()]:undefined;
+    const history=await call('channel',{room:id,cmd:'history',client,push:true,cursors:true,after:0,overview:true,cachedPosts});
     if(!live())return;
-    if(!history.error&&history.role===overview.data.role&&history.guildRevision===overview.data.rev&&generation===overviewGeneration&&overview.source===connection())
-     return show(me,overview.data,history);
+    if(!history.error&&history.role===overview.data.role&&history.guildRevision===overview.data.rev&&generation===overviewGeneration&&overview.source===connection()){
+     // A miss or changed signature falls back to a full authorized snapshot.
+     // openPost still verifies and decrypts every row using the current keys.
+     const complete=history.page?.every(row=>{
+      if(!row.reuse)return true;
+      const post=overview.posts.get(row.id);
+      if(!post||post.sig!==row.sig)return false;
+      row.body=post.body;row.box=post.box;return true;
+     });
+     if(complete)return show(me,overview.data,history);
+    }
     invalidateOverview();
    }
    try{await show(me,cached??view)}

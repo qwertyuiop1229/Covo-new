@@ -324,6 +324,15 @@ export async function channel(store,notify,s,p){
   }
   return {...row,readers:[...readers]};
  });
+ // Omit only previously delivered ciphertext. Authorization, envelope presence,
+ // retention, current reactions and reader evidence are still checked above.
+ if(cmd==='history'&&p.overview===true&&guildRevision!==undefined&&
+    Array.isArray(p.cachedPosts)&&p.cachedPosts.length<=30){
+  const known=new Set(p.cachedPosts);
+  for(const row of readable)if(known.has(row.id)){
+   delete row.body;delete row.box;row.reuse=true;
+  }
+ }
  // Older clients still receive a public key on every row.
  let scanKeys;
  if(cmd==='history'&&(p.scan===true||pageOnly||after)&&p.compactKeys===true&&readable.length){

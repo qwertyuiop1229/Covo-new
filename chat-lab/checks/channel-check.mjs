@@ -842,6 +842,16 @@ await isolated(async(store,mf,restart)=>{
  {
   const initialWindow=await api(a,'history');
   const last=initialWindow.page.at(-1);
+  const cachedPosts=[last.id];
+  const partial=await api(a,'history',{overview:true,cachedPosts});
+  const reused=partial.page.at(-1);
+  assert.equal(reused.reuse,true);
+  assert.equal(reused.box,undefined);
+  assert.equal(reused.body,undefined);
+  assert.equal(reused.sig,last.sig);
+  assert.deepEqual(partial.page.slice(0,-1),initialWindow.page.slice(0,-1));
+  const full=await api(a,'history',{overview:true,cachedPosts:Array(31).fill(last.id)});
+  assert.deepEqual(full.page,initialWindow.page);
   const notices=[];
   await dispatch(store,(...args)=>notices.push(args),b.s,{op:'channel',cmd:'history',room,epoch:tail.epoch,since:tail.since,after:last.seq,seen:last.seq});
   const refreshed=await api(a,'history',{since:initialWindow.since,epoch:tail.epoch,after:last.seq});

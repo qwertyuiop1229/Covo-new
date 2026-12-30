@@ -44,7 +44,7 @@ const {outputFiles:[fixture]}=await build({
    const root=document.body.appendChild(document.createElement('div'));
    root.id='fixture-search';
    const ids=['alice','bob','cindy','david','erika','blocked'];
-   const users=Object.fromEntries(ids.map(id=>[id,{...person,id,username:id,displayName:id.toUpperCase()}]));
+   const users=Object.fromEntries(ids.map(id=>[id,{...person,id,username:id,displayName:'Friend '+id.toUpperCase()}]));
    const friends=ids.map(userId=>({userId,type:userId==='blocked'?'blocked':'friend'}));
    const dmThreads=ids.slice(0,-1).map(userId=>({userId,id:'dm/'+userId}));
    ids.forEach((id,i)=>recordDmPost('me','dm/'+id,i+1));
@@ -98,6 +98,10 @@ try{
    const search=page.locator('#fixture-search');
    await search.getByText('@erika',{exact:true}).waitFor();
    assert.deepEqual(await search.getByText(/^@[a-z]+$/).allTextContents(),['@erika','@david','@cindy']);
+   await search.getByRole('textbox').fill('a');
+   assert.deepEqual(await search.getByText(/^@[a-z]+$/).allTextContents(),['@alice','@david','@erika']);
+   await search.getByRole('textbox').fill('friend');
+   assert.deepEqual(await search.getByText(/^@[a-z]+$/).allTextContents(),['@alice','@bob','@cindy','@david','@erika']);
    await search.getByRole('textbox').fill('@blocked');
    assert.equal(await search.getByText('@blocked',{exact:true}).count(),0);
    await search.getByRole('textbox').fill('ALI');
