@@ -87,7 +87,12 @@ namespace Covo {
                     var current=Installed(Pointer);
                     progress("更新を確認中",10);
                     var next=new Package(fetch("latest/download/windows.release",4096));
+                    if(Rejected(next))throw new InvalidDataException();
                     if(next.Number<current.Number||next.Number==current.Number&&next.Hash!=current.Hash)throw new InvalidDataException();
+                    if(next.Number==current.Number&&manual&&!Running()&&(!File.Exists(Payload(current.Hash))||Digest(File.ReadAllBytes(Payload(current.Hash)))!=current.Hash)){
+                        var repair=next.Expand(fetch("download/windows-v"+next.Number+"/app.gz",next.Size));
+                        Exclusive(()=>{if(!Running()&&Installed(Pointer).Hash==next.Hash)Atomic(Payload(next.Hash),repair);});
+                    }
                     if(next.Number>current.Number){
                         if(next.Hash==current.Hash)throw new InvalidDataException();
                         if(new DriveInfo(Path.GetPathRoot(Root)).AvailableFreeSpace<next.Size*4L+8388608L)throw new IOException("space");
@@ -95,7 +100,7 @@ namespace Covo {
                         var prefix="download/windows-v"+next.Number+"/";
                         progress("ダウンロード中",30);
                         byte[] bytes=File.Exists(target)&&Digest(File.ReadAllBytes(target))==next.Hash?null:next.Expand(fetch(prefix+"app.gz",next.Size));
-                        var shell=Digest(File.ReadAllBytes(Launcher))==next.Shell||File.Exists(target+".shell")&&Digest(File.ReadAllBytes(target+".shell"))==next.Shell?null:fetch(prefix+"Covo.exe",4000000);
+                        var shell=Digest(File.ReadAllBytes(Launcher))==next.Shell||File.Exists(Manager(next.Hash))&&Digest(File.ReadAllBytes(Manager(next.Hash)))==next.Shell?null:fetch(prefix+"Covo.exe",4000000);
                         if(shell!=null&&Digest(shell)!=next.Shell)throw new InvalidDataException();
                         progress("署名とファイルを確認中",75);
                         Exclusive(()=>{
@@ -103,7 +108,7 @@ namespace Covo {
                             if(File.Exists(Pending)&&Installed(Pending).Number>next.Number)throw new InvalidDataException();
                             EnsureFolder(Path.GetDirectoryName(target));
                             if(bytes!=null)Atomic(target,bytes);
-                            if(shell!=null)Atomic(target+".shell",shell);
+                            if(shell!=null)Atomic(Manager(next.Hash),shell);
                             Atomic(Record(next.Hash),next.Data);
                             Atomic(Pending,Encoding.ASCII.GetBytes(next.Hash));
                             ready=true;
@@ -119,13 +124,15 @@ namespace Covo {
             if(!File.Exists(Pending)||Running())return;
             var next=Installed(Pending);
             var current=Installed(Pointer);
-            if(next.Number<=current.Number||Digest(File.ReadAllBytes(Payload(next.Hash)))!=next.Hash)throw new InvalidDataException();
+            if(next.Hash==current.Hash){File.Delete(Pending);return;}
+            if(Rejected(next)||next.Number<=current.Number||Digest(File.ReadAllBytes(Payload(next.Hash)))!=next.Hash)throw new InvalidDataException();
             if(Digest(File.ReadAllBytes(Launcher))!=next.Shell){
-                var bytes=File.ReadAllBytes(Payload(next.Hash)+".shell");
+                var bytes=File.ReadAllBytes(Manager(next.Hash));
                 if(Digest(bytes)!=next.Shell)throw new InvalidDataException();
-                Atomic(Launcher,bytes);
+                // The stable launcher selects this verified manager through the same atomic pointer.
             }
-            Atomic(Path.Combine(Root,"previous"),Encoding.ASCII.GetBytes(current.Hash));
+            if(!Rejected(current)&&(!File.Exists(Trial)||File.ReadAllText(Trial)!=current.Hash))Atomic(Previous,Encoding.ASCII.GetBytes(current.Hash));
+            Atomic(Trial,Encoding.ASCII.GetBytes(next.Hash));
             Atomic(Pointer,Encoding.ASCII.GetBytes(next.Hash));
             File.Delete(Pending);
             Write(Remove,"DisplayVersion",next.Number.ToString());

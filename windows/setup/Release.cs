@@ -46,8 +46,15 @@ internal static class Release {
                     using(var zip=new System.IO.Compression.GZipStream(File.Create(packed),System.IO.Compression.CompressionMode.Compress))
                     using(var f=File.OpenRead(source))f.CopyTo(zip);
                 }
+                string manager=Path.Combine(dir,"Covo.exe");
+                if(target=="0.1.2"&&lab){
+                    var fixture=Path.Combine(dir,"manager-test.exe");
+                    File.Copy(manager,fixture,true);
+                    using(var file=File.OpenWrite(fixture)){file.Position=file.Length;file.WriteByte(2);}
+                    manager=fixture;
+                }
                 string data=String.Join("\n",new[]{"covo.windows.x64.v1",target,floor,
-                    new FileInfo(packed).Length.ToString(),Hash(packed),Hash(source), "1",Hash(Path.Combine(dir,"Covo.exe"))});
+                    new FileInfo(packed).Length.ToString(),Hash(packed),Hash(source), "1",Hash(manager)});
                 byte[] message=Encoding.ASCII.GetBytes(data);
                 var signature=rsa.SignData(message,HashAlgorithmName.SHA256,RSASignaturePadding.Pss);
                 File.WriteAllText(Path.Combine(dir,target==version?"windows.release":target+".release"),Convert.ToBase64String(signature)+"\n"+data,Encoding.ASCII);

@@ -191,7 +191,7 @@ namespace Covo {
             progress("Windows に登録中",85);
             Register(startup,Build.Version);
             Atomic(Record(hash),package.Data);
-            File.Delete(Pending);
+            File.Delete(Pending);File.Delete(Failed);File.Delete(Trial);File.Delete(Previous);
             Atomic(Pointer,Encoding.ASCII.GetBytes(hash));
             progress("完了",100);
         }
@@ -217,7 +217,7 @@ namespace Covo {
                 foreach(var dir in Directory.GetDirectories(versions)){
                     if(!Regex.IsMatch(Path.GetFileName(dir),@"\A[a-f0-9]{64}\z"))continue;
                     EnsureFolder(dir);
-                    File.Delete(Path.Combine(dir,"release"));File.Delete(Path.Combine(dir,"CovoDesktop.exe.shell"));
+                    File.Delete(Path.Combine(dir,"release"));File.Delete(Path.Combine(dir,"Manager.exe"));
                     File.Delete(Payload(Path.GetFileName(dir)));EmptyFolder(dir);
                 }
                 EmptyFolder(versions);
@@ -231,7 +231,7 @@ namespace Covo {
             if(auto==Quote(Launcher)||auto==Quote(Launcher)+" --tray")Write(Run,Name,null);
             foreach(string key in new[]{Protocol,AppId,Remove})
                 if(Read(key,"CovoOwner")==Launcher)Registry.CurrentUser.DeleteSubKeyTree(Scope+key,false);
-            foreach(var file in new[]{Stamp,Mode,Pending,Path.Combine(Root,"previous")})File.Delete(file);
+            foreach(var file in new[]{Stamp,Mode,Pending,Previous,Failed,Trial})File.Delete(file);
             File.Delete(Pointer);File.Delete(Path.Combine(Root,"Covo.png"));
             if(Launcher.Equals(Application.ExecutablePath,StringComparison.OrdinalIgnoreCase))
                 File.Move(Launcher,RetiredPath());

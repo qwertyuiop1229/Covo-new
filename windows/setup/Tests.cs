@@ -50,7 +50,53 @@ namespace Covo {
             Check(!Stage(true,feed,log),"unchanged");
             try{Install(0,log);throw new Exception("downgrade");}catch(InvalidDataException){}
             using(ui=new Window()){UpdatePage();Capture("update");}
+            TestRecovery(dir,log,feed,old);
             Console.WriteLine("signature, interruption, retry, cache, exit apply and downgrade passed");
+        }
+        static void TestRecovery(string dir,Action<string,int> log,Func<string,int,byte[]> feed,string old){
+            Func<string,int,byte[]> hot=(name,size)=>File.ReadAllBytes(Path.Combine(dir,name.EndsWith(".release")?"0.1.2.release":name.EndsWith(".exe")?"manager-test.exe":"0.1.2.gz"));
+            Func<string,int,byte[]> offline=(name,size)=>{throw new IOException("offline");};
+            foreach(string arg in new[]{"--fault-exit","--fault-stall","--signal"}){
+                using(var p=Process.Start(new ProcessStartInfo(Launcher,arg){UseShellExecute=false,CreateNoWindow=true})){
+                    var expected=arg=="--signal"?Health.Ready:arg=="--fault-exit"?Health.Failed:Health.Uncertain;
+                    Check(Observe(p,arg=="--fault-stall"?3:20)==expected&&p.WaitForExit(5000),arg);
+                }
+            }
+            Console.WriteLine("Child exit, no startup response and healthy child passed");
+            var original=File.ReadAllBytes(Previous);
+            var bad=File.ReadAllBytes(Pointer);
+            Action reset=()=>{
+                Atomic(Pointer,bad);Atomic(Previous,original);Atomic(Trial,bad);
+                File.Delete(Failed);File.Delete(Pending);
+            };
+            var marker=Path.Combine(Root,"user-state");
+            File.WriteAllText(marker,"persist");
+            int count=0;
+            Check(Recover("",cmd=>++count==1?Health.Failed:Health.Ready,hot)&&count==2&&Installed(Pointer).Number.Build==2,"prefer hotfix");
+            reset();count=0;
+            Check(Recover("",cmd=>++count==3?Health.Ready:Health.Failed,hot)&&count==3&&Active()==old,"failed hotfix rollback");
+            try{Stage(true,hot,log);throw new Exception("retry blocked version");}catch(InvalidDataException){}
+            reset();count=0;
+            Check(Recover("",cmd=>++count==1?Health.Failed:Health.Ready,offline)&&count==2&&Active()==old,"offline rollback");
+            reset();
+            Check(!Rollback(new Version("0.1.1")),"revoked build");
+            File.Delete(Previous);count=0;
+            Check(!Recover("",cmd=>{count++;return Health.Failed;},offline)&&count==1,"no fallback");
+            Check(!Recover("",cmd=>{count++;return Health.Failed;},offline)&&count==1,"loop prevention");
+            reset();
+            Check(Recover("",cmd=>Health.Uncertain,offline)&&!File.Exists(Failed),"slow startup");
+            File.Delete(Active());
+            Stage(true,feed,log);Check(File.Exists(Active()),"repair missing binary");
+            Stage(true,hot,log);
+            var manager=Manager(Installed(Pending).Hash);
+            File.WriteAllText(manager,"partial");
+            try{ApplyPending();throw new Exception("manager accepted");}catch(InvalidDataException){}
+            Check(Installed(Pointer).Number.Build==1,"previous manager retained");
+            Stage(true,hot,log);
+            ApplyPending();
+            Check(Installed(Pointer).Number.Build==2&&File.ReadAllText(marker)=="persist","manager recovery and user state");
+            File.Delete(marker);
+            Console.WriteLine("Hotfix, rollback, blocked version, no loop, offline, missing app, manager interruption passed");
         }
         static int Test(){
             Check(Supported()&&RuntimePresent(),"Windows/WebView2");

@@ -96,3 +96,12 @@ pub fn finish() {
         }
     }
 }
+
+// Native startup is independent of the network and of a successful Web login.
+pub fn signal_ready() {
+    if let Some(path) = launcher() {
+        if let Some(root) = path.parent() {
+            let _ = std::fs::write(root.join(format!("ready-{}", std::process::id())), b"1");
+        }
+    }
+}

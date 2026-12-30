@@ -186,6 +186,9 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("Covo startup")
         .run(move |_, event| {
+            if !check && !verify_tray && matches!(event, tauri::RunEvent::Ready) {
+                update::signal_ready();
+            }
             if !check && !verify_tray && matches!(event, tauri::RunEvent::Exit) {
                 update::finish();
             }

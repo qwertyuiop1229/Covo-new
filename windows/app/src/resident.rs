@@ -81,6 +81,20 @@ pub fn restore(app: &AppHandle) {
 
 pub fn install(app: &tauri::App) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "Covo を開く", true, None::<&str>)?;
+    let repair = MenuItem::with_id(
+        app,
+        "repair",
+        "Covo の更新と修復",
+        launcher().is_some(),
+        None::<&str>,
+    )?;
+    let reload = MenuItem::with_id(
+        app,
+        "refresh",
+        "Web 画面を再読み込み（未保存の入力は破棄）",
+        true,
+        None::<&str>,
+    )?;
     let quit = MenuItem::with_id(app, "quit", "Covo を終了", true, None::<&str>)?;
     let settings = Submenu::new(app, "サインイン時の起動", true)?;
     let current = startup();
@@ -90,7 +104,7 @@ pub fn install(app: &tauri::App) -> tauri::Result<()> {
         settings.append(&item)?;
         items.push(item);
     }
-    let menu = Menu::with_items(app, &[&show, &settings, &quit])?;
+    let menu = Menu::with_items(app, &[&show, &settings, &repair, &reload, &quit])?;
     TrayIconBuilder::with_id("covo")
         .icon(app.default_window_icon().expect("Covo icon").clone())
         .tooltip("Covo")
@@ -98,6 +112,15 @@ pub fn install(app: &tauri::App) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id.as_ref() {
             "show" => restore(app),
+            "repair" => {
+                let _ = crate::update::open();
+            }
+            "refresh" => {
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.reload();
+                    restore(app);
+                }
+            }
             "quit" => app.exit(0),
             mode if OPTIONS.iter().any(|(id, _)| *id == mode) => {
                 let ok = set_startup(mode).is_ok();

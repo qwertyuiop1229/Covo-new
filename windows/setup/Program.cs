@@ -63,6 +63,11 @@ namespace Covo {
             try{
 #if LAB
                 if(!Regex.IsMatch(Lab??"",@"\A[a-f0-9]{32}\z"))return 9;
+                if(args.Length==1&&args[0]=="--fault-exit")return 27;
+                if(args.Length==1&&(args[0]=="--fault-stall"||args[0]=="--signal")){
+                    if(args[0]=="--signal")File.WriteAllText(Path.Combine(Root,"ready-"+Process.GetCurrentProcess().Id),"1");
+                    System.Threading.Thread.Sleep(3000);return 0;
+                }
                 if(args.Length>0&&args[0]=="--test")return Test();
                 if(args.Length==1&&args[0]=="--installed-check"){
                     using(var child=Process.Start(new ProcessStartInfo(Active(),"--verify-login-screen"){UseShellExecute=false,CreateNoWindow=true}))
@@ -77,6 +82,7 @@ namespace Covo {
                 ui=new Window();
                 Configure();
 #else
+                if(DelegateManager(args))return 0;
                 if(args.Length==1&&args[0]=="--uninstall"){
                     ui=new Window();RemovePage();
                 }else if(args.Length==1&&args[0]=="--repair"){
@@ -92,7 +98,7 @@ namespace Covo {
                     finally{if(args[0]=="--idle")Start(Launcher,"--tray");}
                 }else{
                     var command=Arguments(args);
-                    Exclusive(()=>{try{ApplyPending();}catch{}Start(Active(),command);});
+                    Launch(command);
                     return 0;
                 }
 #endif
