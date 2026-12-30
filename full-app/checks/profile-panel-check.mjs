@@ -128,6 +128,7 @@ for(const engine of [chromium,webkit]){
    await page.waitForFunction(date=>document.querySelector('.covo-full-profile-meta .covo-profile-dates > div:last-child dd')?.textContent===date,width===390?'2026年12月30日':'2025年1月1日');
    await checkProfilePhoto(page,profile,'アイコン',{reduced:true});
    await checkProfilePhoto(page,profile,'背景画像');
+   await profile.evaluate(dialog=>Promise.allSettled(dialog.getAnimations().map(animation=>animation.finished)));
    const layout=await profile.evaluate(dialog=>{
     const rect=selector=>dialog.querySelector(selector).getBoundingClientRect();
     const person=rect('.covo-full-profile-summary'),details=rect('.covo-full-profile-content');
@@ -135,9 +136,12 @@ for(const engine of [chromium,webkit]){
     return {twoColumns:details.left>=person.right&&Math.abs(details.top-person.top)<=1.1,
      ring:parseFloat(getComputedStyle(dialog.querySelector('.covo-profile-avatar')).borderTopWidth),
      overlaps:avatar.top<banner.bottom&&avatar.bottom>banner.bottom,
-     fits:dialog.getBoundingClientRect().width<=innerWidth&&dialog.scrollWidth<=dialog.clientWidth};
+     fits:dialog.getBoundingClientRect().width<=innerWidth&&dialog.scrollWidth<=dialog.clientWidth,
+     bottomGap:(visualViewport?.height??innerHeight)-dialog.getBoundingClientRect().bottom};
    });
-   assert.deepEqual(layout,{twoColumns:width>720,ring:5,overlaps:true,fits:true});
+   const {bottomGap,...geometry}=layout;
+   assert.deepEqual(geometry,{twoColumns:width>720,ring:5,overlaps:true,fits:true});
+   assert.equal(Math.abs(bottomGap)<2,width<=720,engine.name()+' width '+width+' bottom gap '+bottomGap);
    const surfaces=new Set();
    for(const theme of ['ash','dark','onyx','light']){
     await page.locator('main').evaluate((el,theme)=>el.dataset.theme=theme,theme);
@@ -145,8 +149,12 @@ for(const engine of [chromium,webkit]){
    }
    assert.equal(surfaces.size,4);
    assert.notEqual(await profile.getByRole('button',{name:'メッセージ',exact:true}).evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)');
+   if(width<=720){
+    await profile.getByRole('button',{name:'1件の共通サーバー'}).click();
+    await profile.getByRole('button',{name:/サーバーA/}).waitFor();
+   }
    await profile.getByRole('button',{name:'共通のフレンド 1'}).click();
-   await profile.getByText('フレンドになった日').waitFor();
+   if(width>720)await profile.getByText('フレンドになった日').waitFor();
    await profile.getByRole('button',{name:'共通の友人'}).waitFor();
    await profile.getByRole('button',{name:'共通のサーバー 1'}).click();
    await profile.getByRole('button',{name:/サーバーA/}).waitFor();
@@ -174,6 +182,21 @@ for(const engine of [chromium,webkit]){
     const popout=page.getByRole('dialog',{name:'海野のプロフィール',exact:true});
     await checkProfilePhoto(page,popout,'アイコン');
     await checkProfilePhoto(page,popout,'背景画像',{backdrop:true});
+   }
+   if(width===390&&engine===chromium){
+    await pane.getByRole('button',{name:'プロフィール全体を表示'}).click();
+    const sheet=page.getByRole('dialog',{name:'海野のプロフィール全体'});
+    const header=sheet.getByRole('heading',{name:'プロフィール',exact:true});
+    await header.waitFor();
+    await sheet.evaluate(el=>Promise.allSettled(el.getAnimations().map(animation=>animation.finished)));
+    const bar=await header.boundingBox();
+    const x=bar.x+4,y=bar.y+bar.height/2;
+    const touch=await page.context().newCDPSession(page);
+    await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+    await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y:y+85}]});
+    await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    await sheet.waitFor({state:'hidden'});
+    await touch.detach();
    }
    assert.deepEqual(requests,[]);
    await page.close();

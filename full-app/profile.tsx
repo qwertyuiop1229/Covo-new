@@ -173,6 +173,8 @@ export function DmProfile({user,state,dispatch,container,room}:Controls & {conta
 
 export function FullProfile({user,state,dispatch,onClose,section,isExiting}:Controls & {section?:'servers'|'friends';isExiting?:boolean}){
  const dialog=useRef<HTMLDialogElement>(null);
+ const content=useRef<HTMLElement>(null);
+ const pull=useRef<{pointerId:number;y:number}|undefined>(undefined);
  const [tab,setTab]=useState<Section>(section??'overview');
  const [details,setDetails]=useState<Details>();
  const [failed,setFailed]=useState(false);
@@ -206,16 +208,33 @@ export function FullProfile({user,state,dispatch,onClose,section,isExiting}:Cont
   :details?legacyFriendDate:failed?'取得できませんでした':'確認中…';
  const close=()=>onClose?.();
  const send=()=>{close();dispatch({type:'OPEN_DM_WITH_USER',userId:user.id})};
+ const choose=(next:Section)=>{
+  if(next!=='overview')setRequested(true);
+  setTab(next);
+ };
  const serverRows=state.servers.filter(server=>details?.servers.includes(server.id));
  const commonFriends=state.friends.filter(item=>item.type==='friend'&&details?.friends.includes(item.userId)).flatMap(item=>state.users[item.userId]?[state.users[item.userId]]:[]);
  return <dialog ref={dialog} className="covo-full-profile" aria-label={user.displayName+'のプロフィール全体'} data-exiting={isExiting||undefined}
    onCancel={event=>{event.preventDefault();close()}} onClick={event=>{if(event.target===event.currentTarget)close()}}>
   <article className="covo-full-profile-sheet">
-   <header className="covo-full-profile-header">
+   <header className="covo-full-profile-header"
+    onPointerDown={event=>{
+     if(event.pointerType!=='touch'||!matchMedia('(max-width: 720px)').matches||event.target instanceof Element&&event.target.closest('button'))return;
+     pull.current={pointerId:event.pointerId,y:event.clientY};
+     event.currentTarget.setPointerCapture(event.pointerId);
+    }}
+    onPointerUp={event=>{
+     const start=pull.current;
+     if(start?.pointerId!==event.pointerId)return;
+     pull.current=undefined;
+     if(event.clientY-start.y>60)close();
+    }}
+    onLostPointerCapture={()=>{pull.current=undefined}}
+    onPointerCancel={()=>{pull.current=undefined}}>
     <h2>プロフィール</h2>
     <button autoFocus type="button" className="covo-icon" aria-label="詳細プロフィールを閉じる" onClick={close}><X size={19}/></button>
    </header>
-   <div className="covo-full-profile-layout">
+   <div className="covo-full-profile-layout" data-section={tab}>
     <div className="covo-full-profile-person">
      <div className="covo-full-profile-summary">
       <Identity user={user} expanded/>
@@ -223,6 +242,10 @@ export function FullProfile({user,state,dispatch,onClose,section,isExiting}:Cont
        {relation?.type==='friend'&&<button className="covo-primary" type="button" onClick={send}><MessageCircle size={16}/>メッセージ</button>}
        {!self&&!relation&&<button className="covo-primary" type="button" onClick={()=>dispatch({type:'ADD_FRIEND_REQUEST',username:user.username})}><UserRound size={16}/>フレンド申請</button>}
        {relation?.type==='pending_in'&&<button className="covo-primary" type="button" onClick={()=>dispatch({type:'ACCEPT_FRIEND',userId:user.id})}>フレンド申請を承認</button>}
+       {!self&&!blocked&&<button className="covo-secondary covo-mobile-shared-servers" type="button" aria-label={details?serverRows.length+'件の共通サーバー':'共通のサーバー'} onClick={()=>{
+        choose('servers');
+        requestAnimationFrame(()=>content.current?.scrollIntoView({block:'nearest'}));
+       }}><ServerIcon size={16}/>サーバー{details&&' '+serverRows.length}</button>}
        <ProfileMenu user={user} state={state} dispatch={dispatch} onClose={close} insideDetails/>
       </div>
      </div>
@@ -246,12 +269,12 @@ export function FullProfile({user,state,dispatch,onClose,section,isExiting}:Cont
       {failed&&relation?.type==='friend'&&tab==='overview'&&<button className="covo-secondary" type="button" onClick={()=>reload(value=>value+1)}>再試行</button>}
      </div>
     </div>
-    <section className="covo-full-profile-content" aria-label="プロフィールの詳細">
+    <section ref={content} className="covo-full-profile-content" aria-label="プロフィールの詳細">
      <nav className="covo-profile-tabs" aria-label="プロフィールの表示内容">
       <button type="button" aria-pressed={tab==='overview'} onClick={()=>setTab('overview')}>プロフィール</button>
       {!self&&!blocked&&<>
-       <button type="button" aria-pressed={tab==='servers'} onClick={()=>{setRequested(true);setTab('servers')}}>共通のサーバー{details&&' '+serverRows.length}</button>
-       <button type="button" aria-pressed={tab==='friends'} onClick={()=>{setRequested(true);setTab('friends')}}>共通のフレンド{details&&' '+commonFriends.length}</button>
+       <button type="button" aria-pressed={tab==='servers'} aria-label={'共通のサーバー'+(details?' '+serverRows.length:'')} onClick={()=>choose('servers')}><span className="covo-desktop-tab-label">共通の</span>サーバー{details&&' '+serverRows.length}</button>
+       <button type="button" aria-pressed={tab==='friends'} aria-label={'共通のフレンド'+(details?' '+commonFriends.length:'')} onClick={()=>choose('friends')}><span className="covo-desktop-tab-label">共通の</span>フレンド{details&&' '+commonFriends.length}</button>
       </>}
      </nav>
      <div className="covo-full-profile-body" key={tab}>
