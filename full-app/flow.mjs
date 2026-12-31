@@ -947,6 +947,21 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   const message=mail.getByRole('log').getByText('返信です',{exact:true});
   const input=mail.getByLabel('メッセージ',{exact:true});
   await input.fill('タブ下書きの保持');
+  const reads=[];
+  const capture=r=>{if(r.method()==='POST'&&r.url().endsWith(':8795/direct'))reads.push(r.postDataJSON().op)};
+  mail.on('request',capture);
+  try{
+   const sync=mail.waitForResponse(r=>r.url().endsWith(':8795/direct')&&r.request().method()==='POST');
+   await mail.getByRole('button',{name:'このタブを再読み込み',exact:true}).click();
+   await mail.keyboard.press('Control+r');
+   await sync;
+   await mail.waitForTimeout(800);
+   assert.equal(await input.inputValue(),'タブ下書きの保持');
+   assert.equal(await tabs.getByRole('tab').count(),1);
+   console.log('single tab reload operations',reads);
+   assert.equal(reads.filter(op=>op==='pull').length,1);
+   assert.ok(!reads.some(op=>['app','list','guild'].includes(op)));
+  }finally{mail.off('request',capture)}
   await mail.getByRole('button',{name:'新しいタブ',exact:true}).click();
   const jump=mail.getByRole('dialog',{name:'会話を検索'});
   await jump.getByRole('button',{name:'フレンド',exact:true}).click();
@@ -2133,6 +2148,20 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
   assert.ok(arrivals[0].room);
   assert.deepEqual(previewScans,[],'Visible channel notifications must reuse the timeline row');
   console.log('desktop channel arrival reached native bridge without a separate history scan');
+  const channelOps=[];
+  const collect=r=>{
+   if(r.method()==='POST'&&r.url().endsWith(':8795/direct')){
+    const {op,cmd}=r.postDataJSON();channelOps.push([op,cmd].filter(Boolean).join('/'));
+   }
+  };
+  mail.on('request',collect);
+  try{
+   await mail.getByRole('button',{name:'このタブを再読み込み',exact:true}).click();
+   await mail.waitForTimeout(1350);
+   console.log('channel tab reload operations',channelOps);
+   assert.ok(channelOps.includes('channel/history'));
+   assert.ok(!channelOps.some(op=>['app','list','guild/show'].includes(op)));
+  }finally{mail.off('request',collect)}
  }
  await sentForPin.click({button:'right'});
  await mail.getByLabel('メッセージの操作').getByRole('button',{name:'ピン留め',exact:true}).click();

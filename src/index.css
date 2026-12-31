@@ -130,6 +130,13 @@
   --dc-shadow-floating: 0 10px 28px rgba(0, 0, 0, 0.14), 0 0 0 1px rgba(0, 0, 0, 0.06);
 }
 
+:root, [data-theme] {
+  --dc-bg-primary: var(--dc-bg-canvas);
+  --dc-bg-secondary: var(--dc-bg-elevated);
+  --dc-danger: var(--covo-danger-text, #ff8996);
+  --dc-danger-fg: var(--dc-danger);
+}
+
 :root {
   --dc-brand: #354961;
   --covo-rail-hover: #27394f;

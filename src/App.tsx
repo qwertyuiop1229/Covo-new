@@ -327,12 +327,21 @@ export default function App({ preview, serverDirectory, pushOffer, FullProfile, 
   }
 
   const openDeviceSecurity = () => dispatch({ type: 'SET_MODAL', modal: { type: 'settings', tab: 'security' } });
+  const [viewRevision,refreshView]=React.useReducer((n:number)=>n+1,0);
+  useEffect(()=>{
+    const refresh=(e:Event)=>{
+      const {key,uid}=(e as CustomEvent).detail??{};
+      if(uid===state.currentUserId&&(key==='home'||key==='discover'))refreshView();
+    };
+    window.addEventListener('covo-tab-refresh',refresh);
+    return ()=>window.removeEventListener('covo-tab-refresh',refresh);
+  },[state.currentUserId]);
   const renderMainViewport = () => {
     if (serverDirectory) return <slot name="thread" />;
 
     if (state.activeNav === 'discover') {
       return (
-        <DiscoverView
+        <DiscoverView key={viewRevision}
           state={state}
           dispatch={dispatch}
           onServerJoined={showJoinedServer}
@@ -342,7 +351,7 @@ export default function App({ preview, serverDirectory, pushOffer, FullProfile, 
     }
     if (state.activeNav === 'dm') {
       if (state.dmSubView === 'friends') {
-        return <FriendsView state={state} dispatch={dispatch} onOpenMobileMenu={compact ? openMobile : undefined} />;
+        return <FriendsView key={viewRevision} state={state} dispatch={dispatch} onOpenMobileMenu={compact ? openMobile : undefined} />;
       }
       if (!demoMode && !isFeatureReleased(serviceStatus, 'dm')) {
         return <ServiceStatusPanel title="ダイレクトメッセージは現在利用できません" onBack={openMobile} />;

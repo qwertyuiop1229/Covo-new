@@ -8,6 +8,7 @@ const bundle=await build({stdin:{resolveDir:process.cwd(),loader:'tsx',contents:
 import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {ChatDraftRooms} from './src/components/ChatDraftRooms';
+import {DiscoverView} from './src/components/DiscoverNitroShop';
 import {TitleBar} from './src/components/TitleBar';
 import {ChatTimeline} from './admission/ChatTimeline';
 import {activeTabId} from './src/utils/desktopSession';
@@ -36,10 +37,13 @@ function App(){
     setRoom(a.type==='OPEN_DM_WITH_USER'?'dm':a.type==='SELECT_DISCOVER'?'discover':
       a.type==='SELECT_SERVER'?'a':a.channelId||'home');
   }
-  return <><ChatDraftRooms.Provider value={new Set()}><TitleBar state={state} dispatch={go}/></ChatDraftRooms.Provider><output>{room}</output>{room==="dm"&&<Conversation/>}</>;
+  return <><ChatDraftRooms.Provider value={new Set()}><TitleBar state={state} dispatch={go}/></ChatDraftRooms.Provider><output>{room}</output>{room==="discover"&&<DiscoverView state={state} dispatch={go}/>}{room==="dm"&&<Conversation/>}</>;
 }
 createRoot(document.querySelector('main')).render(<App/>);
-`},bundle:true,write:false,define:{'process.env.NODE_ENV':'"production"'}});
+`},plugins:[{name:'local-invite',setup(b){
+  b.onResolve({filter:/services\/covoService$/},()=>({path:'invite',namespace:'stub'}));
+  b.onLoad({filter:/.*/,namespace:'stub'},()=>({contents:'export const joinServerViaInvite=()=>{throw Error("unexpected invite")}' }));
+}}],bundle:true,write:false,define:{'process.env.NODE_ENV':'"production"'}});
 const browser=await chromium.launch();
 try{
   for(const [width,scale,desktop] of [[800,1.5,true],[1440,1,true],[1280,1,false]]){
@@ -58,9 +62,14 @@ try{
     const button=name=>page.getByRole('button',{name,exact:true});
     await button('受信ボックス').waitFor();
     assert.equal(await button('最小化').count(),Number(desktop));
-    assert.equal(await button('Windows 版の更新と修復').count(),Number(desktop));
+    assert.equal(await button('このタブを再読み込み').count(),Number(desktop));
     if(desktop){
-      await button('Windows 版の更新と修復').click();
+      await page.evaluate(()=>{window.reloads=[];window.addEventListener('covo-tab-refresh',e=>window.reloads.push(e.detail.key))});
+      await button('このタブを再読み込み').click();
+      assert.deepEqual(await page.evaluate(()=>window.reloads),['home']);
+      await page.getByRole('tab').first().click({button:'right'});
+      await button('全体を再読み込み').waitFor();
+      await button('アプリの更新と修復').click();
       assert.ok(await page.evaluate(()=>window.commands.includes('update')));
       await page.evaluate(()=>{
         const timeline=document.createElement('div');
@@ -78,6 +87,40 @@ try{
       assert.equal((await bar.boundingBox()).height,38);
       await page.keyboard.press('Control+k');
       const input=page.getByLabel('移動先');
+      for(const theme of ['light','ash','dark','onyx']){
+        const colors=await input.evaluate((el,theme)=>{
+          document.querySelector('main').dataset.theme=theme;
+          const style=getComputedStyle(el.closest('dialog'));
+          return [style.color,style.backgroundColor,getComputedStyle(el).backgroundColor];
+        },theme);
+        console.log(theme,colors);
+        const luminance=rgb=>rgb.match(/\d+/g).slice(0,3).reduce((sum,n,i)=>{
+          const v=Number(n)/255;
+          return sum+[.2126,.7152,.0722][i]*(v<=.04045?v/12.92:((v+.055)/1.055)**2.4);
+        },0);
+        for(const background of colors.slice(1)){
+          const a=luminance(colors[0]),b=luminance(background);
+          assert.ok((Math.max(a,b)+.05)/(Math.min(a,b)+.05)>=4.5,theme+' search contrast');
+        }
+      }
+      await input.fill('発見');
+      await input.press('Enter');
+      const invite=page.getByPlaceholder(/招待コード/);
+      await invite.fill('test');
+      for(const theme of ['light','ash','dark','onyx']){
+        const view=await invite.evaluate((el,theme)=>{
+          document.querySelector('main').dataset.theme=theme;
+          const card=el.closest('form').parentElement.parentElement;
+          const style=getComputedStyle(card),join=getComputedStyle(card.querySelector('button[type=submit]'));
+          return {background:style.backgroundImage,button:join.backgroundColor,ink:join.color,card:style.color,field:getComputedStyle(el.parentElement).backgroundColor};
+        },theme);
+        assert.ok(view.background.includes('linear-gradient'));
+        assert.notEqual(view.button,view.ink,theme+' invite action');
+        assert.notEqual(view.card,view.field);
+        if(theme==='light')assert.equal(view.card,'rgb(6, 6, 7)');
+      }
+      await button('戻る').click();
+      await button('会話を検索').click();
       await input.fill('部室');
       await page.evaluate(()=>window.dispatchEvent(new Event('covo-idle-update')));
       assert.ok(await page.evaluate(()=>!window.commands.includes('idle-update')));
@@ -99,6 +142,16 @@ try{
       await page.locator('output').getByText('b',{exact:true}).waitFor();
       assert.equal(await tabs.count(),2);
       const order=await tabs.allTextContents();
+      await tabs.first().click({button:'right'});
+      await page.getByRole('menu').getByText('このタブを再読み込み',{exact:true}).click();
+      await page.locator('output').getByText('dm',{exact:true}).waitFor();
+      assert.deepEqual(await tabs.allTextContents(),order);
+      await tabs.last().click();
+      await page.locator('output').getByText('b',{exact:true}).waitFor();
+      await tabs.last().click({button:'right'});
+      page.once('dialog',d=>d.dismiss());
+      await button('全体を再読み込み').click();
+      assert.equal(await tabs.count(),2);
       await tabs.first().dragTo(tabs.last());
       assert.deepEqual(await tabs.allTextContents(),[...order].reverse());
       assert.equal(await tabs.first().getAttribute('aria-selected'),'true');

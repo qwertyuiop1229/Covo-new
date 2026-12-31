@@ -50,9 +50,9 @@ export const DiscoverView: React.FC<{
     >
       <div className="max-w-5xl mx-auto space-y-6">
         <div
-          className="rounded-2xl p-6 md:p-8 text-white relative overflow-hidden"
+          className="rounded-2xl p-6 md:p-8 text-[var(--dc-text-primary)] relative overflow-hidden"
           style={{
-            background: 'linear-gradient(135deg, #26354a 0%, #172336 100%)',
+            background: 'linear-gradient(135deg, color-mix(in srgb, var(--dc-text-link) 12%, var(--dc-bg-elevated)), var(--dc-bg-sidebar))',
           }}
         >
           <div className="flex items-center justify-between gap-2 text-xs font-semibold opacity-90 mb-2">
@@ -64,33 +64,33 @@ export const DiscoverView: React.FC<{
               <button
                 type="button"
                 onClick={onOpenMobileMenu}
-                className="covo-mobile-back bg-black/25 text-white" aria-label="一覧に戻る"
+                className="covo-mobile-back bg-[var(--dc-bg-input)] text-[var(--dc-text-primary)]" aria-label="一覧に戻る"
               >
                 <ArrowLeft size={21} />
               </button>
             )}
           </div>
           <h1 className="text-2xl font-bold mb-2">招待リンクでサーバーに参加</h1>
-          <p className="text-sm text-white/85 max-w-2xl mb-5">
+          <p className="text-sm text-[var(--dc-text-secondary)] max-w-2xl mb-5">
             受け取った招待リンクまたはコードを入力してください。
           </p>
 
           <div className="max-w-lg">
             <form onSubmit={handleJoinInvite} className="flex items-center gap-2">
-              <div className="min-w-0 flex-1 flex items-center gap-2 bg-black/25 backdrop-blur px-3 py-2 rounded-lg border border-white/15">
-                <Link2 className="w-4 h-4 text-white/75 shrink-0" />
+              <div className="min-w-0 flex-1 flex items-center gap-2 bg-[var(--dc-bg-input)] backdrop-blur px-3 py-2 rounded-lg border border-[var(--dc-border-subtle)]">
+                <Link2 className="w-4 h-4 text-[var(--dc-text-secondary)] shrink-0" />
                 <input
                   type="text"
                   value={inviteInput}
                   onChange={(e) => setInviteInput(e.target.value)}
                   placeholder="招待コード / URL (例: covo-ab12cd34)"
-                  className="w-full bg-transparent text-sm text-white placeholder:text-white/60 outline-none"
+                  className="w-full bg-transparent text-sm text-[var(--dc-text-primary)] placeholder:text-[var(--dc-text-secondary)] outline-none"
                 />
               </div>
               <button
                 type="submit"
                 disabled={joiningInvite || !inviteInput.trim()}
-                className="px-4 py-2 rounded-lg text-xs font-semibold bg-white text-[#19293b] hover:bg-white/90 disabled:opacity-55 transition-colors cursor-pointer shrink-0 flex items-center gap-1.5"
+                className="px-4 py-2 rounded-lg text-xs font-semibold bg-[var(--dc-text-primary)] text-[var(--dc-bg-canvas)] hover:opacity-90 disabled:opacity-55 transition-colors cursor-pointer shrink-0 flex items-center gap-1.5"
               >
                 {joiningInvite && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 <span>参加する</span>

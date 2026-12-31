@@ -1486,7 +1486,29 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  const activityEvents=['pointerdown','pointermove','keydown','touchstart','wheel'];
  const activityOptions={passive:true,capture:true};
  for(const type of activityEvents)window.addEventListener(type,activity,activityOptions);
+ const reloads=new Set();
+ const reloadTab=event=>{
+  const {uid:owner,key}=event.detail??{};
+  if(!desktop||!live()||owner!==uid||typeof key!=='string'||reloads.has(key)||key==='discover')return;
+  const server=servers.room;
+  reloads.add(key);
+  run(async()=>{
+   if(key==='home'&&!servers.active&&!current)return refresh();
+   if(key.startsWith('c:')&&servers.active&&servers.room===server){
+    const channel=key.slice(2);
+    if(servers.viewing(server,channel))return servers.update(new Set([channel]));
+    return servers.show(me);
+   }
+   if(key==='s:'+server&&servers.active)return servers.show(me);
+   if(!servers.active&&key==='dm:'+current){
+    const peer=me.rows.find(x=>x.room===current&&x.accepted);
+    if(peer)return showPeer(peer);
+   }
+  }).finally(()=>reloads.delete(key));
+ };
+ if(desktop)window.addEventListener('covo-tab-refresh',reloadTab);
  const dispose=()=>{
+  window.removeEventListener('covo-tab-refresh',reloadTab);
   routing?.dispose();
   stopNoticeAuth?.();
   if(desktop&&user.auth.currentUser?.uid!==uid)clearNotices();

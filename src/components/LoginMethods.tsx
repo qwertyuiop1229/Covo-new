@@ -71,7 +71,7 @@ export function LoginMethods({user,onLinked}:{user:User;onLinked?:()=>void}){
       if(auth.currentUser===user){setError(explanation(e));if(step==='google')setStep('input');}
     }finally{flight.current=false;setBusy(false);}
   }
-  return <section className="space-y-3 rounded-xl bg-[var(--dc-bg-secondary)] p-4 text-sm" aria-label="ログイン方法">
+  return <section className="space-y-3 rounded-xl bg-[var(--dc-bg-elevated)] p-4 text-sm" aria-label="ログイン方法">
     <h4 className="flex items-center gap-2 font-semibold"><KeyRound size={16}/>ログイン方法</h4>
     <div className="break-all text-[var(--dc-text-secondary)]">{email}</div>
     <div className="flex flex-wrap gap-2">

@@ -78,7 +78,8 @@ function loadTabs(storage:string,key:string){
 }
 export function DesktopBar({state,dispatch,title,icon}:Props){
   useEffect(()=>()=>clearDesktopSession(),[]);
-  const active=current(state),targets=destinations(state);
+  const active=current(state);
+  const targets=React.useMemo(()=>destinations(state),[state.users,state.dmThreads,state.servers]);
   const storage='covo.desktop.tabs.1/'+state.currentUserId;
   const [model,setModel]=useState(()=>loadTabs(storage,active));
   const {tabs,selected}=model;
@@ -107,8 +108,9 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
     return ()=>window.removeEventListener('covo-idle-update',idle);
   },[drafts]);
   const drag=useRef<string>('');
-  const results=targets.filter(x=>x.label.toLowerCase().includes((query??'').toLowerCase())).slice(0,40);
-  const lookup=(key:string)=>targets.find(t=>t.key===key);
+  const results=query===null?[]:targets.filter(x=>x.label.toLowerCase().includes((query??'').toLowerCase())).slice(0,40);
+  const indexed=React.useMemo(()=>new Map(targets.map(t=>[t.key,t])),[targets]);
+  const lookup=(key:string)=>indexed.get(key);
   const update=(next:Tab[],at=selected)=>setModel({tabs:next,selected:at});
   const change=(t:Tab)=>update(tabs.map(item=>item.id===t.id?t:item));
   useEffect(()=>{
@@ -250,6 +252,33 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
     if(keep>=0)update(next,keep);
     else select(next,Math.min(i,next.length-1));
   }
+  const [refreshing,setRefreshing]=useState<string>();
+  const refreshTimer=useRef<number|undefined>(undefined);
+  useEffect(()=>()=>clearTimeout(refreshTimer.current),[]);
+  function reloadTab(i:number){
+    setMenu(undefined);
+    const target=tabs[i];
+    if(!target||refreshing===target.id)return;
+    const key=latest(target);
+    if(!lookup(key)){dispatch({type:'SHOW_TOAST',message:'この会話は現在開けません。'});return}
+    if(i!==selected)select(tabs,i);
+    // Navigating to a different room already loads its data.
+    if(key===active)window.dispatchEvent(new CustomEvent('covo-tab-refresh',{detail:{uid:state.currentUserId,key,tab:target.id}}));
+    clearTimeout(refreshTimer.current);
+    setRefreshing(target.id);
+    refreshTimer.current=window.setTimeout(()=>setRefreshing(undefined),750);
+  }
+  async function repair(){
+    setMenu(undefined);
+    try{
+      if(await desktopHost()?.window('update'))return;
+    }catch{}
+    dispatch({type:'SHOW_TOAST',message:'更新と修復を開けませんでした。スタートメニューから「Covo の更新と修復」を開いてください。'});
+  }
+  function reloadAll(){
+    setMenu(undefined);
+    if(window.confirm('すべてのタブを再読み込みしますか？ 未送信の添付ファイルや入力内容が失われる場合があります。'))window.location.reload();
+  }
   function pin(t:Tab){
     change({...t,pinned:!t.pinned});
     setMenu(undefined);
@@ -269,9 +298,15 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
       if(!e.composedPath().some(t=>t instanceof Element&&t.classList.contains('covo-tab-menu')))setMenu(undefined);
     };
     const key=(e:KeyboardEvent)=>{
-      if(choice||e.isComposing||e.defaultPrevented||e.repeat||state.activeModal)return;
+      if(e.defaultPrevented)return;
+      const reload=e.key==='F5'||(e.ctrlKey&&!e.altKey&&e.key.toLowerCase()==='r');
+      if(reload)e.preventDefault();
+      if(choice||e.isComposing||e.repeat||state.activeModal)return;
       if(e.key==='Escape'){setMenu(undefined);return}
       if(query!==null)return;
+      if(reload){
+        if(e.shiftKey)reloadAll();else reloadTab(selected);return;
+      }
       if(e.altKey && ['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();move(e.key==='ArrowLeft'?-1:1);return}
       if(!e.ctrlKey||e.altKey)return;
       const k=e.key.toLowerCase();
@@ -295,6 +330,7 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
     <div className="covo-nav">
       <button aria-label="戻る" disabled={tab.at===0} onClick={()=>move(-1)}><ArrowLeft size={16}/></button>
       <button aria-label="進む" disabled={tab.at===tab.keys.length-1} onClick={()=>move(1)}><ArrowRight size={16}/></button>
+      <button aria-label="このタブを再読み込み" title="このタブを再読み込み (Ctrl+R)" disabled={refreshing===tab.id} onClick={()=>reloadTab(selected)}><RefreshCw size={15}/></button>
       <button aria-label="会話を検索" onClick={()=>setQuery('')}><Search size={16}/></button>
     </div>
     <div className="covo-tab-strip">
@@ -322,7 +358,16 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
                 <b aria-label={target?.mentions?'メンション':'未読'}>{target?.mentions?'@'+target.mentions:target?.unread}</b>}
             </button>
             <button aria-label={name+' のタブを閉じる'} onClick={()=>close(i)}><X size={13}/></button>
-            {menu===t.id&&<div className="covo-tab-menu" role="menu">
+            {menu===t.id&&<div className="covo-tab-menu" role="menu" ref={el=>{
+              if(!el)return;
+              el.style.left='0px';
+              const rect=el.getBoundingClientRect();
+              el.style.left=Math.min(0,window.innerWidth-rect.right-8)+'px';
+            }}>
+              <button disabled={refreshing===t.id} onClick={()=>reloadTab(i)}>このタブを再読み込み</button>
+              <button onClick={reloadAll}>全体を再読み込み</button>
+              <button onClick={()=>void repair()}>アプリの更新と修復</button>
+              <hr/>
               <button onClick={()=>pin(t)}>{t.pinned?'固定を解除':'タブを固定'}</button>
               <button onClick={()=>close(i,'others')}>ほかのタブを閉じる</button>
               <button onClick={()=>close(i,'right')}>右側のタブを閉じる</button>
@@ -331,7 +376,6 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
           </div>
         })}
       </div>
-      <button aria-label="Windows 版の更新と修復" title="Windows 版の更新と修復" onClick={()=>nativeAction('update')}><RefreshCw size={15}/></button>
       <button aria-label="新しいタブ" disabled={tabs.length>=9} onClick={add}><Plus size={17}/></button>
     </div>
     <div className="covo-drag" onDoubleClick={()=>nativeAction('maximize')}

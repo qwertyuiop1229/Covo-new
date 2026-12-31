@@ -7,7 +7,7 @@
 .covo-tab-strip [role=tablist]{display:flex;gap:3px;min-width:0}
 .covo-tab-slot{display:flex;align-items:center;min-width:0;width:232px;height:30px;border-radius:7px;position:relative}
 .covo-tab-slot:hover{background:var(--dc-bg-modifier-hover)}
-.covo-tab-slot[data-active=true]{background:var(--dc-bg-modifier-selected);color:var(--dc-text-primary)}
+.covo-tab-slot[data-active=true]{background:color-mix(in srgb,var(--dc-bg-canvas) 90%,var(--dc-text-link));color:var(--dc-text-primary);box-shadow:inset 0 -2px var(--dc-text-link)}
 .covo-tab-slot button{cursor:pointer}
 .covo-chat-tab{display:flex;align-items:center;min-width:0;gap:7px;font-size:12px;font-weight:600;height:100%;flex:1;padding:0 8px}
 .covo-chat-tab img{width:18px;height:18px;border-radius:50%;object-fit:cover}
@@ -16,7 +16,7 @@
 .covo-chat-tab+button{opacity:0;display:grid;place-items:center;width:20px;height:20px;flex-shrink:0;border-radius:6px;margin-right:4px}
 .covo-chat-tab+button:hover{background:var(--dc-bg-modifier-selected)}
 .covo-tab-slot:hover .covo-chat-tab+button,.covo-chat-tab+button:focus-visible{opacity:1}
-.covo-tab-menu{position:absolute;top:32px;left:0;width:176px;padding:6px;border-radius:10px;background:var(--dc-bg-elevated,#22252a);box-shadow:0 6px 30px #0006;z-index:4}
+.covo-tab-menu{position:absolute;top:32px;left:0;width:min(206px,90vw);max-height:calc(100dvh - 48px);overflow:auto;padding:6px;border-radius:10px;background:var(--dc-bg-elevated,#22252a);box-shadow:0 6px 30px #0006;z-index:4}
 .covo-tab-menu button{display:block;width:100%;text-align:left;padding:6px 10px;font-size:13px;border-radius:6px}
 .covo-tab-menu button:hover{background:var(--dc-bg-modifier-selected)}
 .covo-desktop-search label{display:flex;align-items:center;gap:8px;font-size:12px;margin:10px}
@@ -26,11 +26,11 @@
 .covo-caption{border-left:1px solid var(--dc-bg-modifier-selected);margin-left:6px;gap:0}
 .covo-desktop-bar .covo-caption>button{width:44px;height:38px;border-radius:0}
 .covo-desktop-bar .covo-caption>button:last-child:hover:not(:disabled){background:#c42b1c;color:white}
-.covo-desktop-search{margin:auto;padding:0;width:min(490px,86vw);max-height:65vh;background:var(--dc-bg-secondary,#1c1e24);color:var(--dc-text-primary);border-radius:16px;box-shadow:0 12px 60px #0007}
+.covo-desktop-search{margin:auto;padding:0;width:min(490px,86vw);max-height:65vh;background:var(--dc-bg-floating);color:var(--dc-text-primary);border-radius:16px;box-shadow:0 12px 60px #0007}
 .covo-desktop-search::backdrop{background:#0007}
 .covo-desktop-search>div{padding:14px}
 .covo-desktop-search input,.covo-desktop-search button{display:block;width:100%;padding:10px 12px;border-radius:8px;font-size:14px;text-align:left}
-.covo-desktop-search input{background:var(--dc-bg-modifier-selected);margin-bottom:9px}
+.covo-desktop-search input{background:var(--dc-bg-input);color:var(--dc-text-primary);margin-bottom:9px}
 .covo-desktop-search button{cursor:pointer}
 
 .covo-tab-strip [role=tablist]{flex:1 1 auto;min-width:0}
@@ -56,3 +56,19 @@
 .covo-win-info p svg{color:var(--dc-text-secondary,#ccd1e1)}
 .covo-win-info a{background:#4859ce;color:white;padding:12px;border-radius:10px;justify-content:center;font-weight:650;margin:22px 0 10px}
 .covo-win-info a:hover{background:#394ab5}
+
+.covo-tab-slot{background:color-mix(in srgb,var(--dc-bg-sidebar) 65%,transparent)}
+.covo-tab-menu,.covo-desktop-search{border:1px solid var(--dc-border-subtle);color:var(--dc-text-primary);box-shadow:var(--dc-shadow-floating)}
+.covo-tab-menu hr{border:0;border-top:1px solid var(--dc-border-subtle);margin:5px}
+.covo-desktop-search input::placeholder{color:var(--dc-text-secondary);opacity:1}
+.covo-desktop-search input[type=checkbox]{padding:0;appearance:auto;accent-color:var(--dc-text-link)}
+.covo-desktop-search button{color:inherit;overflow-wrap:anywhere}
+.covo-desktop-search button:hover,.covo-tab-menu button:hover{background:var(--dc-bg-modifier-hover)}
+:is(.covo-desktop-bar,.covo-desktop-search) :is(button,input):focus-visible{outline:2px solid var(--dc-text-link);outline-offset:-2px}
+@media(prefers-reduced-motion:no-preference){
+ .covo-tab-slot,.covo-desktop-bar button,.covo-desktop-search button{transition:background-color .14s ease,color .14s ease,opacity .14s ease}
+ .covo-tab-menu,.covo-desktop-search[open]{animation:covo-panel-in .14s ease-out}
+ .covo-nav button:disabled .lucide-refresh-cw{animation:covo-refresh .7s ease-in-out}
+}
+@keyframes covo-panel-in{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+@keyframes covo-refresh{to{transform:rotate(360deg)}}
