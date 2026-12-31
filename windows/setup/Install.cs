@@ -205,6 +205,52 @@ namespace Covo {
             return Path.Combine(Path.GetTempPath(),"Covo-"+Guid.NewGuid().ToString("N")+".tmp");
 #endif
         }
+#if LAB
+        static readonly string ProfileHome=Path.Combine(Root,"test-profile");
+#else
+        static readonly string ProfileHome=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),Identity);
+#endif
+        static bool FolderExists(string path){
+            try{
+                var flags=File.GetAttributes(path);
+                if((flags&FileAttributes.ReparsePoint)!=0||(flags&FileAttributes.Directory)==0)throw new IOException("occupied");
+                return true;
+            }catch(DirectoryNotFoundException){return false;}catch(FileNotFoundException){return false;}
+        }
+        static void EraseFolder(string path){
+            if(!FolderExists(path))return;
+            foreach(string entry in Directory.GetFileSystemEntries(path)){
+                var flags=File.GetAttributes(entry);
+                if((flags&FileAttributes.ReparsePoint)!=0)throw new IOException("occupied");
+                if((flags&FileAttributes.Directory)!=0)EraseFolder(entry);
+                else File.Delete(entry);
+            }
+            Directory.Delete(path);
+        }
+        static void RemoveProfile(){
+            if(Running())throw new IOException("running");
+            CheckOwnership();
+            if(Read(Remove,"CovoOwner")!=Launcher||!FolderExists(ProfileHome))throw new IOException("registration");
+            string profile=Path.Combine(ProfileHome,"EBWebView");
+            string retired=Path.Combine(ProfileHome,"EBWebView.covo-removing");
+            if(FolderExists(profile)){
+                if(FolderExists(retired))EraseFolder(retired);
+                // Only the signed installed client can authenticate its own linked device.
+                using(var child=Process.Start(new ProcessStartInfo(Active(),"--remove-device"){UseShellExecute=false,WorkingDirectory=Root})){
+                    if(!child.WaitForExit(180000)||child.ExitCode!=47)throw new IOException("registration");
+                }
+                MoveProfile(profile,retired);
+            }else if(!FolderExists(retired))throw new IOException("registration");
+            try{EraseFolder(retired);}catch(IOException){throw new IOException("profile");}
+        }
+        static void MoveProfile(string profile,string retired){
+            for(int i=0;i<50;i++){
+                if(Running()||!FolderExists(ProfileHome)||!FolderExists(profile))throw new IOException("profile");
+                try{Directory.Move(profile,retired);return;}
+                catch(IOException){System.Threading.Thread.Sleep(200);}
+            }
+            throw new IOException("profile");
+        }
         static void Uninstall(){Exclusive(UninstallFiles);}
         static void UninstallFiles(){
             if(Running())throw new IOException("running");

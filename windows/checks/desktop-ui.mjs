@@ -88,6 +88,10 @@ try{
       const bar=page.locator('header').first();
       assert.ok(await bar.evaluate(el=>el.scrollWidth<=el.clientWidth));
       assert.equal((await bar.boundingBox()).height,38);
+      await button('このタブを再読み込み').click({button:'right'});
+      await page.getByRole('menu').getByText('全体を再読み込み').waitFor();
+      await page.keyboard.press('Escape');
+      assert.equal(await page.evaluate(()=>window.dispatchEvent(new MouseEvent('contextmenu',{cancelable:true}))),false);
       await page.keyboard.press('Control+k');
       const input=page.getByLabel('移動先');
       for(const theme of ['light','ash','dark','onyx']){
@@ -97,6 +101,10 @@ try{
           return [style.color,style.backgroundColor,getComputedStyle(el).backgroundColor];
         },theme);
         console.log(theme,colors);
+        if(process.env.COVO_CAPTURE_PICKER&&theme==='light'){
+          await page.waitForTimeout(160);
+          await page.screenshot({path:'full-app/results/search-'+width+'.png'});
+        }
         const luminance=rgb=>rgb.match(/\d+/g).slice(0,3).reduce((sum,n,i)=>{
           const v=Number(n)/255;
           return sum+[.2126,.7152,.0722][i]*(v<=.04045?v/12.92:((v+.055)/1.055)**2.4);
@@ -106,6 +114,11 @@ try{
           assert.ok((Math.max(a,b)+.05)/(Math.min(a,b)+.05)>=4.5,theme+' search contrast');
         }
       }
+      await button('チャンネル').click();
+      assert.equal(await page.locator('.covo-destination-picker nav button').count(),3);
+      await button('ユーザー').click();
+      assert.equal(await page.locator('.covo-destination-picker nav button').count(),1);
+      await button('すべて').click();
       await input.fill('発見');
       await input.press('Enter');
       const invite=page.getByPlaceholder(/招待コード/);
@@ -117,7 +130,7 @@ try{
           const style=getComputedStyle(card),join=getComputedStyle(card.querySelector('button[type=submit]'));
           return {background:style.backgroundImage,button:join.backgroundColor,ink:join.color,card:style.color,field:getComputedStyle(el.parentElement).backgroundColor};
         },theme);
-        assert.ok(view.background.includes('linear-gradient'));
+        assert.equal(view.background.includes('linear-gradient'),theme!=='light');
         assert.notEqual(view.button,view.ink,theme+' invite action');
         assert.notEqual(view.card,view.field);
         if(theme==='light')assert.equal(view.card,'rgb(6, 6, 7)');
@@ -140,7 +153,12 @@ try{
       await page.getByRole('dialog',{name:'会話を検索'}).waitFor({state:'hidden'});
       const tabs=page.getByRole('tab');
       await button('新しいタブ').click();
-      await input.fill('部室');
+      const small=page.locator('.covo-destination-picker[open]');
+      await page.waitForTimeout(165);
+      const box=await small.boundingBox();
+      if(process.env.COVO_CAPTURE_PICKER)await page.screenshot({path:'full-app/results/plus-'+width+'.png'});
+      assert.ok(box.width>=350&&box.width<=358&&box.x+box.width<=width&&box.y<45);
+      await input.fill('#部室');
       await input.press('Enter');
       await page.locator('output').getByText('b',{exact:true}).waitFor();
       assert.equal(await tabs.count(),2);
@@ -261,6 +279,13 @@ try{
       assert.ok(Math.abs(await pos()-520)<2);
       await button('新しいタブ').click();
       await page.keyboard.press('Escape');
+      await input.waitFor({state:'hidden'});
+      assert.equal(await tabs.count(),1);
+      assert.ok(Math.abs(await pos()-520)<2);
+      await button('新しいタブ').click();
+      await input.fill('yuki');
+      await input.press('Enter');
+      await input.waitFor({state:'hidden'});
       await settle();
       assert.ok(await pos()>1000);
       await page.locator('#viewport').evaluate(el=>el.scrollTop=900);

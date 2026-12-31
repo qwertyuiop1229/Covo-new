@@ -30,6 +30,8 @@ namespace Covo {
             }
         }
         static string Reason(Exception e){
+            if(e.Message=="registration")return "端末の解除を確認できませんでした。アプリと保存データは残しています。ログインと通信を確認してください。";
+            if(e.Message=="profile")return "端末登録は解除済みです。Covo を起動せずに、もう一度ローカルデータの削除を試してください。";
             if(e.Message=="running")return "トレイから Covo を終了してください。応答しない場合は未保存の入力に注意し、タスク マネージャーで終了して再試行してください。";
             if(e.Message=="busy")return "別のインストールまたは更新が完了してからお試しください。";
             if(e.Message=="space")return "ドライブの空き容量を確認してください。";
@@ -47,14 +49,21 @@ namespace Covo {
                 },-1,"閉じる");
             }catch(Exception e){ui.Page("インストールを完了できません",Reason(e),"もう一度試す",Configure);}
         }
-        static void RemoveClicked(){
+        static async void RemoveClicked(){
             try{
-                Uninstall();
-                ui.Page("アンインストールしました","端末のログイン情報と暗号鍵は保持されています。","閉じる",()=>ui.Close(),-1,null);
+                bool purge=ui.Purge;
+                ui.Progress(purge?"Covo で端末の解除を確認してください":"アンインストール中",0);
+                await System.Threading.Tasks.Task.Run(()=>{
+                    if(purge)RemoveProfile();
+                    Uninstall();
+                });
+                ui.Farewell=true;
+                ui.Page("アンインストールしました",purge?"Windows 版の端末登録と保存データを削除しました。":"端末のログイン情報と暗号鍵は保持されています。","閉じる",()=>ui.Close(),-1,null);
             }catch(Exception e){ui.Page("削除を完了できません",Reason(e),"もう一度試す",RemoveClicked);}
         }
         static void RemovePage(){
-            ui.Page("Covo をアンインストール","この PC からアプリを削除します。\nログイン情報や暗号鍵は削除しません。","アンインストール",RemoveClicked);
+            ui.Page("Covo をアンインストール","通常はログイン情報と暗号鍵を残します。\n下の項目を選ぶと、端末の解除後に復元できないデータも消えます。","アンインストール",RemoveClicked);
+            ui.OfferPurge();
         }
         [STAThread]
         static int Main(string[] args){
@@ -87,6 +96,8 @@ namespace Covo {
                     ui=new Window();RemovePage();
                 }else if(args.Length==1&&args[0]=="--repair"){
                     ui=new Window();UpdatePage();
+                    if(Environment.GetEnvironmentVariable("COVO_CHECK_NOW")=="1")
+                        ui.Shown+=(s,e)=>CheckNow();
                 }else if(args.Length==1&&args[0]=="--check"){
                     try{Stage(false,Download,(s,p)=>{});return 0;}catch{return 2;}
                 }else if(args.Length==1&&(args[0]=="--finish"||args[0]=="--idle")){

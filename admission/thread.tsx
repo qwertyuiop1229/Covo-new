@@ -1,4 +1,4 @@
-import {activeTabId,inDesktop} from '../src/utils/desktopSession';
+import {activeTabId,inDesktop,parkTab,resumeTab} from '../src/utils/desktopSession';
 import {useThreadPolicy} from './useThreadPolicy';
 import {dayLabel,messageDay,messageTime,useSwipeReply,useThreadDay} from './thread-gestures';
 import {useLocalChatDraft} from '../src/hooks/useLocalChatDraft';
@@ -12,7 +12,7 @@ import {showMentions} from '../full-app/mentions';
 import {ServerExpressionsSettings,ServerExpressionText} from './ServerExpressions';
 import {parseExpressionToken,expressionKind,type ExpressionScope} from './artClient';
 import {SmilePlus,Settings2} from 'lucide-react';
-import {Fragment,useCallback,useMemo} from 'react';
+import {Activity,Fragment,useCallback,useMemo} from 'react';
 import {Archive,ArrowLeft,AtSign,Hash,TriangleAlert,Users} from 'lucide-react';
 import {createDiagnosticReport} from '../src/security/diagnostics';
 import {submitNextReport} from '../full-app/actions';
@@ -381,7 +381,11 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
  const policy=useThreadPolicy(m.uid);
  const removePaused=m.direct?policy?.dmRemove:policy?.channelRemove;
  const scope=useMemo<ExpressionScope|undefined>(()=>m.art&&!policy?.artRead?{server:m.room,uid:m.uid,images:new Map(),call:m.art}:undefined,[m.room,m.uid,m.epoch,m.manage,policy?.artRead]);
- useEffect(()=>()=>{if(scope){scope.closed=true;for(const value of scope.images.values())void value.then(url=>{if(url)URL.revokeObjectURL(url)});scope.images.clear()}},[scope]);
+ useEffect(()=>{
+  if(!scope)return;
+  scope.closed=false;
+  return ()=>{scope.closed=true;for(const value of scope.images.values())void value.then(url=>{if(url)URL.revokeObjectURL(url)});scope.images.clear()};
+ },[scope]);
  const editor=useRef<HTMLDialogElement>(null);
  const [kind,edit]=useState<'emoji'|'sticker'>();
  useEffect(()=>{if(kind&&editor.current&&!editor.current.open)editor.current.showModal()},[kind]);
@@ -453,7 +457,12 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
  const fallbackPending=useRef(false);
  const attachmentDraft=useAttachmentSelection(()=>!hold.current&&!m.waiting&&!m.locked,setAttachmentError,()=>setAttachmentNotice(''),id=>prepared.current.delete(id));
  const {files,original}=attachmentDraft;
- useEffect(()=>()=>abort.current.abort(),[]);
+ useLayoutEffect(()=>{
+  // Activity preserves refs when a tab is parked. Renew the controller on resume.
+  const lifetime=new AbortController();
+  abort.current=lifetime;
+  return ()=>lifetime.abort();
+ },[]);
  const openingRead=useRef(m.readThrough);
  const rows=useMemo(()=>{
   const canonical=new Set(m.rows.map(row=>row.id));
@@ -516,8 +525,9 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
   else warn(message);
  };
  const enqueue=(work:()=>Promise<void>)=>{
+  const lifetime=abort.current;
   queue.current=queue.current.then(async()=>{
-   if(abort.current.signal.aborted){sendFailed();return}
+   if(lifetime.signal.aborted){sendFailed();return}
    await work();
   });
  };
@@ -863,8 +873,11 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
  </div>
 }
 export function renderThread(log:HTMLElement,m:Model){
- const existing=log as HTMLElement & {viewport?:()=>Element|null,renderThread?:(model:Model)=>void};
+ let existing=log as HTMLElement & {viewport?:()=>Element|null,renderThread?:(model:Model)=>void};
  if(existing.renderThread)return existing.renderThread(m);
+ // Reattach only after the transport has authorized the room and supplied its new model.
+ const scope=(model:Model)=>JSON.stringify([model.uid,model.room,!!model.direct,model.direct?model.epoch:model.viewScope,model.locked]);
+ if(inDesktop()&&!m.locked&&resumeTab(scope(m),log))return (log as typeof existing).renderThread?.(m);
  const host=document.createElement('div');
  host.style.cssText='height:100%;flex:1;min-height:0;position:relative;min-width:0';
  log.hidden=true;log.style.display='none';log.removeAttribute('role');log.after(host);
@@ -891,12 +904,33 @@ export function renderThread(log:HTMLElement,m:Model){
  const nav=(name:string)=>name==='フレンドに戻る'&&!panel.dispatchEvent(new Event('covo-back',{bubbles:true,cancelable:true}))?undefined:Array.from(list.querySelectorAll('button')).find(b=>b.textContent===name)?.click();
  const root=createRoot(el);
  const detachScrollbars=attachQuietScrollbars(shadow);
- const cleanup=new MutationObserver(()=>{if(!host.isConnected){cleanup.disconnect();detachScrollbars();root.unmount();placeholder.unmount();delete existing.viewport;delete existing.renderThread}});
- cleanup.observe(document.body,{subtree:true,childList:true});
- existing.viewport=()=>shadow.querySelector('[role="log"]');
- existing.renderThread=model=>{
-  latest=model;
-  if(styled)root.render(<Thread key={JSON.stringify([model.uid,model.room,model.direct?model.epoch:model.viewScope])} m={{...model,nav}} painted={painted}/>);
+ let owner=activeTabId();
+ const dispose=()=>{cleanup.disconnect();detachScrollbars();root.unmount();placeholder.unmount()};
+ const paint=(model:Model,hidden=false)=>{
+  const thread=<Thread key={scope(model)} m={{...model,nav}} painted={painted}/>;
+  root.render(inDesktop()?<Activity mode={hidden?'hidden':'visible'}>{thread}</Activity>:thread);
  };
- existing.renderThread(m);
+ const cleanup=new MutationObserver(()=>{
+  if(host.isConnected)return;
+  cleanup.disconnect();
+  delete existing.viewport;delete existing.renderThread;
+  if(!inDesktop()||!mounted||latest.locked||!panel.isConnected||
+     !parkTab(owner,scope(latest),attach,dispose)){dispose();return}
+  // Detached trees retain component state. Activity disconnects their effects.
+  paint(latest,true);
+ });
+ function attach(next:HTMLElement){
+  existing=next;
+  existing.hidden=true;existing.style.display='none';existing.removeAttribute('role');
+  if(host.previousSibling!==next)next.after(host);
+  cleanup.observe(document.body,{subtree:true,childList:true});
+  existing.viewport=()=>shadow.querySelector('[role="log"]');
+  existing.renderThread=model=>{
+   latest=model;
+   owner=activeTabId();
+   if(styled)paint(model);
+  };
+ }
+ attach(log);
+ (log as typeof existing).renderThread?.(m);
 }

@@ -123,8 +123,10 @@
   --covo-photo-backdrop: rgb(239 242 247 / .96);
   --covo-photo-control: rgb(37 56 79 / .08);
   --covo-photo-control-hover: rgb(37 56 79 / .16);
-  --dc-border-subtle: rgba(0, 0, 0, 0.07);
-  --dc-border-strong: rgba(0, 0, 0, 0.13);
+  --dc-border-subtle: #d5d6d7;
+  --dc-pill: #28282d;
+  --dc-invite: var(--dc-bg-elevated);
+  --dc-border-strong: #bfc1c5;
   --dc-scrollbar-thumb: #c4c9ce;
   --dc-scrollbar-track: transparent;
   --dc-shadow-floating: 0 10px 28px rgba(0, 0, 0, 0.14), 0 0 0 1px rgba(0, 0, 0, 0.06);

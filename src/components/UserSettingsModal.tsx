@@ -325,6 +325,15 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
   useEffect(() => () => updateRequest.current?.abort(), []);
 
   async function checkForUpdate() {
+    const desktop=(window as Window & {__COVO_DESKTOP__?:{checkUpdate?:()=>Promise<boolean>,window:(op:string)=>Promise<boolean>}}).__COVO_DESKTOP__;
+    if(desktop){
+      setUpdateStatus('checking');
+      try{
+        const opened=await (desktop.checkUpdate?.()??desktop.window('update'));
+        setUpdateStatus(opened?'idle':'failed');
+      }catch{setUpdateStatus('failed')}
+      return;
+    }
     if (updateRequest.current) return;
     const controller = new AbortController();
     updateRequest.current = controller;

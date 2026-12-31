@@ -7,7 +7,7 @@
 .covo-tab-strip [role=tablist]{display:flex;gap:3px;min-width:0}
 .covo-tab-slot{display:flex;align-items:center;min-width:0;width:232px;height:30px;border-radius:7px;position:relative}
 .covo-tab-slot:hover{background:var(--dc-bg-modifier-hover)}
-.covo-tab-slot[data-active=true]{background:color-mix(in srgb,var(--dc-bg-canvas) 90%,var(--dc-text-link));color:var(--dc-text-primary);box-shadow:inset 0 -2px var(--dc-text-link)}
+.covo-tab-slot[data-active=true]{background:color-mix(in srgb,var(--dc-bg-sidebar) 91%,var(--dc-text-primary));color:var(--dc-text-primary)}
 .covo-tab-slot button{cursor:pointer}
 .covo-chat-tab{display:flex;align-items:center;min-width:0;gap:7px;font-size:12px;font-weight:600;height:100%;flex:1;padding:0 8px}
 .covo-chat-tab img{width:18px;height:18px;border-radius:50%;object-fit:cover}
@@ -57,7 +57,31 @@
 .covo-win-info a{background:#4859ce;color:white;padding:12px;border-radius:10px;justify-content:center;font-weight:650;margin:22px 0 10px}
 .covo-win-info a:hover{background:#394ab5}
 
-.covo-tab-slot{background:color-mix(in srgb,var(--dc-bg-sidebar) 65%,transparent)}
+.covo-tab-slot{touch-action:none}
+.covo-tab-slot:not([data-active=true]) .covo-chat-tab{font-weight:500}
+.covo-destination-picker{width:min(600px,94vw);max-height:90dvh;border-radius:17px;background:var(--dc-bg-floating);text-align:left}
+.covo-destination-picker[data-small=true]{position:fixed;inset:40px auto auto;margin:0;width:min(356px,96vw);transform-origin:top left}
+.covo-destination-picker[data-small=true]::backdrop{background:transparent}
+.covo-destination-picker section{padding:0 10px 4px;--pad:12px;color:var(--dc-text-secondary);font-size:13px}
+.covo-destination-picker[data-small=true] section{padding:8px;--pad:7px}
+.covo-destination-picker-field{position:relative;margin:var(--pad)}
+.covo-destination-picker-field svg{position:absolute;left:16px;top:50%;transform:translateY(-50%);pointer-events:none}
+.covo-destination-picker-field input{background:var(--dc-bg-canvas);margin:0;border:1px solid var(--dc-border-strong);padding:0 12px 0 46px;font-size:18px;height:58px}
+.covo-destination-picker[data-small=true] input{height:40px;padding-left:38px;font-size:14px}
+.covo-destination-picker[data-small=true] .covo-destination-picker-field svg{left:12px}
+.covo-destination-picker p{margin:12px var(--pad) 5px}
+.covo-destination-picker nav{overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.covo-destination-picker nav button{display:flex;align-items:center;gap:10px;height:50px;padding:0 var(--pad)}
+.covo-destination-picker nav button[data-current=true]{background:var(--dc-bg-modifier-selected)}
+.covo-destination-picker i{display:grid;place-items:center;background:var(--dc-bg-modifier-selected);width:32px;height:32px;flex:none;border-radius:9px;font-style:normal;overflow:hidden}
+.covo-destination-picker i[data-kind=dm]{border-radius:50%}
+.covo-destination-picker img{width:100%;height:100%;object-fit:cover}
+.covo-destination-picker button span{min-width:0}
+.covo-destination-picker strong,.covo-destination-picker small{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.covo-destination-picker strong{color:var(--dc-text-primary);font-weight:550}
+.covo-destination-picker strong svg{display:inline;margin-right:4px;vertical-align:-2px}
+.covo-destination-picker footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:4px var(--pad) 0;border-top:1px solid var(--dc-border-subtle);font-size:12px}
+.covo-destination-picker[data-closing]::backdrop{opacity:0;transition:opacity .1s}
 .covo-tab-menu,.covo-desktop-search{border:1px solid var(--dc-border-subtle);color:var(--dc-text-primary);box-shadow:var(--dc-shadow-floating)}
 .covo-tab-menu hr{border:0;border-top:1px solid var(--dc-border-subtle);margin:5px}
 .covo-desktop-search input::placeholder{color:var(--dc-text-secondary);opacity:1}
@@ -66,9 +90,29 @@
 .covo-desktop-search button:hover,.covo-tab-menu button:hover{background:var(--dc-bg-modifier-hover)}
 :is(.covo-desktop-bar,.covo-desktop-search) :is(button,input):focus-visible{outline:2px solid var(--dc-text-link);outline-offset:-2px}
 @media(prefers-reduced-motion:no-preference){
- .covo-tab-slot,.covo-desktop-bar button,.covo-desktop-search button{transition:background-color .14s ease,color .14s ease,opacity .14s ease}
+ .covo-tab-slot,.covo-desktop-bar button,.covo-desktop-search button{transition:transform .14s ease,background-color .14s ease,color .14s ease,opacity .14s ease}
  .covo-tab-menu,.covo-desktop-search[open]{animation:covo-panel-in .14s ease-out}
  .covo-nav button:disabled .lucide-refresh-cw{animation:covo-refresh .7s ease-in-out}
 }
 @keyframes covo-panel-in{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
 @keyframes covo-refresh{to{transform:rotate(360deg)}}
+
+.covo-desktop-search:not([open]){display:none!important}
+
+.covo-destination-picker[data-small=false] .covo-destination-picker-field{margin:0;display:flex;align-items:center;border-bottom:1px solid var(--dc-border-subtle)}
+.covo-destination-picker[data-small=false] .covo-destination-picker-field input{outline:0;border:0;height:60px;font-size:16px;background:var(--dc-bg-floating);padding-left:44px}
+.covo-destination-picker-field button,.covo-desktop-search .covo-search-kinds button{width:auto;padding:5px 12px;font-size:13px;white-space:nowrap}
+.covo-destination-picker-field button{border:1px solid var(--dc-border-subtle);margin-right:10px;padding:2px 7px;font-size:12px}
+.covo-search-kinds{display:flex;gap:4px;padding:10px 4px}
+.covo-search-kinds button[aria-pressed=true],.covo-destination-picker nav button[data-current=true]{background:color-mix(in srgb,var(--dc-bg-floating) 88%,#779aff);color:var(--dc-text-link)}
+.covo-destination-picker nav button span{flex:1}
+.covo-destination-picker i{color:#fff;background:#6377b4}
+.covo-destination-picker i[data-kind=home]{background:#5264d0}
+.covo-destination-picker i[data-kind=discover]{background:#208573}
+.covo-destination-picker i[data-kind=dm]{background:#9862b2}
+.covo-destination-picker i[data-kind=c]{background:#3a739c}
+.covo-destination-picker nav button{border-radius:10px}
+.covo-destination-picker footer{margin-top:8px}
+.covo-here{font-size:11px}
+.covo-destination-picker footer input[type=checkbox]{appearance:none;width:28px;height:16px;border:0;background:radial-gradient(circle at 8px 50%,white 5px,transparent 6px) var(--dc-text-muted);border-radius:10px;cursor:pointer}
+.covo-destination-picker footer input[type=checkbox]:checked{background:radial-gradient(circle at 20px 50%,white 5px,transparent 6px) #5467c8}

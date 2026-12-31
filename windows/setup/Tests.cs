@@ -26,6 +26,10 @@ namespace Covo {
             }
         }
         static void TestResidentLink(bool pending){
+#if FILES_ONLY
+            Console.WriteLine("SKIP resident link (files-only run)");
+            return;
+#else
             var path=Active();
             Check(Process.GetProcessesByName("CovoDesktop").Length==0&&Process.GetProcessesByName("covo-desktop").Length==0,"Close Covo before testing");
             var info=new ProcessStartInfo(path,"--verify-resident"){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=Path.GetDirectoryName(path)};
@@ -43,6 +47,7 @@ namespace Covo {
                     if(!first.HasExited){first.Kill();first.WaitForExit(5000);}
                 }
             }
+#endif
         }
         static void TestUpdate(Action<string,int> log){
             var dir=AppDomain.CurrentDomain.BaseDirectory;
@@ -143,6 +148,15 @@ namespace Covo {
                 Configure();Capture("start");
                 ui.Progress("インストール中",65);Capture("progress");
             }
+            using(ui=new Window()){
+                RemovePage();Check(!ui.Purge,"purge must be opt-in");Capture("uninstall");
+                var box=(CheckBox)ui.Controls[0];
+                Check(box.Visible&&box.Enabled&&box.Bounds.Bottom<ui.ClientSize.Height,"removal checkbox");
+                box.Checked=true;Check(ui.Purge,"removal opt-in");
+                ui.Farewell=true;
+                ui.Page("アンインストールしました","端末のログイン情報と暗号鍵は保持されています。","閉じる",()=>ui.Close(),-1,null);
+                Capture("farewell");
+            }
             Action<string,int> log=(s,p)=>Console.Write(p+" ");
             try{
                 Environment.SetEnvironmentVariable("COVO_SETUP_INTERRUPT","1");
@@ -174,6 +188,15 @@ namespace Covo {
                 Install(1,log);Check(Active()==active,"repair");
                 RunInstalled("--installed-check");
                 TestUpdate(log);
+                var web=Path.Combine(ProfileHome,"EBWebView");
+                var pendingRemoval=web+".covo-removing";
+                Directory.CreateDirectory(Path.Combine(web,"Default"));
+                File.WriteAllText(Path.Combine(web,"Default","cache"),"lab");
+                File.WriteAllText(Path.Combine(ProfileHome,"other"),"keep");
+                MoveProfile(web,pendingRemoval);
+                RemoveProfile();
+                Check(!Directory.Exists(pendingRemoval)&&File.ReadAllText(Path.Combine(ProfileHome,"other"))=="keep","isolated purge retry");
+                File.Delete(Path.Combine(ProfileHome,"other"));Directory.Delete(ProfileHome);
                 string expected=Digest(File.ReadAllBytes(Launcher));
                 RunInstalled("--remove-check");
                 Check(Digest(File.ReadAllBytes(RetiredPath()))==expected,"retired launcher");

@@ -52,7 +52,8 @@ export const DiscoverView: React.FC<{
         <div
           className="rounded-2xl p-6 md:p-8 text-[var(--dc-text-primary)] relative overflow-hidden"
           style={{
-            background: 'linear-gradient(135deg, color-mix(in srgb, var(--dc-text-link) 12%, var(--dc-bg-elevated)), var(--dc-bg-sidebar))',
+            border: '1px solid var(--dc-border-subtle)',
+            background: 'var(--dc-invite, linear-gradient(135deg, color-mix(in srgb, var(--dc-text-link) 12%, var(--dc-bg-elevated)), var(--dc-bg-sidebar)))',
           }}
         >
           <div className="flex items-center justify-between gap-2 text-xs font-semibold opacity-90 mb-2">

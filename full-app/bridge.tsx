@@ -1,3 +1,4 @@
+import {checkRemoval} from './windows-removal';
 import {LoadingRows} from '../src/components/LoadingSkeleton';
 import {ChatLoading} from '../admission/ChatLoading';
 import {ServerSettingsModal} from '../src/components/ServerSettingsModal';
@@ -157,6 +158,7 @@ function parseMutes(value:string|null){
 export function useCovoSession(){
  const p=useContext(Session)!;
  const {uid,data,room,container,perform}=p;
+ useEffect(()=>{void checkRemoval(uid)},[uid]);
  const [discover,explore]=useState(false);
  const [online,present]=useState(()=>new Map(p.presence().online));
  const [lastSeen,setLastSeen]=useState(()=>new Map(p.presence().lastSeen));

@@ -24,6 +24,9 @@ fn account_link(url: &Url) -> bool {
             .query_pairs()
             .any(|(key, value)| key == "accountSlot" && matches!(value.as_ref(), "0" | "1" | "2"))
 }
+fn removing() -> bool {
+    std::env::args().nth(1).as_deref() == Some("--remove-device")
+}
 fn smoke() -> bool {
     std::env::args().nth(1).as_deref() == Some("--verify-login-screen")
 }
@@ -43,6 +46,17 @@ fn desktop_window(window: WebviewWindow, action: String) -> Result<bool, String>
             resident::restore(window.app_handle());
             return Ok(true);
         }
+        "remove-confirmed" if removing() => {
+            let _ = windows::UI::Notifications::ToastNotificationManager::History()
+                .and_then(|history| history.ClearWithId(&"dev.covo.windows".into()));
+            window.app_handle().exit(47);
+            return Ok(true);
+        }
+        "remove-cancel" if removing() => {
+            window.app_handle().exit(0);
+            return Ok(true);
+        }
+        "check-update" => return update::open_check(true),
         "update" => return update::open(),
         "idle-update" => return Ok(update::idle(&window)),
         "custom" => window.set_decorations(false),
@@ -114,13 +128,14 @@ fn main() {
         .setup(move |app| {
             let handle = app.handle().clone();
             pairing::receive(&handle, std::env::args().nth(1).as_deref());
-            let tray = !check && resident::install(app).is_ok();
+            let tray = !check && !removing() && resident::install(app).is_ok();
             let visible = !check
                 && !verify_tray
                 && !(tray && std::env::args().nth(1).as_deref() == Some("--tray"));
             let mut view =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                     .title("Covo")
+                    .decorations(false)
                     .inner_size(1200., 800.)
                     .min_inner_size(800., 480.)
                     .visible(visible)
@@ -141,6 +156,11 @@ fn main() {
                         }
                         NewWindowResponse::Deny
                     });
+            if removing() {
+                view = view.initialization_script(
+                    "if(location.origin==='https://covo-talk.web.app'&&window===top)Object.defineProperty(window,'__COVO_REMOVING__',{value:true});"
+                );
+            }
             if verify_tray {
                 if !tray {
                     return Err("tray unavailable".into());
@@ -165,8 +185,15 @@ fn main() {
                     handle.exit(2)
                 });
             }
-            view.build()?;
-            if !check && !verify_tray {
+            let main = view.build()?;
+            // Offline bootstrap cannot invoke commands reserved for the hosted application.
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(9));
+                if main.url().map_or(true, |url| !trusted(&url)) {
+                    let _ = main.set_decorations(true);
+                }
+            });
+            if !check && !verify_tray && !removing() {
                 update::check(app.handle().clone());
             }
             Ok(())
@@ -174,10 +201,10 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("Covo startup")
         .run(move |_, event| {
-            if !check && !verify_tray && matches!(event, tauri::RunEvent::Ready) {
+            if !check && !verify_tray && !removing() && matches!(event, tauri::RunEvent::Ready) {
                 update::signal_ready();
             }
-            if !check && !verify_tray && matches!(event, tauri::RunEvent::Exit) {
+            if !check && !verify_tray && !removing() && matches!(event, tauri::RunEvent::Exit) {
                 update::finish();
             }
         });

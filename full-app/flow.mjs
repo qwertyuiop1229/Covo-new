@@ -762,6 +762,33 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   await click(reviewer,'許可する');
   await phone.locator('.covo-app-shell').first().waitFor();
   console.log('reused a retired registration as addition');
+  if(process.env.COVO_REMOVE_WINDOWS==='1'){
+   mail.on('response',async res=>{
+    if(!res.url().endsWith('/direct')||res.request().method()!=='POST')return;
+    const op=res.request().postDataJSON().op;
+    if(!['rotate','pull','send'].includes(op))return;
+    const info=await res.json().catch(()=>({}));
+    console.log('Removal sync',op,res.status(),info?.epoch,!!info?.committed,!!info?.waiting,!!info?.frozen,info?.removed?.length);
+   });
+   await phone.addInitScript(()=>{
+    window.__COVO_REMOVING__=true;
+    window.__COVO_DESKTOP__={version:1,window:async op=>{
+     if(op.startsWith('remove-'))sessionStorage.setItem('removal-result',op);
+     return true;
+    }};
+   });
+   phone.on('response',res=>{if(res.url().endsWith('/direct')&&res.request().method()==='POST'&&res.request().postDataJSON().op==='stopDevice')console.log('Windows removal status',res.status())});
+   phone.once('dialog',async dialog=>{
+    console.log('Windows removal prompt',dialog.type());
+    if(dialog.type()==='confirm'&&dialog.message().includes('端末登録を解除'))await dialog.accept();
+    else await dialog.dismiss();
+   });
+   await phone.reload();
+   await phone.waitForFunction(()=>sessionStorage.getItem('removal-result')!==null,null,{timeout:20000});
+   assert.equal(await phone.evaluate(()=>sessionStorage.getItem('removal-result')),'remove-confirmed');
+   await send(mail,g,'Windows 版の解除後も利用可能');
+   console.log('Windows self removal confirmed and primary still available');
+  }
   console.log('current name, remote rename, per-device logout, login without re-enrollment, device removal, and primary unaffected passed');
   return;
  }
@@ -962,6 +989,7 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
    assert.equal(reads.filter(op=>op==='pull').length,1);
    assert.ok(!reads.some(op=>['app','list','guild'].includes(op)));
   }finally{mail.off('request',capture)}
+  await mail.evaluate(()=>{window.originalTimeline=document.querySelector('[data-timeline]')});
   await mail.getByRole('button',{name:'新しいタブ',exact:true}).click();
   const jump=mail.getByRole('dialog',{name:'会話を検索'});
   await jump.getByRole('button',{name:'フレンド',exact:true}).click();
@@ -970,6 +998,10 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   await message.waitFor();
   const waitDraft=()=>mail.waitForFunction(()=>document.querySelector('[data-timeline]')?.shadowRoot?.querySelector('textarea.covo-message-input')?.value==='タブ下書きの保持');
   await waitDraft();
+  assert.ok(await mail.evaluate(()=>window.originalTimeline===document.querySelector('[data-timeline]')),'DM timeline reused');
+  await mail.evaluate(()=>{delete window.originalTimeline});
+  await send(mail,g,'復帰したタブからの送信');
+  await input.fill('タブ下書きの保持');
   await tabs.getByRole('tab').last().click({button:'middle'});
   await mail.reload();
   await waitDraft();
@@ -1123,14 +1155,14 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
  await mail.getByRole('log').getByText('復帰後に確認',{exact:true}).waitFor();
  await g.context().setOffline(false);
  await g.getByRole('log').getByText('復帰後に確認',{exact:true}).waitFor();
+ const expectedMessages=(process.env.COVO_SETTINGS_TEST?7:5)+Number(process.env.COVO_DESKTOP_CHECK==='1');
  for(const t of [mail,g]){
-  assert.equal(await t.getByRole('log').locator('article.covo-message').count(),process.env.COVO_SETTINGS_TEST?7:5);
+  assert.equal(await t.getByRole('log').locator('article.covo-message').count(),expectedMessages);
   assert.ok(await t.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  }
- const expectedMessages=process.env.COVO_SETTINGS_TEST?7:5;
  const records=liveTest?(await liveTest.db.prepare('SELECT * FROM events').all()).results:await host.audit();
  assert.equal(records.length,expectedMessages);
- assert.doesNotMatch(JSON.stringify(records),/はじめまして|返信です|同時送信|復帰後/);
+ assert.doesNotMatch(JSON.stringify(records),/はじめまして|返信です|同時送信|復帰したタブ|復帰後/);
  await mail.waitForTimeout(1000);
  const idleEnd=await startSample(liveTest,[mail,g],'idle');
  const before=requests;

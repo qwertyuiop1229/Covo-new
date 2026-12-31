@@ -20,7 +20,7 @@ const ServerPill: React.FC<{ active: boolean; unread?: boolean; hovered?: boolea
   const height = active ? 36 : hovered ? 20 : unread ? 8 : 0;
   return (
     <span
-      className="dc-pill absolute left-0 w-1 rounded-r-full bg-[var(--dc-text-primary)] pointer-events-none"
+      className="dc-pill absolute left-0 w-1 rounded-r-full bg-[var(--dc-pill,var(--dc-text-primary))] pointer-events-none"
       style={{
         height: `${height}px`,
         opacity: height > 0 ? 1 : 0,

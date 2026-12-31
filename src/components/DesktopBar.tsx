@@ -1,7 +1,7 @@
-import {activateTab,clearDesktopSession} from '../utils/desktopSession';
+import {activateTab,clearDesktopSession,keepTabs} from '../utils/desktopSession';
 import {ChatDraftRooms} from './ChatDraftRooms';
 import React, {useEffect, useRef, useState} from 'react';
-import {ArrowLeft, ArrowRight, Pin, MessageCircle, Minus, Plus, RefreshCw, Search, Square, X} from 'lucide-react';
+import {AtSign, CornerDownLeft, Compass, Hash, Users, ArrowLeft, ArrowRight, Pin, MessageCircle, Minus, Plus, RefreshCw, Search, Square, X} from 'lucide-react';
 import type {CovoAction,CovoState} from '../state/covoReducer';
 
 type Host = {version: number; window:(operation:string)=>Promise<boolean>};
@@ -26,18 +26,18 @@ export function CaptionControls(){
   </div>;
 }
 
-export type Destination = {key:string; label:string; action:CovoAction; unread?:number; mentions?:number; icon?:string};
+export type Destination = {key:string; label:string; action:CovoAction; unread?:number; mentions?:number; subtitle?:string; name?:string; icon?:string};
 export function destinations(s:CovoState):Destination[]{
   const targets:Destination[]=[{key:'home',label:'フレンド',action:{type:'SELECT_HOME',subView:'friends'}},
     {key:'discover',label:'発見',action:{type:'SELECT_DISCOVER'}}];
   for (const t of s.dmThreads) {
     const user=s.users[t.userId];
-    if(user)targets.push({key:'dm:'+t.id,label:user.displayName,icon:user.avatarUrl,
+    if(user)targets.push({key:'dm:'+t.id,label:user.displayName,subtitle:user.username,icon:user.avatarUrl,
       unread:t.unreadCount,action:{type:'OPEN_DM_WITH_USER',userId:user.id}});
   }
   for(const server of s.servers){
     targets.push({key:'s:'+server.id,label:server.name,icon:server.iconUrl,action:{type:'SELECT_SERVER',serverId:server.id}});
-    for(const c of server.channels) targets.push({key:'c:'+c.id,label:server.name+' · #'+c.name,
+    for(const c of server.channels) targets.push({key:'c:'+c.id,label:server.name+' · #'+c.name,name:c.name,subtitle:server.name,
       mentions:c.mentionCount,unread:Number(!!c.unread),icon:server.iconUrl,
       action:{type:'SELECT_CHANNEL',serverId:server.id,channelId:c.id}});
   }
@@ -84,6 +84,7 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
   const [model,setModel]=useState(()=>loadTabs(storage,active));
   const {tabs,selected}=model;
   const tab=tabs[selected];
+  useEffect(()=>keepTabs(tabs.map(t=>t.id)),[tabs]);
   React.useLayoutEffect(()=>activateTab(tab.id),[tab.id]);
   const restoring=useRef(true);
   const [menu,setMenu]=useState<string>();
@@ -107,10 +108,38 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
     window.addEventListener('covo-idle-update',idle);
     return ()=>window.removeEventListener('covo-idle-update',idle);
   },[drafts]);
-  const drag=useRef<string>('');
-  const results=query===null?[]:targets.filter(x=>x.label.toLowerCase().includes((query??'').toLowerCase())).slice(0,40);
+  const plus=useRef<HTMLButtonElement>(null);
+  const [compact,setCompact]=useState(false);
+  const [cursor,setCursor]=useState(0);
+  const [filter,setFilter]=useState('');
+  const [recent,setRecent]=useState<string[]>([]);
+  useEffect(()=>{setRecent(prev=>[active,...prev.filter(k=>k!==active)].slice(0,40))},[active]);
+  const [height,setHeight]=useState(window.innerHeight);
+  const [left,setLeft]=useState(0);
+  const showSearch=(small=false)=>{
+    setMenu(undefined);setFilter('');setCompact(small);setCursor(0);setQuery('');
+  };
+  const closeSearch=()=>{
+    const el=dialog.current;
+    if(!el||matchMedia('(prefers-reduced-motion: reduce)').matches){setQuery(null);return}
+    if(el.dataset.closing)return;
+    el.dataset.closing='true';
+    const done=()=>{delete el.dataset.closing;setQuery(null)};
+    el.animate([{opacity:1},{opacity:0,transform:'translateY(-4px) scale(.985)'}],{duration:110,easing:'ease-in'}).finished.then(done,done);
+  };
+  const visibleCount=Math.max(1,Math.min(compact?4:8,Math.floor((height*.88-(compact?104:180))/50)));
   const indexed=React.useMemo(()=>new Map(targets.map(t=>[t.key,t])),[targets]);
   const lookup=(key:string)=>indexed.get(key);
+  const results=React.useMemo(()=>{
+    if(query===null)return [];
+    const q=query.trim().toLowerCase(),prefix=q.startsWith('@')?'dm:':q.startsWith('#')?'c:':filter;
+    const term=/^[@#]/.test(q)?q.slice(1).trim():q;
+    const list=[...new Set([...recent,...targets.map(t=>t.key)])];
+    return list.flatMap(k=>{
+      const t=indexed.get(k);
+      return t&&k.startsWith(prefix)&&(t.label+' '+(t.subtitle??'')).toLowerCase().includes(term)?[t]:[];
+    });
+  },[indexed,targets,query,recent,filter]);
   const update=(next:Tab[],at=selected)=>setModel({tabs:next,selected:at});
   const change=(t:Tab)=>update(tabs.map(item=>item.id===t.id?t:item));
   useEffect(()=>{
@@ -241,8 +270,7 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
   }
   function add(){
     if(tabs.length===9)return;
-    open(firstPage?'home':active);
-    if(!firstPage)setQuery('');
+    if(firstPage)open('home');else showSearch(true);
   }
   function close(i:number,mode='one'){
     setMenu(undefined);
@@ -284,9 +312,40 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
     setMenu(undefined);
   }
   useEffect(()=>{
-    if(query!==null && !dialog.current?.open)dialog.current?.showModal();
-    if(query===null)dialog.current?.close();
-  },[query]);
+    if(query===null){dialog.current?.close();return}
+    const resize=()=>{
+      setHeight(innerHeight);
+      setLeft(Math.max(8,Math.min(innerWidth-364,(plus.current?.getBoundingClientRect().left??16))));
+    };
+    resize();
+    if(!dialog.current?.open)dialog.current?.showModal();
+    window.addEventListener('resize',resize);
+    return ()=>window.removeEventListener('resize',resize);
+  },[query===null]);
+  useEffect(()=>{
+    const block=(e:MouseEvent)=>e.preventDefault();
+    window.addEventListener('contextmenu',block);
+    return ()=>window.removeEventListener('contextmenu',block);
+  },[]);
+  function go(t:Destination,background=false){
+    if(compact||background)open(t.key,background);
+    else dispatch(t.action);
+    closeSearch();
+  }
+  const slide=useRef<{id:string;x:number;to:number;moving:boolean} | null>(null);
+  function finishSlide(el:HTMLElement,commit:boolean){
+    const state=slide.current;
+    slide.current=null;
+    if(!state?.moving)return;
+    for(const node of el.parentElement!.querySelectorAll<HTMLElement>('.covo-tab-slot')){
+      node.style.transform='';node.style.zIndex='';node.style.transition='';
+    }
+    const from=tabs.findIndex(t=>t.id===state.id);
+    if(commit&&from>=0&&from!==state.to){
+      const next=[...tabs];next.splice(state.to,0,...next.splice(from,1));
+      update(next,next.indexOf(tab));
+    }
+  }
   useEffect(()=>{
     const openTab=(event:Event)=>{
       const e=event as CustomEvent<{key:string}>;
@@ -310,7 +369,7 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
       if(e.altKey && ['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();move(e.key==='ArrowLeft'?-1:1);return}
       if(!e.ctrlKey||e.altKey)return;
       const k=e.key.toLowerCase();
-      if(k==='k'){e.preventDefault();setQuery('')}
+      if(k==='k'){e.preventDefault();showSearch()}
       else if(k==='t'){e.preventDefault();add()}
       else if(k==='w'){e.preventDefault();close(selected)}
       else if(k==='p'&&e.shiftKey){e.preventDefault();pin(tab)}
@@ -330,29 +389,52 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
     <div className="covo-nav">
       <button aria-label="戻る" disabled={tab.at===0} onClick={()=>move(-1)}><ArrowLeft size={16}/></button>
       <button aria-label="進む" disabled={tab.at===tab.keys.length-1} onClick={()=>move(1)}><ArrowRight size={16}/></button>
-      <button aria-label="このタブを再読み込み" title="このタブを再読み込み (Ctrl+R)" disabled={refreshing===tab.id} onClick={()=>reloadTab(selected)}><RefreshCw size={15}/></button>
-      <button aria-label="会話を検索" onClick={()=>setQuery('')}><Search size={16}/></button>
+      <button aria-label="このタブを再読み込み" title="このタブを再読み込み (Ctrl+R)" disabled={refreshing===tab.id} onContextMenu={e=>{e.preventDefault();setMenu("reload")}} onClick={()=>reloadTab(selected)}><RefreshCw size={15}/></button>
+      <button aria-label="会話を検索" onClick={()=>showSearch()}><Search size={16}/></button>
+      {menu==='reload'&&<div className="covo-tab-menu" role="menu" style={{left:72,top:36}}>
+        <button disabled={refreshing===tab.id} onClick={()=>reloadTab(selected)}>このタブを再読み込み</button>
+        <button onClick={reloadAll}>全体を再読み込み</button>
+        <hr/><button onClick={()=>void repair()}>アプリの更新と修復</button>
+      </div>}
     </div>
     <div className="covo-tab-strip">
       <div role="tablist" aria-label="会話タブ" style={{'--tab-count':tabs.length} as React.CSSProperties}>
         {tabs.map((t,i)=>{
           const target=lookup(latest(t)),name=i===selected?title:target?.label??'利用できない会話';
-          return <div key={t.id} className="covo-tab-slot" data-active={i===selected} draggable
+          return <div key={t.id} className="covo-tab-slot" data-active={i===selected}
             onAuxClick={e=>{if(e.button===1)close(i)}}
-            onDragStart={e=>{drag.current=t.id;e.dataTransfer.setData('application/covo-tab',t.id)}}
-            onDragOver={e=>{if(drag.current)e.preventDefault()}}
-            onDragEnd={()=>{drag.current=''}}
-            onDrop={e=>{
-              e.preventDefault();
-              const from=tabs.findIndex(x=>x.id===drag.current);
-              if(from<0)return;
-              const next=[...tabs];next.splice(i,0,...next.splice(from,1));
-              update(next,next.indexOf(tab));drag.current='';
+            onPointerDown={e=>{
+              if(e.button!==0||!(e.target as Element).closest('.covo-chat-tab'))return;
+              slide.current={id:t.id,x:e.clientX,to:i,moving:false};
+              (e.currentTarget.firstElementChild as HTMLElement).setPointerCapture(e.pointerId);
+            }}
+            onPointerMove={e=>{
+              const drag=slide.current,el=e.currentTarget;
+              if(!drag||drag.id!==t.id||!(e.buttons&1))return;
+              const dx=e.clientX-drag.x,step=el.getBoundingClientRect().width+3;
+              if(!drag.moving&&Math.abs(dx)<5)return;
+              drag.moving=true;
+              drag.to=Math.max(0,Math.min(tabs.length-1,i+Math.round(dx/step)));
+              el.parentElement!.querySelectorAll<HTMLElement>('.covo-tab-slot').forEach((node,n)=>{
+                const offset=n===i?Math.max(-i*step,Math.min((tabs.length-1-i)*step,dx)):
+                  n>i&&n<=drag.to?-step:n<i&&n>=drag.to?step:0;
+                if(n===i){node.style.transition='none';node.style.zIndex='3'}
+                node.style.transform='translateX('+offset+'px)';
+              });
+            }}
+            onPointerCancel={e=>finishSlide(e.currentTarget,false)}
+            onPointerUp={e=>{
+              if(slide.current?.moving){
+                const slot=e.currentTarget,block=(ev:MouseEvent)=>ev.stopPropagation();
+                slot.addEventListener('click',block,{capture:true,once:true});
+                setTimeout(()=>slot.removeEventListener('click',block,true),0);
+              }
+              finishSlide(e.currentTarget,true);
             }}
             onContextMenu={e=>{e.preventDefault();setMenu(t.id)}}>
             <button role="tab" aria-selected={i===selected} className="covo-chat-tab" title={name}
               onClick={()=>select(tabs,i)}>
-              {t.pinned?<Pin size={13}/>:target?.icon?<img src={target.icon} alt=""/>:i===selected?icon:<MessageCircle size={14}/>}
+              {t.pinned?<Pin size={13}/>:target?.icon?<img draggable={false} src={target.icon} alt=""/>:i===selected?icon:<MessageCircle size={14}/>}
               <span>{name}</span>
               {i!==selected && !!(target?.mentions||target?.unread) &&
                 <b aria-label={target?.mentions?'メンション':'未読'}>{target?.mentions?'@'+target.mentions:target?.unread}</b>}
@@ -376,7 +458,7 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
           </div>
         })}
       </div>
-      <button aria-label="新しいタブ" disabled={tabs.length>=9} onClick={add}><Plus size={17}/></button>
+      <button ref={plus} aria-label="新しいタブ" disabled={tabs.length>=9} onClick={add}><Plus size={17}/></button>
     </div>
     <div className="covo-drag" onDoubleClick={()=>nativeAction('maximize')}
       onMouseDown={e=>{if(e.button===0 && e.detail===1)nativeAction('drag')}}/>
@@ -390,19 +472,51 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
         <button onClick={dismissChoice}>キャンセル</button>
       </div>
     </dialog>
-    <dialog ref={dialog} aria-label="会話を検索" className="covo-desktop-search" onCancel={()=>setQuery(null)}
-      onClick={e=>{if(e.target===dialog.current)setQuery(null)}}>
-      <div>
-        <input autoFocus aria-label="移動先" placeholder="チャンネルやフレンドを検索"
-          value={query??''} onChange={e=>setQuery(e.target.value)}
-          onKeyDown={e=>{if(!e.nativeEvent.isComposing && e.key==='Enter' && results[0]){e.preventDefault();dispatch(results[0].action);setQuery(null)}}}/>
-        <label><input type="checkbox" checked={firstPage} onChange={e=>{
-          setFirstPage(e.target.checked);
-          try{localStorage.setItem(storage+'/initial',e.target.checked?'friends':'search')}catch{}
-        }}/> 新規タブでフレンド一覧を開く</label>
-        {results.length===0 && <p>一致する会話がありません</p>}
-        {results.map(t=><button key={t.key} onClick={e=>{if(e.ctrlKey)open(t.key,true);else dispatch(t.action);setQuery(null)}}>{t.label}</button>)}
-      </div>
+    <dialog ref={dialog} aria-label="会話を検索" className="covo-desktop-search covo-destination-picker" data-small={compact}
+      style={compact?{left}:undefined} onCancel={e=>{e.preventDefault();closeSearch()}}
+      onClick={e=>{if(e.target===dialog.current)closeSearch()}}>
+      {query!==null&&<section>
+        <div className="covo-destination-picker-field"><Search size={compact?16:20}/>
+          <input autoFocus aria-label="移動先" placeholder={compact?'新しいタブで開く…':'ユーザーやチャンネルを検索'}
+            value={query} onChange={e=>{setQuery(e.target.value);setCursor(0);dialog.current?.querySelector('nav')?.scrollTo(0,0)}}
+            onKeyDown={e=>{
+              if(e.nativeEvent.isComposing||!results.length)return;
+              if(e.key==='Enter'){e.preventDefault();go(results[cursor]??results[0],e.ctrlKey)}
+              if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+                e.preventDefault();
+                const next=(cursor+(e.key==='ArrowDown'?1:-1)+results.length)%results.length;
+                setCursor(next);
+                dialog.current?.querySelectorAll('nav button')[next]?.scrollIntoView({block:'nearest'});
+              }
+            }}/>
+          {!compact&&<button type="button" aria-label="検索を閉じる" onClick={closeSearch}>Esc</button>}
+        </div>
+        {compact?<p>{query?'検索結果 '+results.length:'最近の会話と移動先'}</p>:
+          <div className="covo-search-kinds">
+            {['','dm:','c:','s:'].map((value,i)=><button key={value} aria-pressed={filter===value} onClick={()=>{
+              setFilter(value);setQuery(query.replace(/^[@#]\s*/,''));setCursor(0);
+              dialog.current?.querySelector('nav')?.scrollTo(0,0);
+              dialog.current?.querySelector('input')?.focus();
+            }}>{['すべて','ユーザー','チャンネル','サーバー'][i]}</button>)}
+          </div>}
+        <nav style={{maxHeight:visibleCount*50}}>
+          {!results.length&&<p>一致する会話がありません</p>}
+          {results.map((t,i)=><button key={t.key} aria-label={t.label} data-current={cursor===i}
+            onPointerMove={()=>setCursor(i)} onClick={e=>go(t,e.ctrlKey)}>
+            <i data-kind={t.key.split(':')[0]}>{t.icon?<img alt="" loading="lazy" src={t.icon}/>:
+              t.key==='home'?<Users size={18}/>:t.key==='discover'?<Compass size={18}/>:t.key.startsWith('dm:')?<AtSign size={18}/>:Array.from(t.label)[0]}</i>
+            <span><strong>{t.name&&<Hash size={15}/>}{t.name??t.label}</strong>
+              {t.subtitle&&<small>{t.subtitle}</small>}</span>
+              {t.key===active?<small className="covo-here">表示中</small>:cursor===i?<CornerDownLeft size={16}/>:null}
+          </button>)}
+        </nav>
+        {!compact&&<footer><span>↑ ↓　選択　　 ↵　開く</span>
+          <label><input type="checkbox" checked={firstPage} onChange={e=>{
+            setFirstPage(e.target.checked);
+            try{localStorage.setItem(storage+'/initial',e.target.checked?'friends':'search')}catch{}
+          }}/> ＋ でフレンドを開く</label>
+        </footer>}
+      </section>}
     </dialog>
   </>;
 }

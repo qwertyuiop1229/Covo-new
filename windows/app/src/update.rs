@@ -30,9 +30,13 @@ fn idle_requires_full_delay_and_no_ui() {
 static REOPEN: AtomicBool = AtomicBool::new(false);
 
 pub fn open() -> Result<bool, String> {
+    open_check(false)
+}
+pub fn open_check(check: bool) -> Result<bool, String> {
     let path = launcher().ok_or("not installed")?;
     Command::new(path)
         .arg("--repair")
+        .env("COVO_CHECK_NOW", if check { "1" } else { "0" })
         .spawn()
         .map_err(|_| "update")?;
     Ok(true)

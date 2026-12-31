@@ -8,8 +8,10 @@ using System.Windows.Forms;
 
 namespace Covo {
     internal sealed class Window : Form {
-        readonly Timer timer=new Timer { Interval=33 };
-        readonly Image mark;
+        public bool Farewell {get;set;}
+        readonly CheckBox purge=new CheckBox();
+        public bool Purge {get{return purge.Checked;}}
+        public void OfferPurge(){amount.Visible=false;purge.Visible=true;}
         readonly Label title=new Label(), detail=new Label(), amount=new Label();
         [DllImport("dwmapi.dll")]
         static extern int DwmSetWindowAttribute(IntPtr handle,int attribute,ref int value,int length);
@@ -29,15 +31,13 @@ namespace Covo {
         readonly Button primary=new Button(), cancel=new Button();
         readonly Font heading=new Font("Yu Gothic UI",17,FontStyle.Bold);
         readonly Font normal=new Font("Yu Gothic UI",10);
-        int phase, percent;
+        int percent;
         bool working;
         Action action;
         static Color Ink=Color.FromArgb(243,246,255);
         static Color Panel=Color.FromArgb(24,26,36);
         static Color Accent=Color.FromArgb(78,85,221);
         public Window() {
-            using(var data=Assembly.GetExecutingAssembly().GetManifestResourceStream("mark"))
-            using(var bitmap=new Bitmap(data))mark=new Bitmap(bitmap);
             Text="Covo"; Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             BackColor=Panel; ForeColor=Ink; Font=normal;
             DoubleBuffered=true; FormBorderStyle=FormBorderStyle.FixedSingle;
@@ -70,6 +70,9 @@ namespace Covo {
             };
             startup.Disposed+=(s,e)=>menu.Dispose();
             Controls.Add(startup);
+            purge.Text="端末登録、ログイン情報、暗号鍵、キャッシュも削除する";
+            purge.Visible=false;purge.ForeColor=Ink;purge.Cursor=Cursors.Hand;
+            purge.SetBounds(40,274,440,64);Controls.Add(purge);purge.BringToFront();
             foreach(var b in new[]{primary,cancel}){
                 b.FlatStyle=FlatStyle.Flat;b.FlatAppearance.BorderSize=0;
                 b.Cursor=Cursors.Hand;b.ForeColor=Color.White;
@@ -81,8 +84,6 @@ namespace Covo {
             cancel.Click+=(s,e)=>Close();
             AcceptButton=primary;CancelButton=cancel;
             FormClosing+=(s,e)=>{if(working&&e.CloseReason==CloseReason.UserClosing)e.Cancel=true;};
-            timer.Tick+=(s,e)=>{phase++;Invalidate(new Rectangle(0,0,ClientSize.Width,WidthAt(165)));};
-            Shown+=(s,e)=>timer.Start();
             AutoScaleDimensions=new SizeF(96,96);
             AutoScaleMode=AutoScaleMode.Dpi;
         }
@@ -94,7 +95,7 @@ namespace Covo {
         }
         public int Startup {get{return selected;}}
         public void Page(string caption,string message,string button,Action callback,int choice=-1,string back="キャンセル"){
-            working=false;title.Text=caption;detail.Text=message;amount.Text="";
+            purge.Visible=false;working=false;title.Text=caption;detail.Text=message;amount.Text="";
             startup.Visible=choice>=0;SelectMode(choice);detail.Visible=true;
             primary.Visible=button!=null;primary.Text=button;action=callback;
             cancel.Visible=back!=null;cancel.Text=back;
@@ -105,7 +106,7 @@ namespace Covo {
         int WidthAt(int value){return (int)Math.Round(value*ClientSize.Width/520.0);}
         public void Progress(string caption,int value){
             if(InvokeRequired){Invoke(new Action<string,int>(Progress),caption,value);return;}
-            working=true;percent=value;title.Text=caption;
+            purge.Visible=false;amount.Visible=true;working=true;percent=value;title.Text=caption;
             detail.Visible=false;startup.Visible=primary.Visible=cancel.Visible=false;
             amount.Text=value+" %";Invalidate();
         }
@@ -116,21 +117,36 @@ namespace Covo {
             g.ScaleTransform(scale,scale);
             g.SmoothingMode=SmoothingMode.AntiAlias;
             g.InterpolationMode=InterpolationMode.HighQualityBicubic;
-            using(var sky=new LinearGradientBrush(new Rectangle(0,0,520,160),Color.FromArgb(43,51,108),Color.FromArgb(24,26,36),90))
-                g.FillRectangle(sky,0,0,520,160);
-            for(int j=0;j<3;j++){
-                using(var path=new GraphicsPath())
-                using(var fill=new SolidBrush(new[]{Color.FromArgb(69,94,170),Color.FromArgb(62,67,142),Panel}[j])){
-                    path.AddLine(-1,164,-1,128);
-                    for(int x=0;x<=524;x+=4){
-                        double offset=j*2.1+phase*(j==1?-.035:.025);
-                        float y=(float)(116+13*j+10*Math.Sin(x*.015+offset)+4*Math.Cos(x*.028-offset));
-                        path.AddLine(x,y,x+1,y);
-                    }
-                    path.AddLine(524,164,0,164);path.CloseFigure();g.FillPath(fill,path);
+            // Draw two speech bubbles at the current DPI. The face changes with the page.
+            using(var blue=new LinearGradientBrush(new Rectangle(199,48,96,95),Color.FromArgb(96,206,255),Color.FromArgb(99,95,236),70f)){
+                g.FillEllipse(blue,200,56,83,81);
+                g.FillPolygon(blue,new[]{new Point(211,107),new Point(202,141),new Point(234,130)});
+            }
+            using(var edge=new Pen(Panel,11){LineJoin=LineJoin.Round})
+            using(var bubble=new GraphicsPath()){
+                bubble.AddArc(229,31,91,89,65,332);
+                bubble.AddLine(311,102,317,121);
+                bubble.CloseFigure();
+                g.DrawPath(edge,bubble);
+                g.FillPath(Brushes.White,bubble);
+            }
+            using(var pen=new Pen(Color.FromArgb(35,39,71),5){StartCap=LineCap.Round,EndCap=LineCap.Round}){
+                if(Farewell){
+                    g.DrawLine(pen,252,72,264,67);g.DrawLine(pen,285,67,297,72);
+                    g.DrawArc(pen,262,87,25,18,205,130);
+                    g.FillEllipse(Brushes.DeepSkyBlue,292,78,7,11);
+                }else{
+                    g.DrawArc(pen,251,66,14,15,200,140);
+                    g.DrawArc(pen,284,66,14,15,200,140);
+                    g.DrawArc(pen,260,73,29,20,28,124);
                 }
             }
-            g.DrawImage(mark,211,32+(int)(Math.Sin(phase*.034)*3),98,84);
+            using(var glow=new SolidBrush(Color.FromArgb(144,191,255))){
+                foreach(var pos in new[]{new Point(207,42),new Point(337,75),new Point(302,139)}){
+                    int x=pos.X,y=pos.Y,r=x==207?9:6;
+                    g.FillPolygon(glow,new[]{new Point(x,y-r),new Point(x+2,y-2),new Point(x+r,y),new Point(x+2,y+2),new Point(x,y+r),new Point(x-2,y+2),new Point(x-r,y),new Point(x-2,y-2)});
+                }
+            }
             if(working){
                 using(var rail=new SolidBrush(Color.FromArgb(54,59,80)))g.FillRectangle(rail,60,263,400,6);
                 if(percent>0)using(var fill=new LinearGradientBrush(new Rectangle(60,263,400,6),Color.FromArgb(127,112,255),Color.FromArgb(79,212,237),0f))
@@ -138,7 +154,7 @@ namespace Covo {
             }
         }
         protected override void Dispose(bool disposing){
-            if(disposing){timer.Dispose();mark.Dispose();heading.Dispose();normal.Dispose();}
+            if(disposing){heading.Dispose();normal.Dispose();}
             base.Dispose(disposing);
         }
     }

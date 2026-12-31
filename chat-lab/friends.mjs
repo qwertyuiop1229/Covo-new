@@ -193,6 +193,9 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   }
   if(op==='file'&&r.status===429)throw Error('media-limit');
   if(op==='stopDevice'&&r.status>=500)throw Error('temporary');
+  // Self-removal can disconnect this session before its signed request returns.
+  // Accept only the acknowledgement, never data for a disposed session.
+  if(op==='stopDevice'&&fields.old===device&&r.ok)return {ok:(await r.json()).ok===true};
   if(r.status===401&&live()&&user.auth.currentUser===user){await user.auth.signOut();throw Error('channelChanged')}
   if(r.status===403)throw Error('access');check(live()&&r.ok);
   if(op==='watch')return r.body.getReader();
@@ -356,6 +359,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   s.epoch??=1;
   let firstPage=true;
   async function pull(){
+   let contestedEpoch;
    for(;;){
     const checkpoint=[s.after,s.epoch];
     const times=firstPage&&!background?(s.lines??[]).filter(line=>line.posted===undefined).slice(-200).map(line=>line.id):[];
@@ -410,6 +414,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
     if(checkpoint[0]!==s.after||checkpoint[1]!==s.epoch||page.times)await local.save(room,s);
     if(rows.length===50||s.epoch<page.epoch){check(checkpoint[0]!==s.after||checkpoint[1]!==s.epoch);continue;}
     if(page.add||page.removed?.length){
+     if(contestedEpoch===s.epoch)return false;
      const pack=page.add;
      if(pack)check([uid,peer.uid].includes(pack.uid)&&pack.device!==device);
      let state=s.state,roster=s.roster;
@@ -426,6 +431,12 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
      const history=pack?await sealHistory(room,{device:pack.device,agreement:page.agreement},steps.at(-1).id,s.lines,uid,peer.uid,sign):[];
      const answer=await call('rotate',{room,prepareDevices:true,preparePeer:!background,from:s.epoch,cut:s.after,steps,client,recipient:pack?.device,history});
      if(answer.committed)continue;
+     // A peer can finish the same device change between pull and rotate.
+     // Reconcile once before replacing the composer. Never replay a send.
+     if(answer.waiting&&contestedEpoch===undefined){
+      contestedEpoch=s.epoch;
+      continue;
+     }
      return false;
     }
     if(page.frozen)return false;

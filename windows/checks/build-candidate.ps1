@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$ClientFile,[switch]$ValidateOnly)
+param([Parameter(Mandatory=$true)][string]$ClientFile,[switch]$ValidateOnly,[switch]$FilesOnly)
 $ErrorActionPreference='Stop'
 $repo=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
 $path=(Resolve-Path -LiteralPath $ClientFile).Path
@@ -28,7 +28,7 @@ try{
         $env:COVO_GOOGLE_DESKTOP_ID=$oldId
         $env:COVO_GOOGLE_DESKTOP_SECRET=$oldSecret
     }
-    & ./windows/setup/build.ps1 -Lab
+    & ./windows/setup/build.ps1 -Lab -FilesOnly:$FilesOnly
     & ./windows/setup/build.ps1
     $dest=Join-Path $tools ('windows54-candidate-'+[Guid]::NewGuid().ToString('N'))
     [IO.Directory]::CreateDirectory($dest)|Out-Null
@@ -36,6 +36,7 @@ try{
         Copy-Item -LiteralPath "$tools/windows54-setup/package/$file" -Destination $dest
     }
     & ./windows/checks/package.ps1 -Candidate $dest -RequireGoogle
+    if($FilesOnly){Write-Warning "Private test candidate only. Resident notification activation has not been checked."}
     Write-Output $dest
 }finally{
     Pop-Location

@@ -1,4 +1,5 @@
-param([switch]$Lab,[switch]$Reserve)
+param([switch]$Lab,[switch]$Reserve,[switch]$FilesOnly)
+if($FilesOnly -and !$Lab){throw "FilesOnly requires Lab"}
 $ErrorActionPreference='Stop'
 $compiler=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $workspace=(Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
@@ -7,6 +8,8 @@ $dir=Join-Path $env:LOCALAPPDATA 'Covo-dev-tools/windows54-setup'
 if($Lab){$dir=Join-Path $dir 'lab'}else{$dir=Join-Path $dir 'package'}
 [IO.Directory]::CreateDirectory($dir) | Out-Null
 $version=(Get-Content (Join-Path $PSScriptRoot '../app/tauri.conf.json') -Raw|ConvertFrom-Json).version
+# Lab fixtures exercise upgrades from 0.1.0 to 0.1.1 and 0.1.2.
+if($Lab){$version='0.1.0'}
 if ($version -notmatch '^\d+\.\d+\.\d+$'){throw 'version'}
 $code='[assembly:System.Reflection.AssemblyVersion("'+$version+'.0")] namespace Covo { static class Build { public const string Version="'+$version+'"; } }'
 [IO.File]::WriteAllText((Join-Path $dir 'Version.cs'),$code)
@@ -35,6 +38,7 @@ $common+="/resource:$anchors,trust"
 $files=@("$PSScriptRoot\Recovery.cs","$PSScriptRoot\Update.cs","$dir\Version.cs","$PSScriptRoot\Program.cs","$PSScriptRoot\Window.cs","$PSScriptRoot\Install.cs")
 if($Lab){
  $common+=@('/define:LAB','/target:exe')
+ if($FilesOnly){$common+='/define:FILES_ONLY'}
  $files+="$PSScriptRoot\Tests.cs"
 }else{$common+='/target:winexe'}
 & $compiler @common "/out:$dir\Covo.exe" @files

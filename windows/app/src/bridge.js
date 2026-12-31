@@ -1,9 +1,16 @@
 (() => {
+  window.addEventListener('contextmenu',event=>event.preventDefault());
   if (window !== window.top || location.origin !== 'https://covo-talk.web.app') return;
-  const invoke = (action) => window.__TAURI_INTERNALS__.invoke('desktop_window', {action});
+  let custom=false;
+  const invoke = (action) => {
+    if(action==='custom'||action==='standard')custom=action==='custom';
+    return window.__TAURI_INTERNALS__.invoke('desktop_window', {action});
+  };
+  void invoke('custom').catch(()=>{});
+  custom=false;
   const notify = (event) => window.__TAURI_INTERNALS__.invoke('desktop_notice',{event});
   const history = (remove=[]) => window.__TAURI_INTERNALS__.invoke('desktop_history',{remove});
-  Object.defineProperty(window,'__COVO_DESKTOP__',{value:Object.freeze({version:1,google:(cancel=false)=>window.__TAURI_INTERNALS__.invoke("desktop_google",{cancel}),window:invoke,notify,history,activation:()=>window.__TAURI_INTERNALS__.invoke('desktop_activation'),pair:()=>window.__TAURI_INTERNALS__.invoke('desktop_pair')})});
+  Object.defineProperty(window,'__COVO_DESKTOP__',{value:Object.freeze({version:1,checkUpdate:()=>invoke("check-update"),google:(cancel=false)=>window.__TAURI_INTERNALS__.invoke("desktop_google",{cancel}),window:invoke,notify,history,activation:()=>window.__TAURI_INTERNALS__.invoke('desktop_activation'),pair:()=>window.__TAURI_INTERNALS__.invoke('desktop_pair')})});
   window.addEventListener('click',event=>{
     if(!event.isTrusted || event.defaultPrevented) return;
     const anchor=event.composedPath().find(el=>el instanceof HTMLAnchorElement);
@@ -20,7 +27,8 @@
     const check = async () => {
       const mounted = Array.from(document.querySelectorAll('body > div,[data-next-workspace]'))
         .some(el => !el.hidden && el.shadowRoot?.querySelector('input[type=email],.covo-app-shell'));
-      if (mounted) {
+      if (mounted || performance.now()-started>=19500) {
+        if(!custom)void invoke('standard').catch(()=>{});
         try { await invoke('ready'); } catch { /* The web UI remains usable. */ }
         return;
       }
