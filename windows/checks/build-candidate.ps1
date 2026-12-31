@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$ClientFile,[switch]$ValidateOnly,[switch]$FilesOnly)
+param([Parameter(Mandatory=$true)][string]$ClientFile,[switch]$ValidateOnly,[switch]$FilesOnly,[switch]$Beta)
 $ErrorActionPreference='Stop'
 $repo=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
 $path=(Resolve-Path -LiteralPath $ClientFile).Path
@@ -29,7 +29,7 @@ try{
         $env:COVO_GOOGLE_DESKTOP_SECRET=$oldSecret
     }
     & ./windows/setup/build.ps1 -Lab -FilesOnly:$FilesOnly
-    & ./windows/setup/build.ps1
+    & ./windows/setup/build.ps1 -Beta:$Beta
     $dest=Join-Path $tools ('windows54-candidate-'+[Guid]::NewGuid().ToString('N'))
     [IO.Directory]::CreateDirectory($dest)|Out-Null
     foreach($file in 'CovoSetup.exe','Covo.exe','app.gz','windows.release'){

@@ -41,7 +41,43 @@ namespace Covo {
         static void OfferExit(int mode){
             ui.Page("Covo が起動しています","送信中の操作や未保存の添付ファイルを確認してください。\nトレイの Covo も終了して、インストールを続けますか？","閉じて続行",()=>InstallMode(mode,true));
         }
-        static void InstallClicked(){InstallMode(ui.Startup,false);}
+        static void InstallClicked(){
+#if BETA && SETUP
+            BeginApproval(ui.Startup);
+#else
+            InstallMode(ui.Startup,false);
+#endif
+        }
+#if BETA && SETUP
+        static void BeginApproval(int mode){
+            var nonce=new byte[32];
+            using(var random=System.Security.Cryptography.RandomNumberGenerator.Create())random.GetBytes(nonce);
+            string challenge=Digest(nonce).ToLowerInvariant();
+            try{
+                Process.Start(new ProcessStartInfo("https://covo-talk.web.app/?approveBeta="+challenge+"#talk"){UseShellExecute=true});
+                ShowApproval(mode,nonce,challenge,false);
+            }catch{ui.Page("ブラウザーを開けませんでした","既定のブラウザーを確認してください。","戻る",Configure);}
+        }
+        static void ShowApproval(int mode,byte[] nonce,string challenge,bool retry){
+            ui.Page(retry?"承認を確認できませんでした":"ベータ版のインストール",
+                "管理者の Web 版で確認番号 "+challenge.Substring(0,8).ToUpperInvariant()+" を照合し、\n許可してから 2 分以内に続行してください。",
+                "承認を確認して続行",()=>Redeem(mode,nonce,challenge));
+        }
+        static async void Redeem(int mode,byte[] nonce,string challenge){
+            ui.Progress("管理者の承認を確認中",1);
+            try{
+                await Task.Run(()=>{
+                    var req=(System.Net.HttpWebRequest)System.Net.WebRequest.Create("https://covo-next-chat.astro-fray-server.workers.dev/windows/beta/confirm");
+                    req.Method="POST";req.Timeout=10000;req.ReadWriteTimeout=10000;
+                    req.AllowAutoRedirect=false;req.ContentLength=nonce.Length;
+                    using(var output=req.GetRequestStream())output.Write(nonce,0,nonce.Length);
+                    using(var response=(System.Net.HttpWebResponse)req.GetResponse())
+                        if(response.StatusCode!=System.Net.HttpStatusCode.NoContent)throw new InvalidDataException();
+                });
+            }catch{ShowApproval(mode,nonce,challenge,true);return;}
+            InstallMode(mode,false);
+        }
+#endif
         static async void InstallMode(int mode,bool approved){
             try{
                 if(Running()){

@@ -1,4 +1,4 @@
-param([switch]$Lab,[switch]$Reserve,[switch]$FilesOnly)
+param([switch]$Lab,[switch]$Reserve,[switch]$FilesOnly,[switch]$Beta)
 if($FilesOnly -and !$Lab){throw "FilesOnly requires Lab"}
 $ErrorActionPreference='Stop'
 $compiler=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -45,6 +45,7 @@ if($Lab){
 if($LASTEXITCODE){throw 'Launcher compilation failed'}
 & "$dir\Release.exe" $action $dir $version $anchors $native '0.1.0'
 if($LASTEXITCODE){throw 'Signature failed'}
+if($Beta){$common+='/define:BETA'}
 & $compiler @common '/define:SETUP' "/resource:$dir\windows.release,release" "/resource:$payload,app" "/resource:$dir\Covo.exe,launcher" "/out:$dir\CovoSetup.exe" @files
 if($LASTEXITCODE){throw 'Installer compilation failed'}
 Get-Item "$dir\CovoSetup.exe" | Select-Object FullName,Length

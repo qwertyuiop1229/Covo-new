@@ -72,9 +72,16 @@ namespace Covo {
                 using(var response=ex.Response as HttpWebResponse){
                     if(name!="latest/download/windows.release"||response==null||response.StatusCode!=HttpStatusCode.NotFound)throw;
                 }
-                // Only a confirmed empty public release list means there is no feed yet.
-                var releases=ReadRemote("https://api.github.com/repos/qwertyuiop1229/Covo-new/releases?per_page=1",65536);
-                if(Encoding.UTF8.GetString(releases).Trim()=="[]")return null;
+                // A prerelease must never become the stable feed.
+                const string api="https://api.github.com/repos/qwertyuiop1229/Covo-new/releases";
+                try{ReadRemote(api+"/latest",65536);}
+                catch(WebException missing){
+                    using(var error=missing.Response as HttpWebResponse){
+                        if(error==null||error.StatusCode!=HttpStatusCode.NotFound)throw;
+                    }
+                    ReadRemote(api+"?per_page=1",65536);
+                    return null;
+                }
                 throw;
             }
         }
