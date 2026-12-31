@@ -436,6 +436,42 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "run via windows/checks/ledger-history.mjs"]
+    fn ledger_bridge() -> windows::core::Result<()> {
+        use std::io::{BufRead, Write};
+        use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
+        unsafe { RoInitialize(RO_INIT_MULTITHREADED)? }
+        let pid = std::env::var("COVO_TEST_PID")
+            .unwrap()
+            .parse::<u32>()
+            .unwrap();
+        let app = format!("dev.covo.test.notices.{pid}");
+        let xml = r#"<toast><visual><binding template="ToastGeneric"><text>Covo test</text></binding></visual><audio silent="true"/></toast>"#;
+        for line in std::io::stdin().lock().lines() {
+            let line = line.unwrap();
+            let mut fields = line.split_whitespace();
+            let action = fields.next().unwrap();
+            for tag in fields {
+                assert!(valid_tag(tag));
+                match action {
+                    "add" => assert_eq!(submit(&app, tag, xml, true, None)?, "submitted"),
+                    "remove" => remove_tag(&app, tag)?,
+                    _ => panic!("unknown action"),
+                }
+            }
+            println!(
+                "COVO_HISTORY={}",
+                serde_json::to_string(&tags(&app)?).unwrap()
+            );
+            std::io::stdout().flush().unwrap();
+        }
+        for tag in tags(&app)? {
+            remove_tag(&app, &tag)?;
+        }
+        Ok(())
+    }
+
+    #[test]
     fn policy_matrix() {
         for preview in [Preview::Detail, Preview::Sender, Preview::Hidden] {
             for i in 0..32 {
