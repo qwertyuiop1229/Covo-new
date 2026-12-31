@@ -1,7 +1,8 @@
-import {activateTab,clearDesktopSession,keepTabs} from '../utils/desktopSession';
+import {previewTab,activateTab,clearDesktopSession,keepTabs} from '../utils/desktopSession';
 import {ChatDraftRooms} from './ChatDraftRooms';
 import React, {useEffect, useRef, useState} from 'react';
-import {AtSign, CornerDownLeft, Compass, Hash, Users, ArrowLeft, ArrowRight, Pin, MessageCircle, Minus, Plus, RefreshCw, Search, Square, X} from 'lucide-react';
+import {AvatarWithStatus} from './AvatarWithStatus';
+import {CornerDownLeft, Compass, Hash, Users, ArrowLeft, ArrowRight, Pin, MessageCircle, Minus, Plus, RefreshCw, Search, Square, X} from 'lucide-react';
 import type {CovoAction,CovoState} from '../state/covoReducer';
 
 type Host = {version: number; window:(operation:string)=>Promise<boolean>};
@@ -257,6 +258,7 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
       }
       return;
     }
+    if(target.key!==active)previewTab(dialog.current?.getRootNode() as ShadowRoot,state.currentUserId,visible.id,target.key);
     activateTab(visible.id,target.key===active);
     update(next,i);
     if(target.key!==active)dispatch(target.action);
@@ -434,7 +436,7 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
             onContextMenu={e=>{e.preventDefault();setMenu(t.id)}}>
             <button role="tab" aria-selected={i===selected} className="covo-chat-tab" title={name}
               onClick={()=>select(tabs,i)}>
-              {t.pinned?<Pin size={13}/>:target?.icon?<img draggable={false} src={target.icon} alt=""/>:i===selected?icon:<MessageCircle size={14}/>}
+              {t.pinned?<Pin size={13}/>:target?.action.type==='OPEN_DM_WITH_USER'?<AvatarWithStatus user={state.users[target.action.userId]} size={18} showStatus={false}/>:target?.icon?<img draggable={false} src={target.icon} alt=""/>:i===selected?icon:<MessageCircle size={14}/>}
               <span>{name}</span>
               {i!==selected && !!(target?.mentions||target?.unread) &&
                 <b aria-label={target?.mentions?'メンション':'未読'}>{target?.mentions?'@'+target.mentions:target?.unread}</b>}
@@ -503,8 +505,8 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
           {!results.length&&<p>一致する会話がありません</p>}
           {results.map((t,i)=><button key={t.key} aria-label={t.label} data-current={cursor===i}
             onPointerMove={()=>setCursor(i)} onClick={e=>go(t,e.ctrlKey)}>
-            <i data-kind={t.key.split(':')[0]}>{t.icon?<img alt="" loading="lazy" src={t.icon}/>:
-              t.key==='home'?<Users size={18}/>:t.key==='discover'?<Compass size={18}/>:t.key.startsWith('dm:')?<AtSign size={18}/>:Array.from(t.label)[0]}</i>
+            {t.action.type==='OPEN_DM_WITH_USER'?<AvatarWithStatus user={state.users[t.action.userId]} size={32} ringColor="var(--dc-bg-floating)"/>:<i data-kind={t.key.split(':')[0]}>{t.icon?<img alt="" loading="lazy" src={t.icon}/>:
+              t.key==='home'?<Users size={18}/>:t.key==='discover'?<Compass size={18}/>:Array.from(t.label)[0]}</i>}
             <span><strong>{t.name&&<Hash size={15}/>}{t.name??t.label}</strong>
               {t.subtitle&&<small>{t.subtitle}</small>}</span>
               {t.key===active?<small className="covo-here">表示中</small>:cursor===i?<CornerDownLeft size={16}/>:null}

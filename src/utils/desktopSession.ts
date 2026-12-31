@@ -13,7 +13,8 @@ export function rememberPosition(key:string,value?:{id:string;top:number}){
 }
 export function positionFor(key:string){return positions.get(key)}
 let selectedTab='';
-const retained=new Map<string,{scope:string;resume:(log:HTMLElement)=>void;dispose:()=>void}>();
+type Preview=()=>{surface:HTMLElement|null;top:number;token?:symbol};
+const retained=new Map<string,{scope:string;preview:Preview;resume:(log:HTMLElement)=>void;dispose:()=>void}>();
 let openTabs=new Set<string>();
 export function keepTabs(ids:string[]){
   openTabs=new Set(ids);
@@ -21,14 +22,15 @@ export function keepTabs(ids:string[]){
     retained.delete(id);view.dispose();
   }
 }
-export function parkTab(id:string,scope:string,resume:(log:HTMLElement)=>void,dispose:()=>void){
+export function parkTab(id:string,scope:string,resume:(log:HTMLElement)=>void,dispose:()=>void,preview:Preview){
   if(!openTabs.has(id))return false;
   retained.get(id)?.dispose();
-  retained.set(id,{scope,resume,dispose});
+  retained.set(id,{scope,resume,dispose,preview});
   return true;
 }
 export function resumeTab(scope:string,log:HTMLElement){
   const view=retained.get(selectedTab);
+  dismissPreview?.();
   if(!view)return false;
   retained.delete(selectedTab);
   if(view.scope!==scope){view.dispose();return false}
@@ -42,8 +44,56 @@ export function activateTab(id:string, sameRoom=false){
   if(sameRoom)window.dispatchEvent(new Event('covo-timeline-switch'));
 }
 export function clearDesktopSession(){
+  dismissPreview?.();
   selectedTab='';
 
   keepTabs([]);
   positions.clear();
+}
+
+let dismissPreview:(()=>void)|undefined;
+export function previewToken(uid:string){
+  const detail:{uid:string;token?:symbol}={uid};
+  window.dispatchEvent(new CustomEvent('covo-preview-check',{detail}));
+  return detail.token;
+}
+// Only display a passive copy during the same uninterrupted authorized session.
+// The live log and its actions stay detached until the server returns the new model.
+export function previewTab(root:ShadowRoot,uid:string,id:string,key:string){
+  dismissPreview?.();
+  const view=retained.get(id);
+  const slot=root?.querySelector<HTMLElement>('.covo-conversation');
+  if(!view||!slot?.parentElement||slot.inert)return;
+  const [owner,room,direct,,locked]=JSON.parse(view.scope);
+  if(locked||uid!==owner||key!==(direct?'dm:':'c:')+room)return;
+  const {surface,top,token}=view.preview();
+  if(!surface||!token||previewToken(uid)!==token)return;
+  const inertDoc=document.createElement('template').content.ownerDocument;
+  const copy=inertDoc.importNode(surface,true);
+  copy.querySelectorAll('script,iframe,audio,video,source,object,embed,dialog,[role=dialog],link').forEach(n=>n.remove());
+  copy.querySelectorAll('img').forEach(n=>{
+    n.removeAttribute('srcset');
+    if(!/^(blob:|data:)/.test(n.getAttribute('src')||'')){n.removeAttribute('src');n.style.visibility='hidden'}
+  });
+  copy.inert=true;
+  copy.style.display='flex';
+  const cover=document.createElement('div');
+  cover.dataset.covoTabPreview=id;
+  cover.setAttribute('aria-hidden','true');
+  cover.style.cssText='position:absolute;inset:0;overflow:hidden;z-index:10;background:var(--dc-bg-canvas)';
+  cover.append(copy);
+  slot.inert=true;
+  slot.parentElement.append(cover);
+  const log=copy.querySelector<HTMLElement>('[role=log]');
+  if(log)log.scrollTop=top;
+  const close=()=>{
+    clearTimeout(timer);
+    window.removeEventListener('covo-preview-dismiss',close);
+    document.removeEventListener('visibilitychange',close);
+    slot.inert=false;cover.remove();dismissPreview=undefined;
+  };
+  const timer=setTimeout(close,4000);
+  dismissPreview=close;
+  window.addEventListener('covo-preview-dismiss',close);
+  document.addEventListener('visibilitychange',close);
 }

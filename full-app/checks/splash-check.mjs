@@ -77,6 +77,17 @@ for(const engine of [chromium,webkit]){
    });
    assert.equal(await page.locator('[data-covo-splash]').getAttribute('data-progress'),'100');
    await logo.waitFor({state:'hidden',timeout:2000});
+   await page.evaluate(()=>{
+    window.__COVO_DESKTOP__={version:1};
+    splash.resetSplash();
+    document.documentElement.setAttribute('data-covo-starting','');
+    splash.advanceSplash(20);
+   });
+   await page.waitForFunction(()=>new DOMMatrix(getComputedStyle(document.querySelector('.covo-level')).transform).m42>0);
+   await page.evaluate(()=>splash.releaseSplash('data-covo-starting'));
+   await page.waitForFunction(()=>Number(getComputedStyle(document.querySelector('[data-covo-splash]')).opacity)<1);
+   assert.ok(await level.evaluate(el=>new DOMMatrix(getComputedStyle(el).transform).m42/el.offsetHeight)<-.10);
+   await logo.waitFor({state:'hidden',timeout:2000});
    await page.emulateMedia({reducedMotion:'reduce'});
    await page.evaluate(()=>{splash.resetSplash();document.documentElement.setAttribute('data-covo-starting','');splash.advanceSplash(25)});
    assert.ok(Math.abs(await level.evaluate(el=>new DOMMatrix(getComputedStyle(el).transform).m42)/height-.70)<.001);

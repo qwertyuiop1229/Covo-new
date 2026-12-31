@@ -994,8 +994,15 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   const jump=mail.getByRole('dialog',{name:'会話を検索'});
   await jump.getByRole('button',{name:'フレンド',exact:true}).click();
   await message.waitFor({state:'hidden'});
+  const slowPull=async route=>{
+   if(route.request().method()==='POST'&&route.request().postDataJSON().op==='pull')await mail.waitForTimeout(900);
+   await route.continue();
+  };
+  await mail.route('**/direct',slowPull);
   await tabs.getByRole('tab').first().click();
+  await mail.locator('[data-covo-tab-preview]').getByText('返信です',{exact:true}).waitFor({timeout:700});
   await message.waitFor();
+  await mail.unroute('**/direct',slowPull);
   const waitDraft=()=>mail.waitForFunction(()=>document.querySelector('[data-timeline]')?.shadowRoot?.querySelector('textarea.covo-message-input')?.value==='タブ下書きの保持');
   await waitDraft();
   assert.ok(await mail.evaluate(()=>window.originalTimeline===document.querySelector('[data-timeline]')),'DM timeline reused');
@@ -2708,6 +2715,22 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
   }
   await see(mail,text);
   console.log('Tray channel preview used authorized ciphertext, no extra scan or premature read, restored on focus');
+  const strip=mail.getByRole('tablist',{name:'会話タブ'}).getByRole('tab');
+  const activeIndex=await strip.evaluateAll(items=>items.findIndex(t=>t.ariaSelected==='true'));
+  await mail.getByRole('button',{name:'新しいタブ',exact:true}).click();
+  await mail.getByRole('dialog',{name:'会話を検索'}).getByRole('button',{name:'フレンド',exact:true}).click();
+  await mail.getByRole('log').getByText(text,{exact:true}).waitFor({state:'hidden'});
+  const delayHistory=async route=>{
+   if(route.request().method()==='POST'&&route.request().postDataJSON().cmd==='history')await mail.waitForTimeout(900);
+   await route.continue();
+  };
+  await mail.route('**/direct',delayHistory);
+  await strip.nth(activeIndex).click();
+  await mail.locator('[data-covo-tab-preview]').getByText(text,{exact:true}).waitFor({timeout:700});
+  await mail.getByRole('log').getByText(text,{exact:true}).waitFor();
+  await mail.unroute('**/direct',delayHistory);
+  await strip.last().click({button:'middle'});
+  console.log('channel preview visible before history response');
  }
  await verifySticker(g,mail,false);
  if(process.env.COVO_ATTACHMENT_CHECK==='1')await verifyMediaTransport(g,mail,liveTest, process.env.COVO_STORAGE_ACTIONS==='1'?reviewer:undefined);

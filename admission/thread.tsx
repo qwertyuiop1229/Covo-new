@@ -1,4 +1,4 @@
-import {activeTabId,inDesktop,parkTab,resumeTab} from '../src/utils/desktopSession';
+import {activeTabId,inDesktop,previewToken,parkTab,resumeTab} from '../src/utils/desktopSession';
 import {useThreadPolicy} from './useThreadPolicy';
 import {dayLabel,messageDay,messageTime,useSwipeReply,useThreadDay} from './thread-gestures';
 import {useLocalChatDraft} from '../src/hooks/useLocalChatDraft';
@@ -904,7 +904,12 @@ export function renderThread(log:HTMLElement,m:Model){
  const nav=(name:string)=>name==='フレンドに戻る'&&!panel.dispatchEvent(new Event('covo-back',{bubbles:true,cancelable:true}))?undefined:Array.from(list.querySelectorAll('button')).find(b=>b.textContent===name)?.click();
  const root=createRoot(el);
  const detachScrollbars=attachQuietScrollbars(shadow);
- let owner=activeTabId();
+ let owner=activeTabId(),top=0;
+ let token=inDesktop()?previewToken(m.uid):undefined;
+ if(inDesktop())shadow.addEventListener('scroll',event=>{
+  if(host.isConnected&&event.target instanceof HTMLElement&&event.target.matches('[role=log]'))top=event.target.scrollTop;
+ },true);
+ const preview=()=>({surface:el.querySelector<HTMLElement>('.covo-thread-surface'),top,token});
  const dispose=()=>{cleanup.disconnect();detachScrollbars();root.unmount();placeholder.unmount()};
  const paint=(model:Model,hidden=false)=>{
   const thread=<Thread key={scope(model)} m={{...model,nav}} painted={painted}/>;
@@ -915,11 +920,12 @@ export function renderThread(log:HTMLElement,m:Model){
   cleanup.disconnect();
   delete existing.viewport;delete existing.renderThread;
   if(!inDesktop()||!mounted||latest.locked||!panel.isConnected||
-     !parkTab(owner,scope(latest),attach,dispose)){dispose();return}
+     !parkTab(owner,scope(latest),attach,dispose,preview)){dispose();return}
   // Detached trees retain component state. Activity disconnects their effects.
   paint(latest,true);
  });
  function attach(next:HTMLElement){
+  if(existing!==next)el.dataset.resumed='';
   existing=next;
   existing.hidden=true;existing.style.display='none';existing.removeAttribute('role');
   if(host.previousSibling!==next)next.after(host);
@@ -927,6 +933,7 @@ export function renderThread(log:HTMLElement,m:Model){
   existing.viewport=()=>shadow.querySelector('[role="log"]');
   existing.renderThread=model=>{
    latest=model;
+   if(inDesktop())token=previewToken(model.uid);
    owner=activeTabId();
    if(styled)paint(model);
   };

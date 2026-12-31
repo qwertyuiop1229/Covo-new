@@ -582,6 +582,16 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   sessionStorage.removeItem('next-notice');
   if(result.target?.kind==='dm'||result.target?.kind==='channel')return result.target;
  }
+ let generation=Symbol();
+ const invalidatePreview=()=>{
+  if(!desktop)return;
+  generation=Symbol();
+  window.dispatchEvent(new Event('covo-preview-dismiss'));
+ };
+ const authorizePreview=({detail})=>{
+  if(detail?.uid===uid&&live()&&!accessDenied&&!restore&&me?.name&&!me.replaced&&stream?.ready&&socket?.readyState===1&&!document.hidden&&navigator.onLine)
+   detail.token=generation;
+ };
  const canUseLiveDirectory=()=>home&&stream?.ready&&!dirty&&me?.name&&!me.child&&!me.replaced&&!restore&&!document.hidden&&navigator.onLine;
  function previous(){try{return JSON.parse(localStorage.getItem(lastKey))}catch{return null}}
  async function openNoticeChannel(target){
@@ -1208,6 +1218,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  function run(fn,clearHint=true){
   chain=chain.then(()=>navigator.locks.request(scope,async()=>{if(live()){if(clearHint)hint.textContent='';await fn()}})).catch(e=>{
    if(e.message==='channelChanged')return;
+   invalidatePreview();
    home?.cancelStartup?.();
    if(servers.active&&(e.message==='membership'||e.message==='access')){servers.clear();list.replaceChildren();chat.replaceChildren()}
    if(e.message==='access'){
@@ -1406,9 +1417,10 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
     }
     if(!rooms.size||!live()||stream!==c)continue;
     if(rooms.has('guild')||rooms.has('profile')||rooms.has(null)||rooms.has(''))servers.invalidateOverview();
+    invalidatePreview();
     invalidate(rooms);
    }
-  }catch{}finally{if(stream===c){stream=null;clearPresence();if(live()&&(desktop||!document.hidden)&&!accessDenied&&navigator.onLine){
+  }catch{}finally{if(stream===c){invalidatePreview();stream=null;clearPresence();if(live()&&(desktop||!document.hidden)&&!accessDenied&&navigator.onLine){
     if(c.ready&&Date.now()-c.opened>=15000)failures=0;
     const delays=[1200,2800,6000,12000,25000,50000,90000,120000];
     if(failures<delays.length){
@@ -1419,6 +1431,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  }
  let background;
  const stop=event=>{
+  invalidatePreview();
   if(event?.type==='offline')servers.pauseReceipts();
   updatePresence(true);clearTimeout(presenceTimer);clearTimeout(background);clearTimeout(reconnect);reconnect=undefined;stream?.abort();stream=null;clearPresence();
  };
@@ -1517,8 +1530,10 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    }
   }).finally(()=>reloads.delete(key));
  };
+ if(desktop)window.addEventListener('covo-preview-check',authorizePreview);
  if(desktop)window.addEventListener('covo-tab-refresh',reloadTab);
  const dispose=()=>{
+  window.removeEventListener('covo-preview-check',authorizePreview);
   window.removeEventListener('covo-tab-refresh',reloadTab);
   routing?.dispose();
   stopNoticeAuth?.();

@@ -652,16 +652,15 @@ dialog.covo-studio{position:fixed;inset:0;margin:0;width:100vw;height:100dvh;max
 
 .covo-link-card .covo-link-copy .covo-link-domain { margin:0 0 3px; font-size:.72rem; opacity:.8; }
 
-@keyframes covo-server-arrive {
-  from { opacity:.68; translate:0 3px }
-  to { opacity:1; translate:0 0 }
-}
+@keyframes covo-thread-arrive { from {opacity:.35} to {opacity:1} }
 @keyframes covo-loading-arrive { from {opacity:0} to {opacity:1} }
 @media (prefers-reduced-motion:no-preference) {
   .covo-app-shell:not([data-reduce-motion=true]) .covo-conversation .covo-chat-skeleton {
     animation:covo-loading-arrive 120ms ease-out 75ms backwards;
   }
-  .covo-thread-surface:not([data-reduce-motion=true])[data-server-thread] > .covo-view {
-    animation:covo-server-arrive 150ms cubic-bezier(.2,.7,.3,1);
+  .covo-thread-surface:not([data-reduce-motion=true]) > .covo-view {
+    animation:covo-thread-arrive 140ms ease-out;
   }
 }
+
+[data-resumed] > .covo-thread-surface > .covo-view, [data-covo-tab-preview] * {animation:none!important;transition:none!important}

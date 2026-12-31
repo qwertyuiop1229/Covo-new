@@ -21,7 +21,7 @@ export function releaseSplash(owner:string,ready=false){
  if(ready)advanceSplash(96);
  root().removeAttribute(owner);
  const el=splash();
- if(el&&!active()&&el.dataset.progress==='96'){
+ if(el&&!active()&&(el.dataset.progress==='96'||'__COVO_DESKTOP__' in window)){
   el.dataset.complete='';
   el.style.setProperty('--remaining','0%');
   el.dataset.progress='100';

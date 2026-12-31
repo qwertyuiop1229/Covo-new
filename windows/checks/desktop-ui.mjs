@@ -148,6 +148,7 @@ try{
       await page.locator('output').getByText('b',{exact:true}).waitFor();
       await button('会話を検索').click();
       await input.fill('yuki');
+      await page.locator('.covo-destination-picker nav').getByText('Y',{exact:true}).waitFor();
       await input.press('Enter');
       await page.locator('output').getByText('dm',{exact:true}).waitFor();
       await page.getByRole('dialog',{name:'会話を検索'}).waitFor({state:'hidden'});
@@ -284,6 +285,7 @@ try{
       assert.ok(Math.abs(await pos()-520)<2);
       await button('新しいタブ').click();
       await input.fill('yuki');
+      await page.locator('.covo-destination-picker nav').getByText('Y',{exact:true}).waitFor();
       await input.press('Enter');
       await input.waitFor({state:'hidden'});
       await settle();
