@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {join} from 'node:path';
+import {betaAdmin,betaAction,authorization,confirmBeta,version,installer} from '../../chat-lab/windows-beta.mjs';
+const yes={booleanValue:true};
+const root={owner:yes,active:yes,manageGrants:yes,registrationSigner:yes};
+assert(betaAdmin(root));
+for(const k of Object.keys(root))assert(!betaAdmin({...root,[k]:undefined}));
+const records=new Map();
+const signals={fetch:(url,opts)=>authorization({transaction:fn=>fn({get:k=>records.get(k),put:(k,v)=>records.set(k,v),delete:k=>records.delete(k)})},new Request(url,opts))};
+const nonce=crypto.getRandomValues(new Uint8Array(32));
+const challenge=Buffer.from(await crypto.subtle.digest('SHA-256',nonce)).toString('hex');
+const approve=()=>betaAction({action:'approve',version,challenge},signals);
+const redeem=(body=nonce,headers={})=>confirmBeta(new Request('https://example.org/windows/beta/confirm',{method:'POST',headers:{'Content-Length':'32',...headers},body}),signals);
+assert.equal((await redeem()).status,403);
+assert.equal((await approve()).status,204);
+assert.equal((await redeem(nonce,{Origin:'https://example.org'})).status,403);
+assert.equal((await redeem(new Uint8Array(32))).status,403);
+assert.equal((await redeem()).status,204);
+assert.equal((await redeem()).status,403);
+await approve();
+records.get('windows-beta').until=Date.now();
+assert.equal((await redeem()).status,403);
+await assert.rejects(betaAction({action:'approve',version:'0.0.1',challenge},signals));
+if(process.argv[2]){
+ const path=process.argv[2];
+ const store={get:()=>readFile(join(path,'beta/key.bin'))};
+ const packed=await readFile(join(path,'beta/CovoSetup.exe.enc'));
+ if(!process.argv.includes('--live'))globalThis.fetch=async()=>new Response(packed);
+ assert.deepEqual(Buffer.from(await installer(store)),await readFile(join(path,'CovoSetup.exe')));
+ packed[33]^=1;
+ globalThis.fetch=async()=>new Response(packed);
+ await assert.rejects(installer(store));
+}
+console.log('Beta checks passed',version);

@@ -17,6 +17,7 @@ try{
       window.render=(currentUserId)=>root.render(<TitleBar state={{currentUserId,users:{me:{id:'me'}},servers:[],friends:[],dmThreads:[],activeNav:'dm',dmSubView:'friends',appSettings:{}}} dispatch={()=>{}}/>);
       window.render('');
     `},bundle:true,write:false,define:{'process.env.NODE_ENV':'"production"'},plugins:[{name:'fixture',setup(b){
+      b.onLoad({filter:/auth-bridge\.ts$/},()=>({contents:"export const auth={currentUser:{uid:'me',getIdTokenResult:async()=>({token:'fixture',claims:{covoReviewer:window.reviewer===true},signInProvider:'google.com'})}}"}));
       b.onLoad({filter:/WindowsDownload\.tsx$/},async a=>({loader:'tsx',contents:(await readFile(a.path,'utf8')).replace(/publishedWindowsVersion: string = '[^']*'/,"publishedWindowsVersion: string = '"+(published?'0.1.0':'')+"'")}));
     }}]});
     const page=await browser.newPage();
@@ -56,6 +57,30 @@ try{
       assert.equal(await button.count(),0);
     }
     assert.ok(requests.every(h=>h==='local.test'));
+    await page.evaluate(()=>window.render(''));
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    const actions=[];
+    await page.route('**/direct',async r=>{
+      const data=r.request().postDataJSON();
+      actions.push(data.action);
+      if(data.action==='approve')return r.fulfill({status:204});
+      if(data.action==='download')return r.fulfill({contentType:'application/octet-stream',body:'sample'});
+      await r.fulfill({json:{version:'0.1.5'}});
+    });
+    await page.evaluate(()=>{window.reviewer=true;history.replaceState({},'','/?approveBeta='+'a'.repeat(64));window.render('me')});
+    const approve=page.getByText('番号が一致したのでインストールを許可');
+    await approve.waitFor();
+    assert.deepEqual(actions,['status']);
+    await approve.click();
+    await page.getByText(/許可しました/).waitFor();
+    await page.keyboard.press('Escape');
+    const blue=page.getByRole('button',{name:'Windows ベータ版をダウンロード'});
+    if(published)assert.ok((await blue.boundingBox()).x<(await button.boundingBox()).x);
+    await blue.click();
+    const download=page.waitForEvent('download');
+    await page.getByText('ベータ版を入手').click();
+    assert.equal((await download).suggestedFilename(),'CovoSetup-beta-0.1.5.exe');
+    assert.deepEqual(actions,['status','approve','download']);
     await page.close();
   }
   console.log('Release gate, login, logout, Escape, public URL and widths passed');

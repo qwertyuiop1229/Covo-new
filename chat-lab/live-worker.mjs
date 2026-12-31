@@ -1,3 +1,4 @@
+import {betaAdmin,authorization,confirmBeta,betaAction} from './windows-beta.mjs';
 import {linkCard} from './link-card.mjs';
 import {requiresRecentControl} from '../full-app/control-access.mjs';
 import {retireDevice} from './retire-linked.mjs';
@@ -405,6 +406,7 @@ export class DirectSignals{
  }
  async fetch(req){
   if(req.method==='POST'){
+   if(req.url.startsWith('https://signals.internal/beta/'))return authorization(this.state.storage,req);
    const targets=new Map();
    const data=await req.json(),{bind,packet}=data;
    // Only the reader's desktop endpoints need this cursor when not watching
@@ -667,6 +669,7 @@ export class DirectSignals{
 export default {
  scheduled(_event,env,ctx){ctx.waitUntil(pruneDiagnostics(env.DIRECT))},
  async fetch(req,env,ctx){
+  if(new URL(req.url).pathname==='/windows/beta/confirm')return confirmBeta(req,env.SIGNALS.get(env.SIGNALS.idFromName('covo-next-chat-v1')));
   if(req.headers.get('Origin')!==origin)return reject();
   const path=new URL(req.url).pathname;
   if(path==="/release"&&req.method==="GET"&&/^[a-f0-9]{64}$/.test(env.PRIVATE_CHAT_REV??""))
@@ -740,6 +743,13 @@ export default {
     return await task?Response.json({ok:true},{headers}):reject(503);
    }
    if(p.op==='control'&&!fileHeader){
+    if(p.cmd==='windowsBeta'){
+     await reviewerIdentity(token,'rights',undefined,async(uid,at,fields)=>{
+      if(!betaAdmin(fields))throw Error('access');
+      await authorize(env.DIRECT,uid,at,fields,{cmd:'rights'});
+     },false);
+     return await betaAction(p,signals,env.CHANNEL_MEDIA,headers);
+    }
     if(p.cmd==='console'){
      const {flags}=await reviewerIdentity(token,'rights',undefined,(uid,at,fields)=>authorize(env.DIRECT,uid,at,fields,{cmd:'rights'}),false);
      if(!flags.canOpenConsole)return reject();

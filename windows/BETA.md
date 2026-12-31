@@ -1,0 +1,18 @@
+# Windows 版の配布
+
+Web の受信ボックス左に、ベータ版、一般版の順に入手ボタンを表示する。未ログインでは両方を非表示にする。
+
+## 管理者ベータ版
+
+1. Windows のバージョンを上げ、windows/checks/build-candidate.ps1 に -Beta と -ClientFile を指定する。署名鍵、OAuth 設定、出力先はリポジトリの外に置く。
+2. node windows/checks/seal-beta.mjs <候補フォルダー> で署名と内容を検証し、暗号化する。バージョンごとに新しい鍵を使う。同じ番号の再利用は禁止。
+3. chat-lab/windows-beta.mjs の version と digest を更新する。digest は元の CovoSetup.exe の SHA-256。node windows/checks/beta.mjs <候補フォルダー> と node windows/checks/download.mjs を実行する。
+4. 既存の CHANNEL_MEDIA KV に windows-beta:<バージョン> というキーで beta/key.bin をバイナリ保存する。鍵や生のセットアップ一式をコミット、添付、ログ出力しない。
+5. GitHub タグ windows-beta-v<バージョン> に beta/CovoSetup.exe.enc だけを --prerelease --latest=false で公開する。beta.mjs の試験に --live を加えて復号後の一致を確認し、一般更新先に変更がないことを確認する。
+6. 通常の Web 公開前テストと公開を実施。Google でログインした有効な運営所有者が青い矢印で入手する。セットアップ画面と同じ照合番号がブラウザーに表示されたら許可し、2分以内にセットアップを続行する。新しい許可は直前の許可を置き換える。承認は一度限り。許可後の権限変更は発行済みの2分間の許可には反映されない。
+
+運営所有者、権限管理、登録署名のすべてが必要。入手時と許可時に再判定する。公開ソースからの独自ビルドや正規取得者によるファイルの再配布まで制御する機能はない。ベータの更新は青いボタンから手動で行う。
+
+## 一般版
+
+-Beta を外して別の新しいバージョンをビルドする。公開タグ windows-v<バージョン> に署名済みの windows.release、app.gz、Covo.exe、CovoSetup.exe を公開して latest とする。windows/checks/package.ps1 -Candidate <候補フォルダー> -Public で照合後、src/components/WindowsDownload.tsx の publishedWindowsVersion にバージョンを設定して Web を更新する。GitHub の一般版ファイルはログインなしでも取得できる。

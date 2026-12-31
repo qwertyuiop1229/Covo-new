@@ -116,3 +116,7 @@
 .covo-here{font-size:11px}
 .covo-destination-picker footer input[type=checkbox]{appearance:none;width:28px;height:16px;border:0;background:radial-gradient(circle at 8px 50%,white 5px,transparent 6px) var(--dc-text-muted);border-radius:10px;cursor:pointer}
 .covo-destination-picker footer input[type=checkbox]:checked{background:radial-gradient(circle at 20px 50%,white 5px,transparent 6px) #5467c8}
+
+.covo-win-info .covo-beta-action{width:100%;margin:20px 0 12px;padding:12px;border-radius:10px;background:#205cce;color:white;font-weight:650;cursor:pointer}
+.covo-win-info .covo-beta-action:hover{background:#194cad}
+.covo-win-info .covo-beta-action:disabled{opacity:.7;cursor:progress}
