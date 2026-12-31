@@ -200,8 +200,10 @@ namespace Covo {
             choices[2]="手動で更新";
             for(int i=0;i<choices.Length;i++)menu.Items[i].Text=choices[i];
         }
+        public bool UpToDate;
         public int Startup {get{return selected;}}
         public void Page(string caption,string message,string button,Action callback,int choice=-1,string back="キャンセル"){
+            UpToDate=false;
             frames.Stop();time.Reset();toggle.Visible=false;amount.Visible=false;
             purge.Visible=false;working=false;title.Text=caption;detail.Text=message;amount.Text="";
             startup.Visible=choice>=0;SelectMode(choice);detail.Visible=true;
@@ -247,7 +249,7 @@ namespace Covo {
             g.SmoothingMode=SmoothingMode.AntiAlias;
             g.InterpolationMode=InterpolationMode.HighQualityBicubic;
             if(working&&!details)mark.Draw(g,(float)(Removing?100-shown:shown),Motion);
-            else mark.Still(g,Removing&&!working,Farewell,Panel);
+            else mark.Still(g,Removing&&!working,Farewell,UpToDate&&!working,Panel);
             if(working&&details){
                 using(var rail=new SolidBrush(Color.FromArgb(54,59,80)))g.FillRectangle(rail,60,263,400,6);
                 if(shown>0)using(var fill=new LinearGradientBrush(new Rectangle(60,263,400,6),Color.FromArgb(127,112,255),Color.FromArgb(79,212,237),0f))

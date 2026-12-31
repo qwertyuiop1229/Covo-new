@@ -85,6 +85,13 @@ namespace Covo {
             Console.WriteLine("Simulated low space, termination before/after atomic switch and resume passed");
             Check(Active()!=old&&!File.Exists(Pending)&&Installed(Pointer).Number.ToString()=="0.1.1","apply");
             Check(!Stage(true,feed,log),"unchanged");
+            Check(!Stage(true,(n,l)=>null,log)&&!File.Exists(Pending),"empty feed");
+            using(ui=new Window()){
+                NoUpdate();Capture("no-update");
+                Check(ui.UpToDate,"up-to-date face");
+                ((System.Windows.Forms.Button)ui.AcceptButton).PerformClick();
+                Check(!ui.Visible,"close no update");
+            }
             try{Install(0,log);throw new Exception("downgrade");}catch(InvalidDataException){}
             using(ui=new Window()){UpdatePage();Capture("update");ui.CaptureMenu(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"update-menu.png"));}
             using(ui=new Window()){

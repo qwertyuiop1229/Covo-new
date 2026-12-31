@@ -67,7 +67,19 @@ namespace Covo {
             return pkg;
         }
         static byte[] Download(string name,int limit){
-            var request=(HttpWebRequest)WebRequest.Create(Releases+name);
+            try{return ReadRemote(Releases+name,limit);}
+            catch(WebException ex){
+                using(var response=ex.Response as HttpWebResponse){
+                    if(name!="latest/download/windows.release"||response==null||response.StatusCode!=HttpStatusCode.NotFound)throw;
+                }
+                // Only a confirmed empty public release list means there is no feed yet.
+                var releases=ReadRemote("https://api.github.com/repos/qwertyuiop1229/Covo-new/releases?per_page=1",65536);
+                if(Encoding.UTF8.GetString(releases).Trim()=="[]")return null;
+                throw;
+            }
+        }
+        static byte[] ReadRemote(string url,int limit){
+            var request=(HttpWebRequest)WebRequest.Create(url);
             request.Timeout=20000;request.ReadWriteTimeout=20000;
             request.UserAgent="Covo-Windows/"+Build.Version;
             request.MaximumAutomaticRedirections=5;
@@ -97,7 +109,12 @@ namespace Covo {
                 try{
                     var current=Installed(Pointer);
                     progress("更新を確認中",10);
-                    var next=new Package(fetch("latest/download/windows.release",4096));
+                    var metadata=fetch("latest/download/windows.release",4096);
+                    if(metadata==null){
+                        Exclusive(()=>{if(File.Exists(Pointer))Atomic(Stamp,new byte[0]);});
+                        return false;
+                    }
+                    var next=new Package(metadata);
                     if(Rejected(next))throw new InvalidDataException();
                     if(next.Number<current.Number||next.Number==current.Number&&next.Hash!=current.Hash)throw new InvalidDataException();
                     if(next.Number==current.Number&&manual&&!Running()&&(!File.Exists(Payload(current.Hash))||Digest(File.ReadAllBytes(Payload(current.Hash)))!=current.Hash)){
@@ -199,9 +216,13 @@ namespace Covo {
                     PresentReady();
                 }else{
                     Active();
-                    ui.Page("最新のバージョンです","Windows 版 "+Installed(Pointer).Number,"閉じる",()=>ui.Close(),-1,null);
+                    NoUpdate();
                 }
             }catch(Exception){CheckFailed(standalone);}
+        }
+        static void NoUpdate(){
+            ui.Page("利用できる更新はありません","Covo for Windows  "+Installed(Pointer).Number+"\n現在のバージョンをそのままお使いいただけます。","閉じる",()=>ui.Close(),-1,null);
+            ui.UpToDate=true;
         }
         static void CheckFailed(bool standalone){
             if(standalone)ui.Page("更新を確認できませんでした","通信状況を確認して、もう一度お試しください。","もう一度確認",()=>CheckNow(standalone),-1,"戻る");

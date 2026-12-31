@@ -34,13 +34,13 @@ namespace Covo {
                 grains[i]=new Grain{x=x,y=y,dx=random.Next(-60,61),dy=random.Next(12,42),size=random.Next(12,32)*.1f};
             }
         }
-        public void Still(Graphics g,bool question,bool sad,Color ink){
+        public void Still(Graphics g,bool question,bool sad,bool current,Color ink){
             var state=g.Save();
             g.TranslateTransform(260,86);
             if(question&&!sad)g.RotateTransform(-9);
             g.ScaleTransform(.30f,.30f);
             g.TranslateTransform(-192,-164);
-            if(!question&&!sad)g.DrawImage(original,0,0,384,328);
+            if(!question&&!sad&&!current)g.DrawImage(original,0,0,384,328);
             else{
                 // Keep the original contours and replace just the face and emphasis strokes.
                 var clip=g.Save();
@@ -52,7 +52,15 @@ namespace Covo {
                 g.FillEllipse(Brushes.White,126,86,182,149);
                 using(var pen=new Pen(ink,13){StartCap=LineCap.Round,EndCap=LineCap.Round})
                 using(var dark=new SolidBrush(ink)){
-                    if(sad){
+                    if(current){
+                        g.FillEllipse(dark,158,125,22,32);
+                        g.DrawArc(pen,234,130,46,32,200,140);
+                        g.DrawArc(pen,181,151,73,52,26,128);
+                        using(var mint=new SolidBrush(Color.FromArgb(106,231,190)))
+                            g.FillEllipse(mint,292,3,88,88);
+                        pen.Width=11;
+                        g.DrawLines(pen,new[]{new Point(316,47),new Point(331,62),new Point(357,33)});
+                    }else if(sad){
                         g.DrawLine(pen,154,139,188,123);
                         g.DrawLine(pen,245,123,279,139);
                         g.DrawArc(pen,178,181,76,49,203,134);
