@@ -6,7 +6,7 @@ Web の受信ボックス左に、ベータ版、一般版の順に入手ボタ�
 
 1. Windows のバージョンを上げ、windows/checks/build-candidate.ps1 に -Beta と -ClientFile を指定する。署名鍵、OAuth 設定、出力先はリポジトリの外に置く。
 2. node windows/checks/seal-beta.mjs <候補フォルダー> で署名と内容を検証し、暗号化する。バージョンごとに新しい鍵を使う。同じ番号の再利用は禁止。
-3. chat-lab/windows-beta.mjs の version と digest を更新する。digest は元の CovoSetup.exe の SHA-256。node windows/checks/beta.mjs <候補フォルダー> と node windows/checks/download.mjs を実行する。
+3. chat-lab/windows-beta.mjs の version と digest を更新する。digest は元の CovoSetup.exe の SHA-256。node windows/checks/beta.mjs <候補フォルダー> と node windows/checks/download.mjs を実行する。chat-lab から node checks/windows-beta-check.mjs <候補フォルダーの絶対パス> で権限と同時承認も検証する。
 4. 既存の CHANNEL_MEDIA KV に windows-beta:<バージョン> というキーで beta/key.bin をバイナリ保存する。鍵や生のセットアップ一式をコミット、添付、ログ出力しない。
 5. GitHub タグ windows-beta-v<バージョン> に beta/CovoSetup.exe.enc だけを --prerelease --latest=false で公開する。beta.mjs の試験に --live を加えて復号後の一致を確認し、一般更新先に変更がないことを確認する。
 6. 通常の Web 公開前テストと公開を実施。Google でログインした有効な運営所有者が青い矢印で入手する。セットアップ画面と同じ照合番号がブラウザーに表示されたら許可し、2分以内にセットアップを続行する。新しい許可は直前の許可を置き換える。承認は一度限り。許可後の権限変更は発行済みの2分間の許可には反映されない。
