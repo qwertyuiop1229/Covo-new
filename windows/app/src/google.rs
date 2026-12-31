@@ -205,6 +205,16 @@ pub async fn desktop_google(window: WebviewWindow, cancel: bool) -> Result<Strin
 mod tests {
     use super::*;
     #[test]
+    #[ignore = "requires an explicit interactive run and a Google account"]
+    fn browser_oauth() {
+        assert_eq!(std::env::var("COVO_INTERACTIVE_GOOGLE").as_deref(), Ok("1"));
+        let token = login().expect("Google authorization failed");
+        assert!(!token.is_empty(), "No Google ID token returned");
+        // Do not log the ID token or persist a session in this standalone probe.
+        drop(token);
+        println!("\nCOVO_GOOGLE_OAUTH_OK");
+    }
+    #[test]
     fn state_and_host() {
         let check = |q: &str| {
             callback(

@@ -1,6 +1,6 @@
 # Windows 版の回帰試験
 
-Windows 10 22H2 x64 と Windows 11 x64 で個別に実行し、OS の完全なビルド番号、WebView2 の版、対象コミットと試験結果を記録する。未実施の試験は合格に含めない。
+初版は Windows 11 x64 で実行し、OS の完全なビルド番号、WebView2 の版、対象コミットと試験結果を記録する。未実施の試験は合格に含めない。Windows 10 22H2 x64 の試験は初版の公開条件から除き、紹介画面とリリースノートに「動作未検証」と明記する。
 
 ## 開発機での準備
 
@@ -76,6 +76,12 @@ firebase emulators:exec --config admission/firebase.json --project demo-covo-40b
 $desktopJson はリポジトリ外のデスクトップ用設定 JSON のパス。最初のコマンドは種類とプロジェクトだけを検査する。次のコマンドは Windows PowerShell 5.1 で実行し、本体、隔離インストール試験、署名、配布候補の分離と照合まで行う。設定値はコマンド引数や出力に記載しない。
 
 模擬試験と設定の有無の検査だけでは、実際の Google ログインは確認できない。公開前に対象プロジェクトと Windows の組み合わせで、ログイン、再認証、別アカウントの拒否、連携、取り消し、復帰を確認する。確認中に表示された認証コードやブラウザーの戻り先 URL は記録しない。
+
+### 本人操作をまとめて確認する場合
+
+設定済みの本体をビルド後、`./windows/checks/pack-platform.ps1 -ClientFile $desktopJson` でこの PC 専用のキットを生成する。展開先で `./verify-platform.ps1 -InteractiveGoogle -InteractiveBanner` を実行する。Google の選択画面を既定ブラウザーで開き、認証後にアプリ側の処理で ID トークンを受け取って破棄する。トークンや個人情報は結果ファイルに書き込まない。続いて Windows のテスト通知をクリックする。Google での許可を取り消した場合も通知試験を続ける。
+
+`googleOAuth` は Google からの応答までを記録する。Firebase ログインと会話の表示はインストール版で確認するため、`googleLogin` とは別に扱う。設定入りキットは配布しない。
 
 ## 配布候補と公開後の照合
 

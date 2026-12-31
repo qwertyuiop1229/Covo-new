@@ -1,11 +1,27 @@
+param([string]$ClientFile)
 $ErrorActionPreference='Stop'
+$priorId=$env:COVO_GOOGLE_DESKTOP_ID
+$priorSecret=$env:COVO_GOOGLE_DESKTOP_SECRET
+if($ClientFile){
+    & "$PSScriptRoot/build-candidate.ps1" -ClientFile $ClientFile -ValidateOnly | Out-Null
+    $client=([IO.File]::ReadAllText((Resolve-Path -LiteralPath $ClientFile).Path)|ConvertFrom-Json).installed
+}
 $tools=Join-Path $env:LOCALAPPDATA 'Covo-dev-tools'
 $env:CARGO_TARGET_DIR=Join-Path $tools 'windows54-target'
 $lab=Join-Path $tools 'windows54-setup/lab'
 $dest=Join-Path $tools ('windows54-platform-'+[Guid]::NewGuid().ToString('N'))
 Push-Location (Join-Path $PSScriptRoot '../app')
 try{
-    $rows=& cargo test --locked --release --no-run --message-format=json
+    try{
+        if($ClientFile){
+            $env:COVO_GOOGLE_DESKTOP_ID=$client.client_id
+            $env:COVO_GOOGLE_DESKTOP_SECRET=$client.client_secret
+        }
+        $rows=& cargo test --locked --release --no-run --message-format=json
+    }finally{
+        $env:COVO_GOOGLE_DESKTOP_ID=$priorId
+        $env:COVO_GOOGLE_DESKTOP_SECRET=$priorSecret
+    }
     if($LASTEXITCODE){throw 'Test compilation failed'}
     $checks=@($rows|ForEach-Object{$_|ConvertFrom-Json}|Where-Object {$_.executable -and $_.profile.test -and $_.target.name -eq 'covo-desktop'})
     if($checks.Count -ne 1){throw 'Missing native test program'}

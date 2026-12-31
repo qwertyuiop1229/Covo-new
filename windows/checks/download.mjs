@@ -41,6 +41,8 @@ try{
         await button.click();
         const modal=page.getByRole('dialog');
         await modal.waitFor();
+        await modal.getByText('Windows 11 x64　v0.1.0').waitFor();
+        await modal.getByText('Windows 10 22H2 x64 は動作未検証です。').waitFor();
         assert.ok(await modal.evaluate(d=>d.scrollWidth<=d.clientWidth));
         assert.equal(await modal.locator('a').getAttribute('href'),'https://github.com/qwertyuiop1229/Covo-new/releases/download/windows-v0.1.0/CovoSetup.exe');
         await modal.locator('img').evaluate(i=>i.decode());

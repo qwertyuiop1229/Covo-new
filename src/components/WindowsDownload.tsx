@@ -28,7 +28,8 @@ export function WindowsDownload({onOpen}:{onOpen:()=>void}){
         </div>
         <div className="covo-win-info">
           <h2>Covo for Windows</h2>
-          <small>Windows 10 22H2・11 ／ x64　v{version}</small>
+          <small>Windows 11 x64　v{version}</small>
+          <small>Windows 10 22H2 x64 は動作未検証です。</small>
           <p><PanelsTopLeft size={20}/>会話を最大9つのタブで切り替え。トレイからすぐに戻れます。</p>
           <p><Bell size={20}/>通知をクリックして会話へ。既読や削除に合わせて通知も消えます。</p>
           <a href={`https://github.com/qwertyuiop1229/Covo-new/releases/download/windows-v${version}/CovoSetup.exe`}
