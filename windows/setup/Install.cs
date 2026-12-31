@@ -227,7 +227,7 @@ namespace Covo {
             }
             Directory.Delete(path);
         }
-        static void RemoveProfile(){
+        static void RemoveProfile(Action<string,int> report=null){
             if(Running())throw new IOException("running");
             CheckOwnership();
             if(Read(Remove,"CovoOwner")!=Launcher||!FolderExists(ProfileHome))throw new IOException("registration");
@@ -239,6 +239,7 @@ namespace Covo {
                 using(var child=Process.Start(new ProcessStartInfo(Active(),"--remove-device"){UseShellExecute=false,WorkingDirectory=Root})){
                     if(!child.WaitForExit(180000)||child.ExitCode!=47)throw new IOException("registration");
                 }
+                if(report!=null)report("保存データを整理中",18);
                 MoveProfile(profile,retired);
             }else if(!FolderExists(retired))throw new IOException("registration");
             try{EraseFolder(retired);}catch(IOException){throw new IOException("profile");}
@@ -251,12 +252,13 @@ namespace Covo {
             }
             throw new IOException("profile");
         }
-        static void Uninstall(){Exclusive(UninstallFiles);}
-        static void UninstallFiles(){
+        static void Uninstall(Action<string,int> report=null){Exclusive(()=>UninstallFiles(report));}
+        static void UninstallFiles(Action<string,int> report){
             if(Running())throw new IOException("running");
             CheckOwnership();
             if(!Launcher.Equals(Read(Remove,"CovoOwner"),StringComparison.OrdinalIgnoreCase))throw new IOException("owner");
             if((File.GetAttributes(Root)&FileAttributes.ReparsePoint)!=0)throw new IOException();
+            if(report!=null)report("アプリを削除中",38);
             var versions=Path.Combine(Root,"versions");
             if(Directory.Exists(versions)){
                 EnsureFolder(versions);
@@ -268,6 +270,7 @@ namespace Covo {
                 }
                 EmptyFolder(versions);
             }
+            if(report!=null)report("ショートカットを削除中",65);
             if(Directory.Exists(Menu)){
                 EnsureFolder(Menu);
                 foreach(var name in Shortcuts)File.Delete(Path.Combine(Menu,name+".lnk"));
@@ -277,6 +280,7 @@ namespace Covo {
             if(auto==Quote(Launcher)||auto==Quote(Launcher)+" --tray")Write(Run,Name,null);
             foreach(string key in new[]{Protocol,AppId,Remove})
                 if(Read(key,"CovoOwner")==Launcher)Registry.CurrentUser.DeleteSubKeyTree(Scope+key,false);
+            if(report!=null)report("残りのファイルを整理中",88);
             foreach(var file in new[]{Stamp,Mode,Pending,Previous,Failed,Trial})File.Delete(file);
             File.Delete(Pointer);File.Delete(Path.Combine(Root,"Covo.png"));
             if(Launcher.Equals(Application.ExecutablePath,StringComparison.OrdinalIgnoreCase))
@@ -284,6 +288,7 @@ namespace Covo {
             else File.Delete(Launcher);
             File.Delete(Path.Combine(Root,"install.id"));
             EmptyFolder(Root);
+            if(report!=null)report("完了",100);
         }
     }
 }

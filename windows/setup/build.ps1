@@ -35,7 +35,7 @@ if($Lab){
  if($LASTEXITCODE){throw 'Test key'}
 }
 $common+="/resource:$anchors,trust"
-$files=@("$PSScriptRoot\Recovery.cs","$PSScriptRoot\Update.cs","$dir\Version.cs","$PSScriptRoot\Program.cs","$PSScriptRoot\Window.cs","$PSScriptRoot\Install.cs")
+$files=@("$PSScriptRoot\Recovery.cs","$PSScriptRoot\Update.cs","$dir\Version.cs","$PSScriptRoot\Program.cs","$PSScriptRoot\Window.cs","$PSScriptRoot\MarkMotion.cs","$PSScriptRoot\Install.cs")
 if($Lab){
  $common+=@('/define:LAB','/target:exe')
  if($FilesOnly){$common+='/define:FILES_ONLY'}

@@ -146,13 +146,23 @@ namespace Covo {
             }
             using(ui=new Window()){
                 Configure();Capture("start");
-                ui.Progress("インストール中",65);Capture("progress");
+                ui.Progress("インストール中",1);
+                ui.Sample(45,false);Capture("progress");ui.CheckSwitch();
+                ui.Sample(65,true);Capture("gauge");
+                using(var motion=new MarkMotion())
+                using(var bitmap=new Bitmap(520,432))
+                using(var g=Graphics.FromImage(bitmap)){
+                    var watch=Stopwatch.StartNew();
+                    for(int i=0;i<300;i++)motion.Draw(g,i%101,true);
+                    Console.WriteLine("300 animation frames in "+watch.ElapsedMilliseconds+" ms");
+                }
             }
             using(ui=new Window()){
                 RemovePage();Check(!ui.Purge,"purge must be opt-in");Capture("uninstall");
                 var box=(CheckBox)ui.Controls[0];
                 Check(box.Visible&&box.Enabled&&box.Bounds.Bottom<ui.ClientSize.Height,"removal checkbox");
                 box.Checked=true;Check(ui.Purge,"removal opt-in");
+                ui.Progress("削除中",1);ui.Sample(70,false);Capture("disperse");ui.CheckSwitch();
                 ui.Farewell=true;
                 ui.Page("アンインストールしました","端末のログイン情報と暗号鍵は保持されています。","閉じる",()=>ui.Close(),-1,null);
                 Capture("farewell");
@@ -208,7 +218,10 @@ namespace Covo {
                 try{Install(0,log);throw new Exception("foreign folder");}
                 catch(IOException e){Check(e.Message=="occupied"&&File.ReadAllText(other)=="keep","preserve foreign files");}
                 File.Delete(other);
-                Install(2,log);Uninstall();
+                Install(2,log);
+                int last=0;
+                Uninstall((caption,value)=>{Check(value>last&&value<=100,"removal progress");last=value;});
+                Check(last==100,"removal completed");
                 Check(!Directory.Exists(Root),"reinstall");
                 Console.WriteLine("Install, interrupt, overwrite, repair, registrations, all startup modes, remove and reinstall passed");
             }finally{

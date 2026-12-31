@@ -43,6 +43,7 @@ namespace Covo {
             try{
                 ui.Progress("準備中",2);
                 await Task.Run(()=>Install(mode,ui.Progress));
+                await ui.FinishMotion();
                 ui.Page("インストールが完了しました","Covo で会話を始めましょう。","Covo を開く",()=>{
                     try{Start(Launcher,"");ui.Close();}
                     catch(Exception e){ui.Page("起動できませんでした",Reason(e),"閉じる",()=>ui.Close(),-1,null);}
@@ -52,11 +53,13 @@ namespace Covo {
         static async void RemoveClicked(){
             try{
                 bool purge=ui.Purge;
-                ui.Progress(purge?"Covo で端末の解除を確認してください":"アンインストール中",0);
+                ui.Removing=true;
+                ui.Progress(purge?"Covo で端末解除を確認中":"アンインストール中",0);
                 await System.Threading.Tasks.Task.Run(()=>{
-                    if(purge)RemoveProfile();
-                    Uninstall();
+                    if(purge)RemoveProfile(ui.Progress);
+                    Uninstall(ui.Progress);
                 });
+                await ui.FinishMotion();
                 ui.Farewell=true;
                 ui.Page("アンインストールしました",purge?"Windows 版の端末登録と保存データを削除しました。":"端末のログイン情報と暗号鍵は保持されています。","閉じる",()=>ui.Close(),-1,null);
             }catch(Exception e){ui.Page("削除を完了できません",Reason(e),"もう一度試す",RemoveClicked);}
