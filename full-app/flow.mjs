@@ -752,6 +752,16 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   await close(mail);
   await open(mail,'dev');
   await send(mail,g,'元の端末は利用可能');
+  await click(phone,'この端末を追加する');
+  await phone.getByText('端末を追加しています',{exact:true}).waitFor();
+  await click(reviewer,'戻る');
+  await reviewer.locator('details.admission-tools').waitFor();
+  await click(reviewer,'端末の申請を確認');
+  await reviewer.getByText('端末を追加しますか？',{exact:true}).waitFor();
+  assert.equal(await reviewer.locator('output').innerText(),await phone.locator('output').innerText());
+  await click(reviewer,'許可する');
+  await phone.locator('.covo-app-shell').first().waitFor();
+  console.log('reused a retired registration as addition');
   console.log('current name, remote rename, per-device logout, login without re-enrollment, device removal, and primary unaffected passed');
   return;
  }

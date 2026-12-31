@@ -5,7 +5,7 @@ import {auth} from '../admission/auth-bridge';
 import {cleanDeviceName,deviceLabel,sameDeviceName} from '../admission/device-name';
 import type {Entry} from '../admission/approval';
 
-type Directory=Entry&{retired?:string[];extras?:Record<string,Entry>};
+type Directory=Entry&{retired?:string[];swap?:Entry;extras?:Record<string,Entry>};
 type DeviceRow={id:string;name:string;created:number;current:boolean;primary:boolean};
 
 export function labelDeviceRows(rows:DeviceRow[]){
@@ -45,7 +45,10 @@ export async function saveDeviceName(user:User,id:string,draft:string){
   const linked=(await tx.get(second)).data() as Directory|undefined;
   const all=entries(primary,linked);
   if(auth.currentUser!==user||!all.some(row=>row.keys.deviceId===id))throw Error('changed');
-  if(all.some(row=>row.keys.deviceId!==id&&sameDeviceName(deviceLabel(row),name)))throw Error('duplicate');
+  const pending=linked?.status==='approved'?linked.swap:linked;
+  const reserved=pending?.status==='pending'&&Date.now()-pending.created.toMillis()<600000
+   ?[...all,pending]:all;
+  if(reserved.some(row=>row.keys.deviceId!==id&&sameDeviceName(deviceLabel(row),name)))throw Error('duplicate');
   if(primary?.keys.deviceId===id)tx.update(first,{deviceName:name});
   else if(linked?.keys.deviceId===id)tx.update(second,{deviceName:name});
   else{

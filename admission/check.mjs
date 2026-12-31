@@ -806,6 +806,30 @@ walkthrough: try{
     });
     return state;
    }
+   await phone.getByText(/ユーザー設定.*端末の操作を開く.*端末の申請を確認/).waitFor();
+   const clock=phone.getByRole('timer');
+   const remaining=await clock.innerText();
+   assert.match(remaining,/有効期限まで (10:00|9:\d\d)/);
+   await phone.waitForFunction(first=>document.querySelector('[role=timer]')?.textContent!==first,remaining);
+   await mine.bringToFront();
+   if(swap)await mine.reload();
+   const prompt=mine.locator('dialog[data-device-approval][open]');
+   await prompt.waitFor();
+   assert.equal(await prompt.locator('output').innerText(),code);
+   await prompt.getByRole('timer').waitFor();
+   if(swap){
+    await mine.evaluate(()=>{
+     const real=Date.now;
+     Date.now=()=>real()+601000;
+     try{document.dispatchEvent(new Event('visibilitychange'))}finally{Date.now=real}
+    });
+    assert.equal(await prompt.locator('output').count(),0);
+    assert.equal(await prompt.getByRole('button',{name:'許可する'}).count(),0);
+    await prompt.getByText(/申請の有効期限が切れました/).waitFor();
+   }
+   await prompt.getByRole('button',{name:'戻る',exact:true}).click();
+   await phone.bringToFront();
+   console.log('auto device approval and countdown passed',swap?'replacement':'addition');
    const original=await pending();
    assert.equal(original[0],'pending');
    await click(phone,'戻る');await see(phone,'端末の承認を待っています');
