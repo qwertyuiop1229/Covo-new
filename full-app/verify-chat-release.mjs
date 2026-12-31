@@ -32,9 +32,21 @@ if(args.includes("--local")){
  console.log("Hosting UI revisions match the local Worker build");
  process.exit(0);
 }
-const response=await fetch(worker+"/release",{headers:{Origin:origin},cache:"no-store",signal:AbortSignal.timeout(12000)});
-assert.equal(response.status,200,"Chat release endpoint");
-assert.deepEqual(await response.json(),{chat:expected,ui},"The Worker is serving a different chat or UI build");
+// A newly deployed Worker may briefly return the previous release at the edge.
+const waits=args.includes("--after-deploy")?[2000,4000,8000,16000,30000]:[];
+for(let attempt=0;;attempt++){
+ const response=await fetch(worker+"/release",{headers:{Origin:origin},cache:"no-store",signal:AbortSignal.timeout(12000)});
+ assert.equal(response.status,200,"Chat release endpoint");
+ const current=await response.json();
+ if(attempt<waits.length && [current?.chat,current?.ui].every(hash=>typeof hash==="string"&&/^[a-f0-9]{64}$/.test(hash)) &&
+    (current.chat!==expected||current.ui!==ui)){
+  console.log("Waiting for Worker release propagation",waits[attempt],"ms");
+  await new Promise(resolve=>setTimeout(resolve,waits[attempt]));
+  continue;
+ }
+ assert.deepEqual(current,{chat:expected,ui},"The Worker is serving a different chat or UI build");
+ break;
+}
 for(const request of [{op:'linkCard',url:'https://example.invalid/'},{op:'app'},{op:'app',ui:true},{op:'control',cmd:'console'},{op:'channel',cmd:'history'},{op:'guild',cmd:'roleSave'},{op:'profileNote',data:{peer:'release-check'}},{op:'profileNote',data:{peer:'release-check',body:'release-check',revision:0}}]){
  const unsigned=await fetch(worker+"/direct",{method:"POST",headers:{Origin:origin},body:JSON.stringify(request),signal:AbortSignal.timeout(12000)});
  assert.equal(unsigned.status,403,"The protected bundle requires an authorized session");

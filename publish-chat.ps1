@@ -27,7 +27,7 @@ try {
     & ./node_modules/.bin/wrangler.cmd @options
     if ($LASTEXITCODE) { throw 'Chat Worker deployment failed' }
     if ($Publish) {
-        node ../full-app/verify-chat-release.mjs
+        node ../full-app/verify-chat-release.mjs --after-deploy
         if ($LASTEXITCODE) { throw 'Protected chat build verification failed' }
     }
 } finally { Pop-Location }
