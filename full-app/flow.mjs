@@ -3279,8 +3279,12 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await mail.locator('.covo-push-offer').waitFor({state:'detached'});
  if(process.env.COVO_DESKTOP_CHECK==='1'){
   const button=name=>mail.getByRole('button',{name,exact:true});
+  await mail.evaluate(()=>document.addEventListener('click',event=>{
+   if(event.target?.protocol==='covo:'){event.preventDefault();window.pairLaunched=true}
+  },true));
   await button('連携用の番号を発行').click();
   const href=await mail.getByRole('link',{name:'Windows 版を開く'}).getAttribute('href');
+  assert.ok(await mail.evaluate(()=>window.pairLaunched));
   assert.match(href,/^covo:\/\/pair\/[a-f0-9-]{36}$/);
   await mail.evaluate(token=>{
    sessionStorage.setItem('test-pair',token);

@@ -92,7 +92,7 @@ export function useUnread(uid:string,handle:string,active?:string){
       ...(channels as Summary['channels']).map(item=>({...item,marker:item.unreadSeq??item.unread}))];
      const arrivals=previous?totals.flatMap(item=>{
       const increase=item.marker-(previous?.get(item.room)??0);
-      return increase>0&&pending.has(item.room)?[{room:item.room,server:item.server,title:item.title,count:item.server?undefined:increase}]:[];
+      return increase>0&&pending.has(item.room)?[{room:item.room,seq:item.unreadSeq,server:item.server,title:item.title,count:item.server?undefined:increase}]:[];
      }):[];
      previous=new Map(totals.map(item=>[item.room,item.marker]));
      pending.clear();

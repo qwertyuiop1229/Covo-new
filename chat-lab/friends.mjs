@@ -1306,6 +1306,10 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   const c=stream=new AbortController();
   const deliver=desktop&&desktopDelivery({uid,host,current:activeRoom,remember:ledger.remember,known:ledger.known,covered:ledger.covered,
    live:()=>live()&&stream===c&&!accessDenied,
+   foreground:detail=>{
+    if(!document.hidden&&document.hasFocus()&&canNotify())
+     window.dispatchEvent(new CustomEvent('covo-foreground-preview',{detail:{account:uid,...detail}}));
+   },
    resolve:previewPost,
    acknowledge:token=>{try{if(socket?.readyState===1)socket.send('desktop-ok:'+token)}catch{}},
    report:detail=>window.dispatchEvent(new CustomEvent('covo-desktop-result',{detail}))
@@ -1380,7 +1384,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
         if(displayedDm.size>=256)displayedDm.delete(displayedDm.keys().next().value);
         displayedDm.set(event.room,event.dmArrival);
         const title=me?.rows.find(row=>row.room===event.room)?.name;
-        window.dispatchEvent(new CustomEvent('covo-foreground-message',{detail:{account:uid,arrivals:[{room:event.room,title}]}}));
+        window.dispatchEvent(new CustomEvent('covo-foreground-message',{detail:{account:uid,arrivals:[{room:event.room,title,seq:event.dmArrival}]}}));
        }
        if(socket?.readyState===WebSocket.OPEN){
         const ack=[event.room,event.dmArrival];

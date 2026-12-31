@@ -73,7 +73,7 @@ export function BrowserLink({uid}:Props){
   window.addEventListener('covo-link-status',refresh);
   return ()=>window.removeEventListener('covo-link-status',refresh);
  },[uid]);
- if(!publishedWindowsVersion||!windows())return null;
+ if(!windows())return null;
  async function change(op:string){
   setBusy(true);setNote('');
   try{
@@ -85,6 +85,12 @@ export function BrowserLink({uid}:Props){
    pairedEndpoints.set(uid,result.paired);
    window.dispatchEvent(new Event('covo-link-status'));
    setToken(result.token||'');
+   if(op==='desktopOffer'&&/^[a-f0-9-]{36}$/.test(result.token??'')){
+    const link=document.createElement('a');
+    link.href='covo://pair/'+result.token;
+    document.body.append(link);
+    try{link.click()}finally{link.remove()}
+   }
    if(op==='desktopStatus'&&!result.paired)setNote('連携が未完了です。番号をもう一度発行できます。');
   }catch{setNote('通知の登録と接続を確認してやり直してください。')}
   finally{setBusy(false)}
@@ -101,6 +107,8 @@ export function BrowserLink({uid}:Props){
 }
 
 export function LinkedBrowsers({uid}:Props){
+ const openBrowser=(window as Window & {__COVO_DESKTOP__?:{pairBrowser?:()=>Promise<boolean>}}).__COVO_DESKTOP__?.pairBrowser;
+ const [openFailed,setOpenFailed]=useState(false);
  const [links,setLinks]=useState<Link[]>([]);
  const [error,setError]=useState(false);
  const [busy,setBusy]=useState(false);
@@ -121,7 +129,12 @@ export function LinkedBrowsers({uid}:Props){
  },[uid]);
  return <div className="grid gap-2 text-sm">
   <strong>ブラウザーとの通知連携</strong>
-  <p className="text-xs text-[var(--dc-text-secondary)]">追加するには、この PC の Web 版で「設定」→「通知」から番号を発行してください。</p>
+  <p className="text-xs text-[var(--dc-text-secondary)]">同じ PC の Web 版でも通知を受け取る場合に、通知の重複を防げます。Windows 版だけなら設定は不要です。</p>
+  {openBrowser&&<button className="covo-secondary" type="button" onClick={async()=>{
+    try{setOpenFailed(!await openBrowser())}catch{setOpenFailed(true)}
+  }}>ブラウザーの通知設定を開く</button>}
+  {(!openBrowser||openFailed)&&<p>Web 版の「ユーザー設定」→「通知」を開いてください。</p>}
+  <p className="text-xs">同じアカウントで「連携用の番号を発行」を押し、両方の番号が一致したら Windows 版で許可してください。</p>
   {error&&<button type="button" className="covo-secondary" onClick={()=>void load()}>連携情報を再取得</button>}
   {links.map(link=><div className="flex flex-wrap gap-2 items-center justify-between" key={link.id}>
    <span>{new Date(link.at).toLocaleString('ja-JP')} に連携</span>

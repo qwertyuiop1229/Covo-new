@@ -3,8 +3,8 @@ import {Bell,Copy,History,MessageCircle,Minus,Trash2,X} from 'lucide-react';
 import type {CovoAction,CovoState} from '../state/covoReducer';
 
 type Entry={id:string;text:string;at:number};
-type Notice=Entry&{kind:'system'|'message';detail?:string;open?:()=>void};
-type Arrival={room:string;server?:string;title?:string;count?:number};
+type Notice=Entry&{kind:'system'|'message';detail?:string;previewKey?:string;caption?:string;open?:()=>void};
+type Arrival={room:string;seq?:number;server?:string;title?:string;count?:number};
 const key=(uid:string)=>'covo-system-notices/'+uid;
 const recent=20;
 const lifetime=7000;
@@ -68,9 +68,16 @@ function Card({notice,close,expand,count=1,meter=false,ghost=false}:{notice:Noti
 export function AppNotifications({state,dispatch,account,systemMessages,clearSystemMessages}:{state?:CovoState;dispatch?:(action:CovoAction)=>void;account?:string;systemMessages?:string[];clearSystemMessages?:()=>void}){
  const [items,setItems]=useState<Notice[]>([]);
  const [announcement,announce]=useState('');
+ const previews=useRef(new Map<string,{text:string;at:number}>());
 
  const uid=state?.currentUserId??account??'';
  const reduceMotion=state?.appSettings.reduceMotion??false;
+ useEffect(()=>{
+  const pending=previews.current;
+  const clear=()=>pending.clear();
+  document.addEventListener('visibilitychange',clear);
+  return ()=>{clear();document.removeEventListener('visibilitychange',clear)};
+ },[uid]);
 
  const remove=useCallback((ids:string[])=>setItems(rows=>rows.filter(row=>!ids.includes(row.id))),[]);
  const add=useCallback((notices:Omit<Notice,'id'|'at'>[])=>{
@@ -96,6 +103,17 @@ export function AppNotifications({state,dispatch,account,systemMessages,clearSys
  },[state?.toastMessage,state?.toastQueue,systemMessages,clearSystemMessages,add,dispatch]);
  useEffect(()=>{
   if(!state||!dispatch)return;
+  const preview=(event:Event)=>{
+   const {account,room,seq,text,sender}=(event as CustomEvent).detail;
+   if(account!==uid||document.hidden||!document.hasFocus()||!Number.isSafeInteger(seq)||typeof text!=='string')return;
+   const key=JSON.stringify([uid,room,seq]);
+   const chars=Array.from((room.startsWith('dm/')||!sender?'':sender+' · ')+text.replace(/\s+/g,' ').trim());
+   const detail=chars.slice(0,90).join('')+(chars.length>90?'…':'');
+   const pending=previews.current;
+   pending.set(key,{text:detail,at:Date.now()});
+   if(pending.size>20)pending.delete(pending.keys().next().value!);
+   setItems(rows=>rows.map(row=>row.previewKey===key?{...row,text:row.caption||row.text,detail}:row));
+  };
   const receive=(event:Event)=>{
    const {account,arrivals}=(event as CustomEvent<{account:string;arrivals:Arrival[]}>).detail;
    if(account!==uid||document.hidden||!document.hasFocus())return;
@@ -107,14 +125,22 @@ export function AppNotifications({state,dispatch,account,systemMessages,clearSys
     const channel=server?.channels.find(item=>item.id===arrival.room);
     const person=thread&&state.users[thread.userId];
     if(state.activeNav==='dm'&&typeof state.dmSubView==='object'&&state.dmSubView.threadId===arrival.room||state.activeNav==='server'&&state.activeChannelId===arrival.room)return [];
-    return [{kind:'message',text:arrival.server?'サーバーの新着メッセージ':'ダイレクトメッセージ',
-     detail:[server?.name??person?.displayName??arrival.title,channel?'#'+channel.name:undefined,arrival.count?arrival.count+'件の新着':undefined].filter(Boolean).join(' · '),
+    const previewKey=JSON.stringify([uid,arrival.room,arrival.seq]);
+    const cached=previews.current.get(previewKey);
+    const location=[server?.name??person?.displayName??arrival.title,channel?'#'+channel.name:undefined,arrival.count?arrival.count+'件の新着':undefined].filter(Boolean).join(' · ');
+    const body=cached&&Date.now()-cached.at<lifetime?cached.text:undefined;
+    return [{kind:'message',previewKey,caption:location,text:body&&location?location:(arrival.server?'サーバーの新着メッセージ':'ダイレクトメッセージ'),
+     detail:body||location,
      open:()=>dispatch(arrival.server?{type:'SELECT_CHANNEL',serverId:arrival.server,channelId:arrival.room}:{type:'SELECT_HOME',subView:{threadId:arrival.room}})}];
    });
    if(notices.length)add(notices);
   };
   window.addEventListener('covo-foreground-message',receive);
-  return ()=>window.removeEventListener('covo-foreground-message',receive);
+  window.addEventListener('covo-foreground-preview',preview);
+  return ()=>{
+   window.removeEventListener('covo-foreground-message',receive);
+   window.removeEventListener('covo-foreground-preview',preview);
+  };
  },[state,uid,add,dispatch]);
  return <>
   <div className="covo-notice-announcement" role="status" aria-atomic="true">{announcement}</div>

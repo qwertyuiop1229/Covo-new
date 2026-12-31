@@ -245,6 +245,12 @@ export function useCovoSession(){
  const inbox=useSyncExternalStore(mentions.subscribe,mentions.current);
  useLayoutEffect(()=>{
   const url=new URL(location.href);
+  if(url.searchParams.get('pairWindows')==='1'&&!('__COVO_DESKTOP__' in window)){
+   url.searchParams.delete('pairWindows');
+   history.replaceState(history.state,'',url);
+   raw({type:'SET_MODAL',modal:{type:'settings',tab:'notifications'}});
+   return;
+  }
   const code=extractInviteCode(url.searchParams.get('invite')??'');
   if(!code)return;
   url.searchParams.delete('invite');

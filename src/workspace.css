@@ -695,3 +695,13 @@ select.covo-notice-preview:focus-visible,button.covo-settings-switch:focus-visib
   .covo-settings-switch[aria-checked=true] rect {fill:Highlight;}
   .covo-settings-switch[aria-checked=true] circle {fill:HighlightText;}
 }
+
+/* Keep the placeholder and first line aligned on touch tablets. */
+@supports (-webkit-touch-callout:none) {
+  @media (min-width:768px) and (max-width:1440px) and (any-pointer:coarse) {
+    .covo-thread-surface .covo-composer .covo-message-input {
+      font-size:16px;line-height:24px;padding-block:8px;box-sizing:border-box;
+      min-height:40px;-webkit-text-size-adjust:100%;
+    }
+  }
+}

@@ -83,6 +83,21 @@ for(const engine of [chromium,webkit]){
    await system.getByText('再表示').waitFor();
    await page.emulateMedia({reducedMotion:'reduce'});
    assert.equal(await system.locator('article').first().evaluate(el=>getComputedStyle(el).animationName),'none');
+   for(const first of [false,true]){
+    await page.evaluate(first=>{
+     const room=first?'chn/1':'dm/1',seq=4,account='test';
+     const send=(name,detail)=>window.dispatchEvent(new CustomEvent('covo-foreground-'+name,{detail:{account,...detail}}));
+     const arrival=()=>send('message',{arrivals:[{room,title:'会話',seq}]});
+     if(!first)arrival();
+     send('preview',{room,seq,text:'長い本文'.repeat(35)});
+     if(first)arrival();
+    },first);
+    await message.getByText(/^長い本文.*…$/).waitFor();
+    assert.ok(!await page.evaluate(()=>JSON.stringify(localStorage).includes('長い本文')));
+    await message.getByRole('button',{name:'通知を閉じる'}).click();
+    await page.clock.fastForward(400);
+    await message.waitFor({state:'hidden'});
+   }
    console.log(engine.name(),width,'positions, motion, order, overflow and destination verified');
    await page.close();
   }
