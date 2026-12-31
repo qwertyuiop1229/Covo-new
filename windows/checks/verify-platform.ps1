@@ -47,7 +47,7 @@ try{
         $prior=$env:COVO_INTERACTIVE_GOOGLE
         try{
             $env:COVO_INTERACTIVE_GOOGLE='1'
-            $result=& "$PSScriptRoot\CovoChecks.exe" --exact google::tests::browser_oauth --ignored --nocapture
+            $result=& "$PSScriptRoot\CovoChecks.exe" --exact google::tests::browser_oauth --ignored --nocapture | Out-String -Stream
             if($LASTEXITCODE -ne 0 -or $result -notcontains 'COVO_GOOGLE_OAUTH_OK'){throw 'Google authorization did not complete'}
             $report.googleOAuth='passed'
         }catch{Write-Warning 'Google OAuth check failed or was cancelled'}finally{$env:COVO_INTERACTIVE_GOOGLE=$prior}

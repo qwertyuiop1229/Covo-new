@@ -236,8 +236,8 @@ fn protocol_xml(xml: &str, tag: &str) -> String {
         return xml.to_owned();
     }
     xml.replacen(
-        "<toast>",
-        &format!(r#"<toast activationType="protocol" launch="covo://notice/{tag}">"#),
+        "<toast",
+        &format!(r#"<toast activationType="protocol" launch="covo://notice/{tag}""#),
         1,
     )
 }
@@ -246,6 +246,11 @@ fn protocol_uses_only_opaque_tags() {
     let source = "<toast></toast>";
     assert!(protocol_xml(source, "1234567890abcdef").contains("covo://notice/1234567890abcdef"));
     assert_eq!(protocol_xml(source, "bad"), source);
+    let long = protocol_xml(r#"<toast duration="long"></toast>"#, "CovoTest12345678");
+    assert_eq!(
+        long,
+        r#"<toast activationType="protocol" launch="covo://notice/CovoTest12345678" duration="long"></toast>"#
+    );
 }
 const APP_ID: &str = "dev.covo.windows";
 fn submit(
@@ -324,6 +329,7 @@ mod tests {
             r#"<toast duration="long"><visual><binding template="ToastGeneric"><text>Covo 通知テスト</text><text>起動確認用のテスト通知です。</text></binding></visual><audio silent="true"/></toast>"#,
             tag,
         );
+        assert!(xml.contains(r#"launch="covo://notice/CovoTest12345678""#));
         let silent = std::env::var_os("COVO_TEST_URI_ONLY").is_some();
         assert_eq!(submit(&app, tag, &xml, silent, None)?, "submitted");
         let mut seen = false;
