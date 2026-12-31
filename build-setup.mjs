@@ -69,7 +69,12 @@ if(complete){
  }
  files['manifest.webmanifest']=JSON.stringify({id:'/',name:'Covo',short_name:'Covo',lang:'ja',theme_color:'#19293b',background_color:'#19293b',display:'standalone',scope:'/',start_url:'/#talk',icons});
  files['apple-touch-icon.png']=await readFile('admission/icons/apple-touch-icon.png');
- files['next-push.js']='// '+revision+'\n'+await readFile('full-app/pwa-worker.js','utf8');
+ const desktopAssets={};
+ for(const name of [...publicModules,'start.js','admission.css','login.css','account.css','shell.css','welcome.css']){
+  const key='/'+name+(publicModules.includes(name)?'':suffix);
+  desktopAssets[key]=createHash('sha256').update(await readFile('site/'+name)).digest('hex');
+ }
+ files['next-push.js']='// '+revision+'\nconst desktopAssets='+JSON.stringify(desktopAssets)+';\n'+await readFile('full-app/pwa-worker.js','utf8');
  for(const [file,data] of Object.entries(files)){
   if(process.argv.includes('--check'))assert.deepEqual(await readFile('site/'+file),Buffer.from(data));
   else await writeFile('site/'+file,data);

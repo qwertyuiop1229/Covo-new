@@ -29,14 +29,16 @@ async function call(user:User,data:object) {
   requireCurrent(user);
   return result;
 }
+const workerPath='/next-push.js'+('__COVO_DESKTOP__' in window?'?windows=1':'');
 function isActive(reg?:ServiceWorkerRegistration) {
-  return reg?.active?.scriptURL===location.origin+'/next-push.js';
+  const url=reg?.active?.scriptURL;
+  return url===location.origin+workerPath||url===location.origin+'/next-push.js';
 }
 async function registration() {
   const current=await navigator.serviceWorker.getRegistration('/');
   if(current&&isActive(current))return current;
   if(current?.active)throw Error('Different service worker');
-  await navigator.serviceWorker.register('/next-push.js',{scope:'/'});
+  await navigator.serviceWorker.register(workerPath,{scope:'/'});
   let timer:number|undefined;
   try{
     const reg=await Promise.race([navigator.serviceWorker.ready,new Promise<never>((_,reject)=>{

@@ -212,18 +212,12 @@ const ToggleSwitch: React.FC<{
     aria-checked={checked}
     aria-label={ariaLabel}
     onClick={() => onChange(!checked)}
-    className="relative h-6 w-10 shrink-0 cursor-pointer rounded-full ring-1 ring-inset ring-[var(--dc-border-strong)] transition-colors after:absolute after:-inset-2.5 after:content-[''] motion-reduce:transition-none"
-    style={{
-      backgroundColor: checked ? 'var(--dc-brand)' : 'var(--dc-bg-input)',
-    }}
+    className="covo-settings-switch relative shrink-0 cursor-pointer after:absolute after:-inset-2.5 after:content-['']"
   >
-    <span aria-hidden="true"
-      className="pointer-events-none absolute left-1 top-1 size-4 rounded-full shadow-sm transition-[transform,background-color] duration-150 motion-reduce:transition-none"
-      style={{
-        transform: checked ? 'translateX(16px)' : undefined,
-        backgroundColor: checked ? '#fff' : 'var(--dc-text-muted)',
-      }}
-    />
+    <svg aria-hidden="true" width="40" height="24" viewBox="0 0 40 24">
+      <rect width="40" height="24" rx="12"/>
+      <circle cx="12" cy="12" r="8"/>
+    </svg>
   </button>
 );
 
@@ -261,7 +255,7 @@ function WindowsNoticeSettings({uid}:{uid:string}){
     <SettingsSwitchRow label="操作中も別の会話を通知" description="オフの場合、Covo の操作中はアプリ内だけでお知らせします。" checked={prefs.notifyOther} onChange={notifyOther=>update({notifyOther})}/>
     <SettingsSwitchRow label="通知を新しいタブで開く" description="すでに開いている会話はそのタブに移動します。オフの場合、未表示の会話は現在のタブで開きます。" checked={prefs.newTab} onChange={newTab=>update({newTab})}/>
     <label className="grid gap-2 text-sm">通知に表示する内容
-      <select className="covo-input w-full" value={prefs.preview} onChange={e=>update({preview:e.target.value})}>
+      <select className="covo-notice-preview w-full" value={prefs.preview} onChange={e=>update({preview:e.target.value})}>
         <option value="detail">詳細（送信者・会話名・本文）</option>
         <option value="sender">送信者のみ（送信者・会話名）</option>
         <option value="hidden">非表示（新着のお知らせのみ）</option>

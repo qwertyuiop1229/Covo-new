@@ -12,11 +12,12 @@ html:is([data-covo-starting],[data-covo-workspace-starting]) [data-covo-splash]{
  background:var(--bg); isolation:isolate;overflow:hidden;pointer-events:auto;
 }
 [data-covo-splash]::before{content:"";position:absolute;inset:-22%;z-index:-1;background:radial-gradient(ellipse at 25% 20%,var(--glow),transparent 58%),radial-gradient(ellipse at 85% 85%,color-mix(in srgb,var(--glow) 72%,transparent),transparent 55%),var(--bg)}
-[data-covo-splash] span{width:clamp(90px,14vw,124px);aspect-ratio:384/328}
+[data-covo-splash] span{display:block;width:90px;height:76.875px}
+@media(min-width:768px){[data-covo-splash] span{width:124px;height:105.917px}}
 [data-covo-splash] .covo-water{
  display:block;width:100%;height:100%;overflow:hidden;background:#ffffff40;
- -webkit-mask:url(/covo-splash-mark.png) center/contain no-repeat;
- mask:url(/covo-splash-mark.png) center/contain no-repeat;
+ -webkit-mask:url(/covo-splash-mark.png) center/100% 100% no-repeat;
+ mask:url(/covo-splash-mark.png) center/100% 100% no-repeat;
 }
 [data-covo-splash] .covo-level{display:block;position:relative;height:100%;transform:translateY(calc(var(--remaining,105%) - 5%))}
 [data-covo-splash] svg{position:absolute;inset:0;width:200%;height:114%;fill:white}

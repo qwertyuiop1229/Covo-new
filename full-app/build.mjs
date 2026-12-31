@@ -37,7 +37,7 @@ export function options(next,admitted=false,release=false){
     b.onLoad({filter:/^export-ui-disabled$/,namespace:'release-stub'},()=>({contents:'export const LegacyChannelExport=()=>null'}));
     b.onLoad({filter:/^export-data-disabled$/,namespace:'release-stub'},()=>({contents:"export const exportLegacyChannel=()=>{throw Error('unsupported')}"}));
     b.onLoad({filter:/ReleaseUpdate\.tsx$/},a=>({loader:'tsx',contents:read(a.path)
-      .replace(/import \{ registerSW \}[^]*?from '\.\.\/buildMode';/,"const registerSW=o=>navigator.serviceWorker.register('/next-push.js',{scope:'/',updateViaCache:'none'}).then(r=>o.onRegisteredSW('/next-push.js',r)).catch(o.onRegisterError);")
+      .replace(/import \{ registerSW \}[^]*?from '\.\.\/buildMode';/,"const registerSW=o=>navigator.serviceWorker.register('/next-push.js'+('__COVO_DESKTOP__' in window?'?windows=1':''),{scope:'/',updateViaCache:'none'}).then(r=>o.onRegisteredSW('/next-push.js',r)).catch(o.onRegisterError);")
       .replace("DEMO_ONLY || !import.meta.env.PROD || ","").replace("() => recordDiagnostic('pwa', 'registration-failed')","() => {}")}));
    }
    if(admitted){

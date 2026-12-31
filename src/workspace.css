@@ -28,6 +28,8 @@
 @media (min-width:48rem) {
   .settings-shade > .covo-settings-dialog {
     inset:0; margin:auto; width:min(1220px,94vw); height:min(90dvh,1050px);
+    /* The centered dialog already clears the home indicator. */
+    padding-bottom:max(0px,calc(var(--covo-safe-bottom,0px) - 5dvh));
     border:1px solid var(--dc-border-subtle); border-radius:15px; overflow:hidden;
     box-shadow:0 22px 90px #0005;
   }
@@ -664,3 +666,32 @@ dialog.covo-studio{position:fixed;inset:0;margin:0;width:100vw;height:100dvh;max
 }
 
 [data-resumed] > .covo-thread-surface > .covo-view, [data-covo-tab-preview] * {animation:none!important;transition:none!important}
+
+button.covo-settings-switch { width:40px;height:24px;padding:0;border:0;background:transparent;box-shadow:none; }
+.covo-settings-switch svg { display:block;pointer-events:none; }
+.covo-settings-switch rect { fill:color-mix(in srgb,var(--dc-text-secondary) 28%,var(--dc-bg-input)); }
+.covo-settings-switch circle { fill:var(--dc-text-secondary); }
+.covo-settings-switch[aria-checked=true] rect { fill:var(--dc-brand); }
+.covo-settings-switch[aria-checked=true] circle { transform:translateX(16px);fill:white; }
+select.covo-notice-preview {
+  min-width:0;min-height:44px;max-width:100%;padding:8px 14px;
+  box-shadow:0 1px 2px #0000000a,inset 0 1px 0 #ffffff0a;
+  transition:border-color 140ms ease,background-color 140ms ease;
+  background-color:var(--dc-bg-input);color:var(--dc-text-primary);
+  border:1px solid color-mix(in srgb,var(--dc-text-secondary) 44%,var(--dc-bg-input));
+  border-radius:11px;cursor:pointer;color-scheme:dark;
+}
+[data-theme=light] select.covo-notice-preview { background-color:#fafbfc;border-color:#cbd0d8;color-scheme:light; }
+select.covo-notice-preview::picker-icon { content:""; width:7px;height:7px;border:solid currentColor;border-width:0 1.6px 1.6px 0;transform:translateY(-2px) rotate(45deg);margin-inline:auto 4px; }
+select.covo-notice-preview:hover { border-color:var(--dc-text-secondary); }
+select.covo-notice-preview:focus-visible,button.covo-settings-switch:focus-visible { outline:2px solid var(--dc-brand);outline-offset:2px; }
+@media (prefers-reduced-motion:no-preference) {
+  [data-reduce-motion=false] .covo-settings-switch :is(rect,circle) {transition:fill 140ms ease,transform 140ms ease;}
+}
+@media (forced-colors:active) {
+  .covo-settings-switch svg { forced-color-adjust:none; }
+  .covo-settings-switch rect {fill:ButtonText;}
+  .covo-settings-switch circle {fill:ButtonFace;}
+  .covo-settings-switch[aria-checked=true] rect {fill:Highlight;}
+  .covo-settings-switch[aria-checked=true] circle {fill:HighlightText;}
+}

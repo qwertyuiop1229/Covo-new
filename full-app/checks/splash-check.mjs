@@ -66,6 +66,9 @@ for(const engine of [chromium,webkit]){
     const opacity=Number(getComputedStyle(el).opacity);
     return opacity<1&&opacity>0;
    },null,{timeout:1500});
+   const finishing=await logo.boundingBox();
+   assert.equal(finishing?.width,box.width);
+   assert.equal(finishing?.height,box.height);
    await logo.waitFor({state:'hidden',timeout:2000});
    assert.equal(await page.evaluate(()=>document.getAnimations().filter(a=>a.playState==='running'&&a.effect?.target?.closest('[data-covo-splash]')).length),0);
    assert.ok(await page.locator('main').isVisible());

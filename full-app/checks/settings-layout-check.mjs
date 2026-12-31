@@ -7,8 +7,9 @@ const [{code},css]=await Promise.all([bundle(true),styles()]);
 for(const engine of (process.argv.includes('--webkit')?[webkit]:[chromium,webkit])){
  const browser=await engine.launch(engine===chromium?{ignoreDefaultArgs:["--hide-scrollbars"]}:{});
  try{
-  for(const width of [320,390,768,1280,2560]){
-   const page=await browser.newPage({viewport:{width,height:width===320?568:900}});
+  const desktop=process.argv.includes('--notices');
+  for(const width of (desktop?[1000,1250,1500,2000]:[320,390,768,1280,2560])){
+   const page=await browser.newPage({viewport:{width,height:width===320?568:900},deviceScaleFactor:desktop?width/1000:1});
    page.setDefaultTimeout(5000);
    const errors=[];page.on("pageerror",e=>errors.push(e.message));
    await page.route("**/*",route=>{
@@ -22,6 +23,7 @@ for(const engine of (process.argv.includes('--webkit')?[webkit]:[chromium,webkit
     if(pathname==="/covo-splash-mark.png")return route.fulfill({contentType:"image/png",body:readFileSync(new URL("../../public"+pathname,import.meta.url))});
     return route.abort();
    });
+   if(desktop)await page.addInitScript(()=>{window.__COVO_DESKTOP__={version:1,window:async()=>true,notify:async()=>{}}});
    await page.goto("https://covo.test/");
    if(width<768)await page.getByRole("button",{name:"自分",exact:true}).click();
    await page.getByRole("button",{name:"ユーザー設定",exact:true}).click();
@@ -33,6 +35,35 @@ for(const engine of (process.argv.includes('--webkit')?[webkit]:[chromium,webkit
     await body.getByRole("heading",{name:name==="アプリ情報"?"Covo":name,exact:true}).first().waitFor();
     const overflow=await body.evaluate(el=>el.scrollWidth-el.clientWidth);
     assert.ok(overflow<=1,engine.name()+" "+width+" "+name+" overflow="+overflow);
+   }
+   if(desktop){
+    await open('外観');
+    for(const theme of await body.locator('.covo-settings-themes button').all()){
+     await theme.click();
+     await open('通知');
+     const notices=body.getByRole('region',{name:'Windows 通知'});
+     const list=notices.getByRole('combobox');
+     assert.ok(await list.evaluate(el=>getComputedStyle(el).backgroundColor!=='rgba(0, 0, 0, 0)'&&parseFloat(getComputedStyle(el).borderTopWidth)*devicePixelRatio>=.99&&el.offsetHeight<=48));
+     for(const option of ['sender','hidden','detail'])await list.selectOption(option);
+     const toggle=notices.getByRole('switch').first();
+     await toggle.click();
+     assert.equal(await toggle.getAttribute('aria-checked'),'false');
+     if(engine===chromium)await notices.screenshot({path:'full-app/results/switch-'+width+'-'+await list.evaluate(el=>el.closest('[data-theme]')?.dataset.theme)+'.png',animations:'disabled'});
+     await toggle.press('Space');
+     assert.equal(await toggle.getAttribute('aria-checked'),'true');
+     await open('外観');
+    }
+    console.log(engine.name(),width,'four notification themes passed');
+    await page.close();continue;
+   }
+   if(width===1280){
+    await page.setViewportSize({width:1180,height:734});
+    await dialog.evaluate(el=>el.style.setProperty('--covo-safe-bottom','20px'));
+    await open('マイアカウント');
+    assert.equal(await dialog.evaluate(el=>getComputedStyle(el).paddingBottom),'0px');
+    assert.ok(await body.evaluate(el=>Math.abs(el.closest('[role=dialog]').getBoundingClientRect().bottom-el.getBoundingClientRect().bottom)<2));
+    await dialog.evaluate(el=>el.style.removeProperty('--covo-safe-bottom'));
+    await page.setViewportSize({width,height:900});
    }
    for(const tab of ["マイアカウント","プロフィール","セキュリティセンター","プライバシー・安全","アクセシビリティ","メッセージ","通知","キーボード操作","アプリ情報","診断情報","外観"])await open(tab);
    if(width===320||width===1280){
