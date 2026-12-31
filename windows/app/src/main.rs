@@ -56,6 +56,21 @@ fn desktop_window(window: WebviewWindow, action: String) -> Result<bool, String>
             window.app_handle().exit(0);
             return Ok(true);
         }
+        "pair-browser" => {
+            use windows::core::w;
+            use windows::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+            let result = unsafe {
+                ShellExecuteW(
+                    None,
+                    w!("open"),
+                    w!("https://covo-talk.web.app/?pairWindows=1#talk"),
+                    None,
+                    None,
+                    SW_SHOWNORMAL,
+                )
+            };
+            return Ok(result.0 as isize > 32);
+        }
         "check-update" => return update::open_check(true),
         "update" => return update::open(),
         "idle-update" => return Ok(update::idle(&window)),
