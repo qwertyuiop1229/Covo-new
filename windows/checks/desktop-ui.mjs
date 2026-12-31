@@ -65,7 +65,10 @@ try{
     assert.equal(await button('このタブを再読み込み').count(),Number(desktop));
     if(desktop){
       await page.evaluate(()=>{window.reloads=[];window.addEventListener('covo-tab-refresh',e=>window.reloads.push(e.detail.key))});
+      await page.emulateMedia({reducedMotion:'reduce'});
       await button('このタブを再読み込み').click();
+      assert.equal(await button('このタブを再読み込み').locator('svg').evaluate(el=>getComputedStyle(el).animationName),'none');
+      await page.emulateMedia({reducedMotion:'no-preference'});
       assert.deepEqual(await page.evaluate(()=>window.reloads),['home']);
       await page.getByRole('tab').first().click({button:'right'});
       await button('全体を再読み込み').waitFor();
@@ -225,7 +228,9 @@ try{
       await page.locator('output').getByText('dm',{exact:true}).waitFor();
       await page.keyboard.press('Control+Shift+Digit2');
       await page.locator('output').getByText('b',{exact:true}).waitFor();
-      await page.reload();
+      await tabs.nth(1).click({button:'right'});
+      page.once('dialog',d=>d.accept());
+      await Promise.all([page.waitForEvent('load'),button('全体を再読み込み').click()]);
       await page.addStyleTag({content:css});
       await page.evaluate(()=>{
         window.commands=[];
