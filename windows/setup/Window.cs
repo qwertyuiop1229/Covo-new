@@ -20,12 +20,62 @@ namespace Covo {
             int enable=1;
             DwmSetWindowAttribute(Handle,20,ref enable,4);
         }
+        sealed class ChoiceRenderer:ToolStripRenderer {
+            protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e){
+                e.Graphics.Clear(e.ToolStrip.BackColor);
+            }
+            protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e){
+                using(var pen=new Pen(Color.FromArgb(77,83,105)))
+                    e.Graphics.DrawRectangle(pen,0,0,e.ToolStrip.Width-1,e.ToolStrip.Height-1);
+            }
+            protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e){
+                var item=(ToolStripMenuItem)e.Item;
+                var shade=item.Selected?Color.FromArgb(71,78,120):item.Checked?Color.FromArgb(52,59,91):e.ToolStrip.BackColor;
+                using(var fill=new SolidBrush(shade))e.Graphics.FillRectangle(fill,0,0,item.Width,item.Height);
+                if(item.Checked){
+                    var g=e.Graphics;
+                    float scale=item.Height/36f,x=item.Width-23*scale,y=item.Height/2f;
+                    g.SmoothingMode=SmoothingMode.AntiAlias;
+                    using(var pen=new Pen(Color.FromArgb(177,198,255),2*scale))
+                        g.DrawLines(pen,new[]{new PointF(x-5*scale,y),new PointF(x-1*scale,y+4*scale),new PointF(x+6*scale,y-4*scale)});
+                }
+            }
+            protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e){
+                int pad=e.Item.Height*2/5;
+                TextRenderer.DrawText(e.Graphics,e.Text,e.TextFont,new Rectangle(pad,0,e.Item.Width-pad*4,e.Item.Height),
+                    Ink,TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis);
+            }
+        }
         readonly ContextMenuStrip menu=new ContextMenuStrip();
+        void LayoutMenu(){
+            int pad=WidthAt(4);
+            menu.Padding=new Padding(pad);
+            menu.MinimumSize=new Size(startup.Width,0);
+            foreach(ToolStripMenuItem item in menu.Items){
+                item.AutoSize=false;item.Margin=Padding.Empty;
+                item.Size=new Size(startup.Width-2*pad,WidthAt(36));
+            }
+            menu.PerformLayout();
+        }
+#if LAB
+        public void CaptureMenu(string file){
+            LayoutMenu();
+            menu.Size=menu.GetPreferredSize(Size.Empty);
+            using(var image=new Bitmap(menu.Width,menu.Height)){
+                menu.DrawToBitmap(image,new Rectangle(Point.Empty,menu.Size));
+                image.Save(file,System.Drawing.Imaging.ImageFormat.Png);
+                if(image.GetPixel(12,12).R>120)throw new Exception("Dropdown background");
+            }
+            ((ToolStripMenuItem)menu.Items[1]).PerformClick();
+            if(selected!=1||!((ToolStripMenuItem)menu.Items[1]).Checked)throw new Exception("Dropdown selection");
+        }
+#endif
         readonly Button startup=new Button();
         int selected;
         readonly string[] choices={"サインイン時に起動しない","サインイン時にトレイに常駐","サインイン時にウィンドウを開く"};
         void SelectMode(int i){
             selected=i;
+            for(int n=0;n<menu.Items.Count;n++)((ToolStripMenuItem)menu.Items[n]).Checked=n==i;
             startup.Text=i<0?"":choices[i];
         }
         readonly Button primary=new Button(), cancel=new Button();
@@ -95,16 +145,20 @@ namespace Covo {
             detail.ForeColor=Color.FromArgb(191,198,219); detail.SetBounds(24,216,472,52);
             amount.SetBounds(30,276,460,36);
 
-            menu.Font=normal;menu.ShowImageMargin=false;
+            menu.Font=normal;menu.ShowImageMargin=false;menu.ShowCheckMargin=false;
+            menu.BackColor=Color.FromArgb(36,39,54);menu.ForeColor=Ink;
+            menu.Renderer=new ChoiceRenderer();
             for(int i=0;i<choices.Length;i++){
                 int index=i;
                 menu.Items.Add(choices[i],null,(s,e)=>SelectMode(index));
             }
             startup.ForeColor=Ink;startup.BackColor=Color.FromArgb(44,47,64);
             startup.FlatStyle=FlatStyle.Flat;startup.FlatAppearance.BorderSize=0;
+            startup.FlatAppearance.MouseOverBackColor=Color.FromArgb(58,64,86);
+            startup.FlatAppearance.MouseDownBackColor=Color.FromArgb(66,73,105);
             startup.TextAlign=ContentAlignment.MiddleLeft;startup.Padding=new Padding(12,0,0,0);
             startup.SetBounds(60,281,400,41);startup.Cursor=Cursors.Hand;
-            startup.Click+=(s,e)=>{menu.MinimumSize=new Size(startup.Width,0);menu.Show(startup,0,startup.Height);};
+            startup.Click+=(s,e)=>{LayoutMenu();menu.Show(startup,0,startup.Height+WidthAt(3));};
             startup.Paint+=(s,e)=>{
                 int x=startup.Width-23,y=startup.Height/2;
                 using(var pen=new Pen(Ink,1.6f)){

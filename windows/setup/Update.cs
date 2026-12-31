@@ -188,10 +188,10 @@ namespace Covo {
             if(Running())ui.Page("更新の準備ができました","送信中の操作や未保存の入力を確認してください。\n後で更新する場合は、トレイから終了したときに適用します。","再起動して更新",RestartNow,-1,"後で");
             else ui.Page("更新しました","新しいバージョンを起動できます。","Covo を開く",RestartNow,-1,"閉じる");
         }
-        static async void CheckNow(){
+        static async void CheckNow(bool standalone){
             try{
                 var mode=ui.Startup;
-                if(mode>=0)Atomic(Mode,Encoding.ASCII.GetBytes(mode.ToString()));
+                if(!standalone&&mode>=0)Atomic(Mode,Encoding.ASCII.GetBytes(mode.ToString()));
                 ui.Progress("更新を確認中",1);
                 if(await Task.Run(()=>ReadyOffline())){PresentReady();return;}
                 bool ready=await Task.Run(()=>Stage(true,Download,ui.Progress));
@@ -201,11 +201,15 @@ namespace Covo {
                     Active();
                     ui.Page("最新のバージョンです","Windows 版 "+Installed(Pointer).Number,"閉じる",()=>ui.Close(),-1,null);
                 }
-            }catch(Exception){ui.Page("更新を確認できませんでした","通信状況または配布ファイルを確認してください。","戻る",UpdatePage);}
+            }catch(Exception){CheckFailed(standalone);}
+        }
+        static void CheckFailed(bool standalone){
+            if(standalone)ui.Page("更新を確認できませんでした","通信状況を確認して、もう一度お試しください。","もう一度確認",()=>CheckNow(standalone),-1,"戻る");
+            else ui.Page("更新を確認できませんでした","通信状況または配布ファイルを確認してください。","戻る",UpdatePage);
         }
         static void UpdatePage(){
             ui.UpdateChoices();
-            ui.Page("Covo の更新と修復","Windows 版の更新方法を選択してください。","保存して更新を確認",CheckNow,Policy());
+            ui.Page("Covo の更新と修復","Windows 版の更新方法を選択してください。","保存して更新を確認",()=>CheckNow(false),Policy());
         }
     }
 }

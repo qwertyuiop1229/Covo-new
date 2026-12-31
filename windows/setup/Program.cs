@@ -38,9 +38,26 @@ namespace Covo {
             if(e.Message=="occupied")return "他のアプリが同じ登録先を使用しています。設定は変更していません。";
             return "ファイルの使用状況と保存先のアクセス権を確認してください。";
         }
-        static async void InstallClicked(){
-            var mode=ui.Startup;
+        static void OfferExit(int mode){
+            ui.Page("Covo が起動しています","送信中の操作や未保存の添付ファイルを確認してください。\nトレイの Covo も終了して、インストールを続けますか？","閉じて続行",()=>InstallMode(mode,true));
+        }
+        static void InstallClicked(){InstallMode(ui.Startup,false);}
+        static async void InstallMode(int mode,bool approved){
             try{
+                if(Running()){
+                    if(!approved){OfferExit(mode);return;}
+                    ui.Progress("Covo の終了を待っています",0);
+                    await Task.Run(()=>{
+                        CheckOwnership();
+                        var installed=Active();
+                        if(Running())Start(installed,"--quit-for-setup");
+                        for(int i=0;i<100&&Running();i++)System.Threading.Thread.Sleep(100);
+                    });
+                    if(Running()){
+                        ui.Page("終了を確認できませんでした","以前のバージョンでは、トレイの Covo を右クリックし、\n「Covo を終了」を選んでください。","終了を再確認",()=>InstallMode(mode,false));
+                        return;
+                    }
+                }
                 ui.Progress("準備中",2);
                 await Task.Run(()=>Install(mode,ui.Progress));
                 await ui.FinishMotion();
@@ -48,7 +65,7 @@ namespace Covo {
                     try{Start(Launcher,"");ui.Close();}
                     catch(Exception e){ui.Page("起動できませんでした",Reason(e),"閉じる",()=>ui.Close(),-1,null);}
                 },-1,"閉じる");
-            }catch(Exception e){ui.Page("インストールを完了できません",Reason(e),"もう一度試す",Configure);}
+            }catch(Exception e){if(e.Message=="running"){OfferExit(mode);return;}ui.Page("インストールを完了できません",Reason(e),"もう一度試す",Configure);}
         }
         static async void RemoveClicked(){
             try{
@@ -98,9 +115,12 @@ namespace Covo {
                 if(args.Length==1&&args[0]=="--uninstall"){
                     ui=new Window();RemovePage();
                 }else if(args.Length==1&&args[0]=="--repair"){
-                    ui=new Window();UpdatePage();
-                    if(Environment.GetEnvironmentVariable("COVO_CHECK_NOW")=="1")
-                        ui.Shown+=(s,e)=>CheckNow();
+                    ui=new Window();
+                    if(Environment.GetEnvironmentVariable("COVO_CHECK_NOW")=="1"){
+                        ui.Text="Covo の更新";
+                        ui.Progress("更新を確認中",1);
+                        ui.Shown+=(s,e)=>CheckNow(true);
+                    }else UpdatePage();
                 }else if(args.Length==1&&args[0]=="--check"){
                     try{Stage(false,Download,(s,p)=>{});return 0;}catch{return 2;}
                 }else if(args.Length==1&&(args[0]=="--finish"||args[0]=="--idle")){

@@ -86,7 +86,12 @@ namespace Covo {
             Check(Active()!=old&&!File.Exists(Pending)&&Installed(Pointer).Number.ToString()=="0.1.1","apply");
             Check(!Stage(true,feed,log),"unchanged");
             try{Install(0,log);throw new Exception("downgrade");}catch(InvalidDataException){}
-            using(ui=new Window()){UpdatePage();Capture("update");}
+            using(ui=new Window()){UpdatePage();Capture("update");ui.CaptureMenu(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"update-menu.png"));}
+            using(ui=new Window()){
+                CheckFailed(true);Capture("check-failed");
+                ((System.Windows.Forms.Button)ui.CancelButton).PerformClick();
+                Check(!ui.Visible,"back exits standalone update check");
+            }
             TestRecovery(dir,log,feed,old);
             Console.WriteLine("signature, interruption, retry, cache, exit apply and downgrade passed");
         }
@@ -145,7 +150,7 @@ namespace Covo {
                 try{Arguments(new[]{"--link",bad});throw new Exception("invalid link");}catch(ArgumentException){}
             }
             using(ui=new Window()){
-                Configure();Capture("start");
+                Configure();Capture("start");ui.CaptureMenu(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"startup-menu.png"));
                 ui.Progress("インストール中",1);
                 ui.Sample(45,false);Capture("progress");ui.CheckSwitch();
                 ui.Sample(65,true);Capture("gauge");
@@ -157,6 +162,7 @@ namespace Covo {
                     Console.WriteLine("300 animation frames in "+watch.ElapsedMilliseconds+" ms");
                 }
             }
+            using(ui=new Window()){OfferExit(1);Capture("confirm-exit");}
             using(ui=new Window()){
                 RemovePage();Check(!ui.Purge,"purge must be opt-in");Capture("uninstall");
                 var box=(CheckBox)ui.Controls[0];

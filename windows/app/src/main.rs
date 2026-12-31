@@ -82,6 +82,12 @@ fn main() {
     let mut builder = tauri::Builder::default().manage(pairing::Pending::default());
     if !check {
         builder = builder.plugin(tauri_plugin_single_instance::init(move |app, args, _| {
+            if args.get(1).map(String::as_str) == Some("--quit-for-setup") {
+                if !verify_tray && !removing() && !google::busy() {
+                    app.exit(0);
+                }
+                return;
+            }
             if args.get(1).map(String::as_str) == Some("--restart-update") {
                 update::restart(app);
                 return;
@@ -126,6 +132,11 @@ fn main() {
             notification::desktop_history
         ])
         .setup(move |app| {
+            // The resident app may have exited between detection and the single-instance handoff.
+            if std::env::args().nth(1).as_deref() == Some("--quit-for-setup") {
+                app.handle().exit(0);
+                return Ok(());
+            }
             let handle = app.handle().clone();
             pairing::receive(&handle, std::env::args().nth(1).as_deref());
             let tray = !check && !removing() && resident::install(app).is_ok();
