@@ -81,6 +81,12 @@ try{
     await page.getByText('ベータ版を入手').click();
     assert.equal((await download).suggestedFilename(),'CovoSetup-beta-0.1.5.exe');
     assert.deepEqual(actions,['status','approve','download']);
+    await page.evaluate(()=>window.render(''));
+    await blue.waitFor({state:'detached'});
+    await page.evaluate(()=>{history.replaceState({},'','/?windowsBeta=1#talk');window.render('me')});
+    await page.getByText('ベータ版を入手').waitFor();
+    assert.equal(page.url(),'https://local.test/#talk');
+    assert.deepEqual(actions,['status','approve','download','status']);
     await page.close();
   }
   console.log('Release gate, login, logout, Escape, public URL and widths passed');

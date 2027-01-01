@@ -60,7 +60,8 @@ else await writeFile('site/covo-splash-mark.png',mark);
 
 if(complete){
  const publicModules=Object.keys(shell).filter(name=>/^app-[A-Z0-9]{8}\.js$/.test(name)).sort();
- const files={'release.json':JSON.stringify({version,revision,publicModules})};
+ const {version:windowsBeta}=await import('./chat-lab/windows-beta.mjs');
+ const files={'release.json':JSON.stringify({version,revision,publicModules,windowsBeta})};
  const icons=[];
  for(const size of ['192x192','512x512','maskable-512x512']){
   const file='pwa-'+size+'.png';

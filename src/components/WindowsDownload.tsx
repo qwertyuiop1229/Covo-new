@@ -45,6 +45,12 @@ function DownloadButton({uid,onOpen,version,beta=false}:Props&{version:string,be
     if(!beta)return;
     const url=new URL(location.href);
     const code=url.searchParams.get('approveBeta');
+    if(code===null&&url.searchParams.get('windowsBeta')==='1'){
+      url.searchParams.delete('windowsBeta');
+      history.replaceState(history.state,'',url);
+      dialog.current?.showModal();
+      return;
+    }
     if(!code||!/^[a-f0-9]{64}$/.test(code))return;
     url.searchParams.delete('approveBeta');
     history.replaceState(history.state,'',url);
@@ -59,7 +65,7 @@ function DownloadButton({uid,onOpen,version,beta=false}:Props&{version:string,be
       const result=await betaRequest(uid,challenge?'approve':'download',version,challenge);
       if(challenge){
         if(result.status!==204)throw Error();
-        setMessage('許可しました。2分以内にインストーラーで「承認を確認して続行」を押してください。');
+        setMessage('許可しました。インストーラーが自動で切り替わります。');
         setChallenge('');
       }else{
         const blob=await result.blob();
