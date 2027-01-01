@@ -19,7 +19,7 @@ export async function inspectStorage(db,{op,kind='all',cursor}={},flags={}){
   const [a,b,slot]=category===start[0]?start.slice(1):['','',-1];
   let page;
   if(category==='attachment'){
-   page=await query(`SELECT room a,post b,slot,MIN(expires)*1000 expiresAt,
+   page=await query(`SELECT room a,post b,slot,NULLIF(MIN(expires),${Number.MAX_SAFE_INTEGER})*1000 expiresAt,
     CASE WHEN MIN(bytes)>0 THEN sum(bytes) ELSE NULL END bytes
     FROM channel_parts WHERE (room,post,slot)>(?,?,?) AND expires>unixepoch()
     GROUP BY room,post,slot HAVING min(ready)=1 ORDER BY room,post,slot LIMIT ?`,[a,b,slot,limit]);
@@ -42,7 +42,7 @@ export async function inspectStorage(db,{op,kind='all',cursor}={},flags={}){
   const open=kind!=='attachment'&&!!flags.openStorage;
   const remove=!!flags.deleteStorage&&(kind!=='attachment'||!!flags.deleteMessages&&slot===0);
   return {id:Array.from(new Uint8Array(id,0,12),value=>value.toString(16).padStart(2,'0')).join(''),kind,
-   ...(open||remove?{actions:{reference:JSON.stringify([kind,a,b,version??expiresAt]),open,remove}}:{}),
+   ...(open||remove?{actions:{reference:JSON.stringify([kind,a,b,version??expiresAt??0]),open,remove}}:{}),
    bytes,
    expiresAt:expiresAt??null,storedAt:null,format:kind==='attachment'?'unknown':'image'};
  }));

@@ -36,7 +36,7 @@ export async function storageAction(db,actor,version,flags,data){
   if(op==='open'||!flags.deleteMessages)throw Error('access');
   if(!/^(dm\/multi|srv|chn)\//.test(key)||!uuid.test(sub)||!Number.isSafeInteger(expected))throw Error('invalid');
   const present='EXISTS(SELECT 1 FROM channel_parts WHERE room=? AND post=? AND slot=0 AND ready=1 AND expires=?)';
-  const check=[key,sub,expected/1000];
+  const check=[key,sub,expected===0?Number.MAX_SAFE_INTEGER:expected/1000];
   if(key.startsWith('dm/')){
    remove=()=>q(`INSERT INTO events(room,seq,raw_id,actor,epoch,kind,target,wire)
      SELECT r.id,h.head+1,?, ?,r.epoch,'remove',e.id,'' FROM rooms r JOIN room_head h ON h.room=r.id

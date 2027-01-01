@@ -68,6 +68,7 @@ await isolated(async(store,mf,restart)=>{
  const adminFlags={readStorage:true,deleteStorage:true,deleteMessages:true};
  const [entry]=(await inspectStorage(store.db,{op:'list',kind:'attachment'},adminFlags)).entries;
  assert.equal(entry.bytes,133);
+ assert.equal(entry.expiresAt,null);
  const deletes=await storageAction(store.db,'operator',null,adminFlags,{
   op:'delete',reference:entry.actions.reference,reason:'thumbnail test cleanup',requestId:crypto.randomUUID(),
  });
