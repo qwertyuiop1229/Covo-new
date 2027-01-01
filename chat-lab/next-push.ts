@@ -1,5 +1,7 @@
 import {buildPushPayload} from '@block65/webcrypto-web-push';
-type Batch = { queue:Map<string,number>; tokens:Set<string>; accepted:Set<string> };
+type Route={version:number;lead:string;dm:boolean;group:boolean;devices:{key:string;enabled:boolean;pause:boolean}[]};
+type Issue=(uid:string,device:string,socket:any,send?:(token?:string)=>void)=>string|false|undefined;
+type Batch = { queue:Map<string,number>; tokens:Set<string>; accepted:Set<string>; fallback:Map<string,()=>void> };
 type Row = { endpoint:string; uid:string; prefs:string; last:number; event:string };
 type Sql = { exec<T = Row>(sql:string,...args:(string|number)[]):{toArray():T[]} };
 const encoder = new TextEncoder();
@@ -74,7 +76,7 @@ export async function desktopDestination(db:any,session:{uid:string;device:strin
 
 // Desktop alerts cover each post, including bursts that Web Push coalesces.
 // Never forward plaintext, keys or another device's envelope.
-export async function desktopArrivals(db:any,sockets:Iterable<any>,room:string,seq:number,targets:string[],receipt?:(uid:string,device:string,socket:any)=>string|undefined){
+export async function desktopArrivals(db:any,sockets:Iterable<any>,room:string,seq:number,targets:string[],receipt?:Issue){
  const allowed=new Set(targets);
  const active=new Map<string,Map<string,any[]>>();
  for(const socket of sockets){
@@ -99,7 +101,13 @@ export async function desktopArrivals(db:any,sockets:Iterable<any>,room:string,s
    try{
     const a=socket.deserializeAttachment();
     if(socket.readyState!==1||!a?.desktop||cutoff==null||!(a.at>cutoff)||a.uid!==uid||a.device!==device||a.client!==client)continue;
-    socket.send(JSON.stringify({desktopArrival:{room,seq,server,id,epoch,actor,since,receipt:receipt?.(uid,device,socket)}}));
+    const send=(token?:string)=>{
+     const current=socket.deserializeAttachment();
+     if(socket.readyState===1&&current?.desktop&&current.uid===uid&&current.device===device&&current.client===client&&current.at===a.at)
+      socket.send(JSON.stringify({desktopArrival:{room,seq,server,id,epoch,actor,since,receipt:token}}));
+    };
+    const token=receipt?.(uid,device,socket,send);
+    if(token!==false)send(token);
    }catch{/* Socket closed while checking eligibility. */}
   }
  }
@@ -109,6 +117,7 @@ export class NextPush {
  constructor(private state:any,private db:any,private isForeground:(uid:string,device:string,room:string,seq:number)=>boolean=()=>false,private presenceAlarm:()=>number=()=>Infinity,private writeAlarm=(deadline:number)=>
   Number.isFinite(deadline)?state.storage.setAlarm(deadline):state.storage.deleteAlarm()){
   this.sql=state.storage.sql;
+  this.sql.exec('CREATE TABLE IF NOT EXISTS notification_routes(uid TEXT PRIMARY KEY,config TEXT NOT NULL)');
   this.sql.exec('CREATE TABLE IF NOT EXISTS reminders(room TEXT,id TEXT,start INTEGER,PRIMARY KEY(room,id))');
   this.sql.exec('CREATE INDEX IF NOT EXISTS due ON reminders(start)');
   this.sql.exec('CREATE TABLE IF NOT EXISTS subscribers(endpoint TEXT PRIMARY KEY,uid TEXT,device TEXT,prefs TEXT,last INTEGER,event TEXT)');
@@ -158,8 +167,31 @@ export class NextPush {
     return response.ok;
   }
 
+ private routes(targets:string[]){
+  const rows=this.sql.exec<{uid:string;config:string}>('SELECT uid,config FROM notification_routes WHERE uid IN (SELECT value FROM json_each(?))',JSON.stringify(targets)).toArray();
+  return new Map(rows.map(row=>[row.uid,JSON.parse(row.config) as Route]));
+ }
  async settings(uid:string,device:string,data:any){
   const {op,endpoint,prefs}=data;
+  if(op==='routes'||op==='saveRoutes'){
+   const route=this.routes([uid]).get(uid);
+   const web=this.sql.exec<{device:string}>('SELECT DISTINCT device FROM subscribers WHERE uid=?',uid).toArray().map(r=>r.device);
+   if(op==='routes')return {route,web,device};
+   const {version,lead,dm,group,devices}=data;
+   if(version!==(route?.version??0))return {conflict:true};
+   if(typeof dm!=='boolean'||typeof group!=='boolean'||typeof lead!=='string'||!Array.isArray(devices)||!devices.length||devices.length>6)throw Error('routes');
+   const keys=new Set<string>();
+   const clean=devices.map(d=>{
+    if(typeof d?.key!=='string'||!id.test(d.key)||keys.has(d.key)||typeof d.enabled!=='boolean'||typeof d.pause!=='boolean')throw Error('route');
+    keys.add(d.key);
+    return {key:d.key,enabled:d.enabled,pause:d.pause};
+   });
+   if(!keys.has(device)||lead&&!keys.has(lead))throw Error('device');
+   const next={version:version+1,lead,dm,group,devices:clean};
+   if(route&&JSON.stringify({...next,version})===JSON.stringify(route))return {route,web,device};
+   this.sql.exec('INSERT OR REPLACE INTO notification_routes(uid,config) VALUES(?,?)',uid,JSON.stringify(next));
+   return {route:next,web,device};
+  }
   if(op==='key')return {key:(await this.key()).pub};
   if(['desktopPair','desktopLinks','desktopUnlink','desktopPolicy'].includes(op)){
    const rows=this.sql.exec('SELECT endpoint,prefs FROM subscribers WHERE uid=?',uid).toArray();
@@ -267,7 +299,7 @@ export class NextPush {
   if(previous)this.sql.exec('DELETE FROM subscribers WHERE uid=? AND device=? AND endpoint=?',uid,device,previous);
   return {};
  }
- purge(uid:string){this.sql.exec('DELETE FROM subscribers WHERE uid=?',uid)}
+ purge(uid:string){this.sql.exec('DELETE FROM notification_routes WHERE uid=?',uid);this.sql.exec('DELETE FROM subscribers WHERE uid=?',uid)}
  private receipts=new Map<string,{socket:any;accept:()=>void}>();
  acknowledge(token:string,socket:any){
   const entry=this.receipts.get(token);
@@ -328,16 +360,27 @@ export class NextPush {
     (event<>? AND json_extract(prefs,'$.quiet')=0 AND json_extract(prefs,?)=1) enabled FROM subscribers
    WHERE uid IN (SELECT value FROM json_each(?))
    AND (enabled OR json_extract(prefs,'$.link.all')=1)`,room+'/'+seq,room.startsWith('dm/')?'$.dm':'$.group',JSON.stringify(targets)).toArray();
-  if(!active.some(a=>a.enabled))return;
+  const routes=this.routes(targets);
+  if(!active.some(a=>a.enabled)&&!routes.size)return;
   const waiting=this.pending.get(room);
-  const batch=waiting??{queue:new Map<string,number>(),tokens:new Set<string>(),accepted:new Set<string>()};
+  const batch=waiting??{queue:new Map<string,number>(),tokens:new Set<string>(),accepted:new Set<string>(),fallback:new Map<string,()=>void>()};
   const {queue,tokens,accepted}=batch;
   for(const {uid,enabled} of active)if(enabled)queue.set(uid,Math.max(seq,queue.get(uid)??0));
   // Never delay Web Push beyond its normal coalescing window. Missing receipts fail open.
   const linked=new Set(active.filter(a=>a.desktop).map(a=>JSON.stringify([a.uid,a.desktop])));
-  const issue=linked.size?(uid:string,device:string,socket:any)=>{
+  const kind=room.startsWith('dm/')?'dm':'group';
+  const issue:Issue|undefined=linked.size||routes.size?(uid,device,socket,send)=>{
+   const route=routes.get(uid);
+   const item=route?.devices.find(d=>d.key===device);
+   if(item&&!item.enabled)return false;
+   if(route&&route.lead&&route[kind]&&item?.pause&&device!==route.lead&&send&&this.pending.get(room)===batch){
+    batch.fallback.set(JSON.stringify([uid,device,seq]),()=>{
+     if(!accepted.has(JSON.stringify([uid,route.lead,seq]))&&this.routes([uid]).get(uid)?.devices.find(d=>d.key===device)?.enabled!==false)send();
+    });
+    return false;
+   }
    const pair=JSON.stringify([uid,device]);
-   if(!linked.has(pair)||this.pending.get(room)!==batch||this.receipts.size>=4096)return;
+   if((!linked.has(pair)&&!(route?.lead===device&&route[kind]))||this.pending.get(room)!==batch||this.receipts.size>=4096)return;
    const token=crypto.randomUUID();
    const key=JSON.stringify([uid,device,seq]);
    tokens.add(token);
@@ -348,22 +391,28 @@ export class NextPush {
   this.pending.set(room,batch);
   this.state.waitUntil(new Promise<void>(resolve=>setTimeout(resolve,1100)).then(async()=>{
    this.pending.delete(room);
+   for(const fn of batch.fallback.values())try{fn()}catch{/* closed socket */}
    for(const token of tokens)this.receipts.delete(token);
    for(const n of new Set(queue.values()))await this.flush(room,n,[...queue].filter(([,i])=>i===n).map(([uid])=>uid),accepted);
   }));
   return issue;
  }
  async flush(room:string,seq:number,targets:string[],accepted?:Set<string>){
+  const routes=this.routes(targets);
+  const muted=(uid:string,device:string)=>{
+   const route=routes.get(uid),item=route?.devices.find(d=>d.key===device);
+   return item&&(!item.enabled||item.pause&&route?.lead&&route[room.startsWith('dm/')?'dm':'group']&&accepted?.has(JSON.stringify([uid,route.lead,seq])));
+  };
   let onlyDevice:string|undefined;
-  if(targets.length===1||accepted?.size){
+  if(targets.length===1||accepted?.size||routes.size){
    // Re-read links locally so unlinking during the coalescing window takes
    // effect immediately. Never suppress another profile of the same user.
    const profiles=this.sql.exec<Row & {device:string;desktop?:string;automatic:number|null;allDevices:number}>(
     "SELECT uid,device,json_extract(prefs,'$.link.device') desktop,json_extract(prefs,?) automatic,json_extract(prefs,'$.link.all') allDevices FROM subscribers WHERE uid IN (SELECT value FROM json_each(?))",room.startsWith('dm/')?'$.link.dm':'$.link.group',
     JSON.stringify(targets)).toArray();
-   const covered=(p:typeof profiles[number])=>!!p.desktop&&p.automatic!==0&&accepted?.has(JSON.stringify([p.uid,p.desktop,seq]));
+   const covered=(p:typeof profiles[number])=>!routes.has(p.uid)&&!!p.desktop&&p.automatic!==0&&accepted?.has(JSON.stringify([p.uid,p.desktop,seq]));
    const all=new Set(profiles.filter(p=>p.allDevices&&covered(p)).map(p=>p.uid));
-   const remaining=profiles.filter(p=>!all.has(p.uid)&&!covered(p));
+   const remaining=profiles.filter(p=>!muted(p.uid,p.device)&&!all.has(p.uid)&&!covered(p));
    if(remaining.length===1)onlyDevice=remaining[0].device;
    targets=[...new Set(remaining.map(p=>p.uid))];
    if(!targets.length)return;
@@ -375,7 +424,8 @@ export class NextPush {
    if(this.isForeground(uid,device,room,seq))continue;
    for(const row of this.sql.exec('SELECT * FROM subscribers WHERE uid=? AND device=?',uid,device).toArray()){
     const p=JSON.parse(row.prefs);
-    if(p.link&&p.link[room.startsWith('dm/')?'dm':'group']!==false&&accepted?.has(JSON.stringify([uid,p.link.device,seq])))continue;
+    if(muted(uid,device))continue;
+    if(!routes.has(uid)&&p.link&&p.link[room.startsWith('dm/')?'dm':'group']!==false&&accepted?.has(JSON.stringify([uid,p.link.device,seq])))continue;
     if(p.quiet||row.event===event||(!room.startsWith('dm/')&&row.last>now-5000&&row.event.slice(0,row.event.lastIndexOf('/'))===room)||!(room.startsWith('dm/')?p.dm:p.group&&!p.muted.includes(room)&&!p.muted.includes(server)))continue;
     work.push(this.deliver(row,p,event,now));
    }

@@ -125,8 +125,8 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
     if(!el||matchMedia('(prefers-reduced-motion: reduce)').matches){setQuery(null);return}
     if(el.dataset.closing)return;
     el.dataset.closing='true';
-    const done=()=>{delete el.dataset.closing;setQuery(null)};
-    el.animate([{opacity:1},{opacity:0,transform:'translateY(-4px) scale(.985)'}],{duration:110,easing:'ease-in'}).finished.then(done,done);
+    const done=()=>{el.close();delete el.dataset.closing;setQuery(null)};
+    el.animate([{opacity:1},{opacity:0,transform:'translateY(-4px) scale(.985)'}],{duration:110,easing:'ease-in',fill:'forwards'}).finished.then(()=>done(),done);
   };
   const visibleCount=Math.max(1,Math.min(compact?4:8,Math.floor((height*.88-(compact?104:180))/50)));
   const indexed=React.useMemo(()=>new Map(targets.map(t=>[t.key,t])),[targets]);
@@ -328,7 +328,10 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
       setLeft(Math.max(8,Math.min(innerWidth-364,(plus.current?.getBoundingClientRect().left??16))));
     };
     resize();
-    if(!dialog.current?.open)dialog.current?.showModal();
+    if(!dialog.current?.open){
+      dialog.current?.getAnimations().forEach(a=>a.cancel());
+      dialog.current?.showModal();
+    }
     window.addEventListener('resize',resize);
     return ()=>window.removeEventListener('resize',resize);
   },[query===null]);
@@ -523,10 +526,10 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
           </button>)}
         </nav>
         {!compact&&<footer><span>↑ ↓　選択　　 ↵　開く</span>
-          <label><input type="checkbox" checked={firstPage} onChange={e=>{
+          <label className="covo-search-pref"><input type="checkbox" checked={firstPage} onChange={e=>{
             setFirstPage(e.target.checked);
             try{localStorage.setItem(storage+'/initial',e.target.checked?'friends':'search')}catch{}
-          }}/> ＋ でフレンドを開く</label>
+          }}/><span aria-hidden="true"/> ＋ でフレンドを開く</label>
         </footer>}
       </section>}
     </dialog>

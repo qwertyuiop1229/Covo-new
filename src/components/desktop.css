@@ -129,3 +129,28 @@
 .covo-update-parts strong span{font-variant-numeric:tabular-nums;font-weight:500}
 .covo-update-parts [role=status]{margin-top:4px;font-size:13px;color:var(--dc-text-secondary)}
 .covo-update-parts button{margin-top:10px;width:100%}
+
+.covo-desktop-search.covo-destination-picker[data-small=false]{border:1px solid var(--dc-border-strong);border-radius:18px;box-shadow:0 16px 60px #0003}
+.covo-destination-picker[data-small=false] .covo-destination-picker-field{margin:12px 4px 0;border:1px solid var(--dc-border-strong);background:var(--dc-bg-input);border-radius:12px;overflow:hidden}
+.covo-destination-picker[data-small=false] .covo-destination-picker-field input{margin:0;background:var(--dc-bg-input);height:50px}
+.covo-destination-picker[data-small=false] .covo-destination-picker-field:focus-within{border-color:#708bb0}
+.covo-destination-picker .covo-search-kinds button{border:1px solid transparent}
+.covo-destination-picker .covo-search-kinds button[aria-pressed=true],.covo-destination-picker nav button[data-current=true]{box-shadow:inset 0 0 0 1px var(--dc-border-strong)}
+.covo-destination-picker .covo-search-pref{position:relative;cursor:pointer;color:var(--dc-text-primary);user-select:none}
+.covo-destination-picker footer .covo-search-pref input[type=checkbox]{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:pointer}
+.covo-search-pref span{display:block;width:34px;height:20px;background:#707783;border-radius:12px;padding:3px;pointer-events:none}
+.covo-search-pref span::before{content:"";display:block;width:14px;height:14px;background:white;border-radius:50%}
+.covo-search-pref input:checked+span{background:var(--dc-brand,#354961)}
+.covo-search-pref input:checked+span::before{transform:translateX(14px)}
+.covo-search-pref input:focus-visible+span{outline:2px solid var(--dc-text-link);outline-offset:2px}
+.covo-destination-picker[data-closing]{pointer-events:none}
+.covo-win-download.covo-updates{width:min(460px,94vw);border:1px solid var(--dc-border-subtle);isolation:isolate}
+.covo-updates .covo-win-info{padding:24px}
+.covo-updates h2{display:flex;gap:10px;align-items:center;min-height:60px}
+.covo-updates .covo-watermark{position:absolute;z-index:-1;right:18px;top:0;width:112px;opacity:.09;pointer-events:none}
+.covo-updates footer{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.covo-updates footer .covo-beta-action{width:auto;margin:0;padding:10px 18px}
+@media(prefers-reduced-motion:no-preference){
+ .covo-app-shell:not([data-reduce-motion=true]) .covo-updates[open]{animation:covo-panel-in .16s ease-out}
+ .covo-search-pref span::before{transition:transform .12s ease-out}
+}

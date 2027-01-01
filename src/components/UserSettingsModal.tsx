@@ -670,7 +670,9 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
   const previewColors = profileScope === 'server' ? savedThemeColors : profileThemeColors;
 
   return (
-    <div className="settings-shade">
+    <div className="settings-shade" onClick={event=>{
+      if(event.target===event.currentTarget&&!profileSaving&&!isExiting)closeSettings.current();
+    }}>
     <div
       role="dialog"
       aria-modal="true"

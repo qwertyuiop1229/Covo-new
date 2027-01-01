@@ -138,6 +138,7 @@ export function previewTab(root:ShadowRoot,uid:string,id:string,key:string,serve
   copy.querySelectorAll('textarea,input,select').forEach(control=>{
     control.removeAttribute('aria-label');
   });
+  copy.querySelectorAll('[data-scrollbar-active]').forEach(el=>el.removeAttribute('data-scrollbar-active'));
   copy.inert=true;
   copy.style.display='flex';
   const cover=document.createElement('div');

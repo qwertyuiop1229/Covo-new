@@ -165,6 +165,47 @@ const set=(device,muted=[])=>push.settings('u',device,{op:'save',endpoint:'https
  db.exec("UPDATE subscribers SET prefs=json_set(prefs,'$.offer.until',0)");
  assert.equal((await desktop('desktopPair',{token})).paired,false);
  push.purge('u');
+ await save('pc');await save('phone');
+ const initial={version:0,lead:'pc',dm:true,group:true,devices:[{key:'pc',enabled:true,pause:false},{key:'phone',enabled:true,pause:true}]};
+ const {route}=await desktop('saveRoutes',initial);
+ assert.equal((await desktop('saveRoutes',initial)).conflict,true);
+ assert.equal((await push.settings('p','pc',{op:'routes'})).route,undefined);
+ await assert.rejects(()=>desktop('saveRoutes',{...route,devices:[route.devices[1]]}));
+ await assert.rejects(()=>desktop('saveRoutes',{...route,devices:[...route.devices,route.devices[0]]}));
+ let saved=route;
+ for(const [enabled,pause,ack,expected] of [[true,true,true,0],[true,true,false,1],[true,false,true,1],[false,false,false,0]]){
+  saved=(await desktop('saveRoutes',{...saved,devices:[initial.devices[0],{key:'phone',enabled,pause}]})).route;
+  for(const [room,seq] of [['dm/1',1],['chn/1',4]]){
+   db.exec("UPDATE subscribers SET last=0,event=''");
+   const issue=push.schedule(room,seq,['u']);
+   await desktopArrivals(push.db,[ws],room,seq,['u'],issue);
+   if(ack)push.acknowledge(ws.event.receipt,ws);
+   await tasks.pop();
+   assert.equal(sent.splice(0).filter(x=>x===url+'phone').length,expected);
+  }
+ }
+ await desktop('saveRoutes',{...saved,lead:'',devices:saved.devices.map(d=>({...d,enabled:false}))});
+ ws.event=null;
+ const disabled=push.schedule('dm/1',1,['u']);
+ await desktopArrivals(push.db,[ws],'dm/1',1,['u'],disabled);
+ assert.equal(ws.event,null);
+ await tasks.pop();
+ assert.equal(sent.length,0);
+ push.purge('u');
+ assert.equal((await desktop('routes')).route,undefined);
+ // Two native clients without any browser subscription.
+ await desktop('saveRoutes',initial);
+ for(const ack of [true,false]){
+  const second={readyState:1,deserializeAttachment:()=>({uid:'u',device:'phone',at:100,desktop:true}),send:s=>second.event=JSON.parse(s).desktopArrival};
+  const issue=push.schedule('dm/1',1,['u']);
+  await desktopArrivals(push.db,[second,ws],'dm/1',1,['u'],issue);
+  assert.equal(second.event,undefined);
+  if(ack)push.acknowledge(ws.event.receipt,ws);
+  await tasks.pop();
+  assert.equal(Boolean(second.event),!ack);
+ }
+ push.purge('u');
+ console.log('Direct device controls, optional priority, fallback and stale edits passed');
  console.log('Two profiles, unlinked phone, wrong account, expired and reused pairing, timeout, socket binding and detach passed');
 }
 await set('pc',['srv/1']);await set('phone',['chn/1']);

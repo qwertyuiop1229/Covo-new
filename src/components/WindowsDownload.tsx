@@ -202,10 +202,28 @@ export function BetaUpdates({uid,host}:{uid:string,host:{betaVersion?:string,app
     },2000+Math.random()*28000);
     return ()=>{disposed=true;webRequest.current?.abort();window.removeEventListener('covo-desktop-manual',run);box?.removeEventListener("close",dismiss);stop();clearTimeout(timer);window.removeEventListener('covo-beta-manual',run)};
   },[uid,installed,host]);
-  return <dialog ref={dialog} className="covo-win-download" aria-label="Windows 版の更新">
-    <article><div className="covo-win-info" style={{textAlign:'center'}}>
-      {result.title&&<div style={{position:"relative",width:88,padding:8,background:"#25384f",borderRadius:24,margin:"24px auto 18px"}}><img width={72} height={72} alt="" src="/covo-splash-mark.png"/>{result.title==="ベータ版は最新です"&&<CheckCircle2 aria-hidden size={26} style={{position:"absolute",right:-4,top:-4,background:"#173445",color:"#75edc7",borderRadius:"50%"}}/>}</div>}
-      <h2>{web?'更新の確認':result.title}</h2>
+  const [opening,setOpening]=useState(false);
+  const [failure,setFailure]=useState('');
+  const available=result.available||web?.state==='update';
+  async function install(both=false){
+    if(opening)return;
+    setFailure('');setOpening(true);
+    try{
+      if(auth.currentUser?.uid!==uid||!await (installed?host.window('beta-download'):host.window('update')))throw Error();
+      if(both&&web?.state==='update')reloadRelease(web.revision);
+      else if(web?.state!=='update')dialog.current?.close();
+    }catch{setFailure('Windows 版の更新画面を開けませんでした。')}
+    finally{setOpening(false)}
+  }
+  return <dialog ref={dialog} className="covo-win-download covo-updates" aria-label="Windows 版の更新" onClose={()=>setFailure('')}>
+    <article><div className="covo-win-info">
+      <svg className="covo-watermark" aria-hidden="true" viewBox="0 0 110 100" fill="currentColor">
+       <path d="M30 39A27 27 0 0 0 9 81L5 94 20 89Q38 98 55 82A44 44 0 0 1 30 39"/>
+       <path fillRule="evenodd" d="M34 42a34 34 0 1 1 62 19l6 17-17-6A34 34 0 0 1 34 42 M51 39a5 5 0 1 0 10 0a5 5 0 1 0-10 0 M75 39a5 5 0 1 0 10 0a5 5 0 1 0-10 0"/>
+       <path d="M94 14l4-8m3 16 7-5" stroke="currentColor" strokeWidth="5" strokeLinecap="round"/>
+       <g fill="var(--dc-bg-elevated)">{available?<ellipse cx="68" cy="55" rx="7" ry="9"/>:<path d="M55 51q13 13 26 0" stroke="var(--dc-bg-elevated)" strokeWidth="5" fill="none" strokeLinecap="round"/>}</g>
+      </svg>
+      <h2>{available?<Download size={22}/>:web?.state==='latest'&&result.title==='ベータ版は最新です'?<CheckCircle2 size={22}/>:null}{web?'更新の確認':result.title}</h2>
       {web&&<div className="covo-update-parts">
         <section>
           <strong>Web 版 <span>{webVersion}</span></strong>
@@ -215,15 +233,14 @@ export function BetaUpdates({uid,host}:{uid:string,host:{betaVersion?:string,app
         </section>
         <section><strong>Windows 版{installed?' Beta':''} <span>{host.appVersion||installed||'バージョン不明'}</span></strong>
          <div role="status">{result.title==='更新の確認'?result.detail:result.title}</div>
-         {result.available&&<small>{result.detail}</small>}
+         {result.available&&<><small>{result.detail}</small><button className="covo-beta-action" disabled={opening} onClick={()=>void install()}>Windows 版を更新</button></>}
         </section>
       </div>}
       {!web&&<p style={{justifyContent:"center"}}>{result.detail}</p>}
-      {result.available&&<button className="covo-beta-action" onClick={async()=>{
-        if(auth.currentUser?.uid===uid&&await host.window('beta-download').catch(()=>false))dialog.current?.close();
-        else setResult({title:'Web 版を開けませんでした',detail:'ブラウザーでCovoを開いてください。',available:false});
-      }}>Web 版で入手</button>}
-      <button style={{padding:10}} onClick={()=>dialog.current?.close()}>{result.available?'あとで':'閉じる'}</button>
+      {!web&&result.available&&<button className="covo-beta-action" disabled={opening} onClick={()=>void install()}>Windows 版を更新</button>}
+      {failure&&<p role="alert">{failure}</p>}
+      <footer><button className="covo-secondary" onClick={()=>dialog.current?.close()}>{available?'あとで':'閉じる'}</button>
+       {result.available&&web?.state==='update'&&<button disabled={opening} className="covo-beta-action" onClick={()=>void install(true)}>両方を更新</button>}</footer>
     </div></article>
   </dialog>;
 }

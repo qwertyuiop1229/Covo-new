@@ -979,6 +979,11 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
  await mail.getByRole('log').getByText('返信です',{exact:true}).waitFor();
  await mail.locator('[data-covo-splash]').waitFor({state:'hidden'});
  if(process.env.COVO_PROTECTED_TEST==='1')assert.equal(await mail.locator('[data-covo-splash]').getAttribute('data-progress'),'100');
+ if(process.env.COVO_DESKTOP_CHECK==='1'){
+  const intro=mail.getByRole('dialog',{name:'通知の受け取り方'});
+  await intro.getByText('通知を受け取る',{exact:true}).first().waitFor({timeout:12000});
+  await intro.getByRole('button',{name:'スキップ'}).click();
+ }
  console.log('Reload keeps splash visible until the restored DM is rendered');
  await restoreEnd?.();
  await click(mail,'ピン留め一覧');
@@ -3326,39 +3331,19 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await removePush.waitFor();
  await mail.locator('.covo-push-offer').waitFor({state:'detached'});
  if(process.env.COVO_DESKTOP_CHECK==='1'){
-  const button=name=>mail.getByRole('button',{name,exact:true});
-  const returnURL=mail.url();
-  await mail.evaluate(()=>{
-   const url=new URL('/?pairWindows=1&pairChannel=beta#talk',location.href);
-   const slot=new URL(location.href).searchParams.get('accountSlot');
-   if(slot)url.searchParams.set('accountSlot',slot);
-   history.replaceState(null,'',url);
-  });
-  await mail.reload();
-  await mail.getByText('このブラウザーの通知連携',{exact:true}).waitFor();
-  assert.equal(await mail.locator('.covo-conversation').count(),0);
-  await mail.evaluate(url=>history.replaceState(null,'',url),returnURL);
-  await mail.evaluate(()=>document.addEventListener('click',event=>{
-   if(event.target?.protocol==='covo:'){event.preventDefault();window.pairLaunched=true}
-  },true));
-  await button('連携用の番号を発行').click();
-  const href=await mail.getByRole('link',{name:'Covo Beta を開く'}).getAttribute('href');
-  assert.ok(await mail.evaluate(()=>window.pairLaunched));
-  assert.match(href,/^covo:\/\/pair\/[a-f0-9-]{36}$/);
-  await mail.evaluate(token=>{
-   sessionStorage.setItem('test-pair',token);
-   sessionStorage.removeItem('test-web-only');
-  },href.slice(12));
-  await mail.reload();
-  await button('番号が一致したので連携').click();
-  await mail.getByText(/^連携しました。/).waitFor();
-  await mail.evaluate(()=>sessionStorage.setItem('test-web-only','1'));
-  await mail.reload();
-  await mail.locator('.covo-app-shell').getByLabel('ユーザー設定',{exact:true}).click();
-  await button('通知').last().click();
-  await button('このブラウザーの連携を解除').click();
-  await button('連携用の番号を発行').waitFor();
-  console.log('Web to desktop pairing and detaching with original Web subscription passed');
+  await mail.getByRole('button',{name:'端末ごとの通知を管理'}).click();
+  const routes=mail.getByRole('region',{name:'端末ごとの通知'});
+  const toggle=routes.getByRole('switch',{name:'通知を受け取る',exact:true}).first();
+  await toggle.uncheck();
+  await routes.getByText('通知設定を保存',{exact:true}).click();
+  await routes.getByText('通知設定を保存しました').waitFor();
+  await routes.getByText('再取得',{exact:true}).click();
+  await routes.locator('input:not(:checked)').first().waitFor();
+  assert.equal(await toggle.isChecked(),false);
+  await toggle.check();
+  await routes.getByText('通知設定を保存',{exact:true}).click();
+  await routes.getByText('通知設定を保存しました').waitFor();
+  console.log('Notification device route saved and restored without pairing');
  }
  await removePush.click();
  await enableAgain.waitFor();

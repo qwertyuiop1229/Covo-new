@@ -23,7 +23,12 @@ export function attachQuietScrollbars(root: Document | ShadowRoot) {
     if (hovered && !timers.has(hovered)) delete hovered.dataset.scrollbarActive;
     hovered = undefined;
   };
+  // Restoring a retained log also emits scroll events. Only reveal on user input.
+  let inputAt=-Infinity;
+  const intent=()=>{inputAt=performance.now()};
+  for(const type of ['wheel','touchmove','pointerdown','keydown'])root.addEventListener(type,intent,options);
   const scroll = (event: Event) => {
+    if(performance.now()-inputAt>700)return;
     if (event.target instanceof HTMLElement && event.target.getRootNode() === root) reveal(event.target);
   };
   const pointer = (event: Event) => {

@@ -123,8 +123,20 @@ try{
     await check();
     await page.getByText('新しいベータ版があります').waitFor();
     await page.getByText('Web 版を更新して再読み込み').waitFor();
-    await page.evaluate(()=>window.signed(null));
+    await page.getByText('両方を更新').waitFor();
+    await page.evaluate(()=>window.__COVO_DESKTOP__.window=async op=>{window.handoff=op;return false});
+    await page.getByText('両方を更新').click();
+    await page.getByRole('alert').waitFor();
+    assert.equal(await page.evaluate(()=>window.handoff),'beta-download');
+    await page.evaluate(()=>window.__COVO_DESKTOP__.window=async op=>op==='beta-download');
+    if(published){
+      await page.getByText('両方を更新').click();
+      await page.waitForURL(url=>url.searchParams.get('covo-update')?.startsWith('b'.repeat(64)+'.'));
+    }else{
+      await page.evaluate(()=>window.signed(null));
+    }
     await page.getByRole('dialog').waitFor({state:'hidden'});
+    if(published)assert.ok(page.url().includes('covo-update='));
     await page.close();
   }
   console.log('Release gate, login, logout, Escape, public URL and widths passed');

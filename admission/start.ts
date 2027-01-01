@@ -1068,10 +1068,6 @@ function bindApprovals(u:User,entry:Entry,deviceKey:CryptoKey,reviewer:boolean,i
  };
  const receive=(row?:Pair)=>{
    if(!active())return;
-   if('__COVO_DESKTOP__' in window&&row?.status==='approved'&&[row,...Object.values(row.extras??{})].some(item=>!row.retired?.includes(item.keys.deviceId))){
-    box.dataset.pairAccount=u.uid;
-    window.dispatchEvent(new Event('covo-multiple-devices'));
-   }
    candidate=pending(row);
    const open=box.querySelector<HTMLDialogElement>('dialog[data-device-approval][open]');
    if(open&&(!candidate||open.dataset.requestId!==requestId(candidate))){
@@ -1204,6 +1200,7 @@ function bindStartupReports(user:User,device:string,key:CryptoKey){
 
 async function chat(u:User,keys:Entry['keys'],key:CryptoKey,agreement:CryptoKey,parent?:Entry){
  if(auth.currentUser!==u||locked(u))return;
+ box.dataset.notificationDevice=keys.deviceId;
  if(box.dataset.reviewer===u.uid)localStorage.setItem('next-use-chat/'+u.uid,'1');
  settings(u,box);
  if(!LOCAL){
