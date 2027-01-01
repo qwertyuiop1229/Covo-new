@@ -1,4 +1,4 @@
-import {activeTabId,inDesktop,previewToken,parkTab,resumeTab} from '../src/utils/desktopSession';
+import {activeTabId,positionFor,inDesktop,previewToken,finishTabPreview,parkTab,resumeTab} from '../src/utils/desktopSession';
 import {useThreadPolicy} from './useThreadPolicy';
 import {dayLabel,messageDay,messageTime,useSwipeReply,useThreadDay} from './thread-gestures';
 import {useLocalChatDraft} from '../src/hooks/useLocalChatDraft';
@@ -64,7 +64,7 @@ function createAutomaticPreviews(){
  };
 }
 const imageCacheLimit=24*1024*1024;
-const imageCacheLifetime=3*60_000;
+const imageCacheLifetime=(inDesktop()?30:3)*60_000;
 function createImagePreviewCache(){
  const entries=new Map<string,{id:string,blob:Blob,expires:number}>();
  let bytes=0;
@@ -191,6 +191,8 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
  }
  useLayoutEffect(()=>{
   if(image&&!document.hidden){
+   // Object URLs are invalid after Activity cleanup, but the scoped blobs survive.
+   set('');setThumbnail('');lock(false);
    const original=imageCache.get(row.id,false);
    if(original)showSource(objectUrl(original,false),false);
    else{
@@ -254,7 +256,7 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
  return <div className="min-w-0">
   <button ref={button} type="button" className={image?'covo-inline-image':'covo-secondary'} aria-label={'プレビュー '+row.body} aria-busy={busy} data-ready={ready||undefined} disabled={busy||image&&!ready}
    onClick={()=>{if(!url)void load();else if(image)show(true)}}>
-   {image?<><span aria-hidden="true" className={"covo-inline-image-placeholder"+(busy?" covo-chat-loading-rows":"")}/>{thumbnailUrl||url?<img ref={inlineImage} style={inlineZoom.style} data-wheel-zoom={inlineZoom.animate||undefined} src={thumbnailUrl||url} onLoad={()=>setReady(true)} alt={row.body} onError={()=>{
+   {image?<><span aria-hidden="true" className={"covo-inline-image-placeholder"+(busy?" covo-chat-loading-rows":"")}/>{thumbnailUrl||url?<img ref={inlineImage} data-cached-image={row.id} style={inlineZoom.style} data-wheel-zoom={inlineZoom.animate||undefined} src={thumbnailUrl||url} onLoad={()=>setReady(true)} alt={row.body} onError={()=>{
     imageCache.remove(row.id,!!thumbnailUrl);
     setReady(false);
     if(!thumbnailUrl){
@@ -348,7 +350,7 @@ function IgnoredMessage({children}:{children:()=>React.ReactNode}){
   <summary>無視したユーザーのメッセージを表示</summary>{open&&children()}
  </details>;
 }
-function Thread({m,painted}:{m:Model,painted:()=>void}){
+function Thread({m,painted,imageCache}:{m:Model,painted:()=>void,imageCache:ReturnType<typeof createImagePreviewCache>}){
  const ignoredProfiles=useIgnoredProfileIds(m.uid);
  const peerId=m.direct?m.peer?.uid:undefined;
  const isIgnored=useCallback((row:Row)=>!row.mine&&ignoredProfiles.has(row.actor??peerId??''),[ignoredProfiles,peerId]);
@@ -365,7 +367,6 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
   return ()=>window.removeEventListener('covo-dm-profile-state',update);
  },[m.direct,m.room]);
  const [queuePreview]=useState(createAutomaticPreviews);
- const [imageCache]=useState(createImagePreviewCache);
  useLayoutEffect(()=>imageCache.prune(new Set(m.rows.filter(row=>row.open).map(row=>row.id))),[imageCache,m.rows]);
  useEffect(()=>{
   const clear=()=>imageCache.clear();
@@ -373,7 +374,9 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
   document.addEventListener('visibilitychange',visibility);
   window.addEventListener('pagehide',clear);
   return ()=>{
-   clear();document.removeEventListener('visibilitychange',visibility);window.removeEventListener('pagehide',clear);
+   // Activity disconnects effects while the authorized tab is parked.
+   if(!inDesktop())clear();
+   document.removeEventListener('visibilitychange',visibility);window.removeEventListener('pagehide',clear);
   };
  },[imageCache]);
  useLayoutEffect(painted,[painted]);
@@ -408,10 +411,10 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
   window.addEventListener('next-signal',show);
   return ()=>{for(const p of people.values())clearTimeout(p.timer);window.removeEventListener('next-signal',show)};
  },[m.room,m.uid]);
- const [,refreshTimeline]=useState(0);
+ const [timelineTab,refreshTimeline]=useState(activeTabId);
  useEffect(()=>{
   if(!inDesktop())return;
-  const switchTab=()=>refreshTimeline(n=>n+1);
+  const switchTab=()=>{if(scroll.current?.isConnected)refreshTimeline(activeTabId())};
   window.addEventListener('covo-timeline-switch',switchTab);
   return ()=>window.removeEventListener('covo-timeline-switch',switchTab);
  },[]);
@@ -818,7 +821,7 @@ function Thread({m,painted}:{m:Model,painted:()=>void}){
   </header>
   <div className="relative min-h-0 flex-1"><div ref={scroll} {...swipe} tabIndex={-1} role="log" className={m.direct?"covo-history covo-message-list flex h-full w-full flex-col overflow-y-auto p-4":"covo-history h-full overflow-y-auto px-4 py-5 sm:px-7"}>
    <List {...(m.direct?{}:{className:"covo-message-list flex flex-col"})}>
-   {showTimeline&&<ChatTimeline key={activeTabId()} lines={display} older={m.older} historyComplete={!m.waiting&&!m.decryptFailed&&!m.retry} scroll={scroll} handle={timeline} prefix="next-" initialReadThrough={openingRead.current} roomKey={JSON.stringify([m.uid,m.room])} own={r=>r.mine} render={(r,index)=>{
+   {showTimeline&&<ChatTimeline key={timelineTab} lines={display} older={m.older} historyComplete={!m.waiting&&!m.decryptFailed&&!m.retry} scroll={scroll} handle={timeline} prefix="next-" initialReadThrough={openingRead.current} roomKey={JSON.stringify([m.uid,m.room])} own={r=>r.mine} render={(r,index)=>{
     const before=display[index-1],after=display[index+1];
     const day=messageDay(r.posted);
     const same=(other:Row|undefined)=>!!other&&!!r.posted&&messageDay(other.posted)===day&&other.mine===r.mine&&
@@ -890,10 +893,10 @@ export function renderThread(log:HTMLElement,m:Model){
  placeholder.render(<ChatLoading bubbles={prefs.bubbleMessageMode} compact={prefs.compactMessageMode} readOnly={!m.send}/>);
  let styled=false,mounted=false;
  const reveal=()=>{if(styled&&mounted){el.style.visibility="";delete host.dataset.timelinePending;placeholder.render(null);loader.hidden=true}};
- const painted=()=>{mounted=true;reveal()};
+ const painted=()=>{mounted=true;reveal();if(host.isConnected&&styled&&inDesktop())finishTabPreview(owner)};
  el.style.cssText="height:100%;visibility:hidden";
  let latest=m;
- link.onload=()=>{styled=true;existing.renderThread?.(latest)};
+ link.onload=()=>{if(!host.isConnected)return;styled=true;existing.renderThread?.(latest)};
  link.onerror=()=>{
   delete host.dataset.timelinePending;
   placeholder.render(<div role="alert" style={{padding:16}}>画面を読み込めませんでした。<button type="button" onClick={()=>location.reload()}>再読み込み</button></div>);
@@ -907,12 +910,18 @@ export function renderThread(log:HTMLElement,m:Model){
  let owner=activeTabId(),top=0;
  let token=inDesktop()?previewToken(m.uid):undefined;
  if(inDesktop())shadow.addEventListener('scroll',event=>{
-  if(host.isConnected&&event.target instanceof HTMLElement&&event.target.matches('[role=log]'))top=event.target.scrollTop;
+  if(host.isConnected&&host.clientHeight&&event.target instanceof HTMLElement&&event.target.matches('[role=log]'))top=event.target.scrollTop;
  },true);
- const preview=()=>({surface:el.querySelector<HTMLElement>('.covo-thread-surface'),top,token});
- const dispose=()=>{cleanup.disconnect();detachScrollbars();root.unmount();placeholder.unmount()};
+ let imageCache=createImagePreviewCache(),cacheScope=scope(m);
+ const preview=()=>({surface:el.querySelector<HTMLElement>('.covo-thread-surface'),top,token,
+  image:(id:string)=>imageCache.get(id,true)??imageCache.get(id,false)});
+
+ const dispose=()=>{imageCache.clear();cleanup.disconnect();detachScrollbars();root.unmount();placeholder.unmount()};
  const paint=(model:Model,hidden=false)=>{
-  const thread=<Thread key={scope(model)} m={{...model,nav}} painted={painted}/>;
+  if(scope(model)!==cacheScope){
+   imageCache.clear();imageCache=createImagePreviewCache();cacheScope=scope(model);
+  }
+  const thread=<Thread imageCache={imageCache} key={cacheScope} m={{...model,nav}} painted={painted}/>;
   root.render(inDesktop()?<Activity mode={hidden?'hidden':'visible'}>{thread}</Activity>:thread);
  };
  const cleanup=new MutationObserver(()=>{
@@ -925,16 +934,39 @@ export function renderThread(log:HTMLElement,m:Model){
   paint(latest,true);
  });
  function attach(next:HTMLElement){
-  if(existing!==next)el.dataset.resumed='';
+  if(mounted){
+   // A detached shadow link loses its CSS sheet. Measure only after it is active again.
+   styled=false;
+   el.dataset.resumed='';
+   const viewport=el.querySelector<HTMLElement>('[role=log]');
+   if(viewport)viewport.dataset.resumeTop=String(top);
+  }
   existing=next;
   existing.hidden=true;existing.style.display='none';existing.removeAttribute('role');
   if(host.previousSibling!==next)next.after(host);
+  if(mounted&&link.sheet)styled=true;
   cleanup.observe(document.body,{subtree:true,childList:true});
   existing.viewport=()=>shadow.querySelector('[role="log"]');
+  // A resumed tab may have paged beyond the server's newest window.
+  // Seek once through the authorized history API before replacing its virtual rows.
+  let restore=mounted?positionFor(owner+'/covo.read.v1.'+JSON.stringify([latest.uid,latest.room])):undefined;
+  let seeking=false;
   existing.renderThread=model=>{
    latest=model;
    if(inDesktop())token=previewToken(model.uid);
    owner=activeTabId();
+   if(restore&&!model.locked&&model.history&&!model.rows.some(row=>row.id===restore?.id)){
+    if(seeking)return;
+    seeking=true;
+    const id=restore.id;
+    void Promise.resolve().then(()=>model.history!.seek(id)).catch(()=>false).then(()=>{
+     if(existing!==next||!host.isConnected||!restore)return;
+     restore=undefined;
+     if(styled)paint(latest);
+    });
+    return;
+   }
+   restore=undefined;
    if(styled)paint(model);
   };
  }

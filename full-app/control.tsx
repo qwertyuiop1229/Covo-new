@@ -60,7 +60,7 @@ export function requestPlatform(user:unknown,cmd:string,signal:AbortSignal,data?
  return invoke({cmd,data},signal);
 }
 type Row={nextSize?:number;hasNext?:boolean;displayName?:string;avatarUrl?:string;limits?:string;feature?:string;uid:string;name:string;disabled:number;until?:number;hours?:number;banned?:boolean;revision:number};
-function Accounts(){
+function Accounts({notify}:{notify:(message:string)=>void}){
  const [pages,setPages]=useState<{after:string;pageSize:number}[]>([]);
  const [more,hasMore]=useState(false);
  const [rows,list]=useState<Row[]>([]),[selected,choose]=useState<Row>(),[busy,set]=useState(false),[message,note]=useState('');
@@ -75,7 +75,7 @@ function Accounts(){
     list(data);
    }else list(rows.map(r=>r.uid===uid?data[0]??r:r));
    choose(uid?data[0]:undefined);
-   note(!data.length?'該当するアカウントがありません。':change?'利用状態を変更しました。':'');
+   if(change)notify('利用状態を変更しました。');else if(!data.length)notify('該当するアカウントがありません。');
   }catch{choose(undefined);list([]);hasMore(false);note('操作を完了できませんでした。権限と接続を確認して、もう一度お試しください。')}
   finally{set(false)}
  }
@@ -95,7 +95,7 @@ function Accounts(){
   </section>
   {selected&&<form key={selected.uid+selected.revision} className="next-control-edit flex flex-wrap items-end gap-2" onSubmit={e=>{
    e.preventDefault();const form=new FormData(e.currentTarget),mode=form.get('mode'),banned=mode!=='active',hours=mode==='suspended'?Number(form.get('hours')):0;
-   if(!hours&&!selected.until&&banned===!!selected.disabled)return note('利用状態に変更はありません。');
+   if(!hours&&!selected.until&&banned===!!selected.disabled)return notify('利用状態に変更はありません。');
    if(confirm('@'+selected.name+' を「'+(hours?hours+'時間の一時停止':banned?'無期限停止':'利用可能')+'」に変更しますか？'))void load(selected.uid,{...selected,banned,hours});
   }}><p className="break-all">{selected.name} · {selected.uid}{selected.until?' · '+new Date(selected.until*1000).toLocaleString('ja-JP')+'まで':''}</p><label className="grid gap-1 text-sm">変更後の利用状態
    <select name="mode" className="covo-field" defaultValue={selected.until?(selected.until*1000>Date.now()?'suspended':'active'):selected.disabled?'banned':'active'}><option value="active">利用可能</option><option value="suspended">一時停止</option><option value="banned">無期限停止</option></select></label>
@@ -129,6 +129,15 @@ export function Management({children,canSign}:{children:React.ReactNode,canSign:
  const [messages,noticeQueue]=useState<string[]>([]);
  const clearMessages=useCallback(()=>noticeQueue([]),[]);
  const notify=useCallback((message:string)=>noticeQueue(previous=>[...previous,message]),[]);
+ useEffect(()=>{
+  const receive=(event:Event)=>{
+   const detail=(event as CustomEvent).detail;
+   if(detail?.uid!==auth.currentUser?.uid||!detail?.message)return;
+   event.preventDefault();notify(detail.message);
+  };
+  window.addEventListener('covo-review-notice',receive);
+  return ()=>window.removeEventListener('covo-review-notice',receive);
+ },[notify]);
  const [rights,grant]=useState<Record<string,boolean>>({});
  const [notice,note]=useState('');
  const [loaded,setLoaded]=useState(false);
@@ -157,10 +166,10 @@ export function Management({children,canSign}:{children:React.ReactNode,canSign:
  {active==='通報センター'&&auth.currentUser&&<PlatformReports user={auth.currentUser} canManage={!!rights.manageReports} notify={notify}/>}
  {active==='サービス運用'&&auth.currentUser&&<PlatformOperations user={auth.currentUser} notify={notify}/>}
  {active==='復旧支援'&&auth.currentUser&&<PlatformRecoverySupport user={auth.currentUser}/>}
- {active==='サーバー'&&auth.currentUser&&<ServerList user={auth.currentUser}/>}
- {active==='運営権限'&&auth.currentUser&&<PlatformGrants handleLookup user={auth.currentUser} onOwnGrantChange={()=>{grant({});set('');recheck(n=>n+1)}}/>}
+ {active==='サーバー'&&auth.currentUser&&<ServerList user={auth.currentUser} notify={notify}/>}
+ {active==='運営権限'&&auth.currentUser&&<PlatformGrants notify={notify} handleLookup user={auth.currentUser} onOwnGrantChange={()=>{grant({});set('');recheck(n=>n+1)}}/>}
  {active==='監査ログ'&&auth.currentUser&&<PlatformAudit user={auth.currentUser}/>}
- {active==='アカウント制限'&&<Accounts/>}
+ {active==='アカウント制限'&&<Accounts notify={notify}/>}
  {active==='ストレージ'&&rights.readStorage===true&&auth.currentUser&&<PlatformStorage user={auth.currentUser} categorized/>}
  {active==='診断情報'&&auth.currentUser&&<PlatformDiagnostics user={auth.currentUser} canExport={rights.exportDiagnostics===true} canManage={rights.manageDiagnostics===true} canDelete={rights.manageDiagnostics===true} notify={notify}/>}</section>{user&&<AppNotifications key={user.uid} account={user.uid} systemMessages={messages} clearSystemMessages={clearMessages}/>}</div>
 }

@@ -128,9 +128,9 @@ export function AccountDeletionPanel`)
       .replace("if (firebaseMode && (canCreateExpressions","if (!isOwner && !canManageRoles) navItems.splice(1); if (firebaseMode && (canCreateExpressions")
       .replace('maxLength={COVO_LIMITS.SERVER_NAME_MAX}','maxLength={40}');
      assert.ok(src.includes('if (!isOwner && !canManageRoles) navItems.splice(1)'));
-     return {contents:"import {ChannelManagement} from '../../full-app/channel-management';\nimport {useModeration} from '../../full-app/roles';\nimport {fetchGuildAudit} from '../../full-app/actions';\n"+src
-      .replace("if (firebaseMode && (canCreateExpressions","if (canManageChannels) navItems.splice(1,0,{id:'channels',label:'チャンネル管理',icon:<span aria-hidden='true'>#</span>}); if (firebaseMode && (canCreateExpressions")
-      .replace("{activeTab === 'overview' && (","{activeTab === 'channels' && canManageChannels && <ChannelManagement key={server.id} dispatch={dispatch}/>} {activeTab === 'overview' && (")
+     return {contents:"import {GuildLinks} from '../../full-app/guild-links';\nimport {ChannelManagement} from '../../full-app/channel-management';\nimport {useModeration} from '../../full-app/roles';\nimport {fetchGuildAudit} from '../../full-app/actions';\n"+src
+      .replace("if (firebaseMode && (canCreateExpressions","if (canManageServer || hasServerPermission(server,myUid,'createInvites')) navItems.push({id:'invites',label:'招待',icon:<span aria-hidden='true'>↗</span>}); if (canManageChannels) navItems.splice(1,0,{id:'channels',label:'チャンネル管理',icon:<span aria-hidden='true'>#</span>}); if (firebaseMode && (canCreateExpressions")
+      .replace("{activeTab === 'overview' && (","{activeTab === 'invites' && (canManageServer || hasServerPermission(server,myUid,'createInvites')) && <GuildLinks key={myUid+server.id} room={server.id} uid={myUid} users={state.users} dispatch={dispatch}/>} {activeTab === 'channels' && canManageChannels && <ChannelManagement key={server.id} dispatch={dispatch}/>} {activeTab === 'overview' && (")
       .replace('const firebaseMode = false;', 'const firebaseMode = false; const moderation=useModeration();')
       .replace(/    const user = auth.currentUser;\s*if \(!user \|\| user.uid !== myUid \|\| adminBusy\)/,'    if (adminBusy)')
       .replace('await updateServerAdministration(user, server.id, action); return true;', "if(!await moderation.apply(action))throw Error('権限またはメンバーの状態が変わりました。'); return true;")

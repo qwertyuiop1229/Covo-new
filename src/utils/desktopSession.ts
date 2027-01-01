@@ -13,7 +13,7 @@ export function rememberPosition(key:string,value?:{id:string;top:number}){
 }
 export function positionFor(key:string){return positions.get(key)}
 let selectedTab='';
-type Preview=()=>{surface:HTMLElement|null;top:number;token?:symbol};
+type Preview=()=>{surface:HTMLElement|null;top:number;token?:symbol;image?:(id:string)=>Blob|undefined};
 const retained=new Map<string,{scope:string;preview:Preview;resume:(log:HTMLElement)=>void;dispose:()=>void}>();
 let openTabs=new Set<string>();
 export function keepTabs(ids:string[]){
@@ -30,12 +30,14 @@ export function parkTab(id:string,scope:string,resume:(log:HTMLElement)=>void,di
 }
 export function resumeTab(scope:string,log:HTMLElement){
   const view=retained.get(selectedTab);
-  dismissPreview?.();
-  if(!view)return false;
+  if(!view){dismissPreview?.();return false}
   retained.delete(selectedTab);
-  if(view.scope!==scope){view.dispose();return false}
+  if(view.scope!==scope){dismissPreview?.();view.dispose();return false}
   view.resume(log);
   return true;
+}
+export function finishTabPreview(id:string){
+  if(id===selectedTab)dismissPreview?.();
 }
 export function activeTabId(){return selectedTab}
 export function activateTab(id:string, sameRoom=false){
@@ -66,13 +68,20 @@ export function previewTab(root:ShadowRoot,uid:string,id:string,key:string){
   if(!view||!slot?.parentElement||slot.inert)return;
   const [owner,room,direct,,locked]=JSON.parse(view.scope);
   if(locked||uid!==owner||key!==(direct?'dm:':'c:')+room)return;
-  const {surface,top,token}=view.preview();
+  const {surface,top,token,image}=view.preview();
   if(!surface||!token||previewToken(uid)!==token)return;
   const inertDoc=document.createElement('template').content.ownerDocument;
   const copy=inertDoc.importNode(surface,true);
   copy.querySelectorAll('script,iframe,audio,video,source,object,embed,dialog,[role=dialog],link').forEach(n=>n.remove());
+  const urls:string[]=[];
   copy.querySelectorAll('img').forEach(n=>{
     n.removeAttribute('srcset');
+    if(n.dataset.cachedImage){
+      const blob=image?.(n.dataset.cachedImage);
+      if(blob){n.src=URL.createObjectURL(blob);urls.push(n.src)}
+      else {n.removeAttribute('src');n.style.visibility='hidden'}
+      return;
+    }
     if(!/^(blob:|data:)/.test(n.getAttribute('src')||'')){n.removeAttribute('src');n.style.visibility='hidden'}
   });
   copy.inert=true;
@@ -90,6 +99,7 @@ export function previewTab(root:ShadowRoot,uid:string,id:string,key:string){
     clearTimeout(timer);
     window.removeEventListener('covo-preview-dismiss',close);
     document.removeEventListener('visibilitychange',close);
+    for(const url of urls)URL.revokeObjectURL(url);
     slot.inert=false;cover.remove();dismissPreview=undefined;
   };
   const timer=setTimeout(close,4000);

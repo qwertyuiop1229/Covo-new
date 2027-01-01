@@ -108,7 +108,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
   confirmDelete = false,
   onReturn,
 }) => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'channels' | 'roles' | 'members' | 'emoji' | 'sticker'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'overview' | 'invites' | 'channels' | 'roles' | 'members' | 'emoji' | 'sticker'>(initialTab);
   const myUid = state.currentUserId;
   const isOwner = hasServerPermission(server, myUid, 'administrator');
   const canManageServer = hasServerPermission(server, myUid, 'manageServer');
@@ -266,7 +266,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
   };
 
   const navItems: Array<{
-    id: 'overview' | 'channels' | 'roles' | 'members' | 'emoji' | 'sticker';
+    id: 'overview' | 'invites' | 'channels' | 'roles' | 'members' | 'emoji' | 'sticker';
     label: string;
     icon: React.ReactNode;
     badge?: number;

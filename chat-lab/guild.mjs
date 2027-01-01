@@ -76,9 +76,9 @@ export async function guild(store,notify,s,p){
   const actor=await one('SELECT '+columns+' FROM guild_active WHERE room=? AND uid=?',room,uid);
   if(!actor)return changed;
   const owner=actor.role==='owner',mod=actor.role==='mod';
-  if(['shareCreate','shareRevoke','shareGet','audit'].includes(cmd)){
+  if(['shareCreate','shareRevoke','shareGet','shareList','audit'].includes(cmd)){
    const permissions=owner?{invites:1,manageServer:1}:await one(powers,room,uid);
-   return manageShare({p,room,uid,actor,permissions,q,guard,tx,one,run});
+   return manageShare({canInvite,p,room,uid,actor,permissions,q,guard,tx,one,run});
   }
   if(['destroy','answer','eventAdd','eventDrop'].includes(cmd))return community({room,uid,p,actor,run,q,guard,tx,signal});
   if(['timeout','channelAdd','channelEdit','channelArrange','channelDrop','roleSave','roleDrop','grant','grantBatch'].includes(cmd))

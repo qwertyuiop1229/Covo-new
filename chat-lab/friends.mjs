@@ -267,6 +267,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    check(live());return result;
   }
   if(op==='previewSharedInvite')return call('guild',{cmd:'sharePreview',code:data.code,client});
+  if(op==='guildLinks')return call('guild',{cmd:'shareList',room:data.room,client},signal);
   if(op==='guildAudit')return call('guild',{cmd:'audit',room:data.room,client});
   if(op==='joinInvite'){
    let result=await call('guild',{cmd:'joinShared',code:data.code,client,view:true});

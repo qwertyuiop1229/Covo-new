@@ -1399,10 +1399,10 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
               </div>
             </div>
             <div className="covo-settings-about-footer">
-              <button type="button" className="covo-secondary" onClick={event=>{
+              <button type="button" className="covo-secondary" onClick={()=>{
                 const empty=window.dispatchEvent(new Event('covo-show-news',{cancelable:true}));
-                event.currentTarget.nextElementSibling!.textContent=empty?'現在配信中のお知らせはありません。':'';
-              }}>お知らせを確認</button><span role="status" />
+                if(empty)dispatch({type:'SHOW_TOAST',message:'現在配信中のお知らせはありません。'});
+              }}>お知らせを確認</button>
               <button type="button" className="covo-secondary" onClick={() => licenses.current?.showModal()}>素材とライセンス</button>
             </div>
             <dialog ref={licenses} className="covo-history-dialog" aria-label="素材とライセンス">

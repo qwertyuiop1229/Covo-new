@@ -22,7 +22,7 @@ function usePanelSignal(user: User) {
   return lifetime;
 }
 
-export function PlatformGrants({ user, onOwnGrantChange, handleLookup = false }: { user: User; onOwnGrantChange(): void; handleLookup?: boolean }) {
+export function PlatformGrants({ user, onOwnGrantChange, handleLookup = false, notify }: { notify?:(message:string)=>void; user: User; onOwnGrantChange(): void; handleLookup?: boolean }) {
   const lifetime = usePanelSignal(user);
   const [handle,setHandle]=useState('');
   const [uid, setUid] = useState('');
@@ -105,7 +105,7 @@ export function PlatformGrants({ user, onOwnGrantChange, handleLookup = false }:
       if (signal.aborted) return;
       pending.current = undefined;
       setGrant(undefined);
-      setNotice(revoke ? '運営権限を失効させました。' : '運営権限を更新しました。');
+      (notify??setNotice)(revoke ? '運営権限を失効させました。' : '運営権限を更新しました。');
       if (grant.uid === user.uid) onOwnGrantChange();
     } catch (reason) {
       if (signal.aborted) return;

@@ -36,7 +36,7 @@ export async function redeemShare({p,uid,q,one,guard,tx,run,signal,canInvite}){
  for(const member of await run('SELECT uid FROM guild_active WHERE room=?',room))signal(member.uid);
  return {room};
 }
-export async function manageShare({p,room,uid,actor,permissions,q,guard,tx,one,run}){
+export async function manageShare({canInvite,p,room,uid,actor,permissions,q,guard,tx,one,run}){
  const owner=actor.role==='owner';
  const mayInvite=permissions.invites&&actor.role!=='reader';
  if((p.cmd==='shareCreate'&&!mayInvite)||(p.cmd==='audit'&&!permissions.manageServer))return denied;
@@ -47,6 +47,16 @@ export async function manageShare({p,room,uid,actor,permissions,q,guard,tx,one,r
   const rows=await run(`SELECT e.id,e.actorId,e.action,e.targetId,e.label,e.minutes,e.at*1000 at
    FROM guild_audit e JOIN guild_active a ON a.room=e.room AND a.uid=? AND a.rev=?
    WHERE e.room=? AND ${noTimeout} ORDER BY e.id DESC LIMIT 30`,uid,actor.rev,room,room,uid);
+  return {rows};
+ }
+ if(p.cmd==='shareList'){
+  if(!mayInvite&&!permissions.manageServer)return denied;
+  const rows=await run(`SELECT i.code,i.sender,i.expires*1000 expires,i.remaining FROM guild_share_links i
+   JOIN guild_active a ON a.room=i.room AND a.uid=i.sender AND a.role<>'reader'
+   JOIN guild_active viewer ON viewer.room=i.room AND viewer.uid=? AND viewer.rev=?
+   WHERE i.room=? AND i.expires>unixepoch() AND i.remaining>0 AND ${canInvite}
+   AND NOT EXISTS(SELECT 1 FROM next_limits l WHERE l.uid=i.sender AND l.feature='invite' AND l.until>unixepoch())
+   AND ${noTimeout} ORDER BY i.expires DESC,i.code`,uid,actor.rev,room,room,uid);
   return {rows};
  }
  if(p.cmd==='shareGet'){

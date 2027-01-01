@@ -13,7 +13,7 @@ import {bindNext} from '../full-app/actions';
 import {lockGate} from './auth-bridge';
 import {authSession,beginStartup,chatReturnUrl,consoleRequested,consoleUrl,finishStartup,personal,personalConsole,reuseAccount} from './auth-session';
 import {showLogin,waitForLoginStyle} from './login-ui';
-import {reviewerPanel,clearUI,settings} from './auth-ui';
+import {reviewNotice,reviewerPanel,clearUI,settings} from './auth-ui';
 import {prove} from './device-proof';
 import {signInWithPopup,GoogleAuthProvider,createUserWithEmailAndPassword,
  signInWithEmailAndPassword,sendEmailVerification,signOut,reauthenticateWithPopup,type User} from 'firebase/auth';
@@ -335,6 +335,7 @@ async function review(user:User,key:CryptoKey,uid:string,p:Pair,dialog?:HTMLDial
      if(!active())return;
      if(!response.ok)throw Error('retry');
      screen('許可しました',replacesDevice(p,retired)?'以前の端末の利用を停止しました。新しい端末でチャットを開いてください。':'新しい端末でチャットを開いてください。');
+     reviewNotice(replacesDevice(p,retired)?'端末の交換を許可しました。':'新しい端末を許可しました。');
      button('戻る',refresh,true);
     }catch{
      if(!active())return;
@@ -355,7 +356,8 @@ async function review(user:User,key:CryptoKey,uid:string,p:Pair,dialog?:HTMLDial
    await refresh();
    return;
   }
-  screen(ok?'許可しました':'申請を断りました',ok?'新しい端末に戻ってください。画面が変わらないときは「結果を確認」を押してください。':'端末は追加されていません。');
+  screen(ok?'許可しました':'申請を断りました',ok?(uid===user.uid?'新しい端末に戻ってください。画面が変わらないときは「結果を確認」を押してください。':'申請した端末に結果が自動で届きます。'):'端末は追加されていません。');
+  reviewNotice(ok?'新しい端末を許可しました。':'端末の申請を断りました。');
   button('戻る',refresh,true);
  }
  if(dialog){
@@ -410,7 +412,7 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
   if(auth.currentUser!==u)return;
   const title=swap?(replacesDevice(request,directory?.retired)?'入れ替えの確認中です':'端末を追加しています'):'番号を確認してください';
   const self=request.method==='device'||own;
-  const guide=self?instructions:'管理者に、この画面の6桁の番号を普段の連絡手段で伝えてください。';
+  const guide=self?instructions:'端末登録のため、この6桁をCovoの運営担当者だけに伝えてください。';
   const draw=(showNumber:boolean)=>{
    if(showNumber){
     screen(title,(request.primary?'最初の端末を交換する申請です。':'')+guide,'approval');
@@ -524,7 +526,7 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
    }
    if(!recovered)nameFor=deviceNameField(existing);
    if(available)button('この端末を追加する',()=>extra(available),!recovered);
-   if(!recovered)add('p',own?'追加・交換の申請は、運営コンソールを使っている端末で確認してください。':'追加・交換の申請は管理者が確認します。');
+   if(!recovered)add('p',own?'追加・交換の申請は、運営コンソールを使っている端末で確認してください。':'端末の追加・交換はCovoの運営担当者が承認します。サーバーの管理者や招待者には承認できません。');
    const choose=add('details','');choose.className='device-replace-list';const heading=document.createElement('summary');heading.textContent='登録済みの端末を交換する';choose.append(heading);
    choose.open=!available;
    for(const [k,v] of Object.entries(request.extras??{})){
@@ -638,7 +640,7 @@ async function createStandby(user:User,key:CryptoKey,chain:string,previous?:stri
  if(auth.currentUser!==user||locked(user))return;
  screen('管理者用コードを保存',(previous?'有効にすると前のコードは使えなくなります。':'')+'承認に使っている端末が手元になくなったときに必要です。チャット用の回復コードとは別に、パスワード管理アプリなどへ保存してください。','code');
  const field=add('input');field.readOnly=true;field.value=code;field.setAttribute('aria-label','管理者用コード');field.onclick=()=>field.select();
- button('コピー',async()=>{await navigator.clipboard.writeText(code);alert.textContent='コピーしました。'});
+ button('コピー',async()=>{await navigator.clipboard.writeText(code);reviewNotice('コピーしました。')});
  button('保存したので有効にする',async()=>{
   if(!box.contains(field))return;
   try{await updateStandby(user,key,'save',backup,previous)}
@@ -736,7 +738,7 @@ async function admin(user:User,explicitConsole:boolean){
     if(auth.currentUser!==user||latest?.status!=='pending'||!latest.created.isEqual(entry.created)||latest.email!==entry.email||latest.provider!==entry.provider||latest.keys?.deviceId!==entry.keys.deviceId)throw Error('changed');
     tx.update(d.ref,{reviewer:user.uid,signature,status:'approved',reviewed:serverTimestamp()});
    });
-   alert.textContent=entry.email+' を承認しました。';
+   reviewNotice('登録申請を承認しました。');
    row.replaceChildren();row.dispatchEvent(new Event('review-complete',{bubbles:true}));
   },true));
   row.append(button('却下',async()=>{
@@ -747,7 +749,7 @@ async function admin(user:User,explicitConsole:boolean){
     if(auth.currentUser!==user||latest?.status!=='pending'||!latest.created.isEqual(entry.created)||latest.email!==entry.email||latest.provider!==entry.provider||latest.keys?.deviceId!==entry.keys.deviceId)throw Error('changed');
     tx.delete(d.ref);
    });
-   alert.textContent=entry.email+' の申請を却下しました。';
+   reviewNotice('登録申請を却下しました。');
    row.replaceChildren();row.dispatchEvent(new Event('review-complete',{bubbles:true}));
   }));
  }
@@ -758,7 +760,7 @@ async function admin(user:User,explicitConsole:boolean){
    const swaps=await getDocsFromServer(query(collection(db,'secondDevice'),where('swap.status','==','pending'),where('swap.created','>',new Date(Date.now()-600000)),limit(30)));
    const next=swaps.docs.find(d=>d.id===user.uid)??swaps.docs[0];
    if(next)return review(user,signer.key,next.id,next.data().swap,undefined,undefined,next.data().retired);
-   alert.textContent='確認が必要な端末はありません。';return;
+   reviewNotice('確認が必要な端末はありません。');return;
   }
   await review(user,signer.key,d.id,d.data() as Pair);
  });

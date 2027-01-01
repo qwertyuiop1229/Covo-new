@@ -19,7 +19,7 @@ interface ServerPage {
   canAdministerServers?: boolean;
   canDeleteServers?: boolean;
 }
-export function ServerList({user}:{user:User}){
+export function ServerList({user,notify}:{user:User;notify:(message:string)=>void}){
  const [administration,setAdministration]=useState<string>(),[deletion,setDeletion]=useState<string>();
  const [page,show]=useState<ServerPage>(),[cursor,go]=useState(''),[reload,setReload]=useState(0),[notice,setNotice]=useState<string>();
  const [serverEditor,setServerEditor]=useState<{id:string,mode:'overview'|'suspension'}>();
@@ -43,7 +43,7 @@ export function ServerList({user}:{user:User}){
       await requestPlatform(user,'messageDelete/'+selected,AbortSignal.timeout(12000),{...operation,requestId:crypto.randomUUID()});
       form.reset();
       setSelected(undefined);
-      setNotice('対応端末でメッセージを非表示にする更新を記録しました。');
+      notify('対応端末でメッセージを非表示にする更新を記録しました。');
     } catch {
       setFailure('削除を確定できませんでした。本人確認、運営権限、対象IDを確認してください。');
     } finally {
@@ -105,7 +105,7 @@ export function ServerList({user}:{user:User}){
         {serverEditor && editedServer?.management && <PlatformServerEditor
           key={serverEditor.id + ':' + serverEditor.mode} user={user} id={editedServer.id} state={editedServer.management}
           mode={serverEditor.mode} onClose={() => setServerEditor(undefined)} onRefresh={(message) => {
-            setNotice(message || undefined);
+            if(message)notify(message);
             navigate(cursor);
             setReload((count) => count + 1);
           }} />}

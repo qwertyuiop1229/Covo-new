@@ -1,3 +1,4 @@
+import {AppNotifications} from '../src/components/AppNotifications';
 import {chatReturnUrl,consoleUrl,otherChatUrl} from './auth-session';
 import {finishUiRecovery,isUiAssetFailure,recoverUiAsset,retryUiAsset} from './release-recovery';
 import {releaseAsset} from '../src/utils/appRelease';
@@ -16,9 +17,25 @@ let root:Root|undefined,host:HTMLElement|undefined;
 const shell=document.querySelector('main')!;
 let restoreAlert:(()=>void)|undefined;
 export function clearUI(){
+ window.dispatchEvent(new Event('covo-review-end'));
  clearLogin();
  restoreAlert?.();restoreAlert=undefined;
  root?.unmount();host?.remove();root=undefined;host=undefined;shell.hidden=false;
+}
+export function reviewNotice(message:string){
+ const uid=auth.currentUser?.uid;
+ if(!uid)return;
+ const event=new CustomEvent('covo-review-notice',{detail:{uid,message},cancelable:true});
+ if(!window.dispatchEvent(event))return;
+ // Approval can replace the console with a standalone confirmation page.
+ const container=document.createElement('div'),shadow=container.attachShadow({mode:'open'});
+ const css=document.createElement('link');css.rel='stylesheet';css.href=releaseAsset('/account.css');
+ const view=document.createElement('div');shadow.append(css,view);document.body.append(container);
+ const overlay=createRoot(view);
+ overlay.render(<AppNotifications account={uid} systemMessages={[message]}/>);
+ const stop=()=>{clearTimeout(timer);window.removeEventListener('covo-review-end',stop);overlay.unmount();container.remove()};
+ const timer=setTimeout(stop,8500);
+ window.addEventListener('covo-review-end',stop);
 }
 function mount(parent:HTMLElement){
  host=document.createElement('div');parent.append(host);

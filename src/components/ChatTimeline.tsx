@@ -163,6 +163,15 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
     const list = root.current;
     const viewport = scroll.current ?? list?.closest<HTMLElement>('.covo-history');
     if (!viewport || !list) return;
+    const resuming=viewport.dataset.resumeTop!==undefined;
+    if(resuming){
+      const top=Number(viewport.dataset.resumeTop);
+      delete viewport.dataset.resumeTop;
+      if(Number.isFinite(top)&&top>=0){
+        viewport.scrollTop=top;
+        paging.current.top=top;
+      }
+    }
     if (paging.current.edge !== older?.cursor) {
       paging.current.edge = older?.cursor;
       paging.current.attempted = false;
@@ -173,7 +182,7 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
     const tail = lines.at(-1);
     const added = tail && old.at(-1)?.id !== tail.id && !old.some((item) => item.id === tail.id);
     if(added&&follow.current)centered.current=undefined;
-    if (added && ((follow.current && !document.hidden && document.hasFocus()) || own(tail))) target.current = {};
+    if (added && ((follow.current && !document.hidden && document.hasFocus()) || (!resuming && own(tail)))) target.current = {};
     if (marker && !lines.some((line) => line.id === marker)) {
       const index = old.findIndex((line) => line.id === marker);
       setMarker(lines.find((line, i) => i >= index && !own(line))?.id);

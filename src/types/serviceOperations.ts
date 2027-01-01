@@ -65,7 +65,7 @@ export function pausedOperation(m: ServicePolicy['maintenance'],op:string,cmd?:s
   if(cmd==='decline')return m.inviteDecline;
   if(cmd==='kick'||cmd==='ban'||cmd==='unban'||cmd==='timeout')return m.memberAdmin;
   if(cmd==='destroy'||cmd==='leave')return m[cmd];
-  if(cmd==='sharePreview'||cmd==='shareGet')return m.invitePreview;
+  if(cmd==='sharePreview'||cmd==='shareGet'||cmd==='shareList')return m.invitePreview;
  }
  if(op==='dmAction'&&cmd==='seen')return m.dmSeen;
  if(op==='relation'&&data?.action==='remove')return m.friendRemove;

@@ -1528,6 +1528,21 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  }
  assert.equal((await liveTest.db.prepare('SELECT description FROM guilds').first()).description,'テスト用の部屋');
  const settingsPane=mail.getByRole('region',{name:'放課後 のサーバー設定'});
+ if(process.env.COVO_LINKS_CHECK==='1'){
+  const code=crypto.randomUUID().replaceAll('-','');
+  await liveTest.db.prepare("INSERT INTO guild_share_links SELECT ?,id,owner,unixepoch()+600,21 FROM servers WHERE id IN (SELECT id FROM guilds WHERE title='放課後')").bind(code).run();
+  try{
+   await settingsPane.getByRole('button',{name:'招待',exact:true}).click();
+   const url=settingsPane.getByRole('textbox',{name:/の招待URL$/});
+   await url.waitFor({timeout:6000});
+   assert.equal(new URL(await url.inputValue()).searchParams.get('invite'),code);
+   await settingsPane.getByText(/作成者.*（自分）/).waitFor();
+   await settingsPane.getByText(/残り21回/).waitFor();
+   await settingsPane.getByRole('button',{name:'サーバー概要',exact:true}).click();
+   await description.waitFor();
+   console.log('Server settings invite URL, sender and remaining uses passed');
+  }finally{await liveTest.db.prepare('DELETE FROM guild_share_links WHERE code=?').bind(code).run()}
+ }
  await settingsPane.getByRole('navigation',{name:'設定項目'}).waitFor();
  const wide=mail.viewportSize();
  await mail.setViewportSize({width:390,height:844});
@@ -2035,7 +2050,7 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await reviewer.locator('input[name=target]').fill(candidate.id);
  await reviewer.locator('input[name=reason]').fill('qa');
  await selectGoogle(reviewer,'本人確認して削除','reviewer@example.com');
- await reviewer.getByText(/非表示にする更新を記録/).waitFor({timeout:6500});
+ await reviewer.getByRole('complementary',{name:'システム通知'}).getByText(/非表示にする更新を記録/).waitFor({timeout:6500});
  for(const p of [mail,g])await p.getByText('運営削除の確認',{exact:true}).waitFor({state:'hidden',timeout:6500});
  await click(reviewer,'登録申請');
  console.log('admin removal on both clients passed');
@@ -3581,17 +3596,17 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await reviewer.locator('input[name=hours]').first().fill('3');
  reviewer.once('dialog',d=>d.accept());
  await click(reviewer,'利用状態の変更を確認');
- await reviewer.getByText('利用状態を変更しました。').waitFor();
+ await reviewer.getByRole('complementary',{name:'システム通知'}).getByText('利用状態を変更しました。').last().waitFor();
  assert.equal(await reviewer.locator('select[name=mode]').inputValue(),'suspended');
  await reviewer.locator('select[name=mode]').selectOption('banned');
  reviewer.once('dialog',d=>d.accept());
  await click(reviewer,'利用状態の変更を確認');
- await reviewer.getByText('利用状態を変更しました。').waitFor();
+ await reviewer.getByRole('complementary',{name:'システム通知'}).getByText('利用状態を変更しました。').last().waitFor();
  await g.getByText('端末と利用権限の確認が必要です').waitFor();
  await reviewer.locator('select[name=mode]').selectOption('active');
  reviewer.once('dialog',d=>d.accept());
  await click(reviewer,'利用状態の変更を確認');
- await reviewer.getByText('利用状態を変更しました。').waitFor();
+ await reviewer.getByRole('complementary',{name:'システム通知'}).getByText('利用状態を変更しました。').last().waitFor();
  await click(reviewer,'監査ログ');
  await reviewer.getByText('利用制限・お知らせの変更',{exact:false}).first().waitFor({timeout:6000});
  await click(reviewer,'運営権限');
@@ -3610,7 +3625,7 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
   if(!revoke)await permissions.getByLabel('登録申請の承認・却下').check({timeout:4000});
   await permissions.locator('[name=reason]').fill('qa-test');
   await selectGoogle(reviewer,revoke?'本人確認して失効':'本人確認して保存','reviewer@example.com');
-  await permissions.getByText(revoke?'運営権限を失効させました。':'運営権限を更新しました。').waitFor({timeout:8000});
+  await reviewer.getByRole('complementary',{name:'システム通知'}).getByText(revoke?'運営権限を失効させました。':'運営権限を更新しました。').waitFor({timeout:8000});
   await verifyReviewer(!revoke);
  }
  await click(reviewer,'監査ログ');
