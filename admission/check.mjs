@@ -52,6 +52,7 @@ const files={'/covo-splash-mark.png':['image/png','../site/covo-splash-mark.png'
 files['/login.css']=['text/css','../site/login.css'];
 for(const p of paths)files['/'+p]=[p.endsWith('.svg')?'image/svg+xml':p.endsWith('.png')?'image/png':'application/json','../site/'+p];
 const server=createServer((req,res)=>{
+ if(direct&&/^\/\?setupBeta=\d+\.\d+\.\d+&approveBeta=[0-9a-f]{64}$/.test(req.url))req.url='/friends';
  if(direct&&/^\/\?accountSlot=[012](?:&notice=\d+)?$/.test(req.url))req.url='/';
  if(direct&&/^\/\?invite=[a-zA-Z0-9_-]{4,32}(?:&accountSlot=[012])?$/.test(req.url))req.url='/';
  if(direct&&/^\/(?:admission\.html)?\?view=(?:chat|manage)(?:&session=personal)?(?:&accountSlot=[012])?$/.test(req.url))req.url='/friends';
@@ -684,6 +685,30 @@ walkthrough: try{
   if(!reviewerRecord.validSince)await api(admin+'update',{localId,validSince:Math.floor(Number(reviewerRecord.createdAt)/1000)-1});
   const link=reviewer.getByRole('link',{name:'チャットに戻る',exact:true});
   assert.equal(await link.getAttribute('target'),null);
+  const setup=await reviewer.context().newPage();
+  setup.setDefaultTimeout(12000);
+  const approvals=[];
+  await setup.route('**/direct',route=>{
+   if(route.request().method()!=='POST'||route.request().postDataJSON().cmd!=='windowsBeta')return route.fallback();
+   approvals.push(route.request().postDataJSON());
+   return route.fulfill({status:204,headers:{'Access-Control-Allow-Origin':origin}});
+  });
+  const approval=new URL('/#talk',reviewer.url());
+  approval.searchParams.set('setupBeta','0.1.6');
+  approval.searchParams.set('approveBeta','0123abcd'.repeat(8));
+  await setup.goto(approval.href);
+  await setup.getByRole('button',{name:'インストールを許可'}).waitFor();
+  assert.equal((await setup.locator('output').innerText()).replace(/\s/g,''),'0123ABCD');
+  assert.equal(await setup.locator('.covo-app-shell').count(),0);
+  assert.deepEqual(approvals,[]);
+  await setup.getByRole('button',{name:'インストールを許可'}).click();
+  await setup.getByText('確認できました',{exact:true}).waitFor().catch(async err=>{
+   console.log('Approval result',approvals.length,await setup.locator('[role=alert]').textContent());throw err;
+  });
+  assert(!setup.url().includes('approveBeta'));
+  assert.deepEqual(approvals,[{op:'control',cmd:'windowsBeta',action:'approve',version:'0.1.6',challenge:'0123abcd'.repeat(8)}]);
+  await setup.close();
+  console.log('Lightweight installer approval without chat passed');
   const mine=await reviewer.context().newPage();
   await mine.goto(new URL(await link.getAttribute('href'),reviewer.url()).href);
   mine.setDefaultTimeout(10000);
@@ -855,6 +880,32 @@ walkthrough: try{
    await phone.reload();await phone.locator('.covo-app-shell').first().waitFor();
    return phone;
   };
+  if(process.env.COVO_HANDOFF_CHECK==='1'){
+   await mine.bringToFront();
+   await click(mine,'サーバーを追加');
+   await mine.locator('input[name=serverName]').fill('端末同期');
+   await click(mine,'新規作成');
+   const text='承認前に投稿したメッセージ';
+   await mine.getByLabel('グループメッセージ',{exact:true}).fill(text);
+   await click(mine,'グループメッセージを送信');
+   await mine.getByRole('log').getByText(text,{exact:true}).first().waitFor();
+   const transfer=[];
+   mine.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/direct')){
+    const data=r.postDataJSON();if(data.cmd==='handoff')transfer.push(data.items?'put':data.room?'get':'list');
+   }});
+   const second=await adminPhone(false);
+   await second.setViewportSize({width:1280,height:800});
+   await second.bringToFront();
+   await second.locator('button[aria-label="端末同期"]').first().click();
+   try{await second.getByRole('log').getByText(text,{exact:true}).first().waitFor({timeout:12000})}
+   finally{console.log('Automatic channel transfer operations',transfer)}
+   assert.deepEqual(transfer,['list','get','put']);
+   await mine.reload();await mine.locator('.covo-app-shell').first().waitFor();
+   await second.reload();await second.getByRole('log').getByText(text,{exact:true}).first().waitFor();
+   assert.equal(transfer.length,3);
+   console.log('Newly approved device opened previous posts, no repeated transfer after reload');
+   break walkthrough;
+  }
   const oldPhone=await adminPhone(false),replacement=await adminPhone(true);
   await reviewer.setViewportSize({width:1280,height:800});
   await oldPhone.locator('.covo-app-shell').first().waitFor({state:'detached'});

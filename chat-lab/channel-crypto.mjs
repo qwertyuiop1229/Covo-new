@@ -58,3 +58,21 @@ export async function openPost(room,e,keys,agreement,cache){
  if(!text.trim()||text.length>2000)throw Error('length');
  return text;
 }
+
+// Rewrap a single per-post key, without transferring any device secret or reading the message.
+export async function rewrapPage(room,page,keys,agreement,target,recipient){
+ const recipientKey={privateKey:agreement,publicKey:await publicKey(keys.agreementPublicKey)};
+ const recipientPublicKey=await publicKey(recipient);
+ const items=[];
+ for(const row of page){
+  const context=metadata(room,row),box=decode(row.box);
+  const source=await suite.createRecipientContext({recipientKey,enc:box.slice(0,65),info});
+  const raw=await source.open(box.slice(65),bytes([...context,keys.uid,keys.deviceId]));
+  try{
+   const sender=await suite.createSenderContext({recipientPublicKey,info});
+   const wrapped=await sender.seal(raw,bytes([...context,keys.uid,target]));
+   items.push({seq:row.seq,id:row.id,box:encode(new Uint8Array([...new Uint8Array(sender.enc),...new Uint8Array(wrapped)]).buffer)});
+  }finally{new Uint8Array(raw).fill(0)}
+ }
+ return items;
+}

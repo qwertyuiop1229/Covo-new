@@ -1,3 +1,4 @@
+import {handoff} from './channel-handoff.mjs';
 import {expireDirect} from './dm-retention.mjs';
 import {social} from './social.mjs';
 import {registerChannelKey,channel} from './channel.mjs';
@@ -40,6 +41,7 @@ export async function dispatch(store,notify,s,p){
   delete me.serviceConfig;
   if(p.op==='channel'){
    if(child)requireOk(s.link===device);
+   if(p.cmd==='handoff')return handoff(store,notify,s,p);
    return channel(store,notify,s,p);
   }
   if(child&&(extra||['guild','list'].includes(p.op)))requireOk(s.link===device&&!await one('SELECT 1 FROM devices WHERE id=? AND (uid<>? OR revoked=1 OR pub<>?)',device,uid,pub));
@@ -73,7 +75,14 @@ export async function dispatch(store,notify,s,p){
     await store.run('INSERT OR IGNORE INTO next_joined VALUES(?,?)',uid,s.joinedAt);
     me.joinedAt=s.joinedAt;
    }
-   if(p.channels&&s.agreement&&!await one('SELECT 1 FROM channel_keys WHERE uid=? AND device=? AND retired=0 AND pub=?',uid,device,pub))await registerChannelKey(store,s);
+   if(p.channels&&s.agreement){
+    const known=await one(`SELECT (SELECT json_group_array(k.device) FROM channel_keys k WHERE k.uid=c.uid AND k.retired=0 AND k.rowid>c.rowid) newer
+      FROM channel_keys c WHERE c.uid=? AND c.device=? AND c.retired=0 AND c.pub=?`,uid,device,pub);
+    if(!known){
+     await registerChannelKey(store,s);
+     if(child)notify(uid,'channel-sync/'+device,p.client);
+    }else if(known.newer!=='[]')me.historyTargets=JSON.parse(known.newer);
+   }
    const rows=await store.run(`SELECT f.room,h.name,h.uid,h.device,d.pub,f.sender=? outgoing,f.welcome IS NOT NULL accepted,d.revoked OR u.disabled inactive,j.joinedAt
     FROM friends f JOIN handles h ON h.uid=CASE WHEN sender=? THEN recipient ELSE sender END
     JOIN devices d ON h.device=d.id JOIN users u ON u.uid=h.uid LEFT JOIN next_joined j ON j.uid=h.uid

@@ -1,3 +1,4 @@
+import {rewrapPage} from './channel-crypto.mjs';
 import {recordDmPost} from '../src/utils/recentDm.ts';
 import {pausedOperation} from '../src/types/serviceOperations.ts';
 import {desktopDelivery,desktopRouting,noticeLedger} from './desktop-notices.mjs';
@@ -558,6 +559,44 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  const servers=guildUI({desktop,receiptPaused:()=>isPaused('channel',{cmd:'seen'}),secondary:!!parent,profiles:()=>me.profiles,local,leave:()=>{if(socket?.readyState===1)socket.send("leave")},uid,client,call,keys,agreement,sign,live,run,action,form,header,list,chat,hint,back:refresh,navigate:showServer,
   connection:()=>stream?.ready&&!document.hidden&&navigator.onLine?stream:undefined});
  let serverButton,registeredForChannels=false;
+ const pendingTargets=new Set();
+ let transferring=false;
+ function prepareChannels(target){
+  if(target&&target!==device&&/^[\w-]{22}$/.test(target))pendingTargets.add(target);
+  if(transferring||!live()||!pendingTargets.size)return;
+  transferring=true;
+  void (async()=>{
+   for(const target of pendingTargets){
+    if(!live())break;
+    const marker='handoff/'+target;
+    try{
+     await navigator.locks.request(scope+marker,async()=>{
+      if(!live()||await local.get(marker))return;
+      const transfer=fields=>call('channel',{client,cmd:'handoff',target,...fields});
+      const {rooms}=await transfer({});
+      if(!rooms)return;
+      for(const room of rooms){
+       let before;
+       while(live()){
+        const result=await transfer({room,before});
+        if(!result.page)throw Error('handoff');
+        if(!result.page.length)break;
+        const items=await rewrapPage(room,result.page,keys,agreement,target,result.agreement);
+        if(!live())return;
+        const ack=await transfer({room,items});
+        if(ack.written!==items.length)throw Error('handoff');
+        if(!result.more)break;
+        before=items.at(-1).seq;
+       }
+       if(!live())return;
+      }
+      if(live())await local.save(marker,{complete:true});
+     });
+     pendingTargets.delete(target);
+    }catch{/* Resume missing boxes on the next connection. */}
+   }
+  })().finally(()=>{transferring=false});
+ }
  const entry=()=>{serverButton=action(list,'サーバー',()=>servers.open(me));};
  let guilds,dirty=true,restore=true;
  const lastKey='next-last/'+scope,lastDmKey='next-last-dm/'+scope;
@@ -786,6 +825,8 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   const {guildView,...directory}=await call('list',{social:!!home,versions,client,channels:!registeredForChannels,prepareDevices:dirty||!registeredForChannels,directory:!!home&&dirty,
    cached:cached.length?cached:undefined,activeGuild});check(live());
   me=directory;
+  for(const target of me.historyTargets??[])prepareChannels(target);
+  prepareChannels();
   publishPolicy(me.serviceStatus);
   if(me.name&&me.rows){
    // A complete directory already contains the caller's DM visibility.
@@ -1343,6 +1384,19 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
     const lines=carry.split('\n');carry=lines.pop();
     const rooms=new Set(lines.flatMap(line=>unpackReceiptFrame(JSON.parse(line))));
     if(live()&&stream===c)for(const event of rooms){
+     if(typeof event==='string'&&event.startsWith('channel-sync/')){
+      rooms.delete(event);prepareChannels(event.slice('channel-sync/'.length));continue;
+     }
+     if(typeof event==='string'&&event.startsWith('history-sync/')){
+      rooms.delete(event);
+      const prefix='history-sync/'+device+'/';
+      if(event.startsWith(prefix)){
+       const room=event.slice(prefix.length);
+       servers.invalidateOverview();invalidatePreview();
+       if(servers.active)rooms.add('restored/'+room);
+      }
+      continue;
+     }
      if(typeof event==='string'&&event.startsWith('device-sync/')){
       rooms.delete(event);
       prepareConversations([event.slice('device-sync/'.length)]);

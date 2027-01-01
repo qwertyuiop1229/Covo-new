@@ -262,11 +262,11 @@ export function channelUI({desktop=false,receiptPaused=()=>false,secondary,profi
   return {room,push:true,epoch:s?.epoch,since:s?.since,revision:s?.revision,after:s?.after??0,
    seen:s?pending(s):undefined,...catchUpFields(s),cursors:Date.now()>=(s?.nextCursors??0)};
  }
- async function loadThread(room,{post,before,around,floor,scan,forward,edit,delta,catchUp,initialHistory,initialSeen}={}){
+ async function loadThread(room,{restored,post,before,around,floor,scan,forward,edit,delta,catchUp,initialHistory,initialSeen}={}){
   if(state?.room!==room){close();state={room,local,lines:[],readCursors:new Map(),after:0,seen:0,sent:0}}
   const s=state;
   const seen=initialHistory?initialSeen:(!edit&&!before&&!delta)?pending(s):undefined;
-  let result=initialHistory??(delta?{revision:s.revision,epoch:s.epoch,since:s.since,role:s.role,page:[delta.row],last:delta.row.seq}:await call('channel',{room,push:true,seen,cursors:before?'page':Date.now()>=(s.nextCursors??0),cmd:post?'publish':'history',client,post,...edit,...(s.lines.some(l=>l.readableBy)?{cross:true}:{}),revision:s.revision,epoch:s.epoch,since:s.since,after:before?0:s.after,before,around,floor,scan,compactKeys:!!before||undefined,forward,...(catchUp?catchUpFields(s):{})}));
+  let result=initialHistory??(delta?{revision:s.revision,epoch:s.epoch,since:s.since,role:s.role,page:[delta.row],last:delta.row.seq}:await call('channel',{room,push:true,seen,cursors:before?'page':Date.now()>=(s.nextCursors??0),cmd:post?'publish':'history',client,post,...edit,...(s.lines.some(l=>l.readableBy)?{cross:true}:{}),revision:restored?-1:s.revision,epoch:s.epoch,since:s.since,after:before||restored?0:s.after,before,around,floor,scan,compactKeys:!!before||undefined,forward,...(catchUp?catchUpFields(s):{})}));
   if(!live()||state!==s)return;
   if(!delta&&!before&&!post&&!edit)s.refreshOnFocus=false;
   if(!delta){

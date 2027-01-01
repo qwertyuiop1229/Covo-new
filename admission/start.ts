@@ -784,6 +784,39 @@ async function refresh(){
  }
  const manual=!u.emailVerified;
  const route=new URL(location.href);
+ const challenge=route.searchParams.get('approveBeta');
+ const version=route.searchParams.get('setupBeta');
+ if(challenge&&/^[a-f0-9]{64}$/.test(challenge)&&version&&/^\d+\.\d+\.\d+$/.test(version)){
+  const done=async()=>{
+   route.searchParams.delete('approveBeta');route.searchParams.delete('setupBeta');
+   location.replace(route.href);
+  };
+  if(manual||token.claims.covoReviewer!==true||token.signInProvider!=='google.com'){
+   screen('管理者のログインが必要です','ベータ版のインストールには、運営管理者の Google アカウントを使用してください。');
+   button('アカウントを選び直す',async()=>{await signOut(auth);login()},true);
+   button('キャンセル',done);return;
+  }
+  screen('インストールの確認','Covo for Windows  '+version+'  ベータ版','approval');
+  const output=add('output',challenge.slice(0,8).toUpperCase().replace(/^(.{4})/,'$1  '));
+  output.setAttribute('aria-label','インストーラーの確認コード');
+  add('p','この PC で開始したセットアップとコードが一致する場合だけ、許可してください。');
+  button('インストールを許可',async()=>{
+   if(auth.currentUser!==u||locked(u))return;
+   const res=await fetch('https://covo-next-chat.astro-fray-server.workers.dev/direct',{
+    method:'POST',headers:{Authorization:'Bearer '+await u.getIdToken(),'Content-Type':'application/json'},
+    body:JSON.stringify({op:'control',cmd:'windowsBeta',action:'approve',version,challenge}),
+    redirect:'error',cache:'no-store',signal:AbortSignal.timeout(12000)
+   }).catch(()=>null);
+   if(auth.currentUser!==u||locked(u))return;
+   if(res?.status!==204){alert.textContent=res?.status===403?'管理者権限とベータ版のバージョンを確認してください。':'接続できませんでした。もう一度お試しください。';return}
+   route.searchParams.delete('approveBeta');route.searchParams.delete('setupBeta');
+   history.replaceState(history.state,'',route);
+   screen('確認できました','数秒後にセットアップが前面に戻ります。「インストール」を押してください。このタブは閉じても大丈夫です。');
+   button('Covo を開く',refresh,true);
+  },true);
+  button('キャンセル',done);
+  return;
+ }
  const wantsConsole=consoleRequested(route);
  if(wantsConsole&&(manual||token.claims.covoReviewer!==true||token.signInProvider!=='google.com')){
   const eligible=!manual&&token.claims.covoReviewer===true;
