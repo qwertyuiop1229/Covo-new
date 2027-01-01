@@ -1,5 +1,5 @@
 import {AppNotifications} from '../src/components/AppNotifications';
-import {chatReturnUrl,consoleUrl,otherChatUrl} from './auth-session';
+import {chatReturnUrl,consoleUrl} from './auth-session';
 import {finishUiRecovery,isUiAssetFailure,recoverUiAsset,retryUiAsset} from './release-recovery';
 import {releaseAsset} from '../src/utils/appRelease';
 import {profileColors} from '../full-app/profile-colors';
@@ -267,7 +267,7 @@ export async function reviewerPanel(box:HTMLElement,alert:Element,canSign=true,t
        <slot name="review-feedback"/>
        {!pending.length&&<div className="admission-empty" role="status">
         <strong>{canSign?'承認待ちの申請はありません。':'この端末では申請を承認できません。'}</strong>
-        <p>{canSign?'申請が届いたら、一覧を更新するとここに表示されます。':hasRestore?'管理者用コードがあれば、この端末へ承認の権限を引き継げます。':'登録済みの署名端末で運営コンソールを開いてください。'}</p>
+        <p>{canSign?'申請が届いたら、一覧を更新するとここに表示されます。':hasRestore?'管理者用コードでこの端末を追加できます。既存の承認端末も使い続けられます。':'登録済みの署名端末で運営コンソールを開いてください。'}</p>
         {hasRestore&&<slot name="review-restore"/>}
        </div>}
        {pending.length>0&&<ul className="admission-request-list" aria-label="承認待ちの申請">
@@ -282,11 +282,10 @@ export async function reviewerPanel(box:HTMLElement,alert:Element,canSign=true,t
        <div className="admission-tools-content">
         <slot name="signing-help"/>
         {canCheckDeviceRequests&&<section><h3>端末の申請</h3><p>このボタンは申請がないときも表示されます。利用者から端末の追加・交換を頼まれたときに、本人と6桁の番号を照合してください。</p><slot name="device-requests"/></section>}
-        {hasSigningTools&&<section><h3>署名端末</h3><p>管理者の端末を紛失したときの備えや引き継ぎを行います。</p><slot name="signing-tools"/></section>}
+        {hasSigningTools&&<section><h3>署名端末</h3><p>追加する端末で管理者用コードを入力してください。コードを再発行すると、追加した端末の承認権限も解除されます。</p><slot name="signing-tools"/></section>}
        </div>
       </details>
       <div className="admission-footer" aria-label="アカウント操作">
-       <a className="covo-secondary" href={otherChatUrl().href} target="_blank" rel="noopener">別アカウントのチャット</a>
        <slot name="review-logout"/>
       </div>
      </div>

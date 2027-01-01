@@ -665,7 +665,7 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
  chooseMethod();
 }
 
-async function updateStandby(user:User,key:CryptoKey,mode:'save'|'activate',backup:Standby,previous?:string){
+async function updateStandby(user:User,key:CryptoKey,mode:'save'|'activate'|'add',backup:Standby,previous?:string){
  const token=await user.getIdToken();
  const proof=await authorizeChange(key,user.uid,token,mode,backup,previous);
  if(auth.currentUser!==user||locked(user))throw Error('changed');
@@ -694,8 +694,18 @@ async function createStandby(user:User,key:CryptoKey,chain:string,previous?:stri
 }
 function restoreStandby(user:User,b:Standby,ui=defaultStandby){
  const {screen,box,add,button,alert,refresh,leave}=ui;
- screen('管理者の承認をこの端末に引き継ぐ','保存した管理者用コードを入力してください。引き継ぐと全端末からログアウトし、この端末で登録申請を承認できるようになります。','code');
+ screen('承認できる端末を追加','管理者用コードを入力してください。追加すると、今の端末でも引き続き承認できます。端末を紛失した場合のみ「この端末に引き継ぐ」を選んでください。引き継ぎでは全端末からログアウトします。','code');
  const field=add('input');field.type='password';field.autocomplete='off';field.placeholder='管理者用コード';field.setAttribute('aria-label','管理者用コード');
+ button('承認端末に追加する',async()=>{
+  const pair=await recover(TRUSTED_PIN,user.uid,b,field.value.trim()).catch(()=>null);
+  field.value='';
+  if(!pair){alert.textContent='管理者用コードを確認してください。';return}
+  if(!box.contains(field)||auth.currentUser!==user||locked(user))return;
+  await confirmReviewer(user);
+  await updateStandby(user,pair.privateKey,'add',b);
+  await installStandby(scope,user.uid,pair);
+  await refresh();
+ },true);
  button('この端末に引き継ぐ',async()=>{
   const pair=await recover(TRUSTED_PIN,user.uid,b,field.value.trim()).catch(()=>null);
   field.value='';
@@ -751,7 +761,7 @@ async function admin(user:User,explicitConsole:boolean,ui=defaultReview){
   },true);return;
  }
  const signer=await reviewerKey(scope,user.uid).catch(()=>null);
- if(!signer||signer.pin!==(adminDoc.activePin??TRUSTED_PIN)){
+ if(!signer||(signer.pin!==(adminDoc.activePin??TRUSTED_PIN)&&signer.pin!==adminDoc.additionalPin)){
   if(adminDoc.standby){
    screen('承認に使う端末を変更しますか？','承認に使っていた端末が手元になければ、保存した管理者用コードで引き継げます。チャットを使いたい場合は「チャットを開く」を選んでください。','choose');
    button('管理者用コードで引き継ぐ',async()=>restoreStandby(user,adminDoc.standby),true);
@@ -763,7 +773,7 @@ async function admin(user:User,explicitConsole:boolean,ui=defaultReview){
   }
   return restricted();
  }
- button(adminDoc.standby?'管理者用コードを再発行':'承認用の端末の紛失に備える',async()=>{await confirmReviewer(user);await createStandby(user,signer.key,signer.chain,adminDoc.standby?.iv)});
+ if(signer.pin===(adminDoc.activePin??TRUSTED_PIN))button(adminDoc.standby?'管理者用コードを再発行':'承認用の端末の紛失に備える',async()=>{await confirmReviewer(user);await createStandby(user,signer.key,signer.chain,adminDoc.standby?.iv)});
  const pending=await getDocsFromServer(query(collection(db,'applications'),where('status','==','pending'),limit(30)));
  if(auth.currentUser!==user)return;
 
@@ -980,7 +990,7 @@ async function refresh(){
   const signer=await reviewerKey(scope,u.uid).catch(()=>null);
   const r=signer?(await getDocFromServer(doc(db,'reviewers',u.uid))).data():null;
   if(auth.currentUser!==u||locked(u))return;
-  if(!signer||signer.pin!==(r?.activePin??TRUSTED_PIN)||!r?.registrationSigner||!(r.manageGrants||r.registrationAllowed)){
+  if(!signer||(signer.pin!==(r?.activePin??TRUSTED_PIN)&&signer.pin!==r?.additionalPin)||!r?.registrationSigner||!(r.manageGrants||r.registrationAllowed)){
    screen('最初は管理者登録をしたブラウザーで開いてください','そこでチャットを始めると、この端末も追加できます。');button('もう一度確認',refresh);leave();return;
   }
   screen('このアカウントでチャットを始めますか？',u.email+' を使います。次回からこの端末の登録は不要です。');

@@ -521,7 +521,7 @@ export function useCovoSession(){
    const next=covoReducer({...ui,...load(uid)},a);
    const {theme,density,fontSize,appSettings}=next;
    try{
-    localStorage.setItem('next-display/'+uid,JSON.stringify({theme,density,fontSize,appSettings}));
+    localStorage.setItem('next-display/'+uid,JSON.stringify({theme,density,fontSize,appSettings,selectedTint:a.type==='SET_THEME'?undefined:load(uid).selectedTint}));
     window.dispatchEvent(new Event('next-display'));
    }catch{return raw({type:'SHOW_TOAST',message:'設定を保存できませんでした。'})}
    return raw(a);
@@ -533,7 +533,6 @@ export function useCovoSession(){
  const leaveServer=(serverId:string)=>{
   const item=data.guilds.find(x=>x.room===serverId);
   if(!item?.rev||item.role==='owner')return raw({type:'SHOW_TOAST',message:'サーバーを退出できません。参加状況を確認してください。'});
-  if(!window.confirm('「'+item.title+'」から脱退しますか？\n再参加しても、参加前のメッセージは表示されません。'))return;
   perform({type:'COMMUNITY',serverId,change:{cmd:'leave',target:uid,rev:item.rev},
    done:(ok:boolean)=>raw({type:'SHOW_TOAST',message:ok?'サーバーから脱退しました':'サーバーの脱退に失敗しました'})} as unknown as CovoAction);
  };

@@ -27,6 +27,28 @@ export async function social(store,notify,s,p){
  const run=(...args)=>store.run(...args);
  if(p.op==='profileNote')return profileNote(store,uid,data);
  if(p.op==='profileDetails')return profileDetails(store,uid,data?.peer);
+ if(p.op==='palette'){
+  if(!data)return invalid;
+  if(data.page!==undefined){
+   if(!Number.isInteger(data.page)||data.page<0||data.page>150)return invalid;
+   const rows=await run(`SELECT DISTINCT json_extract(j.value,'$.id') id FROM next_folders f,json_each(f.definition,'$.items') j
+    WHERE f.id='@palette' AND f.uid<>? AND json_extract(j.value,'$.share')=1
+    AND json_extract(j.value,'$.id')>=? ORDER BY 1 LIMIT 13`,uid,data.page);
+   return {colors:rows.slice(0,12).map(x=>x.id),next:rows[12]?.id??null};
+  }
+  const {items,revision}=data;
+  if(!Number.isSafeInteger(revision)||revision<0||!Array.isArray(items)||items.length>5||
+    items.some(x=>!Number.isInteger(x?.id)||x.id<0||x.id>=150||typeof x.share!=='boolean')||
+    new Set(items.map(x=>x.id)).size!==items.length)return invalid;
+  const book={items:items.map(({id,share})=>({id,share})),revision:revision+1};
+  const rows=await run(`INSERT INTO next_folders SELECT ?1,'@palette',0,?2 WHERE ?3=0 OR EXISTS(
+   SELECT 1 FROM next_folders WHERE uid=?1 AND id='@palette')
+   ON CONFLICT(uid,id) DO UPDATE SET definition=excluded.definition
+   WHERE json_extract(next_folders.definition,'$.revision')=?3 RETURNING definition`,uid,JSON.stringify(book),revision);
+  if(!rows.length)return {conflict:JSON.parse((await run("SELECT definition FROM next_folders WHERE uid=? AND id='@palette'",uid))[0]?.definition??'{"revision":0,"items":[]}')};
+  notify(uid,'',client);
+  return {book};
+ }
  if(p.op==='serverOrder'){
   const order=data?.order;
   if(!Array.isArray(order)||order.length>256||new Set(order).size!==order.length||
@@ -64,7 +86,7 @@ export async function social(store,notify,s,p){
   if(previous)ops.push(q(`UPDATE next_folders SET definition=json_remove(definition,'$.servers['||
     (SELECT key FROM json_each(definition,'$.servers') WHERE value=? LIMIT 1)||']') WHERE uid=? AND id=?`,room,uid,previous),
    q("DELETE FROM next_folders WHERE uid=? AND id=? AND json_array_length(definition,'$.servers')=0",uid,previous));
-  if(create)ops.push(q("INSERT INTO next_folders SELECT ?,?,0,? WHERE (SELECT count(*) FROM next_folders WHERE uid=? AND id<>'@server-order')<100",uid,id,JSON.stringify({name:name.trim(),color:'#5865f2',servers:[room]}),uid));
+  if(create)ops.push(q("INSERT INTO next_folders SELECT ?,?,0,? WHERE (SELECT count(*) FROM next_folders WHERE uid=? AND id NOT IN ('@server-order','@palette'))<100",uid,id,JSON.stringify({name:name.trim(),color:'#5865f2',servers:[room]}),uid));
   else if(id)ops.push(q("UPDATE next_folders SET definition=json_insert(definition,'$.servers[#]',?) WHERE uid=? AND id=? AND json_array_length(definition,'$.servers')<100",room,uid,id));
   if(id)ops.push(q("INSERT INTO policy(id,rev) SELECT 1,0 WHERE changes()<>1"));
   try{await store.db.batch(ops)}catch(e){if(/UNIQUE constraint failed/.test(e.message))return {error:'changed'};throw e}

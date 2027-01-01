@@ -695,7 +695,7 @@ walkthrough: try{
    return route.fulfill({status:204,headers:{'Access-Control-Allow-Origin':origin}});
   });
   const approval=new URL('/#talk',reviewer.url());
-  approval.searchParams.set('setupBeta','0.1.13');
+  approval.searchParams.set('setupBeta','0.1.14');
   approval.searchParams.set('approveBeta','0123abcd'.repeat(8));
   await setup.goto(approval.href);
   await setup.getByRole('button',{name:'インストールを許可'}).waitFor();
@@ -707,7 +707,7 @@ walkthrough: try{
    console.log('Approval result',approvals.length,await setup.locator('[role=alert]').textContent());throw err;
   });
   assert(!setup.url().includes('approveBeta'));
-  assert.deepEqual(approvals,[{op:'control',cmd:'windowsBeta',action:'approve',version:'0.1.13',challenge:'0123abcd'.repeat(8)}]);
+  assert.deepEqual(approvals,[{op:'control',cmd:'windowsBeta',action:'approve',version:'0.1.14',challenge:'0123abcd'.repeat(8)}]);
   await setup.close();
   console.log('Lightweight installer approval without chat passed');
   let mine=await reviewer.context().newPage();
@@ -727,15 +727,11 @@ walkthrough: try{
   [mine]=await Promise.all([source.waitForEvent('popup'),consoleLink.click()]);
   await source.close();
   await mine.getByRole('heading',{name:'運営コンソール'}).waitFor();
-  const otherChat = mine.waitForEvent('popup');
-  await mine.getByRole('link',{name:'別アカウントのチャット'}).click();
-  const otherTab = await otherChat;
-  await otherTab.waitForURL(url=>url.searchParams.get('accountSlot')==='1'&&url.hash==='#chat');
-  await mine.bringToFront();
+  assert.equal(await mine.getByRole('link',{name:'別アカウントのチャット'}).count(),0);
   await mine.getByRole('link',{name:'チャットに戻る'}).click();
   await mine.locator('.covo-app-shell').first().waitFor();
   assert.equal(new URL(mine.url()).searchParams.get('accountSlot'),'0');
-  await otherTab.close();
+
   if(process.env.COVO_DESKTOP_CHECK==='1'){
    await mine.addInitScript(()=>{
     if(sessionStorage.getItem('test-host')==='on')window.__COVO_DESKTOP__={version:1,window:async()=>true};
@@ -809,6 +805,18 @@ walkthrough: try{
    await click(reviewer,'戻る');await click(reviewer,'管理者用コードを再発行');
    const code=await reviewer.getByLabel('管理者用コード').inputValue();
    assert.notEqual(code,obsolete);await click(reviewer,'保存したので有効にする');await see(reviewer,'復旧の準備ができました');
+   const added=await open(1280);
+   await added.goto(origin+'/friends#manage');await see(added,'ログイン');
+   await added.evaluate(()=>window.mockGoogle('reviewer@example.com'));await added.reload();
+   await click(added,'管理者用コードで引き継ぐ');
+   await added.getByLabel('管理者用コード').fill(code);
+   await click(added,'承認端末に追加する');
+   await click(added,'申請一覧を更新');
+   await see(added,'承認待ちの申請はありません。');
+   await reviewer.goto(origin+'/admission.html?view=manage#manage');await click(reviewer,'申請一覧を更新');
+   await see(reviewer,'承認待ちの申請はありません。');
+   await added.close();
+   console.log('additional reviewer and original reviewer both active');
    const newPc=await open(1280);
    await newPc.goto(origin+'/friends');await see(newPc,'ログイン');
    await newPc.evaluate(()=>window.mockGoogle('reviewer@example.com'));
@@ -979,9 +987,8 @@ walkthrough: try{
   console.log('admin phone, swap, reload, revocation and retained PC passed');
   await mine.close();
   console.log('signer chat and reload passed');
-  const another=reviewer.context().waitForEvent('page');
-  await reviewer.getByRole('link',{name:'別アカウントのチャット'}).click();
-  const chat=await another;
+  const chat=await reviewer.context().newPage();
+  await chat.goto(new URL('/?view=chat&accountSlot=1#chat',reviewer.url()).href);
   chat.setDefaultTimeout(9500);
   await see(chat,'ログイン');
   await selectGoogle(chat,'Googleで続ける','reviewer@example.com');

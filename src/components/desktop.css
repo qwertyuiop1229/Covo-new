@@ -168,3 +168,5 @@
  .covo-app-shell:not([data-reduce-motion=true]) .covo-updates[open]{animation:covo-panel-in .16s ease-out}
  .covo-search-pref span::before{transition:transform .12s ease-out}
 }
+
+.covo-tab-slot[data-active=false]:not(:hover)::after{content:"";position:absolute;right:-2px;top:8px;height:14px;width:1px;background:color-mix(in srgb,var(--dc-text-primary) 21%,transparent);pointer-events:none}

@@ -1,3 +1,5 @@
+import {paint,displayColor,book} from '../src/components/palette';
+import {ThemeStudio} from '../src/components/ThemeStudio';
 import {getMessageGroupSpacing,INITIAL_APP_SETTINGS} from '../src/data/defaultAppSettings';
 import React from 'react';
 import {DisplayStudio} from './DisplayStudio';
@@ -110,7 +112,7 @@ function SettingsSwitchRow({ label, description, checked, onChange }: {
   );
 }
 const initial={theme:'ash' as ThemeId,density:'default' as UiDensity,fontSize:15,appSettings:{...INITIAL_APP_SETTINGS,bubbleMessageMode:false}};
-type Display=typeof initial;
+type Display=typeof initial & {selectedTint?:number;tint?:number};
 const key=(uid:string)=>'next-display/'+uid;
 export function load(uid:string):Display{
  try{
@@ -128,26 +130,28 @@ export function load(uid:string):Display{
 export function useDisplay(uid:string){
  const [prefs,set]=React.useState(()=>load(uid));
  React.useLayoutEffect(()=>{
-  const sync=()=>set(load(uid));
+  const sync=()=>set({...load(uid)});
   // Activity reconnects after missing changes while parked.
   sync();
   const storage=(e:StorageEvent)=>{if(e.key===key(uid))sync()};
   window.addEventListener('storage',storage);window.addEventListener('next-display',sync);
   return ()=>{window.removeEventListener('storage',storage);window.removeEventListener('next-display',sync)};
  },[uid]);
- return prefs;
+ const index=book(uid).items.findIndex(x=>x.id===prefs.selectedTint);
+ const slot=index<0?undefined:index;
+ return {...prefs,slot,...displayColor(uid,slot)};
 }
 export function attributes(p:Display){
  return {'data-theme':p.theme,'data-density':p.density,'data-reduce-motion':String(p.appSettings.reduceMotion),
-  style:{'--covo-message-font':p.fontSize+'px','--covo-message-gap':getMessageGroupSpacing(p.appSettings)+'px','--covo-bottom-adjust':(p.appSettings.bottomSpacing??0)+'px'} as React.CSSProperties};
+  style:{...paint(p.tint),'--covo-message-font':p.fontSize+'px','--covo-message-gap':getMessageGroupSpacing(p.appSettings)+'px','--covo-bottom-adjust':(p.appSettings.bottomSpacing??0)+'px'} as React.CSSProperties};
 }
 export function DisplaySettings({uid,me,tab}:{uid:string,me:User,tab:string}){
 
- const prefs=useDisplay(uid),state={...prefs,users:{} as Record<string,User>};
+ const prefs=useDisplay(uid),state={...prefs,currentUserId:uid,users:{} as Record<string,User>};
  const [error,failed]=React.useState(false);
  function dispatch(a:CovoAction){
   const old=load(uid);
-  const change=a.type==='SET_THEME'?{theme:a.theme}:a.type==='SET_DENSITY'?{density:a.density}:
+  const change=a.type==='SET_THEME'?{theme:a.theme,selectedTint:undefined}:a.type==='SET_DENSITY'?{density:a.density}:
    a.type==='SET_FONT_SIZE'?{fontSize:a.size}:a.type==='UPDATE_APP_SETTINGS'?{appSettings:{...old.appSettings,...a.patch}}:{};
   try{
    localStorage.setItem(key(uid),JSON.stringify({...old,...change}));
@@ -222,7 +226,7 @@ export function DisplaySettings({uid,me,tab}:{uid:string,me:User,tab:string}){
                 <h3 className="text-xs font-bold text-[var(--dc-text-secondary)]">テーマ</h3>
                 <div className="covo-settings-themes grid grid-cols-2 gap-3">
                   {THEMES.map((t) => {
-                    const active = state.theme === t.id;
+                    const active = state.slot===undefined&&state.theme === t.id;
                     return (
                       <button
                         key={t.id}
@@ -277,6 +281,7 @@ export function DisplaySettings({uid,me,tab}:{uid:string,me:User,tab:string}){
                 </div>
               </div>
 
+              <ThemeStudio uid={state.currentUserId} theme={state.theme} slot={state.slot}/>
               {/* Message Display Mode */}
               <div className="space-y-3 pt-4 border-t" style={{ borderColor: 'var(--dc-border-subtle)' }}>
                 <h3 className="text-xs font-bold text-[var(--dc-text-secondary)]">メッセージの表示</h3>

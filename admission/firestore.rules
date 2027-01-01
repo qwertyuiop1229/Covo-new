@@ -10,7 +10,9 @@ service cloud.firestore {
     // The server sets this boundary when a standby signing key is activated.
     function signatureFormat(value) {
       let pin=get(/databases/$(database)/documents/reviewers/$(request.auth.uid)).data.get('activePin','');
-      return (pin=='' && value.matches('^[a-zA-Z0-9_-]{86}$')) ||
+      let extra=get(/databases/$(database)/documents/reviewers/$(request.auth.uid)).data.get('additionalPin','');
+      return (extra.matches('^[a-zA-Z0-9_-]{122}$') && value.matches('^'+extra+'[.][a-zA-Z0-9_-]{86}([.][a-zA-Z0-9_-]{122}[.][a-zA-Z0-9_-]{86}){0,7}[.][a-zA-Z0-9_-]{86}$')) ||
+        (pin=='' && value.matches('^[a-zA-Z0-9_-]{86}$')) ||
         (pin.matches('^[a-zA-Z0-9_-]{122}$') && value.matches('^'+pin+'[.][a-zA-Z0-9_-]{86}([.][a-zA-Z0-9_-]{122}[.][a-zA-Z0-9_-]{86}){0,7}[.][a-zA-Z0-9_-]{86}$'));
     }
     function reviewer() {

@@ -35,3 +35,18 @@ export async function handoff(store,notify,s,p){
   WHERE t.seq<?8 AND ${missing} ORDER BY t.seq DESC LIMIT ${batchSize+1}`,...args,room,before);
  return {agreement:rows[0]?.agreement,more:rows.length>batchSize,page:rows.slice(0,batchSize).map(({agreement,...r})=>r)};
 }
+
+// Check both directions. Device creation order does not imply key coverage.
+export async function syncHistory(store,notify,s,client){
+ const rows=await store.run(`SELECT DISTINCT b.device,
+ EXISTS(SELECT 1 FROM channel_posts p WHERE p.room=a.room AND p.epoch>=a.since AND p.body<>''
+ AND json_extract(p.boxes,'$."'||a.device||'"') IS NOT NULL AND json_extract(p.boxes,'$."'||b.device||'"') IS NULL) outgoing,
+ EXISTS(SELECT 1 FROM channel_posts p WHERE p.room=a.room AND p.epoch>=a.since AND p.body<>''
+ AND json_extract(p.boxes,'$."'||b.device||'"') IS NOT NULL AND json_extract(p.boxes,'$."'||a.device||'"') IS NULL) incoming
+ FROM channel_roster a JOIN channel_roster b ON a.uid=b.uid AND a.room=b.room AND a.since=b.since
+ WHERE a.uid=? AND a.device=? AND a.pub=? AND a.device<>b.device
+ AND NOT EXISTS(SELECT 1 FROM guild_channel_types WHERE id=a.room)`,s.uid,s.device,s.pub);
+ const pending=rows.some(row=>row.incoming);
+ if(pending)notify(s.uid,'channel-sync/'+s.device,client);
+ return {targets:[...new Set(rows.filter(row=>row.outgoing).map(row=>row.device))],pending,peers:rows.length>0};
+}

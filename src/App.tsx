@@ -1,3 +1,4 @@
+import {paint} from './components/palette';
 import type {User} from './types/covo';
 import type {CovoAction,CovoState} from './state/covoReducer';
 import {getMessageGroupSpacing} from './data/defaultAppSettings';
@@ -451,6 +452,7 @@ export default function App({ preview, serverDirectory, pushOffer, FullProfile, 
       ref={workspace}
       data-reduce-motion={String(state.appSettings.reduceMotion)}
       data-theme={state.theme}
+      style={paint(state.tint) as React.CSSProperties}
       className="covo-app-shell flex flex-col overflow-hidden"
       data-bubbles={state.appSettings.bubbleMessageMode || undefined}
       data-compact-messages={state.appSettings.compactMessageMode || undefined}
@@ -477,7 +479,7 @@ export default function App({ preview, serverDirectory, pushOffer, FullProfile, 
           <div className="covo-wide-navigation relative flex min-h-0 shrink-0">
             <ServerRail state={sidebar} dispatch={dispatch} />
             <ChannelSidebar state={sidebar} dispatch={dispatch} onSelectProfilePopout={handleOpenProfilePopout}
-              onLeaveServer={leaveServer} />
+              onLeaveServer={serverId=>dispatch({type:'SET_MODAL',modal:{type:'confirm_leave',serverId}})} />
             <UserDock state={state} dispatch={dispatch} />
           </div>
         )}
@@ -505,7 +507,7 @@ export default function App({ preview, serverDirectory, pushOffer, FullProfile, 
               <MobileWorkspace section={mobileSection ?? (state.activeNav === 'server' ? 'servers' : 'talks')}
                 state={state} dispatch={dispatchFromOverlay} onSection={setMobileSection}
                 canReturn={state.activeNav !== 'dm' || state.dmSubView !== 'friends'}
-                onClose={closeMobile} onProfile={handleOpenProfilePopout} onLeaveServer={leaveServer} />
+                onClose={closeMobile} onProfile={handleOpenProfilePopout} onLeaveServer={serverId=>dispatch({type:'SET_MODAL',modal:{type:'confirm_leave',serverId}})} />
             </div>
           )}
         </div>
@@ -679,6 +681,18 @@ export default function App({ preview, serverDirectory, pushOffer, FullProfile, 
         </div>
       )}
 
+      {renderedModal?.type==='confirm_leave'&&<div className={`${modalExiting?'animate-dc-backdrop-out':'animate-dc-backdrop'} covo-dialog-backdrop fixed inset-0 z-50 bg-black/65 flex items-center justify-center px-4`}
+        onMouseDown={()=>dispatch({type:'SET_MODAL',modal:null})}>
+        <div role="alertdialog" aria-modal="true" aria-label="サーバーから脱退" onMouseDown={e=>e.stopPropagation()}
+          className={`${modalExiting?'animate-dc-modal-out':'animate-dc-modal'} dc-floating-surface w-full max-w-sm rounded-xl border p-6 space-y-4`}>
+          <h2 className="font-bold break-words">「{state.servers.find(s=>s.id===renderedModal.serverId)?.name}」から脱退しますか？</h2>
+          <p className="text-sm text-[var(--dc-text-secondary)]">再参加には新しい招待が必要です。再参加しても、以前のメッセージは読めません。</p>
+          <div className="flex justify-end gap-3">
+            <button autoFocus className="covo-secondary" onClick={()=>dispatch({type:'SET_MODAL',modal:null})}>キャンセル</button>
+            <button disabled={modalExiting} className="rounded-lg bg-[#bc3344] px-4 py-2 text-white font-bold" onClick={()=>{dispatch({type:'SET_MODAL',modal:null});leaveServer?.(renderedModal.serverId)}}>脱退する</button>
+          </div>
+        </div>
+      </div>}
       {renderedModal?.type === 'confirm_kick_member' && (
         <div
           className={`${

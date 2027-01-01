@@ -78,6 +78,8 @@ export interface CovoState {
 
   // UI & Layout Preferences
   theme: ThemeId;
+  slot?: number;
+  tint?: number;
   density: UiDensity;
   fontSize: number;
   sidebarWidth: number;

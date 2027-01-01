@@ -248,6 +248,12 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   if(op==='keyBackup')return call(op,{backup:data.backup,previous:data.previous});
   if(op==='revoke')return call(op,{});
   if(op==='profileInvite')return call('guild',{cmd:'invite',room:data.room,rev:data.rev,target:data.peer,client},signal);
+  if(op==='syncHistory'){
+   const result=await call('channel',{cmd:'syncHistory',client},signal);
+   for(const target of result.targets??[])prepareChannels(target);
+   return result;
+  }
+  if(op==='palette')return call(op,{data,client},signal);
   if(op==='serverOrder'){
    const result=await call(op,{data,client});
    me.serverOrder=result.order;
@@ -572,7 +578,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
     const marker='handoff/'+target;
     try{
      await navigator.locks.request(scope+marker,async()=>{
-      if(!live()||await local.get(marker))return;
+      if(!live())return;
       const transfer=fields=>call('channel',{client,cmd:'handoff',target,...fields});
       const {rooms}=await transfer({});
       if(!rooms)return;
@@ -596,7 +602,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
        }
        if(!live())return;
       }
-      if(live())await local.save(marker,{complete:true});
+      // Future sessions recheck missing keys on the server.
      });
      pendingTargets.delete(target);
     }catch{/* Resume missing boxes on the next connection. */}
@@ -781,7 +787,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    return;
   }
   if(a.type==='ADD_FRIEND_REQUEST'){
-   if(me.child){hint.textContent='最初の端末から申請してください。';return}
+   if(me.child){window.dispatchEvent(new CustomEvent('next-system-notice',{detail:{uid,message:'フレンド申請は最初に登録した端末から送信してください。'}}));return}
    await invite(handle(a.username));
    await refresh();
    const message='フレンド申請を送信しました。';
@@ -844,9 +850,10 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   const activeGuild=saved?.kind==='channel'&&typeof saved.channel==='string'&&guilds?.some(g=>!g.ticket&&g.room===saved.server)
    ?{room:saved.server,history:{room:saved.channel,push:true,cursors:true}}
    :resume&&!restore?servers.reconnectRequest():undefined;
-  const {guildView,...directory}=await call('list',{social:!!home,versions,client,channels:!registeredForChannels,prepareDevices:dirty||!registeredForChannels,directory:!!home&&dirty,
+  const {guildView,...directory}=await call('list',{social:!!home,versions,client,channels:!registeredForChannels,syncHistory:!registeredForChannels,prepareDevices:dirty||!registeredForChannels,directory:!!home&&dirty,
    cached:cached.length?cached:undefined,activeGuild});check(live());
   me=directory;
+  if(me.palette)window.dispatchEvent(new CustomEvent('covo-palettes',{detail:{uid,book:me.palette}}));
   for(const target of me.historyTargets??[])prepareChannels(target);
   prepareChannels();
   publishPolicy(me.serviceStatus);
@@ -1294,6 +1301,10 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    const message=({limited:'この機能はメンテナンスまたは利用制限のため使えません。',changed:'IDが使用中か、承認待ちの申請があります。',membership:'参加状況が変わりました。サーバー一覧を開き直してください。',code:'この会話の復元コードを確認してください。',empty:'この会話には保存された履歴がありません。',name:'半角英数字と _ で3〜24文字にしてください。',taken:'このIDは使用中です。',unknown:'相手のIDを確認してください。',exists:'すでに申請済みか、フレンドになっています。'})[e.message]??'接続と利用許可を確認してください。';
    if(home&&!['membership','access'].includes(e.message))window.dispatchEvent(new CustomEvent('next-system-notice',{detail:{uid,message}}));
    else {
+    if(main.dataset.authView==='chat-access'){
+     hint.replaceChildren();description.after(hint);
+     action(hint,'再接続',refresh);return;
+    }
     hint.textContent=message;
     if(!['limited','changed','name','taken','unknown','exists','code','empty'].includes(e.message))action(hint,'再接続',refresh);
    }

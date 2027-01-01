@@ -118,7 +118,7 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
   },[hasConsole,generation]);
   const [menu,setMenu]=useState<string>();
   const [query,setQuery]=useState<string|null>(null);
-  const [firstPage,setFirstPage]=useState(()=>{try{return localStorage.getItem(storage+'/initial')==='friends'}catch{return false}});
+  const [firstPage,setFirstPage]=useState(()=>{try{return localStorage.getItem(storage+'/initial-v2')==='friends'}catch{return false}});
   const dialog=useRef<HTMLDialogElement>(null);
   const drafts=React.useContext(ChatDraftRooms);
   useEffect(()=>{
@@ -572,7 +572,7 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
         {!compact&&<footer><span>↑ ↓　選択　　 ↵　開く</span>
           <label className="covo-search-pref"><input type="checkbox" checked={firstPage} onChange={e=>{
             setFirstPage(e.target.checked);
-            try{localStorage.setItem(storage+'/initial',e.target.checked?'friends':'search')}catch{}
+            try{localStorage.setItem(storage+'/initial-v2',e.target.checked?'friends':'search')}catch{}
           }}/><span aria-hidden="true"/> ＋ でフレンドを開く</label>
         </footer>}
       </section>}

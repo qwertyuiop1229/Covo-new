@@ -44,7 +44,7 @@ export function authorizeChange(key:CryptoKey,uid:string,token:string,mode:strin
 export async function verifyChange(root:string,uid:string,token:string,p:any,active=root){
  const {mode,backup:b,proof}=p;
  const ok=(s:unknown,n:number)=>typeof s==='string'&&s.length===n&&/^[a-zA-Z0-9_-]+$/.test(s);
- if(!['save','activate'].includes(mode)||!b||Object.keys(b).length!==4||!ok(b.pin,122)||typeof b.cert!=="string"||b.cert.length>1556||p.previous!==undefined&&!ok(p.previous,16)||!ok(b.iv,16)||typeof b.box!=='string'||!/^[\w-]{100,512}$/.test(b.box)||!ok(proof,86))return false;
+ if(!['save','activate','add'].includes(mode)||!b||Object.keys(b).length!==4||!ok(b.pin,122)||typeof b.cert!=="string"||b.cert.length>1556||p.previous!==undefined&&!ok(p.previous,16)||!ok(b.iv,16)||typeof b.box!=='string'||!/^[\w-]{100,512}$/.test(b.box)||!ok(proof,86))return false;
  if(mode==='save'&&(b.cert.split('.')[1]??root)!==active)return false;
  return await certified(root,b.pin,b.cert)&&crypto.subtle.verify(sig,await pub(mode==='save'?active:b.pin),decode(proof),payload(uid,token,mode,b,p.previous));
 }

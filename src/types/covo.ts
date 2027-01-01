@@ -230,6 +230,7 @@ export type ActiveModal =
       authorName: string;
       preview: string;
     }
+  | { type: 'confirm_leave'; serverId:string }
   | { type: 'confirm_kick_member'; serverId: string; userId: string; displayName: string }
   | { type: 'user_search' }
   | { type: 'invite_preview'; code: string }

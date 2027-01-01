@@ -736,7 +736,7 @@ export default {
     const {uid,at,active}=await reviewerIdentity(token,'rights',undefined,async(uid,at,fields)=>{
      await authorize(env.DIRECT,uid,at,fields,{cmd:'rights'});
      if(!fields.registrationSigner?.booleanValue||!(fields.manageGrants?.booleanValue||fields.registrationAllowed?.booleanValue))throw Error('access');
-     if(p.mode==='activate'&&!['pin','cert','iv','box'].every(k=>fields.standby?.mapValue?.fields?.[k]?.stringValue===p.backup?.[k]))throw Error('changed');
+     if(['activate','add'].includes(p.mode)&&!['pin','cert','iv','box'].every(k=>fields.standby?.mapValue?.fields?.[k]?.stringValue===p.backup?.[k]))throw Error('changed');
      return {uid,at,active:fields.activePin?.stringValue};
     });
     if(!await verifyChange(env.PUBLIC_KEY,uid,token,p,active))return reject();

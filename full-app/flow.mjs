@@ -365,10 +365,25 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   assert.equal((await stored()).bannerUrl,undefined);
  }
  console.log('profile saved');
+ await dialog.getByRole('button',{name:'セキュリティセンター',exact:true}).click();
+ await click(mail,'サーバー履歴を同期');
+ await dialog.getByText(/同じサーバーの履歴を共有できる端末|ほかの端末から追加できる履歴|履歴を読める端末に同期を依頼/).waitFor();
+ console.log('manual history sync passed');
  await dialog.getByRole('button',{name:'外観',exact:true}).click();
  const preview=dialog.locator('.covo-settings-chat-preview');
  const canvasColor=()=>preview.evaluate(el=>getComputedStyle(el).backgroundColor);
  const initial=await canvasColor();
+ await click(mail,'テーマを作る');
+ const studio=mail.locator('.color-studio');
+ await studio.getByText('深く',{exact:true}).click();
+ await mail.locator('.covo-app-shell[style*="--dc-bg-canvas"]').first().waitFor({state:'visible'});
+ await studio.getByText('隠す').click();
+ await click(mail,'パレットを表示');
+ await click(mail,'保存して使う');
+ await dialog.locator('.color-cards button').first().click();
+ await studio.getByText('削除',{exact:true}).click();
+ await dialog.getByText(/マイテーマ.*0 \/ 5/).waitFor();
+ console.log('palette saved, reopened and removed');
  if(process.env.COVO_STORAGE_QUOTA==='1'){
   await mail.evaluate(()=>{
    const original=Storage.prototype.setItem;
@@ -430,7 +445,11 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   await click(mail,'フレンド申請を送信');
   await g.getByLabel('sora を承認').waitFor();
  };
- await ask();await click(g,'sora を拒否');
+ await click(mail,'DMを作成');
+ await mail.getByRole('dialog',{name:'ユーザーを検索してDMを開始'}).getByRole('textbox').fill('@dev');
+ await click(mail,'@dev にフレンド申請');
+ await g.getByLabel('sora を承認').waitFor();
+ await click(g,'sora を拒否');
  await g.getByLabel('sora を承認').waitFor({state:'hidden'});
  await mail.evaluate(()=>window.addEventListener('next-signal',e=>{if(e.detail.presence?.length||e.detail.connected)document.body.dataset.connected='yes'}));
  await ask();await click(g,'sora を承認');
@@ -1805,13 +1824,15 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  }
  console.log('discovery join passed');
  await g.locator('.covo-server-title').click();
- g.once('dialog',dialog=>dialog.dismiss());
  await click(g,'サーバーから脱退');
+ const leavePrompt=g.getByRole('alertdialog',{name:'サーバーから脱退'});
+ await leavePrompt.getByText('キャンセル').click();
+ await leavePrompt.waitFor({state:'hidden'});
  await g.locator('.covo-server-title').waitFor();
  await g.getByRole('button',{name:'サーバーから脱退',exact:true}).first().waitFor({state:'hidden'});
  await g.locator('.covo-server-title').click();
- g.once('dialog',dialog=>dialog.accept());
  await click(g,'サーバーから脱退');
+ await leavePrompt.getByText('脱退する').click();
  await g.locator('.covo-server-title').waitFor({state:'detached',timeout:6000});
  assert.equal((await liveTest.db.prepare("SELECT count(*) n FROM members WHERE room LIKE 'srv/%' AND role='out'").first()).n,1);
  const section=mail.locator('details[data-invite]');

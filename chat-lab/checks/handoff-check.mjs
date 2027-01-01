@@ -49,6 +49,9 @@ await isolated(async(store,mf,restart)=>{
  const events=[];
  const list=x=>dispatch(store,(...args)=>events.push(args),x.s,{op:'list',channels:true});
  await list(phone);
+ const sync=x=>dispatch(store,(...args)=>events.push(args),x.s,{op:'channel',cmd:'syncHistory'});
+ assert.equal((await sync(phone)).pending,true);
+ assert.deepEqual((await dispatch(store,()=>{},a.s,{op:'list',channels:true,syncHistory:true})).historyTargets,[phone.s.device]);
  assert(events.some(e=>e[1]==='channel-sync/'+phone.s.device));
  assert.deepEqual((await list(a)).historyTargets,[phone.s.device]);
  assert.equal((await api(phone,'history')).page.length,0);

@@ -1,4 +1,4 @@
-import {handoff} from './channel-handoff.mjs';
+import {handoff,syncHistory} from './channel-handoff.mjs';
 import {expireDirect} from './dm-retention.mjs';
 import {social} from './social.mjs';
 import {registerChannelKey,channel} from './channel.mjs';
@@ -10,7 +10,7 @@ export async function dispatch(store,notify,s,p){
   const {uid,device,pub}=s;
   const one=async(q,...args)=>(await store.run(q,...args))[0];
   const child=device!==s.parent;
-  const extra=['linkCard','relation','rename','moveFolder','serverOrder','folder','visibility','inbox','nickname','profile','profileDetails','profileNote','typing','mute','readServer'].includes(p.op);
+  const extra=['palette','linkCard','relation','rename','moveFolder','serverOrder','folder','visibility','inbox','nickname','profile','profileDetails','profileNote','typing','mute','readServer'].includes(p.op);
   if(child&&!extra)requireOk(['rotate','peerTransition','dmAction','channel','guild','list','join','pull','send','restored','restore'].includes(p.op));
   if(p.op==='register'){
    requireOk(typeof p.name==='string'&&/^[a-z0-9_]{3,24}$/.test(p.name));
@@ -41,6 +41,11 @@ export async function dispatch(store,notify,s,p){
   delete me.serviceConfig;
   if(p.op==='channel'){
    if(child)requireOk(s.link===device);
+   if(p.cmd==='syncHistory'){
+    const [key]=await store.run("SELECT 1 FROM channel_keys WHERE uid=? AND device=? AND pub=? AND retired=0",uid,device,pub);
+    if(!key)return {error:'membership'};
+    return syncHistory(store,notify,s,p.client);
+   }
    if(p.cmd==='handoff')return handoff(store,notify,s,p);
    return channel(store,notify,s,p);
   }
@@ -76,11 +81,14 @@ export async function dispatch(store,notify,s,p){
     me.joinedAt=s.joinedAt;
    }
    if(p.channels&&s.agreement){
-    const known=await one(`SELECT (SELECT json_group_array(k.device) FROM channel_keys k WHERE k.uid=c.uid AND k.retired=0 AND k.rowid>c.rowid) newer
+    const known=await one(`SELECT (SELECT json_group_array(k.device) FROM channel_keys k WHERE k.uid=c.uid AND k.retired=0 AND k.device<>c.device) newer
       FROM channel_keys c WHERE c.uid=? AND c.device=? AND c.retired=0 AND c.pub=?`,uid,device,pub);
     if(!known){
      await registerChannelKey(store,s);
-     if(child)notify(uid,'channel-sync/'+device,p.client);
+     if(child||p.syncHistory)notify(uid,'channel-sync/'+device,p.client);
+    }else if(known.newer!=='[]'&&p.syncHistory){
+     const result=await syncHistory(store,notify,s,p.client);
+     if(result.targets.length)me.historyTargets=result.targets;
     }else if(known.newer!=='[]')me.historyTargets=JSON.parse(known.newer);
    }
    const rows=await store.run(`SELECT f.room,h.name,h.uid,h.device,d.pub,f.sender=? outgoing,f.welcome IS NOT NULL accepted,d.revoked OR u.disabled inactive,j.joinedAt
@@ -110,7 +118,10 @@ export async function dispatch(store,notify,s,p){
      FROM next_profiles WHERE uid IN (SELECT value FROM json_each(?))`,JSON.stringify(p.versions??{}),ids);
     me.profiles=Object.fromEntries(profiles.map(x=>[x.uid,{version:x.version,value:x.profile?JSON.parse(x.profile):null}]));
     me.aliases=Object.fromEntries((await store.run('SELECT room,nickname FROM next_alias WHERE uid=?',uid)).map(x=>[x.room,x.nickname]));
-    const folders=await store.run('SELECT id,collapsed,definition FROM next_folders WHERE uid=? ORDER BY coalesce(json_extract(definition,\'$.rank\'),10000),id',uid);
+    const settings=await store.run('SELECT id,collapsed,definition FROM next_folders WHERE uid=? ORDER BY coalesce(json_extract(definition,\'$.rank\'),10000),id',uid);
+    const palette=settings.find(x=>x.id==='@palette');
+    if(palette)me.palette=JSON.parse(palette.definition);
+    const folders=settings.filter(x=>x.id!=='@palette');
     me.serverOrder=JSON.parse(folders.find(x=>x.id==='@server-order')?.definition??'{}').order??[];
     me.folds=Object.fromEntries(folders.filter(x=>x.id!=='@server-order').map(x=>[x.id,!!x.collapsed]));
     me.groups=folders.filter(x=>x.definition&&x.id!=='@server-order').map(x=>({...JSON.parse(x.definition),id:x.id,collapsed:!!x.collapsed}));

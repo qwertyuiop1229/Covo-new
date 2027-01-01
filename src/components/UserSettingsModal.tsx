@@ -1,3 +1,4 @@
+import {ThemeStudio,HistorySync} from './ThemeStudio';
 import {MaintenanceSummary} from './ServiceStatus';
 import {useThreadPolicy} from '../../admission/useThreadPolicy';
 import {DisplayStudio} from '../../admission/DisplayStudio';
@@ -1359,6 +1360,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
             <section className="space-y-5" aria-labelledby="security-center-heading">
               <div>
                 <h2 id="security-center-heading" className="text-xl font-bold">セキュリティセンター</h2>
+                <HistorySync uid={state.currentUserId}/>
                 <p className="mt-1 text-sm text-[var(--dc-text-secondary)]">使える端末、機種変更に備える回復コード、このブラウザーのチャットロックを管理できます。</p>
               </div>
 
@@ -1531,7 +1533,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                 <h3 className="text-xs font-bold text-[var(--dc-text-secondary)]">テーマ</h3>
                 <div className="covo-settings-themes grid grid-cols-2 gap-3">
                   {THEMES.map((t) => {
-                    const active = state.theme === t.id;
+                    const active = state.slot===undefined&&state.theme === t.id;
                     return (
                       <button
                         key={t.id}
@@ -1586,6 +1588,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                 </div>
               </div>
 
+              <ThemeStudio uid={state.currentUserId} theme={state.theme} slot={state.slot}/>
               {/* Message Display Mode */}
               <div className="space-y-3 pt-4 border-t" style={{ borderColor: 'var(--dc-border-subtle)' }}>
                 <h3 className="text-xs font-bold text-[var(--dc-text-secondary)]">メッセージの表示</h3>
