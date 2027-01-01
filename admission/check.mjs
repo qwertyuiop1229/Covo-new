@@ -710,7 +710,7 @@ walkthrough: try{
   assert.deepEqual(approvals,[{op:'control',cmd:'windowsBeta',action:'approve',version:'0.1.12',challenge:'0123abcd'.repeat(8)}]);
   await setup.close();
   console.log('Lightweight installer approval without chat passed');
-  const mine=await reviewer.context().newPage();
+  let mine=await reviewer.context().newPage();
   await mine.goto(new URL(await link.getAttribute('href'),reviewer.url()).href);
   mine.setDefaultTimeout(10000);
   await click(mine,'チャットを始める');
@@ -723,7 +723,9 @@ walkthrough: try{
   await mine.locator('.covo-app-shell').getByLabel('ユーザー設定',{exact:true}).click();
   const consoleLink=mine.getByRole('link',{name:'運営コンソールを開く'});
   await consoleLink.waitFor();
-  await consoleLink.click();
+  const source=mine;
+  [mine]=await Promise.all([source.waitForEvent('popup'),consoleLink.click()]);
+  await source.close();
   await mine.getByRole('heading',{name:'運営コンソール'}).waitFor();
   const otherChat = mine.waitForEvent('popup');
   await mine.getByRole('link',{name:'別アカウントのチャット'}).click();
@@ -734,6 +736,31 @@ walkthrough: try{
   await mine.locator('.covo-app-shell').first().waitFor();
   assert.equal(new URL(mine.url()).searchParams.get('accountSlot'),'0');
   await otherTab.close();
+  if(process.env.COVO_DESKTOP_CHECK==='1'){
+   await mine.addInitScript(()=>{
+    if(sessionStorage.getItem('test-host')==='on')window.__COVO_DESKTOP__={version:1,window:async()=>true};
+   });
+   await mine.evaluate(()=>sessionStorage.setItem('test-host','on'));
+   await mine.reload();
+   await mine.locator('.covo-desktop-bar').first().waitFor();
+   await mine.getByRole('dialog',{name:'通知の受け取り方'}).getByRole('button',{name:'スキップ'}).click();
+   await mine.locator('.covo-app-shell').getByLabel('ユーザー設定',{exact:true}).click();
+   const original=mine.url();
+   await mine.getByRole('link',{name:'運営コンソールを開く'}).click();
+   const management=mine.getByRole('tab',{name:'運営コンソール'});
+   await management.waitFor();
+   const heading=mine.getByRole('heading',{name:'運営コンソール',exact:true});
+   await heading.waitFor();
+   await mine.getByRole('tab').first().click();
+   await heading.waitFor({state:'hidden'});
+   await management.click();
+   await heading.waitFor();
+   await mine.getByRole('button',{name:'運営コンソールを閉じる'}).click();
+   await heading.waitFor({state:'detached'});
+   assert.equal(mine.url(),original);
+   await mine.evaluate(()=>sessionStorage.removeItem('test-host'));
+   console.log('Windows operator tab opened, parked and closed without navigating');
+  }
   if(process.env.COVO_DEVICE_SYNC_CHECK==='1'){
    await api(admin+'update',{localId,password:'Only-for-local-test-352'});
    await mine.evaluate(()=>window.mockPassword('reviewer@example.com','Only-for-local-test-352'));

@@ -70,6 +70,18 @@ try{
       assert.equal(await button('このタブを再読み込み').locator('svg').evaluate(el=>getComputedStyle(el).animationName),'none');
       await page.emulateMedia({reducedMotion:'no-preference'});
       assert.deepEqual(await page.evaluate(()=>window.reloads),['home']);
+      assert.equal(await page.evaluate(()=>{
+        window.addEventListener('covo-console-mount',event=>{event.detail.textContent='console fixture'});
+        return window.dispatchEvent(new Event('covo-console-tab',{cancelable:true}));
+      }),false);
+      const consoleTab=page.getByRole('tab',{name:'運営コンソール'});
+      await page.getByText('console fixture').waitFor();
+      await page.getByRole('tab').first().click();
+      await page.getByText('console fixture').waitFor({state:'hidden'});
+      await consoleTab.click();
+      await page.getByText('console fixture').waitFor();
+      await button('運営コンソールを閉じる').click();
+      await consoleTab.waitFor({state:'detached'});
       await page.getByRole('tab').first().click({button:'right'});
       await button('全体を再読み込み').waitFor();
       await button('アプリの更新と修復').click();
@@ -156,6 +168,13 @@ try{
       await page.locator('output').getByText('dm',{exact:true}).waitFor();
       await page.getByRole('dialog',{name:'会話を検索'}).waitFor({state:'hidden'});
       const tabs=page.getByRole('tab');
+      assert.ok(await tabs.first().evaluate(tab=>{
+        const {x,width}=tab.getBoundingClientRect(),{top,bottom}=tab.closest('.covo-desktop-bar').getBoundingClientRect();
+        return [top+1,bottom-1].every(y=>{
+          const el=document.elementFromPoint(x+width/2,y);
+          return el.closest('[role=tab]')===tab&&getComputedStyle(el).cursor==='pointer';
+        });
+      }));
       await button('新しいタブ').click();
       const small=page.locator('.covo-destination-picker[open]');
       await page.waitForTimeout(165);

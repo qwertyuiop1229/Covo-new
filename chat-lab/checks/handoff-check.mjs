@@ -87,6 +87,11 @@ await isolated(async(store,mf,restart)=>{
  const last=await rewrapPage(room,remaining.page,a.keys,a.agreement,next.s.device,remaining.agreement);
  const messages=await api(next,'history');
  assert.equal(await next.open(messages.page.at(-1)),'履歴64');
+ const back=page=>api(next,'history',{epoch:messages.epoch,revision:messages.revision,since:messages.since,before:page.first,cursors:'page'});
+ const middle=await back(messages),oldest=await back(middle);
+ const retained=[...oldest.page,...middle.page,...messages.page];
+ assert.equal(retained.length,64);
+ assert.deepEqual(await Promise.all(retained.map(row=>next.open(row))),Array.from({length:64},(_,i)=>'履歴'+(i+1)));
  await run('UPDATE members SET since=? WHERE room=? AND uid=?',current.epoch+1,room,a.s.uid);
  assert.equal((await transfer({items:last})).written,0);
  assert.equal((await transfer({})).page.length,0);

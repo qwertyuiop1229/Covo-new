@@ -45,6 +45,15 @@ for(const channel of ['chrome','msedge']){
   await page.evaluate(()=>window.render(true));
   const prefer=page.getByRole('switch',{name:/この Windows/});
   await prefer.check();
+  await page.waitForTimeout(350);
+  for(const theme of ['onyx','light']){
+   assert.deepEqual(await prefer.evaluate((node,theme)=>{
+    document.body.dataset.theme=theme;
+    const thumb=getComputedStyle(node,'::before'),rect=node.getBoundingClientRect();
+    const x=parseFloat(thumb.left)+new DOMMatrix(thumb.transform).m41;
+    return [rect.width-x-parseFloat(thumb.width),rect.height-parseFloat(thumb.top)-parseFloat(thumb.height)];
+   },theme),[4,4]);
+  }
   const pauses=page.getByRole('switch',{name:/優先する PC が/});
   assert.equal(await pauses.count(),5);
   await pauses.first().uncheck();

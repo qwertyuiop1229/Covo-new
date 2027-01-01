@@ -6,10 +6,15 @@
 .covo-desktop-bar button:disabled{opacity:.36}
 .covo-tab-strip [role=tablist]{display:flex;gap:3px;min-width:0}
 .covo-tab-slot{display:flex;align-items:center;min-width:0;width:232px;height:30px;border-radius:7px;position:relative}
+.covo-console-slot{max-width:180px}
+.covo-console-panel{position:fixed;inset:38px 0 0;z-index:5;overflow:auto;cursor:auto;user-select:text;background:var(--dc-bg-frame,#1b1c20);color:var(--dc-text-primary)}
+.covo-console-panel>section,.covo-console-panel>p{padding:20px}
+.covo-console-panel button{cursor:pointer}
 .covo-tab-slot:hover{background:var(--dc-bg-modifier-hover)}
 .covo-tab-slot[data-active=true]{background:color-mix(in srgb,var(--dc-bg-sidebar) 91%,var(--dc-text-primary));color:var(--dc-text-primary)}
 .covo-tab-slot button{cursor:pointer}
 .covo-chat-tab{display:flex;align-items:center;min-width:0;gap:7px;font-size:12px;font-weight:600;height:100%;flex:1;padding:0 8px}
+.covo-tab-slot .covo-chat-tab{height:38px;align-self:center}
 .covo-chat-tab img{width:18px;height:18px;border-radius:50%;object-fit:cover}
 .covo-chat-tab span{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .covo-chat-tab b{color:white;min-width:15px;border-radius:10px;background:#d43b53;font-size:10px}
@@ -145,10 +150,13 @@
 .covo-search-pref input:focus-visible+span{outline:2px solid var(--dc-text-link);outline-offset:2px}
 .covo-destination-picker[data-closing]{pointer-events:none}
 .covo-win-download.covo-updates{width:min(460px,94vw);border:1px solid var(--dc-border-subtle);isolation:isolate}
-.covo-updates .covo-win-info{padding:24px}
+.covo-updates .covo-win-info{padding:24px;isolation:isolate;position:relative}
+.covo-updates .covo-update-parts section{background:color-mix(in srgb,var(--dc-bg-sidebar) 35%,transparent)}
 .covo-updates h2{display:flex;gap:10px;align-items:center;min-height:60px}
-.covo-updates .covo-watermark{position:absolute;z-index:-1;right:18px;top:0;width:112px;opacity:.09;pointer-events:none}
+.covo-updates .covo-watermark{position:absolute;z-index:-1;left:50%;top:50%;transform:translate(-50%,-50%);width:min(68%,248px);opacity:.08;pointer-events:none}
 .covo-updates footer{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.covo-updates .covo-smile{aspect-ratio:1;background:currentColor;mask:url(/covo-splash-mark.png) center/contain no-repeat}
+.covo-updates footer:has(>button:only-child){justify-content:center}
 .covo-updates footer .covo-beta-action{width:auto;margin:0;padding:10px 18px}
 @media(prefers-reduced-motion:no-preference){
  .covo-app-shell:not([data-reduce-motion=true]) .covo-updates[open]{animation:covo-panel-in .16s ease-out}

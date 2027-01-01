@@ -161,7 +161,11 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
   set('');show(false);setReady(!!smallAddress.current);
   failed.current='manual';fail(true);
  }
+ // The observer outlives the transport session when a tab is parked.
+ const activeRow=useRef(row);
+ useLayoutEffect(()=>{activeRow.current=row},[row]);
  async function load(automatic=false){
+  const row=activeRow.current;
   if(request.current||address.current||!row.open)return;
   const controller=new AbortController();
   const current=request.current={controller,automatic};
@@ -206,6 +210,7 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
  }
  useLayoutEffect(()=>{
   if(image&&!document.hidden){
+   if(failed.current==='automatic'&&(!row.posted||Date.now()<(row.posted+72*3600)*1000))failed.current=undefined;
    // Reuse the same source across tab switches so the browser can reuse decoded pixels.
    lock(false);
    const original=imageCache.get(row.id,false);
@@ -272,6 +277,7 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
   };
  },[]);
  return <div className="min-w-0">
+  <div className={image?'covo-preview-frame':undefined}>
   <button ref={button} type="button" className={image?'covo-inline-image':'covo-secondary'} aria-label={'プレビュー '+row.body} aria-busy={busy} data-ready={ready||undefined} disabled={busy||image&&!ready}
    onClick={()=>{if(!url)void load();else if(image)show(true)}}>
    {image?<><span aria-hidden="true" className={"covo-inline-image-placeholder"+(busy?" covo-chat-loading-rows":"")}/>{thumbnailUrl||url?<img ref={inlineImage} data-cached-image={row.id} style={inlineZoom.style} data-wheel-zoom={inlineZoom.animate||undefined} src={thumbnailUrl||url} onLoad={()=>setReady(true)} alt={row.body} onError={()=>{
@@ -286,12 +292,13 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
     if(!address.current)void load(true);
    }}/>:null}</>:'プレビュー'}
   </button>
+  {broken&&<p role="status">{awaitingUpload?'添付の準備ができていません。':row.posted&&Date.now()>=(row.posted+72*3600)*1000?'保存期限が過ぎた可能性があります。':'開けませんでした。'}{!url&&<button type="button" disabled={busy} onClick={()=>{thumbnailRetryAt.current=0;void load(!!image)}}>再試行</button>}</p>}
+  </div>
   {!image&&<div className="flex items-center gap-2"><span className="truncate">{row.body}</span>{url&&<a href={url} download={row.body} aria-label="保存する"><Download size={16}/></a>}</div>}
   {url&&format?.kind==='text'&&(textPreview?
    <div className="mt-1"><pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all text-xs">{textPreview.text}</pre>
     {textPreview.partial&&<span className="text-xs text-[var(--dc-text-muted)]">先頭128 KiBを表示中</span>}</div>:
    <p className="text-xs text-[var(--dc-text-muted)]">このファイルは文字として表示できません。</p>)}
-  {broken&&<p role="status">{awaitingUpload?'添付の準備ができていません。':'開けませんでした。'}{!url&&<button type="button" onClick={()=>void load()}>再試行</button>}</p>}
   {url&&image&&opened&&<dialog onClose={()=>show(false)} ref={dialog} className="covo-attachment-preview covo-photo-viewer" aria-label={row.body}
     onCancel={e=>{e.preventDefault();closePhotoViewer(e.currentTarget)}} onClick={dismissPhotoBackdrop}>
    <header className="covo-photo-viewer-header"><h2 className="flex-1 truncate text-sm font-semibold">{row.body}</h2>

@@ -215,14 +215,22 @@ export function BetaUpdates({uid,host}:{uid:string,host:{betaVersion?:string,app
     }catch{setFailure('Windows 版の更新画面を開けませんでした。')}
     finally{setOpening(false)}
   }
-  return <dialog ref={dialog} className="covo-win-download covo-updates" aria-label="Windows 版の更新" onClose={()=>setFailure('')}>
+  function dismiss(){
+    const el=dialog.current;
+    if(!el?.open||el.dataset.closing)return;
+    if(matchMedia('(prefers-reduced-motion: reduce)').matches){el.close();return}
+    el.dataset.closing='true';
+    const animation=el.animate([{opacity:1},{opacity:0,scale:'.98'}],{duration:140,easing:'ease-in'});
+    animation.onfinish=()=>{delete el.dataset.closing;el.close()};
+  }
+  return <dialog ref={dialog} onCancel={e=>{e.preventDefault();dismiss()}} className="covo-win-download covo-updates" aria-label="Windows 版の更新" onClose={()=>setFailure('')}>
     <article><div className="covo-win-info">
-      <svg className="covo-watermark" aria-hidden="true" viewBox="0 0 110 100" fill="currentColor">
+      {!available?<span className="covo-watermark covo-smile" aria-hidden="true"/>:<svg className="covo-watermark" aria-hidden="true" viewBox="0 0 110 100" fill="currentColor">
        <path d="M30 39A27 27 0 0 0 9 81L5 94 20 89Q38 98 55 82A44 44 0 0 1 30 39"/>
        <path fillRule="evenodd" d="M34 42a34 34 0 1 1 62 19l6 17-17-6A34 34 0 0 1 34 42 M51 39a5 5 0 1 0 10 0a5 5 0 1 0-10 0 M75 39a5 5 0 1 0 10 0a5 5 0 1 0-10 0"/>
        <path d="M94 14l4-8m3 16 7-5" stroke="currentColor" strokeWidth="5" strokeLinecap="round"/>
-       <g fill="var(--dc-bg-elevated)">{available?<ellipse cx="68" cy="55" rx="7" ry="9"/>:<path d="M55 51q13 13 26 0" stroke="var(--dc-bg-elevated)" strokeWidth="5" fill="none" strokeLinecap="round"/>}</g>
-      </svg>
+       <g fill="var(--dc-bg-elevated)"><ellipse cx="68" cy="55" rx="7" ry="9"/></g>
+      </svg>}
       <h2>{available?<Download size={22}/>:web?.state==='latest'&&result.title==='ベータ版は最新です'?<CheckCircle2 size={22}/>:null}{web?'更新の確認':result.title}</h2>
       {web&&<div className="covo-update-parts">
         <section>
@@ -239,7 +247,7 @@ export function BetaUpdates({uid,host}:{uid:string,host:{betaVersion?:string,app
       {!web&&<p style={{justifyContent:"center"}}>{result.detail}</p>}
       {!web&&result.available&&<button className="covo-beta-action" disabled={opening} onClick={()=>void install()}>Windows 版を更新</button>}
       {failure&&<p role="alert">{failure}</p>}
-      <footer><button className="covo-secondary" onClick={()=>dialog.current?.close()}>{available?'あとで':'閉じる'}</button>
+      <footer><button className="covo-secondary" onClick={dismiss}>{available?'あとで':'閉じる'}</button>
        {result.available&&web?.state==='update'&&<button disabled={opening} className="covo-beta-action" onClick={()=>void install(true)}>両方を更新</button>}</footer>
     </div></article>
   </dialog>;

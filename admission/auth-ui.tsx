@@ -38,13 +38,17 @@ export function reviewNotice(message:string){
  window.addEventListener('covo-review-end',stop);
 }
 function mount(parent:HTMLElement){
- host=document.createElement('div');parent.append(host);
+ const instance=createView(parent);
+ host=instance.host;root=instance.root;return root;
+}
+function createView(parent:HTMLElement){
+ const host=document.createElement('div');parent.append(host);
  host.style.width='100%';
  const shadow=host.attachShadow({mode:'open'});
  const css=document.createElement('link');css.rel='stylesheet';css.href=releaseAsset('/account.css');
 
  const view=document.createElement('div');shadow.append(css,view);
- root=createRoot(view);return root;
+ return {host,root:createRoot(view)};
 }
 // Account section of src/components/UserSettingsModal.tsx
 const tabs=[
@@ -133,7 +137,7 @@ function Account({user,close,parent}:{user:User,close:()=>void,parent:HTMLElemen
         <div className="mx-auto max-w-3xl space-y-7">
  {tab==='account'?<>
   <h2 className="text-xl font-bold">マイアカウント</h2>
-  {parent.dataset.reviewer===user.uid&&<a className="covo-secondary" href={consoleUrl().href}>運営コンソールを開く</a>}
+  {parent.dataset.reviewer===user.uid&&<a className="covo-secondary" href={consoleUrl().href} target="_blank" rel="noopener">運営コンソールを開く</a>}
   <LoginMethods user={user}/>
   <slot/>
  </>:tab==='about'?<>
@@ -170,7 +174,7 @@ export function settings(user:User,parent:HTMLElement){
 
 // Mount only after new-project reviewer and signature checks. Keep the original
 // DOM actions in the light tree so run() still locks them during each write.
-export async function reviewerPanel(box:HTMLElement,alert:Element,canSign=true){
+export async function reviewerPanel(box:HTMLElement,alert:Element,canSign=true,tab=false){
  const user=auth.currentUser;
  const heading=box.querySelector('h1');
  let Operator:typeof import('../full-app/control').Management|undefined;
@@ -226,12 +230,15 @@ export async function reviewerPanel(box:HTMLElement,alert:Element,canSign=true){
  const canCheckDeviceRequests=controls.some(node=>node.getAttribute('slot')==='device-requests');
  const hasSigningTools=controls.some(node=>node.getAttribute('slot')==='signing-tools');
  alert.slot='review-feedback';
- const view=mount(box);
- const frame=host!;
+ if(tab&&!box.isConnected)return;
+ const independent=tab?createView(box):null;
+ const view=independent?.root??mount(box);
+ const frame=independent?.host??host!;
  frame.dataset.reviewerFrame='';
  frame.style.cssText='position:fixed;inset:0;z-index:10;background:var(--dc-bg-frame,#1b1c20)';
  const parent=alert.parentElement!,before=alert.nextSibling;
- restoreAlert=()=>{alert.removeAttribute('slot');parent.insertBefore(alert,before);};
+ if(!tab)restoreAlert=()=>{alert.removeAttribute('slot');parent.insertBefore(alert,before);};
+ if(tab)frame.style.cssText='position:absolute;inset:0;background:var(--dc-bg-frame,#1b1c20)';
  frame.append(...controls,alert);
  function Requests(){
   const [pending,setPending]=React.useState(preview);
@@ -244,7 +251,7 @@ export async function reviewerPanel(box:HTMLElement,alert:Element,canSign=true){
   <div className="control-frame">
    <header className="control-header">
     <ShieldCheck size={24} aria-hidden="true"/><h1 className="text-xl font-bold">運営コンソール</h1>
-    <a className="covo-secondary ml-auto shrink-0 text-sm" href={chatReturnUrl().href} title="このアカウントでチャットを開きます">チャットに戻る</a>
+    <a className="covo-secondary ml-auto shrink-0 text-sm" onClick={tab?event=>{event.preventDefault();window.dispatchEvent(new Event('covo-console-back'))}:undefined} href={chatReturnUrl().href} title="このアカウントでチャットを開きます">チャットに戻る</a>
    </header>
    <div className="control-content">
     <Console canSign={canSign}>
@@ -289,4 +296,5 @@ export async function reviewerPanel(box:HTMLElement,alert:Element,canSign=true){
  </main>;
  }
  view.render(<Requests/>);
+ if(tab)box.addEventListener('dispose',()=>view.unmount(),{once:true});
 }

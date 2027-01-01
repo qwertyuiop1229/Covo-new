@@ -3464,9 +3464,10 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await operator.goto(new URL('/?view=chat#talk',reviewer.url()).href);
  const operatorConsole=operator.getByRole('link',{name:'運営コンソールを開く'});
  await operatorConsole.waitFor();
- await operatorConsole.click();
- await operator.getByRole('heading',{name:'運営コンソール',exact:true}).waitFor();
- await operator.getByRole('button',{name:'サービス運用',exact:true}).waitFor();
+ const [consolePage]=await Promise.all([operator.waitForEvent('popup'),operatorConsole.click()]);
+ await consolePage.getByRole('heading',{name:'運営コンソール',exact:true}).waitFor();
+ await consolePage.getByRole('button',{name:'サービス運用',exact:true}).waitFor();
+ await consolePage.close();
  await operator.close();
  assert.equal(await mail.locator('.covo-app-shell').count(),0);
  await mail.evaluate(()=>{window.restoreClock=Date.now;Date.now=()=>window.restoreClock()+2*86400000;});

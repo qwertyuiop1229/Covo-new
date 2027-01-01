@@ -88,6 +88,31 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
   useEffect(()=>keepTabs(tabs.map(t=>t.id)),[tabs]);
   React.useLayoutEffect(()=>activateTab(tab.id),[tab.id]);
   const restoring=useRef(true);
+  const [consoleTab,setConsoleTab]=useState<'open'|'parked'>();
+  const [generation,reloadConsole]=useState(0);
+  const panel=useRef<HTMLDivElement>(null);
+  const inConsole=consoleTab==='open';
+  const hasConsole=!!consoleTab;
+  useEffect(()=>{
+    const open=(e:Event)=>{
+      e.preventDefault();
+      dispatch({type:'SET_MODAL',modal:null});
+      setMenu(undefined);setConsoleTab('open');
+    };
+    const back=()=>setConsoleTab(value=>value?'parked':undefined);
+    window.addEventListener('covo-console-tab',open);
+    window.addEventListener('covo-console-back',back);
+    return ()=>{
+      window.removeEventListener('covo-console-tab',open);
+      window.removeEventListener('covo-console-back',back);
+    };
+  },[dispatch]);
+  useEffect(()=>{
+    const el=panel.current;
+    if(!el)return;
+    window.dispatchEvent(new CustomEvent('covo-console-mount',{detail:el}));
+    return ()=>{queueMicrotask(()=>el.dispatchEvent(new Event('dispose')))};
+  },[hasConsole,generation]);
   const [menu,setMenu]=useState<string>();
   const [query,setQuery]=useState<string|null>(null);
   const [firstPage,setFirstPage]=useState(()=>{try{return localStorage.getItem(storage+'/initial')==='friends'}catch{return false}});
@@ -249,6 +274,7 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
     dispatch(target.action);
   }
   function select(next:Tab[],i:number){
+    if(inConsole)setConsoleTab('parked');
     const visible=next[i];
     if(!visible)return;
     const target=lookup(latest(visible));
@@ -294,6 +320,7 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
   const refreshTimer=useRef<number|undefined>(undefined);
   useEffect(()=>()=>clearTimeout(refreshTimer.current),[]);
   function reloadTab(i:number){
+    if(inConsole&&i===selected){reloadConsole(n=>n+1);return}
     setMenu(undefined);
     const target=tabs[i];
     if(!target||refreshing===target.id)return;
@@ -376,6 +403,7 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
       if(choice||e.isComposing||e.repeat||state.activeModal)return;
       if(e.key==='Escape'){setMenu(undefined);return}
       if(query!==null)return;
+      if(inConsole&&e.ctrlKey&&e.key.toLowerCase()==='w'){e.preventDefault();setConsoleTab(undefined);return}
       if(reload){
         if(e.shiftKey)reloadAll();else reloadTab(selected);return;
       }
@@ -400,8 +428,8 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
   });
   return <>
     <div className="covo-nav">
-      <button aria-label="戻る" disabled={tab.at===0} onClick={()=>move(-1)}><ArrowLeft size={16}/></button>
-      <button aria-label="進む" disabled={tab.at===tab.keys.length-1} onClick={()=>move(1)}><ArrowRight size={16}/></button>
+      <button aria-label="戻る" disabled={!inConsole&&tab.at===0} onClick={()=>inConsole?setConsoleTab("parked"):move(-1)}><ArrowLeft size={16}/></button>
+      <button aria-label="進む" disabled={inConsole||tab.at===tab.keys.length-1} onClick={()=>move(1)}><ArrowRight size={16}/></button>
       <button aria-label="このタブを再読み込み" title="このタブを再読み込み (Ctrl+R)" disabled={refreshing===tab.id} onContextMenu={e=>{e.preventDefault();setMenu("reload")}} onClick={()=>reloadTab(selected)}><RefreshCw size={15}/></button>
       <button aria-label="会話を検索" onClick={()=>showSearch()}><Search size={16}/></button>
       {menu==='reload'&&<div className="covo-tab-menu" role="menu" style={{left:72,top:36}}>
@@ -414,8 +442,8 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
     <div className="covo-tab-strip">
       <div role="tablist" aria-label="会話タブ" style={{'--tab-count':tabs.length} as React.CSSProperties}>
         {tabs.map((t,i)=>{
-          const target=lookup(latest(t)),name=i===selected&&active===latest(t)?title:target?.label??'利用できない会話';
-          return <div key={t.id} className="covo-tab-slot" data-active={i===selected}
+          const target=lookup(latest(t)),name=!inConsole&&i===selected&&active===latest(t)?title:target?.label??'利用できない会話';
+          return <div key={t.id} className="covo-tab-slot" data-active={!inConsole&&i===selected}
             onAuxClick={e=>{if(e.button===1)close(i)}}
             onPointerDown={e=>{
               if(e.button!==0||!(e.target as Element).closest('.covo-chat-tab'))return;
@@ -446,7 +474,7 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
               finishSlide(e.currentTarget,true);
             }}
             onContextMenu={e=>{e.preventDefault();setMenu(t.id)}}>
-            <button role="tab" aria-selected={i===selected} className="covo-chat-tab" title={name}
+            <button role="tab" aria-selected={!inConsole&&i===selected} className="covo-chat-tab" title={name}
               onClick={()=>select(tabs,i)}>
               {t.pinned?<Pin size={13}/>:target?.action.type==='OPEN_DM_WITH_USER'?<AvatarWithStatus user={state.users[target.action.userId]} size={18} showStatus={false}/>:target?.icon?<img draggable={false} src={target.icon} alt=""/>:i===selected&&active===latest(t)?icon:<MessageCircle size={14}/>}
               <span>{name}</span>
@@ -473,6 +501,11 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
           </div>
         })}
       </div>
+      {hasConsole&&<div className="covo-console-slot covo-tab-slot" data-active={inConsole}>
+        <button className="covo-chat-tab" role="tab" aria-selected={inConsole} onClick={()=>setConsoleTab('open')}><span>運営コンソール</span></button>
+        <button aria-label="運営コンソールを閉じる" onClick={()=>setConsoleTab(undefined)}><X size={14}/></button>
+      </div>}
+      {hasConsole&&<div ref={panel} key={generation} className="covo-console-panel" hidden={!inConsole}/>}
       <button ref={plus} aria-label="新しいタブ" disabled={tabs.length>=9} onClick={add}><Plus size={17}/></button>
     </div>
     <div className="covo-drag" onDoubleClick={()=>nativeAction('maximize')}

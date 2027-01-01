@@ -134,12 +134,12 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
   // Keep the visible anchor mounted even when the head did not change.
   let rebased = windowRange.head !== lines[0]?.id && windowRange.first
     ? lines.findIndex(line => line.id === windowRange.first) : -1;
-  if(!target.current && lines.length>previous.current.length && anchor.current){
+  if(!target.current && lines!==previous.current && anchor.current){
     const id=anchor.current.id;
     const from=previous.current.findIndex(line=>line.id===id);
     const to=lines.findIndex(line=>line.id===id);
-    if(from>=windowRange.start && from<windowRange.end && to>from)
-      rebased=windowRange.start+to-from;
+    if(from>=windowRange.start && from<windowRange.end && to>=0 && to!==from)
+      rebased=Math.max(0,windowRange.start+to-from);
   }
   const shift = rebased < 0 ? 0 : rebased - windowRange.start;
   const start = shift ? rebased : windowRange.start;
@@ -164,7 +164,17 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
     const viewport = scroll.current ?? list?.closest<HTMLElement>('.covo-history');
     if (!viewport || !list) return;
     const resuming=viewport.dataset.resumeTop!==undefined;
-    if(resuming){
+    const resume=resuming?positionFor(positionKey):undefined;
+    if(resume&&lines.some(line=>line.id===resume.id)){
+      // A seek can replace hundreds of rows with a short authorized window.
+      // Restore by identity, before the browser clamps the old scrollTop.
+      delete viewport.dataset.resumeTop;
+      centered.current=undefined;
+      follow.current=false;
+      target.current={id:resume.id,measured:true};
+      offset.current=resume.top;
+      anchor.current=undefined;
+    }else if(resuming){
       const top=Number(viewport.dataset.resumeTop);
       delete viewport.dataset.resumeTop;
       if(Number.isFinite(top)&&top>=0){
@@ -224,7 +234,11 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
       if (!saved || !row) return;
       const moved = paging.current.top - saved.scrollTop;
       const correction = (row.getBoundingClientRect().top - top() - saved.top) / scale() + moved;
-      if (Math.abs(correction) >= .5) viewport!.scrollTop += correction;
+      if (Math.abs(correction) >= .5) {
+        viewport!.scrollTop += correction;
+        saved.scrollTop=paging.current.top=viewport!.scrollTop;
+        saved.top=row.getBoundingClientRect().top-top();
+      }
     }
     const height = (idx: number) => heights.current.get(lines[idx]?.id) ?? estimate;
     const offsets = [0];
@@ -462,7 +476,7 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
     function schedule() {
       if (!frame) frame = requestAnimationFrame(() => { frame = 0; update(); });
     }
-    if (shift > 0) { move(range.start,range.end,true); schedule(); }
+    if (shift !== 0) { move(range.start,range.end,true); schedule(); }
     else update();
     function scrolled() {
       if (viewport!.scrollTop !== paging.current.top) {

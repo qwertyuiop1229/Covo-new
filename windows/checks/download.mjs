@@ -119,6 +119,14 @@ try{
     await page.getByText('ベータ版は最新です').waitFor();
     await page.getByText('Web 版は最新です').waitFor();
     assert.ok((await page.locator('.covo-update-parts').innerText()).includes(installed));
+    const updates=page.locator('dialog.covo-updates');
+    assert.ok(await updates.evaluate(el=>{
+      const center=node=>{const r=node.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]};
+      const [x,y]=center(el),mark=el.querySelector('.covo-smile'),[mx,my]=center(mark);
+      return mark.getBoundingClientRect().width>112&&Math.abs(mx-x)<2&&Math.abs(my-y)<2&&Math.abs(center(el.querySelector('footer button'))[0]-x)<2;
+    }));
+    await updates.getByRole('button',{name:'閉じる'}).click();
+    await updates.waitFor({state:'hidden'});
     web='888.0.1';
     await check();
     await page.getByText('新しいベータ版があります').waitFor();
