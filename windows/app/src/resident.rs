@@ -53,7 +53,11 @@ pub fn launcher() -> Option<std::path::PathBuf> {
         return None;
     }
     let registered: String = RegKey::predef(HKEY_CURRENT_USER)
-        .open_subkey(r"Software\Classes\covo")
+        .open_subkey(if crate::BETA {
+            r"Software\Classes\covo"
+        } else {
+            r"Software\Classes\covo-stable"
+        })
         .ok()?
         .get_value("CovoOwner")
         .ok()?;
@@ -168,6 +172,15 @@ pub fn install(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+#[test]
+fn separate_channels() {
+    let expected = if crate::BETA {
+        ("Covo Beta", "dev.covo.windows", "covo", "CovoDesktop")
+    } else {
+        ("Covo", "dev.covo.windows.stable", "covo-stable", "CovoStable")
+    };
+    assert_eq!((crate::PRODUCT, crate::APP_ID, crate::SCHEME, VALUE), expected);
+}
 #[test]
 fn startup_modes() {
     let exe = Path::new(r"C:\ユーザー 名\Covo.exe");
