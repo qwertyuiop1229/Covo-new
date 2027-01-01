@@ -120,3 +120,5 @@
 .covo-win-info .covo-beta-action{width:100%;margin:20px 0 12px;padding:12px;border-radius:10px;background:#205cce;color:white;font-weight:650;cursor:pointer}
 .covo-win-info .covo-beta-action:hover{background:#194cad}
 .covo-win-info .covo-beta-action:disabled{opacity:.7;cursor:progress}
+
+[data-theme=light] .covo-tab-slot[data-active=true]{background:#cdd1d7;color:#171a20}

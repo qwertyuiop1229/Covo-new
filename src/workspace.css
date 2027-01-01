@@ -706,3 +706,14 @@ select.covo-notice-preview:focus-visible,button.covo-settings-switch:focus-visib
     }
   }
 }
+
+.covo-pair-page{display:grid;place-items:center;height:100dvh;background:var(--dc-bg-canvas);color:var(--dc-text-primary);padding:20px;overflow:auto}
+.covo-pair-page main{width:min(100%,440px);padding:26px;line-height:1.65;overflow-wrap:anywhere}
+dialog.covo-pair-sheet{position:fixed;inset:max(48px,env(safe-area-inset-top)) 0 auto;margin:0 auto;width:min(400px,calc(100% - 32px));max-height:calc(100dvh - 72px);overflow:auto;color:var(--dc-text-primary);background:var(--dc-bg-elevated);box-shadow:0 10px 40px #0003;padding:20px;line-height:1.6}
+.covo-pair-sheet::backdrop{background:#080c153d}
+.covo-pair-code{display:grid;text-align:center;gap:4px;background:var(--dc-bg-sidebar);border-radius:12px;padding:12px}
+.covo-pair-code strong{font:600 28px/1.3 ui-monospace,monospace;letter-spacing:.13em}
+@media(prefers-reduced-motion:no-preference){
+ .covo-app-shell:not([data-reduce-motion=true]) .covo-pair-sheet[open]{animation:covo-pair-slide .18s ease-out}
+}
+@keyframes covo-pair-slide{from{opacity:0;transform:translateY(-16px)}}

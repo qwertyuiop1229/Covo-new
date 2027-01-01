@@ -1,3 +1,4 @@
+import {previewTab,subscribeNavigation,pendingNavigation,inDesktop,clearDesktopSession} from '../src/utils/desktopSession';
 import {checkRemoval} from './windows-removal';
 import {LoadingRows} from '../src/components/LoadingSkeleton';
 import {ChatLoading} from '../admission/ChatLoading';
@@ -10,7 +11,7 @@ import {extractInviteCode} from '../src/utils/covoModel';
 import {ForumView} from './forum';
 import {ChatDraftRoomsProvider} from '../src/components/ChatDraftRooms';
 import {nextAction} from './actions';
-import {PairPrompt} from './pairing';
+import {PairPage,PairPrompt} from './pairing';
 import {PushOffer} from './push-offer';
 import {useEffect,useState} from 'react';
 import type {CSSProperties} from 'react';
@@ -27,6 +28,12 @@ import {hydrate} from './directory';
 export const Session=createContext<Props|null>(null);
 export function directory(...args:[HTMLElement,string,Props['perform'],HTMLElement,Props['presence']?]){
  const [box,uid,perform,hint,presence]=args;
+ const url=new URL(location.href);
+ if(!inDesktop()&&url.searchParams.get('pairWindows')==='1'){
+  const channel=url.searchParams.get('pairChannel');
+  if(channel==='stable'||channel==='beta')sessionStorage.setItem('covo.pair.channel',channel);
+  return mountDirectory(box,uid,perform,hint,presence,()=> <PairPage uid={uid} theme={load(uid).theme}/>);
+ }
  return mountDirectory(box,uid,perform,hint,presence,p=><Session.Provider value={p}><ChatDraftRoomsProvider key={p.uid} uid={p.uid}><App key={p.uid} preview serverDirectory={p.serverDirectory} pushOffer={<><PushOffer key={p.uid} uid={p.uid}/><PairPrompt key={'pair'+p.uid} uid={p.uid}/></>} FullProfile={FullProfile} ProfileMenu={ProfileMenu}/></ChatDraftRoomsProvider></Session.Provider>);
 }
 export function ChatArea({onOpenMobileMenu,state,dispatch,onSelectProfilePopout}:{onOpenMobileMenu?:()=>void,state:Parameters<typeof MemberList>[0]['state'],dispatch:(a:CovoAction)=>void,onSelectProfilePopout:(uid:string,rect:DOMRect)=>void}){
@@ -48,7 +55,10 @@ export function ChatArea({onOpenMobileMenu,state,dispatch,onSelectProfilePopout}
   return ()=>media.removeEventListener('change',update);
  },[]);
  const p=useContext(Session);
- const serverThread=state.activeNav==='server'?p?.data.guilds.find(g=>g.room===p.room)?.selected:undefined;
+ const nav=useSyncExternalStore(subscribeNavigation,pendingNavigation,()=>undefined);
+ const pending=nav?.uid===state.currentUserId?nav?.key:undefined;
+ const dmTarget=pending?.startsWith('dm:')?pending.slice(3):pending?.startsWith('c:')?undefined:state.activeNav==='dm'&&state.dmSubView!=='friends'?p?.room:undefined;
+ const serverThread=pending?.startsWith('c:')?pending.slice(2):pending?.startsWith('dm:')?undefined:state.activeNav==='server'?p?.data.guilds.find(g=>g.room===p.room)?.selected:undefined;
  const memberDrawer=!!onOpenMobileMenu||!wide;
  const membersShown=memberDrawer?compactList:state.showMemberList;
  useLayoutEffect(()=>{
@@ -68,7 +78,7 @@ export function ChatArea({onOpenMobileMenu,state,dispatch,onSelectProfilePopout}
   setList(false);
   memberToggle.current?.focus({preventScroll:true});
  };
- useEffect(()=>{
+ useLayoutEffect(()=>{
   if(!serverThread)return;
   const publish=()=>window.dispatchEvent(new CustomEvent('covo-dm-profile-state',{detail:{room:serverThread,shown:membersShown,dock:membersShown&&!memberDrawer?memberSearch.current:null}}));
   const query=(event:Event)=>{if((event as CustomEvent<string>).detail===serverThread)publish()};
@@ -116,10 +126,9 @@ export function ChatArea({onOpenMobileMenu,state,dispatch,onSelectProfilePopout}
  if(p?.room&&activeServer&&activeChannel?.type==='forum')return <ForumView key={activeChannel.id} server={activeServer} channel={activeChannel} canPost={(activeServer.memberTimeouts?.[p.uid]??0)<=Date.now()&&p.data.guilds.find(g=>g.room===activeServer.id)?.channels?.find(c=>c.id===activeChannel.id)?.role!=='reader'} onBack={onOpenMobileMenu} dispatch={dispatch}
   create={(name,done)=>p.perform({type:'TEAM_CHANGE',serverId:activeServer.id,rev:p.data.guilds.find(g=>g.room===activeServer.id)?.rev,change:{cmd:'channelAdd',parent:activeChannel.id,title:name,gate:p.data.guilds.find(g=>g.room===activeServer.id)?.channels?.find(c=>c.id===activeChannel.id)?.gate??null,forumTopic:true},done} as unknown as CovoAction)}/>;
  if(p?.room&&activeChannel?.type==='voice')return <main className="flex-1 min-w-0 overflow-y-auto p-5"><button type="button" className="covo-secondary" onClick={onOpenMobileMenu??(()=>dispatch({type:'SELECT_CHANNEL',serverId:state.activeServerId,channelId:state.activeServerId}))}>一覧に戻る</button><h1 className="mt-4 text-lg font-bold">{activeChannel.name}</h1><p className="mt-2 text-[var(--dc-text-secondary)]">ボイスチャンネルの設定を保存できます。音声接続は準備中です。</p></main>;
- const dmProfile=state.activeNav==='dm'&&state.dmSubView!=='friends'
-  ?state.dmThreads.find(thread=>thread.id===p?.room):undefined;
+ const dmProfile=dmTarget?state.dmThreads.find(thread=>thread.id===dmTarget):undefined;
  const peer=dmProfile&&state.users[dmProfile.userId];
- return p?.room?<>{loading?<ChatLoading bubbles={state.appSettings.bubbleMessageMode} compact={state.appSettings.compactMessageMode}/>:<slot name="thread"/>}
+ return p?.room||dmTarget||serverThread?<>{loading?<ChatLoading bubbles={state.appSettings.bubbleMessageMode} compact={state.appSettings.compactMessageMode}/>:<slot name="thread"/>}
  {dmProfile&&peer&&p&&<DmProfile key={dmProfile.id} user={peer} state={state} dispatch={dispatch} container={p.container} room={dmProfile.id}/> }
  {serverThread&&<>
   {memberDrawer&&membersShown&&<button type="button" aria-label="メンバー一覧を閉じる" className="covo-member-drawer-scrim" onClick={closeMembers}/>}
@@ -132,9 +141,9 @@ export function ChatArea({onOpenMobileMenu,state,dispatch,onSelectProfilePopout}
      <div ref={memberSearch} className="covo-dm-search-dock covo-channel-head"/>
      <div {...memberResize} aria-label="メンバー一覧の幅" className="covo-right-pane-resizer"/>
     </>}
-    {(membersShown||openedMemberServer===state.activeServerId)&&(loading?
+    {(membersShown||openedMemberServer===state.activeServerId)&&(loading&&!state.servers.find(s=>s.id===(nav?.server??state.activeServerId))?.memberIds?.length?
      <aside className="covo-member-list border-l px-2 py-4"><LoadingRows label="メンバーを読み込んでいます" count={4}/></aside>:
-     <MemberList state={state} onSelectUser={onSelectProfilePopout}
+     <MemberList state={nav?.server?{...state,activeNav:'server',activeServerId:nav.server,activeChannelId:serverThread}:state} onSelectUser={onSelectProfilePopout}
       onContextMenuUser={(targetId,x,y)=>dispatch({type:'SET_CONTEXT_MENU',menu:{x,y,kind:'user',targetId}})}/>)}
    </div>
   </div>
@@ -158,6 +167,7 @@ function parseMutes(value:string|null){
 export function useCovoSession(){
  const p=useContext(Session)!;
  const {uid,data,room,container,perform}=p;
+ useLayoutEffect(()=>()=>{if(!inDesktop())clearDesktopSession()},[uid]);
  useEffect(()=>{void checkRemoval(uid)},[uid]);
  const [discover,explore]=useState(false);
  const [online,present]=useState(()=>new Map(p.presence().online));
@@ -245,15 +255,6 @@ export function useCovoSession(){
  const inbox=useSyncExternalStore(mentions.subscribe,mentions.current);
  useLayoutEffect(()=>{
   const url=new URL(location.href);
-  if(url.searchParams.get('pairWindows')==='1'&&!('__COVO_DESKTOP__' in window)){
-   const channel=url.searchParams.get('pairChannel');
-   if(channel==='stable'||channel==='beta')sessionStorage.setItem('covo.pair.channel',channel);
-   url.searchParams.delete('pairChannel');
-   url.searchParams.delete('pairWindows');
-   history.replaceState(history.state,'',url);
-   raw({type:'SET_MODAL',modal:{type:'settings',tab:'notifications'}});
-   return;
-  }
   const code=extractInviteCode(url.searchParams.get('invite')??'');
   if(!code)return;
   url.searchParams.delete('invite');
@@ -479,6 +480,14 @@ export function useCovoSession(){
     else raw({type:'SHOW_TOAST',message:'サーバーを開けませんでした。参加状況を確認してください。'});
    };
    return perform({type:'OPEN_SERVER_TOOLS',serverId:a.modal.serverId,done} as unknown as CovoAction);
+  }
+  if(!inDesktop()){
+   const dm=a.type==='OPEN_DM_WITH_USER'?index.dmThreads.find(t=>t.userId===a.userId)?.id:
+     a.type==='SELECT_HOME'&&a.subView&&typeof a.subView==='object'?a.subView.threadId:undefined;
+   const server=a.type==='SELECT_CHANNEL'||a.type==='SELECT_SERVER'?a.serverId:undefined;
+   const dest=dm?'dm:'+dm:server?'c:'+(a.type==='SELECT_CHANNEL'?a.channelId:server):undefined;
+   const root=container.parentElement?.shadowRoot;
+   if(dest&&root&&dest!==(room===server?'c:':'dm:')+active)previewTab(root,uid,'web:'+dest,dest,server);
   }
   if(remote.has(a.type)||a.type==='SELECT_HOME'||a.type==='SET_MODAL'&&['invite','create_server'].includes(a.modal?.type??''))return perform(a);
   if(a.type==='TOGGLE_MUTE_CHANNEL'||a.type==='TOGGLE_MUTE_SERVER'){

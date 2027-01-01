@@ -348,6 +348,10 @@ export default function App({ preview, serverDirectory, pushOffer, FullProfile, 
     return ()=>window.removeEventListener('covo-tab-refresh',refresh);
   },[state.currentUserId]);
   const renderMainViewport = () => {
+    if (nav?.preview && !matched && !compact) {
+      return <ChatArea state={sidebar} dispatch={dispatch} onSelectProfilePopout={handleOpenProfilePopout}
+        onRetryConnection={retryConnection} onTypingActivity={(active, roomId) => notifyTyping(roomId, active)} />;
+    }
     if (serverDirectory) return <slot name="thread" />;
 
     if (state.activeNav === 'discover') {

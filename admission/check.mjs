@@ -56,6 +56,7 @@ const server=createServer((req,res)=>{
  if(direct&&/^\/\?accountSlot=[012](?:&notice=\d+)?$/.test(req.url))req.url='/';
  if(direct&&/^\/\?invite=[a-zA-Z0-9_-]{4,32}(?:&accountSlot=[012])?$/.test(req.url))req.url='/';
  if(direct&&/^\/(?:admission\.html)?\?view=(?:chat|manage)(?:&session=personal)?(?:&accountSlot=[012])?$/.test(req.url))req.url='/friends';
+ if(direct&&/^\/(?:friends)?\?pairWindows=1&pairChannel=(?:stable|beta)(?:&accountSlot=[012])?$/.test(req.url))req.url='/friends';
  if(full&&req.url==='/shell.css')return res.writeHead(200,{'Content-Type':'text/css'}).end(css);
  if(req.url==='/direct'&&liveRoute)return res.writeHead(403).end();
  if(req.url==='/direct'&&friends)return void friends.handle(req,res);

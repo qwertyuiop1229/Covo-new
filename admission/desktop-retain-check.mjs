@@ -14,7 +14,7 @@ const fixture=await build({
   const panel=document.querySelector('article');
   panel.querySelector('[data-timeline]')?.remove();
   await new Promise(r=>setTimeout(r,40));
-  activateTab(id);
+  if(window.__COVO_DESKTOP__)activateTab(id);
   const log=document.createElement('div');
   panel.lastElementChild.replaceWith(log);
   const rows=Array.from({length:60},(_,i)=>({id:id+i,body:'message '+i,name:'peer',actor:'peer',mine:false,seq:i+1,posted:Math.floor(Date.now()/1000),read:[],likes:[]}));
@@ -26,7 +26,7 @@ const fixture=await build({
  };
  `},format:'iife',jsx:'automatic',bundle:true,write:false
 });
-for(const engine of [chromium,webkit]){
+for(const engine of [chromium,webkit])for(const desktop of [true,false]){
  const browser=await engine.launch();
  try{
   const page=await browser.newPage();
@@ -40,13 +40,19 @@ for(const engine of [chromium,webkit]){
    return r.abort();
   });
   await page.goto('https://covo.test/');
-  await page.evaluate(()=>window.__COVO_DESKTOP__={version:1});
+  if(desktop)await page.evaluate(()=>window.__COVO_DESKTOP__={version:1});
   await page.addScriptTag({content:fixture.outputFiles[0].text});
   const urls={},tops={};
   for(let i=0;i<4;i++)for(const id of ['a','b']){
+   const theme=['ash','light','dark','onyx'][i];
+   if(id==='a')await page.evaluate(theme=>{
+    localStorage.setItem('next-display/qa',JSON.stringify({theme,density:'default',fontSize:15,appSettings:{zoomLevel:100,messageGroupSpacing:8}}));
+    window.dispatchEvent(new Event('next-display'));
+   },theme);
    await page.evaluate(id=>window.switchTo(id),id);
    const image=page.locator('img[data-cached-image]');
    await image.waitFor();
+   assert.equal(await page.locator('.covo-thread-surface').getAttribute('data-theme'),theme);
    if(i){
     const frames=await image.evaluate(async el=>{
      const frames=[];
@@ -72,6 +78,6 @@ for(const engine of [chromium,webkit]){
   }
   assert.equal(css,1);
   assert.equal(await page.evaluate(()=>window.count),2);
-  console.log(engine.name(),tops,'8 displays, 2 images, 1 stylesheet');
+  console.log(engine.name(),desktop?"desktop":"web",tops,'8 displays, 2 images, 1 stylesheet');
  }finally{await browser.close()}
 }

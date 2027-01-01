@@ -1005,6 +1005,13 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
    assert.equal(reads.filter(op=>op==='pull').length,1);
    assert.ok(!reads.some(op=>['app','list','guild'].includes(op)));
   }finally{mail.off('request',capture)}
+  const alignment=await mail.locator('.covo-wide-directory-search').evaluate(el=>{
+   const header=document.querySelector('[data-timeline]').shadowRoot.querySelector('.covo-chat-header');
+   return el.getBoundingClientRect().bottom-header.getBoundingClientRect().bottom;
+  });
+  console.log('directory header difference',alignment);
+  assert.ok(Math.abs(alignment)<1);
+  const dmSide=await mail.locator('.covo-dm-profile-track').count();
   await mail.evaluate(()=>{window.originalTimeline=document.querySelector('[data-timeline]')});
   await mail.getByRole('button',{name:'新しいタブ',exact:true}).click();
   const jump=mail.getByRole('dialog',{name:'会話を検索'});
@@ -1017,6 +1024,7 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   await mail.route('**/direct',slowPull);
   await tabs.getByRole('tab').first().click();
   await mail.locator('[data-covo-tab-preview]').getByText('返信です',{exact:true}).waitFor({timeout:700});
+  assert.equal(await mail.locator('.covo-dm-profile-track').count(),dmSide);
   await message.waitFor();
   await mail.unroute('**/direct',slowPull);
   const waitDraft=()=>mail.waitForFunction(()=>document.querySelector('[data-timeline]')?.shadowRoot?.querySelector('textarea.covo-message-input')?.value==='タブ下書きの保持');
@@ -2761,8 +2769,13 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
   await mail.locator('[data-covo-tab-preview]').getByText(text,{exact:true}).waitFor({timeout:700});
   assert.equal(await mail.locator('.covo-server-title').innerText({timeout:150}),tabServer);
   assert.equal(await mail.locator('[data-covo-tab-preview]').count(),1);
+  const size=()=>mail.locator('[data-covo-tab-preview] .covo-chat-header,[data-timeline] .covo-chat-header').last().evaluate(el=>el.getBoundingClientRect().width);
+  const beforeWidth=await size();
   await mail.getByRole('log').getByText(text,{exact:true}).waitFor();
   await mail.unroute('**/direct',delayHistory);
+  const afterWidth=await size();
+  assert.ok(Math.abs(beforeWidth-afterWidth)<=1,JSON.stringify({beforeWidth,afterWidth}));
+  console.log('resumed channel width',beforeWidth,afterWidth);
   await strip.last().click({button:'middle'});
   console.log('channel preview visible before history response');
  }
@@ -3314,6 +3327,17 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await mail.locator('.covo-push-offer').waitFor({state:'detached'});
  if(process.env.COVO_DESKTOP_CHECK==='1'){
   const button=name=>mail.getByRole('button',{name,exact:true});
+  const returnURL=mail.url();
+  await mail.evaluate(()=>{
+   const url=new URL('/?pairWindows=1&pairChannel=beta#talk',location.href);
+   const slot=new URL(location.href).searchParams.get('accountSlot');
+   if(slot)url.searchParams.set('accountSlot',slot);
+   history.replaceState(null,'',url);
+  });
+  await mail.reload();
+  await mail.getByText('このブラウザーの通知連携',{exact:true}).waitFor();
+  assert.equal(await mail.locator('.covo-conversation').count(),0);
+  await mail.evaluate(url=>history.replaceState(null,'',url),returnURL);
   await mail.evaluate(()=>document.addEventListener('click',event=>{
    if(event.target?.protocol==='covo:'){event.preventDefault();window.pairLaunched=true}
   },true));

@@ -482,7 +482,18 @@ export class DirectSignals{
     return new Response(null,{status:204});
    }
    if(data.settings){
-    try{return Response.json(await this.inbox.settings(data.uid,data.device,data.settings))}catch{return reject()}
+    try{
+     const result=await this.inbox.settings(data.uid,data.device,data.settings);
+     if(data.settings.op==='desktopPair'&&result.paired){
+      // Only wake matching code windows. The browser still checks its own endpoint.
+      const frame=JSON.stringify({browserPaired:data.settings.token.slice(0,6)});
+      for(const ws of this.state.getWebSockets())try{
+       const session=ws.deserializeAttachment();
+       if(ws.readyState===1&&session?.uid===data.uid&&!session.desktop)ws.send(frame);
+      }catch{}
+     }
+     return Response.json(result);
+    }catch{return reject()}
    }
    if(data.disconnect){
     this.inbox.purge(data.disconnect);

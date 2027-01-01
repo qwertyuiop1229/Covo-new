@@ -50,6 +50,20 @@ const signals=new DirectSignals({
  getWebSockets:()=>[recipient,stranger,tablet,phone],
  storage:{sql,getAlarm:async()=>alarm,setAlarm:async value=>{alarm=value}}
 },{});
+{
+ const browser=socket({uid:'one'}),other=socket({uid:'two'}),desktop=socket({uid:'one',desktop:true});
+ const group=new DirectSignals({...signals.state,getWebSockets:()=>[browser,other,desktop]},{});
+ for(const paired of [false,true]){
+  group._inbox={settings:async()=>({paired})};
+  const response=await group.fetch(new Request('https://signals.internal/',{method:'POST',body:JSON.stringify({
+   uid:'one',device:'app',settings:{op:'desktopPair',token:'abcdef78-1234-1234-1234-123456789abc'}
+  })}));
+  assert.equal((await response.json()).paired,paired);
+  assert.deepEqual(browser.messages,paired?[{browserPaired:'abcdef'}]:[]);
+  assert.deepEqual([...other.messages,...desktop.messages],[]);
+ }
+ console.log('Browser pairing completion isolated by account and client type');
+}
 signals._inbox={remind:async()=>{reminders++}};
 await signals.alarm();
 assert.equal(tablet.readyState,3);

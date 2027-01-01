@@ -1,6 +1,6 @@
 import {useThreadPolicy} from '../admission/useThreadPolicy';
 import {Archive, Ellipsis, MessageCircle, Pencil, Server as ServerIcon, ShieldBan, UserRound, X} from 'lucide-react';
-import {useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type Dispatch} from 'react';
+import {useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type Dispatch} from 'react';
 import {AvatarWithStatus} from '../src/components/AvatarWithStatus';
 import {ProfileBannerPhoto,ProfilePhoto} from '../src/components/ProfilePhoto';
 import {LastOnline} from '../src/components/LastOnline';
@@ -16,7 +16,7 @@ type Controls = {user:User; state:CovoState; dispatch:Dispatch<CovoAction>; onCl
 type Section = 'overview'|'servers'|'friends';
 type Details = {accepted:number|null; servers:string[]; friends:string[]};
 
-const recentDetails = new Map<string,{expires:number;request:Promise<Details>}>();
+const recentDetails = new Map<string,{expires:number;value?:Details;request:Promise<Details>}>();
 
 function useProfileDetails(state:CovoState,peer:string,enabled:boolean,retry=0){
  const paused=!!useThreadPolicy(state.currentUserId)?.profileDetails;
@@ -34,18 +34,18 @@ function useProfileDetails(state:CovoState,peer:string,enabled:boolean,retry=0){
     if(!Array.isArray(data?.servers)||!Array.isArray(data?.friends))throw Error('profile details unavailable');
     return data as Details;
    });
-   entry={request,expires:Date.now()+15000};
+   entry={request,value:entry?.value,expires:Date.now()+15000};
    if(recentDetails.size>=12)recentDetails.delete(recentDetails.keys().next().value!);
    recentDetails.set(key,entry);
   }
   const current=entry;
-  void current.request.then(details=>{if(active)setResult({key,details})}).catch(()=>{
+  void current.request.then(details=>{current.value=details;if(active)setResult({key,details})}).catch(()=>{
    if(recentDetails.get(key)===current)recentDetails.delete(key);
    if(active)setResult({key});
   });
   return ()=>{active=false};
  },[enabled,key,peer,retry]);
- return {paused,details:enabled&&result?.key===key?result.details:undefined,failed:enabled&&result?.key===key&&!result.details};
+ return {paused,details:enabled?(result?.key===key?result.details:recentDetails.get(key)?.value):undefined,failed:enabled&&result?.key===key&&!result.details};
 }
 
 const showProfile=(dispatch:Controls['dispatch'],userId:string,section?:'servers'|'friends')=>
@@ -171,7 +171,7 @@ export function DmProfile({user,state,dispatch,container,room}:Controls & {conta
   return ()=>container.removeEventListener('covo-dm-profile',toggle);
  },[container,wide]);
  useEffect(()=>saveDmProfileOnDesktop(state.currentUserId,desktop),[state.currentUserId,desktop]);
- useEffect(()=>{
+ useLayoutEffect(()=>{
   const publish=()=>window.dispatchEvent(new CustomEvent('covo-dm-profile-state',{detail:{room,shown,dock:shown&&wide?searchDock.current:null}}));
   const query=(event:Event)=>{if((event as CustomEvent<string>).detail===room)publish()};
   window.addEventListener('covo-dm-profile-query',query);

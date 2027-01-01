@@ -6,7 +6,7 @@ import {readFile} from 'node:fs/promises';
 const stub={
   './actions':'export const nextAction=(kind,args,other,uid)=>window.action(uid,args)',
   '../admission/auth-bridge':'export const auth=window.auth',
-  './push':'export const savedPush=()=>true,subscription=async()=>({endpoint:window.endpoint}),pairedEndpoints=new Map()'
+  './push':'export const registeredPush=async()=>true,enablePush=async()=>{},savedPush=()=>true,subscription=async()=>({endpoint:window.endpoint}),pairedEndpoints=new Map()'
 };
 async function bundle(published){
   const result=await build({stdin:{resolveDir:process.cwd(),loader:'tsx',contents:`
@@ -58,7 +58,9 @@ for(const channel of ['chrome','msedge']){
       assert.match(stable,/^covo-stable:\/\/pair\//);
       assert.equal(await page.getByText('Covo Beta で開く').getAttribute('href'),stable.replace('covo-stable:','covo:'));
       links.add('alex/'+id);
-      await page.getByText('連携を確認').click();
+      await page.evaluate(()=>window.dispatchEvent(new CustomEvent('covo-browser-paired',{detail:'123456'})));
+      await page.getByText('Windows 版と通知を連携しました').waitFor();
+      await page.getByRole('dialog').getByText('閉じる').click();
       await page.getByText('Windows 版と連携中').waitFor();
       profiles.push(page);
     }
@@ -68,6 +70,28 @@ for(const channel of ['chrome','msedge']){
     await profiles[1].evaluate(()=>window.render('sam'));
     await profiles[1].getByText('連携用の番号を発行').waitFor();
     assert.equal(await profiles[1].getByText('Windows 版と連携中').count(),0);
+    const win=await browser.newPage();
+    win.setDefaultTimeout(4000);
+    await win.route('https://local.test/**',r=>r.fulfill({contentType:'text/html',body:'<!doctype html><section data-pair-account="alex"><main></main></section><dialog id="settings">設定</dialog>'}));
+    await win.goto('https://local.test/');
+    await win.evaluate(()=>{
+      window.auth={};
+      window.action=async(uid,{op})=>op==='desktopLinks'?{links:[]}:{paired:op==='desktopPair'&&uid==='alex'};
+      window.__COVO_DESKTOP__={pair:async()=>window.pendingCode};
+    });
+    await win.addScriptTag({content:enabled});
+    await win.getByText('ブラウザーとの通知連携').waitFor();
+    await win.getByText('閉じる').click();
+    await win.evaluate(()=>{
+      document.querySelector('#settings').showModal();
+      window.pendingCode='abcdef78-1234-1234-1234-123456789abc';
+      window.dispatchEvent(new Event('covo-pair-request'));
+    });
+    await win.getByText('ABC DEF').waitFor();
+    await win.getByText('番号が一致したので連携').click();
+    await win.getByText(/^連携しました。/).waitFor();
+    await win.getByText('閉じる').click();
+    assert.ok(await win.locator('#settings:modal').count());
     console.log(channel,browser.version(),'isolated profile UI, release gate, unlink and account switch passed (mock endpoints)');
   }finally{await browser.close()}
 }

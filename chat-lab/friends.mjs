@@ -624,7 +624,6 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  }
  let generation=Symbol();
  const invalidatePreview=()=>{
-  if(!desktop)return;
   generation=Symbol();
   window.dispatchEvent(new Event('covo-preview-dismiss'));
  };
@@ -633,7 +632,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    detail.token=generation;
  };
  const canUseLiveDirectory=()=>home&&stream?.ready&&!dirty&&me?.name&&!me.child&&!me.replaced&&!restore&&!document.hidden&&navigator.onLine;
- function previous(){try{return JSON.parse(localStorage.getItem(lastKey))}catch{return null}}
+ function previous(){if(!desktop&&new URL(location.href).searchParams.get("pairWindows")==="1")return null;try{return JSON.parse(localStorage.getItem(lastKey))}catch{return null}}
  async function openNoticeChannel(target){
   const history=servers.viewing(target.server,target.channel)?undefined:{room:target.channel,push:true,cursors:true};
   const view=await call('guild',{cmd:'show',room:target.server,client,history});
@@ -1405,6 +1404,11 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
      }
      if(event?.change?.actorUid===uid&&servers.active)servers.confirmSibling(event);
      if(event?.service){rooms.delete(event);applyService(event.service);continue}
+     if(event?.browserPaired){
+      rooms.delete(event);
+      window.dispatchEvent(new CustomEvent('covo-browser-paired',{detail:event.browserPaired}));
+      continue;
+     }
      if(event?.desktopWithdraw){
       rooms.delete(event);
       if(desktop)void ledger.withdraw(event.desktopWithdraw).catch(()=>{});
@@ -1589,7 +1593,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    }
   }).finally(()=>reloads.delete(key));
  };
- if(desktop)window.addEventListener('covo-preview-check',authorizePreview);
+ window.addEventListener('covo-preview-check',authorizePreview);
  if(desktop)window.addEventListener('covo-tab-refresh',reloadTab);
  const dispose=()=>{
   window.removeEventListener('covo-preview-check',authorizePreview);

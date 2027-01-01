@@ -118,8 +118,10 @@ export function load(uid:string):Display{
 }
 export function useDisplay(uid:string){
  const [prefs,set]=React.useState(()=>load(uid));
- React.useEffect(()=>{
+ React.useLayoutEffect(()=>{
   const sync=()=>set(load(uid));
+  // Activity reconnects after missing changes while parked.
+  sync();
   const storage=(e:StorageEvent)=>{if(e.key===key(uid))sync()};
   window.addEventListener('storage',storage);window.addEventListener('next-display',sync);
   return ()=>{window.removeEventListener('storage',storage);window.removeEventListener('next-display',sync)};

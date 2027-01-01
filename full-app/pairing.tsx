@@ -1,8 +1,8 @@
-import {useEffect,useState} from 'react';
+import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {publishedWindowsVersion} from '../src/components/WindowsDownload';
 import {nextAction} from './actions';
 import {auth} from '../admission/auth-bridge';
-import {savedPush,subscription,pairedEndpoints} from './push';
+import {enablePush,registeredPush,savedPush,subscription,pairedEndpoints} from './push';
 
 type Props={uid:string};
 type Link={at:number;id:string};
@@ -11,6 +11,50 @@ const pairing=()=> (window as Window & {__COVO_DESKTOP__?:{pair?:()=>Promise<str
 const code=(token:string)=>token.slice(0,6).toUpperCase();
 function request(uid:string,op:string,fields:object={}){
  return nextAction('push',{op,...fields},undefined,uid);
+}
+
+function PairSheet({children,close}:{children:ReactNode;close:()=>void}){
+ const ref=useRef<HTMLDialogElement>(null);
+ useLayoutEffect(()=>{
+  const view=ref.current!;
+  view.showModal();
+  return ()=>view.close();
+ },[]);
+ return <dialog className="covo-pair-sheet covo-section" aria-label="通知の連携" ref={ref} onCancel={event=>{event.preventDefault();close()}}>
+  <div className="grid gap-3 text-sm">{children}</div>
+ </dialog>;
+}
+function NumberPanel({token}:{token:string}){
+ return <div className="covo-pair-code"><small>確認番号</small><strong>{code(token).slice(0,3)} {code(token).slice(3)}</strong></div>;
+}
+export function PairPage({uid,theme}:Props&{theme:string}){
+ const [ready,setReady]=useState(false),[busy,setBusy]=useState(true),[note,setNote]=useState('');
+ useEffect(()=>{
+  let active=true;
+  const user=auth.currentUser;
+  if(user?.uid===uid)void registeredPush(user).then(ok=>{if(active)setReady(ok)})
+   .catch(()=>{if(active)setNote('通知の登録を確認できませんでした。接続を確認してください。')})
+   .finally(()=>{if(active)setBusy(false)});
+  return ()=>{active=false};
+ },[uid]);
+ async function enable(){
+  const user=auth.currentUser;
+  if(!user||user.uid!==uid)return;
+  setBusy(true);setNote('');
+  try{await enablePush(user);setReady(true)}
+  catch{setNote('ブラウザーでこのサイトの通知を許可し、もう一度お試しください。')}
+  finally{setBusy(false)}
+ }
+ return <div className="covo-app-shell covo-pair-page" data-theme={theme}>
+  <main className="covo-section grid gap-4">
+   <div><small>Covo　/　Windows</small><h1 className="text-xl font-bold">このブラウザーの通知連携</h1></div>
+   <p className="text-sm">{auth.currentUser?.email}</p>
+   {ready?<BrowserLink uid={uid}/>:<><p>Windows 版と同じアカウントで、このブラウザーの通知を有効にしてください。</p>
+   <button type="button" className="covo-primary" disabled={busy} onClick={()=>void enable()}>{busy?'確認しています…':'通知を有効にする'}</button></>}
+   {note&&<p role="status">{note}</p>}
+   <a className="covo-secondary" href="./#talk">Covo を開く</a>
+  </main>
+ </div>;
 }
 
 export function PairPrompt({uid}:Props){
@@ -35,12 +79,21 @@ export function PairPrompt({uid}:Props){
    return;
   }
   let active=true;
+  const suggest=()=>{
+   try{
+    if(document.querySelector<HTMLElement>('section[data-pair-account]')?.dataset.pairAccount!==uid||localStorage.getItem(key+'/windows'))return;
+    localStorage.setItem(key+'/windows','1');
+    setOffer(true);
+   }catch{}
+  };
+  window.addEventListener('covo-multiple-devices',suggest);
+  suggest();
   const receive=()=>void take().then(value=>{
-   if(value&&active){setNote('');setToken(value)}
+   if(value&&active){setOffer(false);setNote('');setToken(value)}
   }).catch(()=>{});
   window.addEventListener('covo-pair-request',receive);
   receive();
-  return ()=>{active=false;window.removeEventListener('covo-pair-request',receive)};
+  return ()=>{active=false;window.removeEventListener('covo-multiple-devices',suggest);window.removeEventListener('covo-pair-request',receive)};
  },[uid,key]);
  async function confirm(){
   setBusy(true);
@@ -52,15 +105,20 @@ export function PairPrompt({uid}:Props){
   finally{setToken('');setBusy(false)}
  }
  if(!offer&&!token&&!note)return null;
- return <section aria-label="Windows 版との連携" className="covo-section covo-push-offer p-4 grid gap-3 text-sm">
-  {offer?<BrowserLink uid={uid}/>:note?<p role="status">{note}</p>:<>
+ const close=()=>{if(!busy){setToken('');setOffer(false);setNote('')}};
+ if(offer)return <section aria-label="Windows 版との連携" className="covo-section covo-push-offer p-4 grid gap-3 text-sm">
+  {pairing()?<LinkedBrowsers uid={uid}/>:<BrowserLink uid={uid}/>}
+  <button type="button" className="covo-secondary" onClick={close}>閉じる</button>
+ </section>;
+ return <PairSheet close={close}>
+  {note?<p role="status">{note}</p>:<>
    <strong>この PC のブラウザーと通知を連携しますか？</strong>
-   <p>自分で連携を開始し、ブラウザーに同じ番号が表示されている場合のみ許可してください。</p>
-   <strong className="text-center text-xl tracking-widest">{code(token)}</strong>
+   <p>自分で連携を開始し、ブラウザーと同じ番号が表示されている場合のみ許可してください。</p>
+   <NumberPanel token={token}/>
    <button type="button" className="covo-primary" disabled={busy} onClick={()=>void confirm()}>番号が一致したので連携</button>
   </>}
-  <button type="button" className="covo-secondary" disabled={busy} onClick={()=>{setToken('');setOffer(false);setNote('')}}>{token?'キャンセル':'閉じる'}</button>
- </section>;
+  <button type="button" className="covo-secondary" disabled={busy} onClick={close}>{token?'キャンセル':'閉じる'}</button>
+ </PairSheet>;
 }
 
 export function BrowserLink({uid}:Props){
@@ -71,10 +129,49 @@ export function BrowserLink({uid}:Props){
  const [note,setNote]=useState('');
  const [busy,setBusy]=useState(false);
  useEffect(()=>{
-  const refresh=()=>setPaired(pairedEndpoints.get(uid)===true);
+  const refresh=()=>{
+   const linked=pairedEndpoints.get(uid)===true;
+   setPaired(linked);
+   if(linked&&token){setDone(true);setToken('');setNote('')}
+  };
   window.addEventListener('covo-link-status',refresh);
   return ()=>window.removeEventListener('covo-link-status',refresh);
- },[uid]);
+ },[uid,token]);
+ const [done,setDone]=useState(false);
+ const checkId=useRef(0);
+ useEffect(()=>{
+  if(!token||paired)return;
+  let busy=false,again=false;
+  const id=++checkId.current;
+  const check=async()=>{
+   if(id!==checkId.current)return;
+   if(busy){again=true;return}
+   busy=true;
+   try{
+    const sub=await subscription();
+    if(!sub||auth.currentUser?.uid!==uid||id!==checkId.current)return;
+    const result=await request(uid,'desktopStatus',{endpoint:sub.endpoint});
+    if(id!==checkId.current||auth.currentUser?.uid!==uid)return;
+    if(result.paired===true){
+     pairedEndpoints.set(uid,true);setDone(true);setToken('');setNote('');
+     window.dispatchEvent(new Event('covo-link-status'));
+    }
+   }catch{}finally{busy=false;if(again){again=false;void check()}}
+  };
+  const onSignal=(e:Event)=>{if((e as CustomEvent).detail===token.slice(0,6))void check()};
+  let timer:number|undefined;
+  const resume=()=>{clearTimeout(timer);if(!document.hidden)timer=window.setTimeout(check,180)};
+  const expiry=setTimeout(()=>{setToken('');setNote('番号の有効期限が切れました。もう一度発行してください。')},120000);
+  window.addEventListener('covo-browser-paired',onSignal);
+  window.addEventListener('focus',resume);
+  document.addEventListener('visibilitychange',resume);
+  return ()=>{
+   checkId.current++;clearTimeout(expiry);clearTimeout(timer);
+   window.removeEventListener('covo-browser-paired',onSignal);
+   window.removeEventListener('focus',resume);
+   document.removeEventListener('visibilitychange',resume);
+  };
+ },[uid,token,paired]);
  if(!windows())return null;
  async function change(op:string){
   setBusy(true);setNote('');
@@ -86,26 +183,28 @@ export function BrowserLink({uid}:Props){
    if(typeof result.paired!=='boolean')throw Error();
    pairedEndpoints.set(uid,result.paired);
    window.dispatchEvent(new Event('covo-link-status'));
-   setToken(result.token||'');
+   if(op!=='desktopStatus'||result.paired)setToken(result.token||'');
+   setDone(op==='desktopStatus'&&result.paired);
    if(op==='desktopOffer'&&/^[a-f0-9-]{36}$/.test(result.token??'')){
     const link=document.createElement('a');
     link.href=prefix+result.token;
     document.body.append(link);
     try{link.click()}finally{link.remove()}
    }
-   if(op==='desktopStatus'&&!result.paired)setNote('連携が未完了です。番号をもう一度発行できます。');
+   if(op==='desktopStatus'&&!result.paired)setNote('Windows 版の承認を待っています。番号が一致しているか確認してください。');
   }catch{setNote('通知の登録と接続を確認してやり直してください。')}
   finally{setBusy(false)}
  }
  return <div className="grid gap-2 text-sm">
   <strong>{paired?'Windows 版と連携中':'Windows 版と通知をまとめる'}</strong>
   <p className="text-xs text-[var(--dc-text-secondary)]">この PC の Windows 版で受け取れなかったときは、このブラウザーに通知します。</p>
-  {token&&!paired?<><p>確認番号 <strong>{code(token)}</strong>（2 分間有効）</p>
+  {done&&<PairSheet close={()=>setDone(false)}><strong role="status">Windows 版と通知を連携しました</strong><p>この PC での通知の重複を防ぎます。</p><button className="covo-primary" type="button" onClick={()=>setDone(false)}>閉じる</button></PairSheet>}
+  {token&&!paired?<PairSheet close={()=>setToken('')}><strong>Windows 版で番号を確認</strong><NumberPanel token={token}/><p>2 分以内に同じ番号の画面で「番号が一致したので連携」を押してください。</p>
    <a className="covo-primary text-center" href={prefix+token}>{stable?'Covo':'Covo Beta'} を開く</a>
    {publishedWindowsVersion&&<a className="covo-secondary text-center" href={(stable?'covo://pair/':'covo-stable://pair/')+token}>{stable?'Covo Beta':'Covo'} で開く</a>}
-   <button className="covo-secondary" type="button" disabled={busy} onClick={()=>void change('desktopStatus')}>連携を確認</button></>:
+   <button className="covo-secondary" type="button" disabled={busy} onClick={()=>void change('desktopStatus')}>連携を確認</button>{note&&<p role="status">{note}</p>}<button type="button" className="covo-secondary" onClick={()=>{setToken('');setNote('')}}>閉じる</button></PairSheet>:
    <button className="covo-secondary" type="button" disabled={busy} onClick={()=>void change(paired?'desktopDetach':'desktopOffer')}>{paired?'このブラウザーの連携を解除':'連携用の番号を発行'}</button>}
-  {note&&<p role="status">{note}</p>}
+  {!token&&note&&<p role="status">{note}</p>}
  </div>;
 }
 

@@ -122,7 +122,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
         /* DM Sidebar */
         <>
           <div
-            className="covo-wide-directory-search h-12 px-2.5 flex items-center border-b shrink-0"
+            className="covo-wide-directory-search h-[calc(3rem-1px)] px-2.5 flex items-center border-b shrink-0"
             style={{ borderColor: 'var(--dc-border-subtle)' }}
           >
             <button
@@ -282,7 +282,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                 type="button"
                 onClick={() => setServerMenuOpen((prev) => !prev)}
                 aria-expanded={serverMenuOpen}
-                className="covo-server-title w-full h-12 px-4 flex items-center justify-between border-b hover:bg-[var(--dc-bg-modifier-hover)] transition-colors cursor-pointer"
+                className="covo-server-title w-full h-[calc(3rem-1px)] px-4 flex items-center justify-between border-b hover:bg-[var(--dc-bg-modifier-hover)] transition-colors cursor-pointer"
                 style={{ borderColor: 'var(--dc-border-subtle)' }}
               >
                 <span className="flex items-center gap-1.5 min-w-0">

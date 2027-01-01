@@ -86,7 +86,7 @@ function createImagePreviewCache(){
   // Transfer ownership only for an already decoded, unexpired image.
   park(id:string,small:boolean,url:string){
    if(!url)return;
-   const entry=inDesktop()&&entries.get(key(id,small));
+   const entry=entries.get(key(id,small));
    if(!entry||entry.expires<=Date.now()||entry.parked)URL.revokeObjectURL(url);
    else entry.parked=url;
   },
@@ -216,7 +216,7 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
    else setThumbnail('');
    // Both cache entries have already passed decodeSource. Restoring a parked
    // element may not fire a second load event when its URL is unchanged.
-   if(inDesktop())setReady(!!(small||original));
+   setReady(!!(small||original));
   }
   let timer:number|undefined;
   let cancelQueued:(()=>void)|undefined;
@@ -375,7 +375,7 @@ function Thread({m,painted,imageCache}:{m:Model,painted:()=>void,imageCache:Retu
  const searchText=useCallback((row:Row)=>isIgnored(row)?'':row.body,[isIgnored]);
  const [searchDock,setSearchDock]=useState<HTMLElement|null>(null);
  const [profileShown,setProfileShown]=useState(()=>matchMedia('(min-width:1120px)').matches&&dmProfileOnDesktop(m.uid));
- useEffect(()=>{
+ useLayoutEffect(()=>{
   const update=(event:Event)=>{
    const {room,shown,dock}=(event as CustomEvent<{room:string;shown:boolean;dock?:HTMLElement|null}>).detail;
    if(m.room===room){setProfileShown(shown);setSearchDock(dock??null);}
@@ -393,7 +393,7 @@ function Thread({m,painted,imageCache}:{m:Model,painted:()=>void,imageCache:Retu
   window.addEventListener('pagehide',clear);
   return ()=>{
    // Activity disconnects effects while the authorized tab is parked.
-   if(!inDesktop())clear();
+   if(!inDesktop()&&document.hidden)clear();
    document.removeEventListener('visibilitychange',visibility);window.removeEventListener('pagehide',clear);
   };
  },[imageCache]);
@@ -897,7 +897,7 @@ function Thread({m,painted,imageCache}:{m:Model,painted:()=>void,imageCache:Retu
 // desktop release, so returning to any parked thread needs no CSS load event.
 let desktopStyles:{href:string,sheet:CSSStyleSheet}|undefined;
 function useDesktopStyles(shadow:ShadowRoot,link:HTMLLinkElement){
- if(!inDesktop()||!('adoptedStyleSheets' in shadow))return false;
+ if(!('adoptedStyleSheets' in shadow))return false;
  try{
   if(desktopStyles?.href!==link.href){
    if(!link.sheet)return false;
@@ -918,7 +918,7 @@ export function renderThread(log:HTMLElement,m:Model){
  if(existing.renderThread)return existing.renderThread(m);
  // Reattach only after the transport has authorized the room and supplied its new model.
  const scope=(model:Model)=>JSON.stringify([model.uid,model.room,!!model.direct,model.direct?model.epoch:model.viewScope,model.locked]);
- if(inDesktop()&&!m.locked&&resumeTab(scope(m),log))return (log as typeof existing).renderThread?.(m);
+ if(!m.locked&&resumeTab(scope(m),log))return (log as typeof existing).renderThread?.(m);
  const host=document.createElement('div');
  host.style.cssText='height:100%;flex:1;min-height:0;position:relative;min-width:0';
  log.hidden=true;log.style.display='none';log.removeAttribute('role');log.after(host);
@@ -931,7 +931,7 @@ export function renderThread(log:HTMLElement,m:Model){
  placeholder.render(<ChatLoading bubbles={prefs.bubbleMessageMode} compact={prefs.compactMessageMode} readOnly={!m.send}/>);
  let styled=false,mounted=false;
  const reveal=()=>{if(styled&&mounted){el.style.visibility="";delete host.dataset.timelinePending;placeholder.render(null);loader.hidden=true}};
- const painted=()=>{mounted=true;reveal();if(host.isConnected&&styled&&inDesktop())finishTabPreview(owner)};
+ const painted=()=>{mounted=true;reveal();if(host.isConnected&&styled)finishTabPreview(owner)};
  el.style.cssText="height:100%;visibility:hidden";
  let latest=m;
  link.onload=()=>{if(!host.isConnected)return;useDesktopStyles(shadow,link);styled=true;existing.renderThread?.(latest)};
@@ -950,7 +950,7 @@ export function renderThread(log:HTMLElement,m:Model){
  const detachScrollbars=attachQuietScrollbars(shadow);
  let owner=activeTabId(),top=0;
  let token=inDesktop()?previewToken(m.uid):undefined;
- if(inDesktop())shadow.addEventListener('scroll',event=>{
+ shadow.addEventListener('scroll',event=>{
   if(host.isConnected&&host.clientHeight&&event.target instanceof HTMLElement&&event.target.matches('[role=log]'))top=event.target.scrollTop;
  },true);
  let imageCache=createImagePreviewCache(),cacheScope=scope(m);
@@ -964,13 +964,13 @@ export function renderThread(log:HTMLElement,m:Model){
    imageCache.clear();imageCache=createImagePreviewCache();cacheScope=scope(model);
   }
   const thread=<Thread imageCache={imageCache} key={cacheScope} m={{...model,nav}} painted={painted}/>;
-  root.render(inDesktop()?<Activity mode={hidden?'hidden':'visible'}>{thread}</Activity>:thread);
+  root.render(<Activity mode={hidden?'hidden':'visible'}>{thread}</Activity>);
  };
  const cleanup=new MutationObserver(()=>{
   if(host.isConnected)return;
   cleanup.disconnect();
   delete existing.viewport;delete existing.renderThread;
-  if(!inDesktop()||!mounted||latest.locked||!panel.isConnected||
+  if(!mounted||latest.locked||!panel.isConnected||
      !parkTab(owner,scope(latest),attach,dispose,preview)){dispose();return}
   // Detached trees retain component state. Activity disconnects their effects.
   paint(latest,true);
@@ -991,11 +991,11 @@ export function renderThread(log:HTMLElement,m:Model){
   existing.viewport=()=>shadow.querySelector('[role="log"]');
   // A resumed tab may have paged beyond the server's newest window.
   // Seek once through the authorized history API before replacing its virtual rows.
-  let restore=mounted?positionFor(owner+'/covo.read.v1.'+JSON.stringify([latest.uid,latest.room])):undefined;
+  let restore=mounted?positionFor((inDesktop()?owner:'')+'/covo.read.v1.'+JSON.stringify([latest.uid,latest.room])):undefined;
   let seeking=false;
   existing.renderThread=model=>{
    latest=model;
-   if(inDesktop())token=previewToken(model.uid);
+   token=previewToken(model.uid);
    owner=timelineOwner((model.direct?'dm:':'c:')+model.room);
    if(restore&&!model.locked&&model.history&&!model.rows.some(row=>row.id===restore?.id)){
     if(seeking)return;
