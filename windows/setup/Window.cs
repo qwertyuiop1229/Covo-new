@@ -129,8 +129,8 @@ namespace Covo {
         bool working;
         Action action;
         static Color Ink=Color.FromArgb(243,246,255);
-        static Color Panel=Color.FromArgb(24,26,36);
-        static Color Accent=Color.FromArgb(78,85,221);
+        static Color Panel=Color.FromArgb(27,30,35);
+        static Color Accent=Color.FromArgb(48,74,104);
         public Window() {
             Text="Covo"; Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             BackColor=Panel; ForeColor=Ink; Font=normal;
@@ -141,8 +141,8 @@ namespace Covo {
                 item.TextAlign=ContentAlignment.MiddleCenter;
                 item.BackColor=Panel; Controls.Add(item);
             }
-            title.Font=heading; title.SetBounds(14,166,492,46);
-            detail.ForeColor=Color.FromArgb(191,198,219); detail.SetBounds(24,216,472,52);
+            title.Font=heading; title.SetBounds(14,174,492,42);
+            detail.ForeColor=Color.FromArgb(191,198,219); detail.SetBounds(24,218,472,52);
             amount.SetBounds(30,276,460,36);
 
             menu.Font=normal;menu.ShowImageMargin=false;menu.ShowCheckMargin=false;
@@ -174,7 +174,8 @@ namespace Covo {
             foreach(var b in new[]{primary,cancel}){
                 b.FlatStyle=FlatStyle.Flat;b.FlatAppearance.BorderSize=0;
                 b.Cursor=Cursors.Hand;b.ForeColor=Color.White;
-                b.BackColor=b==primary?Accent:Color.FromArgb(48,52,69);
+                b.FlatAppearance.MouseOverBackColor=b==primary?Color.FromArgb(58,90,126):Color.FromArgb(54,60,70);
+                b.BackColor=b==primary?Accent:Color.FromArgb(41,46,54);
                 Controls.Add(b);
             }
             toggle.FlatStyle=FlatStyle.Flat;toggle.FlatAppearance.BorderColor=Color.FromArgb(80,87,105);
@@ -262,7 +263,7 @@ namespace Covo {
             else mark.Still(g,Removing&&!working,Farewell,UpToDate&&!working,Panel);
             if(working&&details){
                 using(var rail=new SolidBrush(Color.FromArgb(54,59,80)))g.FillRectangle(rail,60,263,400,6);
-                if(shown>0)using(var fill=new LinearGradientBrush(new Rectangle(60,263,400,6),Color.FromArgb(127,112,255),Color.FromArgb(79,212,237),0f))
+                if(shown>0)using(var fill=new LinearGradientBrush(new Rectangle(60,263,400,6),Color.FromArgb(65,99,137),Color.FromArgb(169,198,226),0f))
                     g.FillRectangle(fill,60,263,(float)(4*shown),6);
             }
         }

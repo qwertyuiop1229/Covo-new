@@ -133,6 +133,8 @@ namespace Covo {
         }
         [STAThread]
         static int Main(string[] args){
+            // Framework csc targets legacy protocol defaults. Use the OS TLS policy.
+            System.Net.ServicePointManager.SecurityProtocol=(System.Net.SecurityProtocolType)0;
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             try{

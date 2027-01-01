@@ -36,9 +36,9 @@ namespace Covo {
         }
         public void Still(Graphics g,bool question,bool sad,bool current,Color ink){
             var state=g.Save();
-            g.TranslateTransform(260,86);
+            g.TranslateTransform(260,94);
             if(question&&!sad)g.RotateTransform(-9);
-            g.ScaleTransform(.30f,.30f);
+            g.ScaleTransform(.323f,.323f);
             g.TranslateTransform(-192,-164);
             if(!question&&!sad&&!current)g.DrawImage(original,0,0,384,328);
             else{
@@ -81,7 +81,7 @@ namespace Covo {
         }
         public void Draw(Graphics g,float fill,bool animate){
             if(fill<=0)return;
-            if(fill>=100){g.DrawImage(original,198,30,124,106);return;}
+            if(fill>=100){g.DrawImage(original,198,41,124,106);return;}
             float level=H+24-(H+48)*fill*.01f;
             int phase=(int)(fill*7);
             for(int x=0;x<W;x++){
@@ -95,7 +95,7 @@ namespace Covo {
             }
             var data=frame.LockBits(new Rectangle(0,0,W,H),ImageLockMode.WriteOnly,frame.PixelFormat);
             try{Marshal.Copy(pixels,0,data.Scan0,pixels.Length);}finally{frame.UnlockBits(data);}
-            g.DrawImage(frame,198,30,124,106);
+            g.DrawImage(frame,198,41,124,106);
             if(!animate)return;
             foreach(var p in grains){
                 float distance=level+8*wave[(p.x*2+phase)&511]-p.y;

@@ -67,23 +67,21 @@ namespace Covo {
             return pkg;
         }
         static byte[] Download(string name,int limit){
-            try{return ReadRemote(Releases+name,limit);}
-            catch(WebException ex){
-                using(var response=ex.Response as HttpWebResponse){
-                    if(name!="latest/download/windows.release"||response==null||response.StatusCode!=HttpStatusCode.NotFound)throw;
-                }
-                // A prerelease must never become the stable feed.
+            // The asset endpoint can close without a status when there is no stable release.
+            // Check the stable release index first. A missing asset on an existing release is an error.
+            if(name=="latest/download/windows.release"){
                 const string api="https://api.github.com/repos/qwertyuiop1229/Covo-new/releases";
                 try{ReadRemote(api+"/latest",65536);}
                 catch(WebException missing){
                     using(var error=missing.Response as HttpWebResponse){
                         if(error==null||error.StatusCode!=HttpStatusCode.NotFound)throw;
                     }
-                    ReadRemote(api+"?per_page=1",65536);
+                    var list=Encoding.UTF8.GetString(ReadRemote(api+"?per_page=1",65536)).Trim();
+                    if(!list.StartsWith("[")||!list.EndsWith("]"))throw new InvalidDataException();
                     return null;
                 }
-                throw;
             }
+            return ReadRemote(Releases+name,limit);
         }
         static byte[] ReadRemote(string url,int limit){
             var request=(HttpWebRequest)WebRequest.Create(url);
@@ -123,7 +121,11 @@ namespace Covo {
                     }
                     var next=new Package(metadata);
                     if(Rejected(next))throw new InvalidDataException();
-                    if(next.Number<current.Number||next.Number==current.Number&&next.Hash!=current.Hash)throw new InvalidDataException();
+                    if(next.Number<current.Number){
+                        Exclusive(()=>{if(File.Exists(Pointer))Atomic(Stamp,new byte[0]);});
+                        return false;
+                    }
+                    if(next.Number==current.Number&&next.Hash!=current.Hash)throw new InvalidDataException();
                     if(next.Number==current.Number&&manual&&!Running()&&(!File.Exists(Payload(current.Hash))||Digest(File.ReadAllBytes(Payload(current.Hash)))!=current.Hash)){
                         var repair=next.Expand(fetch("download/windows-v"+next.Number+"/app.gz",next.Size));
                         Exclusive(()=>{if(!Running()&&Installed(Pointer).Hash==next.Hash)Atomic(Payload(next.Hash),repair);});
@@ -225,15 +227,19 @@ namespace Covo {
                     Active();
                     NoUpdate();
                 }
-            }catch(Exception){CheckFailed(standalone);}
+             }catch(WebException error){
+                CheckFailed(standalone,error.Status==WebExceptionStatus.ProtocolError?"配信サービスが応答エラーを返しました。時間をおいて再度お試しください。":null);
+            }catch(InvalidDataException){CheckFailed(standalone,"更新ファイルの検証に失敗しました。インストールは行っていません。");}
+            catch(Exception){CheckFailed(standalone,"端末上の更新処理を完了できませんでした。空き容量や他の更新処理をご確認ください。");}
         }
         static void NoUpdate(){
-            ui.Page("利用できる更新はありません","Covo for Windows  "+Installed(Pointer).Number+"\n現在のバージョンをそのままお使いいただけます。","閉じる",()=>ui.Close(),-1,null);
+            ui.Page("新しい一般公開版はありません","Covo for Windows  "+Installed(Pointer).Number+"\n現在のバージョンをそのままお使いいただけます。","閉じる",()=>ui.Close(),-1,null);
             ui.UpToDate=true;
         }
-        static void CheckFailed(bool standalone){
-            if(standalone)ui.Page("更新を確認できませんでした","通信状況を確認して、もう一度お試しください。","もう一度確認",()=>CheckNow(standalone),-1,"戻る");
-            else ui.Page("更新を確認できませんでした","通信状況または配布ファイルを確認してください。","戻る",UpdatePage);
+        static void CheckFailed(bool standalone,string reason=null){
+            var detail=reason??"通信状況を確認して、もう一度お試しください。";
+            if(standalone)ui.Page("更新を確認できませんでした",detail,"もう一度確認",()=>CheckNow(standalone),-1,"戻る");
+            else ui.Page("更新を確認できませんでした",detail,"戻る",UpdatePage);
         }
         static void UpdatePage(){
             ui.UpdateChoices();
