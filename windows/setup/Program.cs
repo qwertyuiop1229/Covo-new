@@ -229,11 +229,7 @@ namespace Covo {
                         ui.Shown+=(s,e)=>CheckNow(true);
                     }else UpdatePage();
                 }else if(args.Length==1&&args[0]=="--check"){
-#if BETA
-                    return 0; // No anonymous beta checks.
-#else
                     try{Stage(false,Download,(s,p)=>{});return 0;}catch{return 2;}
-#endif
                 }else if(args.Length==1&&(args[0]=="--finish"||args[0]=="--idle")){
                     try{
                         for(int i=0;i<100&&Running();i++)System.Threading.Thread.Sleep(100);

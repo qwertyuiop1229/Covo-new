@@ -1,6 +1,6 @@
 {
   "productName": "Covo",
-  "version": "0.1.13",
+  "version": "0.1.14",
   "identifier": "dev.covo.windows",
   "build": {
     "frontendDist": "bootstrap"

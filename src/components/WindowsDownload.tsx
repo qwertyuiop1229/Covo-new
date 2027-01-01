@@ -6,6 +6,7 @@ import {Tooltip} from './Tooltip';
 // Set only after the public, versioned installer has passed the download check.
 export const publishedWindowsVersion: string = '';
 
+const valid=(v:unknown):v is string=>typeof v==='string'&&/^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(v);
 type Props={uid:string,onOpen:()=>void};
 class NotEligible extends Error {}
 async function betaRequest(uid:string,action:string,version='',challenge=''){
@@ -125,10 +126,17 @@ import {hasNewRelease,readRelease,reloadRelease} from '../utils/appRelease';
 
 type WebCheck={state:'checking'|'latest'|'error'}|{state:'update';version:string;revision:string};
 // Never persist a beta entitlement.
-export function BetaUpdates({uid,host}:{uid:string,host:{betaVersion?:string,appVersion?:string,checkUpdate?:()=>Promise<boolean>,window:(op:string)=>Promise<boolean>}}){
+export function BetaUpdates({uid,host}:{uid:string,host:{stageBeta?:boolean,betaVersion?:string,appVersion?:string,checkUpdate?:()=>Promise<boolean>,window:(op:string)=>Promise<boolean>}}){
   const dialog=useRef<HTMLDialogElement>(null);
   const [result,setResult]=useState({title:'',detail:'',available:false});
   const installed=host.betaVersion;
+  const target=useRef('');
+  async function stage(manual:boolean){
+    const version=target.current;
+    const {key}=await (await betaRequest(uid,'stage',version)).json();
+    if(auth.currentUser?.uid!==uid||!valid(version)||typeof key!=='string'||!/^[A-Za-z0-9+/]{43}=$/.test(key))throw Error();
+    return host.window('beta-stage:'+(manual?'manual':'auto')+':'+version+':'+key);
+  }
   const [web,setWeb]=useState<WebCheck>();
   const webRequest=useRef<AbortController|null>(null);
   const checkWeb=()=>{
@@ -142,7 +150,6 @@ export function BetaUpdates({uid,host}:{uid:string,host:{betaVersion?:string,app
   };
   useEffect(()=>{
     const user=auth?.currentUser;
-    const valid=(v:unknown):v is string=>typeof v==='string'&&/^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(v);
     if(!user||user.uid!==uid)return;
     const key='covo.beta.checked/'+uid+'/'+installed;
     let disposed=false,checking=false,requested=false;
@@ -177,7 +184,11 @@ export function BetaUpdates({uid,host}:{uid:string,host:{betaVersion?:string,app
         const parts=installed!.split('.').map(Number);
         const diff=version.split('.').map((n,i)=>Number(n)-parts[i]).find(n=>n!==0)??0;
         if(manual&&!requested)return;
-        if(diff>0)show('新しいベータ版があります','バージョン '+version+' をWeb版から入手できます。',true);
+        if(diff>0){
+          target.current=version;
+          if(!manual&&!requested&&host.stageBeta){await stage(false);return}
+          show('新しいベータ版があります','バージョン '+version+(host.stageBeta?' に更新できます。':' は初回のみセットアップが必要です。'),true);
+        }
         else if(requested)show('ベータ版は最新です','Covo for Windows  '+installed);
       }catch(error){
         if(requested){
@@ -209,7 +220,7 @@ export function BetaUpdates({uid,host}:{uid:string,host:{betaVersion?:string,app
     if(opening)return;
     setFailure('');setOpening(true);
     try{
-      if(auth.currentUser?.uid!==uid||!await (installed?host.window('beta-download'):host.window('update')))throw Error();
+      if(auth.currentUser?.uid!==uid||!await (installed?(host.stageBeta?stage(true):host.window('beta-download')):host.window('update')))throw Error();
       if(both&&web?.state==='update')reloadRelease(web.revision);
       else if(web?.state!=='update')dialog.current?.close();
     }catch{setFailure('Windows 版の更新画面を開けませんでした。')}

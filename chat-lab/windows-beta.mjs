@@ -1,5 +1,5 @@
-export const version='0.1.13';
-const digest='a169a635896e8d4e277dba928f83ff3c588a0099f183416970df557102cd303b';
+export const version='0.1.14';
+const digest='a6fe2fc5fd40d76a3497794a7ab1e43ff26c3c22490624880a35b6518095f2c9';
 const internal='https://signals.internal/beta/';
 const valid=value=>typeof value==='string'&&/^[0-9a-f]{64}$/.test(value);
 const hex=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),n=>n.toString(16).padStart(2,'0')).join('');
@@ -50,6 +50,11 @@ export async function installer(store){
  return result;
 }
 export async function betaAction(p,signals,store,headers){
+ if(p.action==='stage'&&p.version===version){
+  const key=await store.get('windows-stage:'+version,'arrayBuffer');
+  if(!key||key.byteLength!==32)throw Error('unavailable');
+  return Response.json({key:btoa(String.fromCharCode(...new Uint8Array(key)))},{headers:{...headers,'Cache-Control':'no-store'}});
+ }
  if(p.action==='status')return Response.json({version},{headers});
  if(p.version===version){
   if(p.action==='approve'&&valid(p.challenge)){

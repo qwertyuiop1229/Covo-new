@@ -16,6 +16,8 @@ const mf=new Miniflare(convertV4MiniflareOptions({cf:false,host:"127.0.0.1",modu
 try{
 const db=await mf.getD1Database('DIRECT');await db.exec('CREATE TABLE users(uid TEXT,disabled INTEGER,cutoff INTEGER);CREATE TABLE next_grants(uid TEXT,rights TEXT,revision INTEGER)');
 await (await mf.getKVNamespace('CHANNEL_MEDIA')).put('windows-beta:'+version,readFileSync(dir+'/beta/key.bin'));
+const stageKey=readFileSync(dir+'/beta/stage.bin');
+await (await mf.getKVNamespace('CHANNEL_MEDIA')).put('windows-stage:'+version,stageKey);
 const origin='https://covo-talk.web.app';
 const claims=Buffer.from(JSON.stringify({sub:'test',auth_time:Math.floor(Date.now()/1000)})).toString('base64url');
 const nonce=crypto.getRandomValues(new Uint8Array(32)),challenge=Buffer.from(await crypto.subtle.digest('SHA-256',nonce)).toString('hex');
@@ -24,8 +26,14 @@ const exe=readFileSync(dir+'/CovoSetup.exe');
 const proof=async file=>Buffer.concat([nonce,Buffer.from(await crypto.subtle.digest('SHA-256',file))]);
 const confirm=async(op='confirm',file=exe)=>mf.dispatchFetch('https://test.local/windows/beta/'+op,{method:'POST',body:await proof(file)});
 assert.equal((await confirm('status')).status,202);
-for(const a of ['download','status','approve'])assert.equal((await send(a)).status,403);
+for(const a of ['download','status','approve','stage'])assert.equal((await send(a)).status,403);
 owner=true;
+const stage=await send('stage');
+assert.equal(stage.headers.get('Cache-Control'),'no-store');
+const {createDecipheriv}=await import('node:crypto');
+const encrypted=readFileSync(dir+'/beta/app.gz.enc');
+const cipher=createDecipheriv('aes-256-cbc',Buffer.from((await stage.json()).key,'base64'),encrypted.subarray(0,16));
+assert(Buffer.concat([cipher.update(encrypted.subarray(16)),cipher.final()]).equals(readFileSync(dir+'/app.gz')));
 assert.equal((await send('status')).status,200);
 const download=await send('download');
 assert.equal(download.status,200);assert(Buffer.from(await download.arrayBuffer()).equals(readFileSync(dir+'/CovoSetup.exe')));

@@ -94,7 +94,7 @@ namespace Covo {
         bool Motion {get{return motionAllowed||!details;}}
         void DisplayMode(){
             amount.Visible=working&&details;
-            toggle.Text=details?"アニメーションを表示":"詳細を表示";
+            toggle.AccessibleName=details?"アニメーションを表示":"詳細を表示";
             if(details)amount.Text=(int)shown+" %";
             if(working&&shown<percent&&Motion)frames.Start();else frames.Stop();
             Invalidate();
@@ -107,7 +107,7 @@ namespace Covo {
                 amount.Text=(int)shown+" %";
                 Invalidate(new Rectangle(WidthAt(58),WidthAt(261),WidthAt(404),WidthAt(11)));
             }else if(WindowState!=FormWindowState.Minimized)
-                Invalidate(new Rectangle(WidthAt(126),0,WidthAt(268),WidthAt(166)));
+                Invalidate(new Rectangle(WidthAt(90),WidthAt(36),WidthAt(340),WidthAt(294)));
             if(shown>=100||WindowState==FormWindowState.Minimized||!Motion){
                 frames.Stop();shown=percent;
                 if(finished!=null)finished.TrySetResult(true);
@@ -180,7 +180,9 @@ namespace Covo {
                 Controls.Add(b);
             }
             toggle.FlatStyle=FlatStyle.Flat;toggle.FlatAppearance.BorderColor=Color.FromArgb(80,87,105);
-            toggle.SetBounds(155,350,210,42);toggle.Cursor=Cursors.Hand;toggle.Visible=false;
+            toggle.Parent=this;toggle.BackColor=Color.Transparent;toggle.FlatAppearance.BorderSize=0;
+            toggle.FlatAppearance.MouseOverBackColor=toggle.FlatAppearance.MouseDownBackColor=Color.Transparent;
+            toggle.SetBounds(147,90,226,188);toggle.Cursor=Cursors.Hand;toggle.Visible=false;
             toggle.Click+=(s,e)=>{
                 details=!details;last=time.Elapsed.TotalSeconds;
                 if(!Motion){shown=percent;if(finished!=null)finished.TrySetResult(true);}
@@ -224,6 +226,7 @@ namespace Covo {
             amount.Font=normal;amount.BackColor=BackColor;amount.ForeColor=Ink;
             amount.SetBounds(WidthAt(30),WidthAt(276),WidthAt(460),WidthAt(36));
             frames.Stop();time.Reset();toggle.Visible=false;amount.Visible=false;
+            title.SetBounds(WidthAt(14),WidthAt(174),WidthAt(492),WidthAt(42));
             purge.Visible=false;working=false;title.Text=caption.Replace("Covo ",Program.Product+" ");detail.Text=message;amount.Text="";
             startup.Visible=choice>=0;SelectMode(choice);detail.Visible=true;
             primary.Visible=button!=null;primary.Text=button;action=callback;
@@ -239,6 +242,7 @@ namespace Covo {
                 last=shown=0;time.Restart();details=!motionAllowed;
                 purge.Visible=false;working=true;
                 detail.Visible=false;startup.Visible=primary.Visible=cancel.Visible=false;
+                title.SetBounds(WidthAt(14),WidthAt(350),WidthAt(492),WidthAt(42));
                 toggle.Visible=true;
             }
             if(!frames.Enabled)last=time.Elapsed.TotalSeconds;
@@ -267,8 +271,11 @@ namespace Covo {
             g.ScaleTransform(scale,scale);
             g.SmoothingMode=SmoothingMode.AntiAlias;
             g.InterpolationMode=InterpolationMode.HighQualityBicubic;
+            var state=g.Save();
+            if(working){g.TranslateTransform(260,details?148:186);g.ScaleTransform(1.55f,1.55f);g.TranslateTransform(-260,-94);}
             if(working&&!details)mark.Draw(g,(float)(Removing?100-shown:shown),Motion);
             else mark.Still(g,Removing&&!working,Farewell,UpToDate&&!working,Panel);
+            g.Restore(state);
             if(working&&details){
                 using(var rail=new SolidBrush(Color.FromArgb(54,59,80)))g.FillRectangle(rail,60,263,400,6);
                 if(shown>0)using(var fill=new LinearGradientBrush(new Rectangle(60,263,400,6),Color.FromArgb(65,99,137),Color.FromArgb(169,198,226),0f))

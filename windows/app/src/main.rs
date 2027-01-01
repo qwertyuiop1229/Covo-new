@@ -95,6 +95,21 @@ fn desktop_window(window: WebviewWindow, action: String) -> Result<bool, String>
             window.app_handle().exit(0);
             return Ok(true);
         }
+        action if BETA && action.starts_with("beta-stage:") => {
+            let fields: Vec<_> = action.split(':').collect();
+            if fields.len()!=4 || !matches!(fields[1],"auto"|"manual")
+                || fields[2].split('.').count()!=3 || !fields[2].split('.').all(|n|n.parse::<u16>().is_ok())
+                || fields[3].len()!=44 || !fields[3].bytes().all(|b|b.is_ascii_alphanumeric() || b"+/=".contains(&b)) {
+                return Err("version".into());
+            }
+            let path = resident::launcher().ok_or("not installed")?;
+            let manual = fields[1]=="manual";
+            std::process::Command::new(path)
+                .env("COVO_BETA_TARGET",fields[2]).env("COVO_BETA_KEY",fields[3])
+                .env("COVO_CHECK_NOW","1").arg(if manual {"--repair"} else {"--check"})
+                .spawn().map_err(|_|"update")?;
+            return Ok(true)
+        }
         "beta-auto" if cfg!(feature = "beta") => {
             return Ok(resident::launcher()
                 .and_then(|path| Some(path.parent()?.join("mode")))

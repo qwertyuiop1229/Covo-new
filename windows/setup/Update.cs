@@ -72,6 +72,21 @@ namespace Covo {
             return pkg;
         }
         static byte[] Download(string name,int limit){
+#if BETA
+            string target=Environment.GetEnvironmentVariable("COVO_BETA_TARGET")??"";
+            if(!Regex.IsMatch(target,@"\A\d{1,5}\.\d{1,5}\.\d{1,5}\z"))throw new InvalidDataException();
+            string path=Releases+"download/windows-beta-v"+target+"/";
+            if(name=="latest/download/windows.release")return ReadRemote(path+"windows.release",4096);
+            if(name=="download/windows-v"+target+"/Covo.exe")return ReadRemote(path+"Covo.exe",limit);
+            if(name!="download/windows-v"+target+"/app.gz")throw new InvalidDataException();
+            var encrypted=ReadRemote(path+"app.gz.enc",limit+32);
+            using(var cipher=Aes.Create()){
+                cipher.Key=Convert.FromBase64String(Environment.GetEnvironmentVariable("COVO_BETA_KEY"));
+                var iv=new byte[16];Buffer.BlockCopy(encrypted,0,iv,0,16);cipher.IV=iv;
+                // Package.Expand checks the signed size and SHA-256 before decompression.
+                using(var unwrap=cipher.CreateDecryptor())return unwrap.TransformFinalBlock(encrypted,16,encrypted.Length-16);
+            }
+#else
             // The asset endpoint can close without a status when there is no stable release.
             // Check the stable release index first. A missing asset on an existing release is an error.
             if(name=="latest/download/windows.release"){
@@ -87,6 +102,7 @@ namespace Covo {
                 }
             }
             return ReadRemote(Releases+name,limit);
+#endif
         }
         static byte[] ReadRemote(string url,int limit){
             var request=(HttpWebRequest)WebRequest.Create(url);
@@ -221,18 +237,11 @@ namespace Covo {
         }
         // The public manifest only announces a version. Download and approval
         // still require the signed-in owner. Never execute a URL from metadata.
-#if BETA
-        static void CheckNow(bool standalone){
-#else
         static async void CheckNow(bool standalone){
-#endif
             try{
                 var mode=ui.Startup;
                 if(!standalone&&mode>=0)Atomic(Mode,Encoding.ASCII.GetBytes(mode.ToString()));
                 ui.Progress("更新を確認中",1);
-#if BETA
-                ui.Page(standalone?"更新の確認":"設定を保存しました","Covo にログインし、「アプリ情報」で更新を確認してください。","閉じる",()=>ui.Close(),-1,null);
-#else
                 if(await Task.Run(()=>ReadyOffline())){PresentReady();return;}
                 bool ready=await Task.Run(()=>Stage(true,Download,ui.Progress));
                 if(ready||File.Exists(Pending)){
@@ -241,7 +250,6 @@ namespace Covo {
                     Active();
                     NoUpdate();
                 }
-#endif
             }catch(WebException error){
                 CheckFailed(standalone,error.Status==WebExceptionStatus.ProtocolError?"配信サービスが応答エラーを返しました。時間をおいて再度お試しください。":null);
             }catch(InvalidDataException){CheckFailed(standalone,"更新ファイルの検証に失敗しました。インストールは行っていません。");}
