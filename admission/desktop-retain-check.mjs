@@ -7,17 +7,24 @@ const fixture=await build({
  plugins:[{name:'production-thread',setup(b){b.onLoad({filter:/thread\.tsx$/},()=>({contents:adapted(),resolveDir:import.meta.dirname,loader:'tsx'}))}}],
  stdin:{resolveDir:import.meta.dirname,loader:'tsx',contents:`
  import {renderThread} from './thread';
- import {activateTab,keepTabs} from '../src/utils/desktopSession';
+ import {activateTab,keepTabs,previewTab} from '../src/utils/desktopSession';
  keepTabs(['a','b']);
+ const token=Symbol();
+ window.addEventListener('covo-preview-check',e=>e.detail.token=token);
  window.count=0;
  window.switchTo=async id=>{
   const panel=document.querySelector('article');
   panel.querySelector('[data-timeline]')?.remove();
   await new Promise(r=>setTimeout(r,40));
   if(window.__COVO_DESKTOP__)activateTab(id);
+  const key=(id==='a'?'dm:':'c:')+id;
+  previewTab(document,'qa',window.__COVO_DESKTOP__?id:'web:'+key,key);
+  const sticker=document.querySelector('[data-covo-tab-preview] .covo-sticker-art');
+  window.preview=sticker&&[sticker.getAttribute('src'),getComputedStyle(sticker).visibility];
   const log=document.createElement('div');
   panel.lastElementChild.replaceWith(log);
   const rows=Array.from({length:60},(_,i)=>({id:id+i,body:'message '+i,name:'peer',actor:'peer',mine:false,seq:i+1,posted:Math.floor(Date.now()/1000),read:[],likes:[]}));
+  rows.at(-2).body='😀\\u2063\\u2063';
   Object.assign(rows.at(-1),{body:'photo.png',open:async()=>{
    window.count++;
    return new Promise(r=>document.createElement('canvas').toBlob(r,'image/png'))
@@ -35,8 +42,9 @@ for(const engine of [chromium,webkit])for(const desktop of [true,false]){
   page.on('pageerror',e=>console.error(e.message));
   await page.route('https://covo.test/**',r=>{
    const path=new URL(r.request().url()).pathname;
+   if(path==='/1f600.png')return r.fulfill({contentType:'image/png',body:readFileSync('src/emoji-assets/1f600.png')});
    if(path==='/account.css'){css++;return r.fulfill({contentType:'text/css',body:readFileSync('site/account.css')})}
-   if(path==='/')return r.fulfill({contentType:'text/html',body:'<!doctype html><body style="margin:0"><article style="height:100dvh"><h2></h2><div></div><div></div></article>'});
+   if(path==='/')return r.fulfill({contentType:'text/html',body:'<!doctype html><body style="margin:0"><article style="height:100dvh"><h2></h2><div></div><div></div></article><div><div class="covo-conversation"></div></div>'});
    return r.abort();
   });
   await page.goto('https://covo.test/');
@@ -50,6 +58,9 @@ for(const engine of [chromium,webkit])for(const desktop of [true,false]){
     window.dispatchEvent(new Event('next-display'));
    },theme);
    await page.evaluate(id=>window.switchTo(id),id);
+   if(i)assert.deepEqual(await page.evaluate(()=>window.preview),['https://covo.test/1f600.png','visible']);
+   await page.locator('[data-covo-tab-preview]').waitFor({state:'detached',timeout:2500});
+   await page.locator('img.covo-sticker-art').evaluate(img=>img.decode());
    const image=page.locator('img[data-cached-image]');
    await image.waitFor();
    assert.equal(await page.locator('.covo-thread-surface').getAttribute('data-theme'),theme);

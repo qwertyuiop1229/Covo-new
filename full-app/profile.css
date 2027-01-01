@@ -395,3 +395,13 @@
 }
 [data-reduce-motion="true"] :is(.covo-dm-profile-track,.covo-server-members-track,.covo-server-members-track[data-drawer] .covo-server-members-pane) { transition:none; }
 [data-reduce-motion="true"] .covo-full-profile[open] { animation:none; }
+
+/* Match the live portal before the retained thread reconnects. */
+.covo-conversation[inert] .covo-dm-search-dock:empty::before {
+ content:"この会話を検索";width:100%;padding:6px 10px;font-size:.84rem;
+ background:var(--dc-bg-input);border:1px solid var(--dc-border-subtle);border-radius:9px;color:var(--dc-text-secondary)
+}
+.covo-conversation[inert] .covo-dm-search-dock:empty::after {
+ content:"";position:absolute;right:16px;width:16px;height:16px;background:var(--dc-text-secondary);
+ mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2'%3E%3Ccircle cx='10.5' cy='10.5' r='7.5'/%3E%3Cpath d='M16 16l6 6'/%3E%3C/svg%3E") center/contain
+}

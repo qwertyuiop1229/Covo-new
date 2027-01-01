@@ -161,9 +161,10 @@ export class NextPush {
  async settings(uid:string,device:string,data:any){
   const {op,endpoint,prefs}=data;
   if(op==='key')return {key:(await this.key()).pub};
-  if(['desktopPair','desktopLinks','desktopUnlink'].includes(op)){
+  if(['desktopPair','desktopLinks','desktopUnlink','desktopPolicy'].includes(op)){
    const rows=this.sql.exec('SELECT endpoint,prefs FROM subscribers WHERE uid=?',uid).toArray();
    const links=[];
+   let matched=false;
    for(const sub of rows){
     const p=JSON.parse(sub.prefs);
     if(op==='desktopPair'&&typeof data.token==='string'&&p.offer?.token===data.token&&p.offer.until>Date.now()){
@@ -173,11 +174,20 @@ export class NextPush {
      return {paired:true};
     }
     if(p.link?.device!==device)continue;
+    if(op==='desktopPolicy'&&p.link.id===data.id){
+     if(typeof data.dm!=='boolean'||typeof data.group!=='boolean'||typeof data.all!=='boolean')throw Error('policy');
+     matched=true;
+     if(p.link.dm!==data.dm||p.link.group!==data.group||p.link.all!==data.all){
+      Object.assign(p.link,{dm:data.dm,group:data.group,all:data.all});
+      this.sql.exec('UPDATE subscribers SET prefs=? WHERE endpoint=?',JSON.stringify(p),sub.endpoint);
+     }
+    }
     if(op==='desktopUnlink'&&p.link.id===data.id){
      delete p.link;delete p.offer;
      this.sql.exec('UPDATE subscribers SET prefs=? WHERE endpoint=?',JSON.stringify(p),sub.endpoint);
-    }else links.push({id:p.link.id,at:p.link.at});
+    }else links.push({id:p.link.id,at:p.link.at,dm:p.link.dm!==false,group:p.link.group!==false,all:p.link.all===true});
    }
+   if(op==='desktopPolicy'&&!matched)throw Error('link unavailable');
    return op==='desktopPair'?{paired:false}:{links};
   }
   if(typeof endpoint!=='string'||!allowed.test(endpoint))throw Error('endpoint');
@@ -314,15 +324,15 @@ export class NextPush {
   if(!targets.length)return;
   // Skip only endpoints that cannot receive this event even at the end of the batch.
   // D1 still checks membership, revocation, deletion, mute and read state at delivery.
-  const active=this.sql.exec<Row & {desktop?:string}>(`SELECT DISTINCT uid,json_extract(prefs,'$.link.device') desktop FROM subscribers
+  const active=this.sql.exec<Row & {desktop?:string;enabled:number}>(`SELECT DISTINCT uid,json_extract(prefs,'$.link.device') desktop,
+    (event<>? AND json_extract(prefs,'$.quiet')=0 AND json_extract(prefs,?)=1) enabled FROM subscribers
    WHERE uid IN (SELECT value FROM json_each(?))
-   AND event<>? AND json_extract(prefs,'$.quiet')=0
-   AND json_extract(prefs,?)=1`,JSON.stringify(targets),room+'/'+seq,room.startsWith('dm/')?'$.dm':'$.group').toArray();
-  if(!active.length)return;
+   AND (enabled OR json_extract(prefs,'$.link.all')=1)`,room+'/'+seq,room.startsWith('dm/')?'$.dm':'$.group',JSON.stringify(targets)).toArray();
+  if(!active.some(a=>a.enabled))return;
   const waiting=this.pending.get(room);
   const batch=waiting??{queue:new Map<string,number>(),tokens:new Set<string>(),accepted:new Set<string>()};
   const {queue,tokens,accepted}=batch;
-  for(const {uid} of active)queue.set(uid,Math.max(seq,queue.get(uid)??0));
+  for(const {uid,enabled} of active)if(enabled)queue.set(uid,Math.max(seq,queue.get(uid)??0));
   // Never delay Web Push beyond its normal coalescing window. Missing receipts fail open.
   const linked=new Set(active.filter(a=>a.desktop).map(a=>JSON.stringify([a.uid,a.desktop])));
   const issue=linked.size?(uid:string,device:string,socket:any)=>{
@@ -348,10 +358,12 @@ export class NextPush {
   if(targets.length===1||accepted?.size){
    // Re-read links locally so unlinking during the coalescing window takes
    // effect immediately. Never suppress another profile of the same user.
-   const profiles=this.sql.exec<Row & {device:string;desktop?:string}>(
-    "SELECT uid,device,json_extract(prefs,'$.link.device') desktop FROM subscribers WHERE uid IN (SELECT value FROM json_each(?))",
+   const profiles=this.sql.exec<Row & {device:string;desktop?:string;automatic:number|null;allDevices:number}>(
+    "SELECT uid,device,json_extract(prefs,'$.link.device') desktop,json_extract(prefs,?) automatic,json_extract(prefs,'$.link.all') allDevices FROM subscribers WHERE uid IN (SELECT value FROM json_each(?))",room.startsWith('dm/')?'$.link.dm':'$.link.group',
     JSON.stringify(targets)).toArray();
-   const remaining=profiles.filter(p=>!p.desktop||!accepted?.has(JSON.stringify([p.uid,p.desktop,seq])));
+   const covered=(p:typeof profiles[number])=>!!p.desktop&&p.automatic!==0&&accepted?.has(JSON.stringify([p.uid,p.desktop,seq]));
+   const all=new Set(profiles.filter(p=>p.allDevices&&covered(p)).map(p=>p.uid));
+   const remaining=profiles.filter(p=>!all.has(p.uid)&&!covered(p));
    if(remaining.length===1)onlyDevice=remaining[0].device;
    targets=[...new Set(remaining.map(p=>p.uid))];
    if(!targets.length)return;
@@ -363,7 +375,7 @@ export class NextPush {
    if(this.isForeground(uid,device,room,seq))continue;
    for(const row of this.sql.exec('SELECT * FROM subscribers WHERE uid=? AND device=?',uid,device).toArray()){
     const p=JSON.parse(row.prefs);
-    if(p.link&&accepted?.has(JSON.stringify([uid,p.link.device,seq])))continue;
+    if(p.link&&p.link[room.startsWith('dm/')?'dm':'group']!==false&&accepted?.has(JSON.stringify([uid,p.link.device,seq])))continue;
     if(p.quiet||row.event===event||(!room.startsWith('dm/')&&row.last>now-5000&&row.event.slice(0,row.event.lastIndexOf('/'))===room)||!(room.startsWith('dm/')?p.dm:p.group&&!p.muted.includes(room)&&!p.muted.includes(server)))continue;
     work.push(this.deliver(row,p,event,now));
    }

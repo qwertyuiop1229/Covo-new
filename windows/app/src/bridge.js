@@ -10,7 +10,7 @@
   custom=false;
   const notify = (event) => window.__TAURI_INTERNALS__.invoke('desktop_notice',{event});
   const history = (remove=[]) => window.__TAURI_INTERNALS__.invoke('desktop_history',{remove});
-  Object.defineProperty(window,'__COVO_DESKTOP__',{value:Object.freeze({version:1,betaVersion:"__COVO_BETA_VERSION__",pairBrowser:()=>invoke("pair-browser"),checkUpdate:()=>invoke("check-update"),google:(cancel=false)=>window.__TAURI_INTERNALS__.invoke("desktop_google",{cancel}),window:invoke,notify,history,activation:()=>window.__TAURI_INTERNALS__.invoke('desktop_activation'),pair:()=>window.__TAURI_INTERNALS__.invoke('desktop_pair')})});
+  Object.defineProperty(window,'__COVO_DESKTOP__',{value:Object.freeze({version:1,appVersion:"__COVO_APP_VERSION__",betaVersion:"__COVO_BETA_VERSION__",pairBrowser:()=>invoke("pair-browser"),checkUpdate:()=>invoke("check-update"),google:(cancel=false)=>window.__TAURI_INTERNALS__.invoke("desktop_google",{cancel}),window:invoke,notify,history,activation:()=>window.__TAURI_INTERNALS__.invoke('desktop_activation'),pair:()=>window.__TAURI_INTERNALS__.invoke('desktop_pair')})});
   window.addEventListener('click',event=>{
     if(!event.isTrusted || event.defaultPrevented) return;
     const anchor=event.composedPath().find(el=>el instanceof HTMLAnchorElement);

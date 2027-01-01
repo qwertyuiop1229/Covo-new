@@ -5,7 +5,7 @@ import {AvatarWithStatus} from './AvatarWithStatus';
 import {CornerDownLeft, Compass, Hash, Users, ArrowLeft, ArrowRight, Pin, MessageCircle, Minus, Plus, RefreshCw, Search, Square, X} from 'lucide-react';
 import type {CovoAction,CovoState} from '../state/covoReducer';
 
-type Host = {version: number; betaVersion?:string; window:(operation:string)=>Promise<boolean>};
+type Host = {version: number; appVersion?:string; betaVersion?:string; checkUpdate?:()=>Promise<boolean>; window:(operation:string)=>Promise<boolean>};
 export function desktopHost() {
   const host=(window as Window & {__COVO_DESKTOP__?:Host}).__COVO_DESKTOP__;
   return host?.version===1 ? host : undefined;
@@ -315,7 +315,7 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
   }
   function reloadAll(){
     setMenu(undefined);
-    if(window.confirm('すべてのタブを再読み込みしますか？ 未送信の添付ファイルや入力内容が失われる場合があります。'))window.location.reload();
+    window.location.reload();
   }
   function pin(t:Tab){
     change({...t,pinned:!t.pinned});
@@ -404,13 +404,14 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
       {menu==='reload'&&<div className="covo-tab-menu" role="menu" style={{left:72,top:36}}>
         <button disabled={refreshing===tab.id} onClick={()=>reloadTab(selected)}>このタブを再読み込み</button>
         <button onClick={reloadAll}>全体を再読み込み</button>
+        <button onClick={()=>{setMenu(undefined);window.dispatchEvent(new Event('covo-desktop-manual',{cancelable:true}))}}>更新を確認する</button>
         <hr/><button onClick={()=>void repair()}>アプリの更新と修復</button>
       </div>}
     </div>
     <div className="covo-tab-strip">
       <div role="tablist" aria-label="会話タブ" style={{'--tab-count':tabs.length} as React.CSSProperties}>
         {tabs.map((t,i)=>{
-          const target=lookup(latest(t)),name=i===selected?title:target?.label??'利用できない会話';
+          const target=lookup(latest(t)),name=i===selected&&active===latest(t)?title:target?.label??'利用できない会話';
           return <div key={t.id} className="covo-tab-slot" data-active={i===selected}
             onAuxClick={e=>{if(e.button===1)close(i)}}
             onPointerDown={e=>{
@@ -444,7 +445,7 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
             onContextMenu={e=>{e.preventDefault();setMenu(t.id)}}>
             <button role="tab" aria-selected={i===selected} className="covo-chat-tab" title={name}
               onClick={()=>select(tabs,i)}>
-              {t.pinned?<Pin size={13}/>:target?.action.type==='OPEN_DM_WITH_USER'?<AvatarWithStatus user={state.users[target.action.userId]} size={18} showStatus={false}/>:target?.icon?<img draggable={false} src={target.icon} alt=""/>:i===selected?icon:<MessageCircle size={14}/>}
+              {t.pinned?<Pin size={13}/>:target?.action.type==='OPEN_DM_WITH_USER'?<AvatarWithStatus user={state.users[target.action.userId]} size={18} showStatus={false}/>:target?.icon?<img draggable={false} src={target.icon} alt=""/>:i===selected&&active===latest(t)?icon:<MessageCircle size={14}/>}
               <span>{name}</span>
               {i!==selected && !!(target?.mentions||target?.unread) &&
                 <b aria-label={target?.mentions?'メンション':'未読'}>{target?.mentions?'@'+target.mentions:target?.unread}</b>}
@@ -458,6 +459,7 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
             }}>
               <button disabled={refreshing===t.id} onClick={()=>reloadTab(i)}>このタブを再読み込み</button>
               <button onClick={reloadAll}>全体を再読み込み</button>
+        <button onClick={()=>{setMenu(undefined);window.dispatchEvent(new Event('covo-desktop-manual',{cancelable:true}))}}>更新を確認する</button>
               <button onClick={()=>void repair()}>アプリの更新と修復</button>
               <hr/>
               <button onClick={()=>pin(t)}>{t.pinned?'固定を解除':'タブを固定'}</button>

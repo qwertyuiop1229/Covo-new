@@ -717,3 +717,17 @@ dialog.covo-pair-sheet{position:fixed;inset:max(48px,env(safe-area-inset-top)) 0
  .covo-app-shell:not([data-reduce-motion=true]) .covo-pair-sheet[open]{animation:covo-pair-slide .18s ease-out}
 }
 @keyframes covo-pair-slide{from{opacity:0;transform:translateY(-16px)}}
+
+.covo-route :is(header,footer,label){display:flex;align-items:center;justify-content:space-between;gap:8px}
+.covo-route header span{background:var(--dc-bg-input);padding:4px 10px;border-radius:20px;font-size:12px}
+.covo-route :is(p,small){display:block;font-size:12px;line-height:1.6;color:var(--dc-text-secondary)}
+.covo-route details{border:1px solid var(--dc-border-subtle);border-radius:12px;padding:12px 14px;background:var(--dc-bg-canvas)}
+.covo-route summary{cursor:pointer;font-weight:600}
+.covo-route summary small{font-weight:400;margin:3px 0 0 16px}
+.covo-route label,.covo-route footer{padding-top:10px;margin:10px 0;border-top:1px solid var(--dc-border-subtle);font-size:13px;cursor:pointer}
+.covo-route footer{margin-bottom:0;font-weight:600}
+.covo-route input[role=switch]{appearance:none;flex:none;width:38px;height:22px;padding:3px;border-radius:16px;background:#727987;cursor:pointer}
+.covo-route input[role=switch]:checked{background:#376594}
+.covo-route input[role=switch]::before{content:"";display:block;width:16px;height:16px;border-radius:50%;background:white}
+.covo-route input[role=switch]:checked::before{transform:translateX(16px)}
+.covo-route input:disabled{opacity:.6}

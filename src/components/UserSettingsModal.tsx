@@ -51,6 +51,7 @@ import { BadgePill } from './ModalsAndPopovers';
 import { DeviceLifecyclePanel } from './DeviceLifecyclePanel';
 import { lifecycleConfigured } from '../services/deviceLifecycleClient';
 import { version } from '../../package.json';
+import {desktopHost} from './DesktopBar';
 import { hasNewRelease, readRelease, releaseAvailableEvent } from '../utils/appRelease';
 import { requestPlatform } from '../services/platformControlClient';
 import { DeviceSecurityPanel } from './DeviceSecurityPanel';
@@ -318,19 +319,11 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
   const updateRequest = useRef<AbortController | null>(null);
   useEffect(() => () => updateRequest.current?.abort(), []);
 
+  const installedDesktop=desktopHost();
   async function checkForUpdate() {
-    const desktop=(window as Window & {__COVO_DESKTOP__?:{betaVersion?:string,checkUpdate?:()=>Promise<boolean>,window:(op:string)=>Promise<boolean>}}).__COVO_DESKTOP__;
-    if(desktop){
-      setUpdateStatus('checking');
-      try{
-        if(desktop.betaVersion){
-          const event=new Event('covo-beta-manual',{cancelable:true});
-          setUpdateStatus(window.dispatchEvent(event)?'failed':'idle');
-          return;
-        }
-        const opened=await (desktop.checkUpdate?.()??desktop.window('update'));
-        setUpdateStatus(opened?'idle':'failed');
-      }catch{setUpdateStatus('failed')}
+    if(installedDesktop){
+      const handled=!window.dispatchEvent(new Event('covo-desktop-manual',{cancelable:true}));
+      setUpdateStatus(handled?'idle':'failed');
       return;
     }
     if (updateRequest.current) return;
@@ -1386,7 +1379,8 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
 
           {tab === 'about' && <section className="covo-section covo-settings-about max-w-xl">
             <div className="flex items-center gap-4"><img src="/pwa-192x192.png" alt="" className="size-12 rounded-xl"/>
-              <div><h2 className="font-semibold">Covo</h2><p className="text-sm text-[var(--dc-text-secondary)]">バージョン {version}</p></div>
+              <div><h2 className="font-semibold">Covo</h2><p className="text-sm text-[var(--dc-text-secondary)]">{installedDesktop?'Web 版 ':'バージョン '}{version}</p>
+                {installedDesktop&&<p className="text-sm text-[var(--dc-text-secondary)]">Windows 版{installedDesktop.betaVersion?' Beta':''} {installedDesktop.appVersion||installedDesktop.betaVersion||'バージョン不明'}</p>}</div>
             </div>
             <div className="covo-settings-release">
               <button type="button" className="covo-secondary" disabled={updateStatus === 'checking'} onClick={() => void checkForUpdate()}>

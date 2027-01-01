@@ -59,6 +59,19 @@ export function ChatArea({onOpenMobileMenu,state,dispatch,onSelectProfilePopout}
  const pending=nav?.uid===state.currentUserId?nav?.key:undefined;
  const dmTarget=pending?.startsWith('dm:')?pending.slice(3):pending?.startsWith('c:')?undefined:state.activeNav==='dm'&&state.dmSubView!=='friends'?p?.room:undefined;
  const serverThread=pending?.startsWith('c:')?pending.slice(2):pending?.startsWith('dm:')?undefined:state.activeNav==='server'?p?.data.guilds.find(g=>g.room===p.room)?.selected:undefined;
+ // Only reuse the visible roster while the same authorized timeline is being restored.
+ const rosters=useRef(new Map<string,typeof state.users>());
+ useLayoutEffect(()=>{
+  if(pending||!serverThread||!state.activeServerId||p?.room!==state.activeServerId)return;
+  const server=state.servers.find(s=>s.id===state.activeServerId);
+  if(!server?.memberIds.length)return;
+  const key=JSON.stringify([state.currentUserId,server.id]);
+  const map=rosters.current;
+  map.delete(key);
+  map.set(key,Object.fromEntries(server.memberIds.filter(id=>state.users[id]).map(id=>[id,state.users[id]])));
+  if(map.size>9)map.delete(map.keys().next().value!);
+ },[state.users,state.servers,state.activeServerId,state.currentUserId,pending,serverThread,p?.room]);
+ const recent=pending&&nav?.preview&&nav.server?rosters.current.get(JSON.stringify([state.currentUserId,nav.server])):undefined;
  const memberDrawer=!!onOpenMobileMenu||!wide;
  const membersShown=memberDrawer?compactList:state.showMemberList;
  useLayoutEffect(()=>{
@@ -143,7 +156,7 @@ export function ChatArea({onOpenMobileMenu,state,dispatch,onSelectProfilePopout}
     </>}
     {(membersShown||openedMemberServer===state.activeServerId)&&(loading&&!state.servers.find(s=>s.id===(nav?.server??state.activeServerId))?.memberIds?.length?
      <aside className="covo-member-list border-l px-2 py-4"><LoadingRows label="メンバーを読み込んでいます" count={4}/></aside>:
-     <MemberList state={nav?.server?{...state,activeNav:'server',activeServerId:nav.server,activeChannelId:serverThread}:state} onSelectUser={onSelectProfilePopout}
+     <MemberList state={pending&&nav?.server?{...state,users:recent?{...state.users,...recent}:state.users,activeNav:'server',activeServerId:nav.server,activeChannelId:serverThread}:state} onSelectUser={onSelectProfilePopout}
       onContextMenuUser={(targetId,x,y)=>dispatch({type:'SET_CONTEXT_MENU',menu:{x,y,kind:'user',targetId}})}/>)}
    </div>
   </div>

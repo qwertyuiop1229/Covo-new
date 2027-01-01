@@ -128,6 +128,21 @@ const set=(device,muted=[])=>push.settings('u',device,{op:'save',endpoint:'https
  assert.equal(links.length,2);
  assert.equal((await push.settings('u','phone',{op:'desktopLinks'})).links.length,0);
  const ws={readyState:1,deserializeAttachment:()=>({uid:'u',device:'pc',at:100,desktop:true}),send:s=>ws.event=JSON.parse(s).desktopArrival};
+ const linkId=links[0].id;
+ const policy={id:linkId,dm:true,group:true,all:true};
+ await assert.rejects(()=>push.settings('u','phone',{op:'desktopPolicy',...policy}));
+ await assert.rejects(()=>desktop('desktopPolicy',{...policy,all:1}));
+ for(const [enabled,all,ack,expected] of [[true,true,true,0],[true,true,false,3],[false,false,true,2],[true,false,true,1]])for(const room of ['dm/1','chn/1']){
+  const seq=room==='dm/1'?1:4,dm=seq===1?enabled:true,group=seq===4?enabled:true;
+  const updated=await desktop('desktopPolicy',{...policy,dm,group,all});
+  assert.equal(updated.links.find(l=>l.id===linkId).dm,dm);
+  db.exec("UPDATE subscribers SET last=0,event=''");
+  const issue=push.schedule(room,seq,['u']);
+  await desktopArrivals(push.db,[ws],room,seq,['u'],issue);
+  if(ack)push.acknowledge(ws.event.receipt,ws);
+  await tasks.pop();
+  assert.equal(sent.splice(0).length,expected);
+ }
  for(const mode of ['accepted','wrong socket','timeout','detach']){
   db.exec("UPDATE subscribers SET last=0,event=''");
   const room=mode==='accepted'?'chn/1':'dm/1',seq=room==='dm/1'?1:4;

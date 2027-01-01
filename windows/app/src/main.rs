@@ -196,7 +196,7 @@ fn main() {
                     .min_inner_size(800., 480.)
                     .visible(visible)
                     .focused(visible)
-                    .initialization_script(include_str!("bridge.js").replace(
+                    .initialization_script(include_str!("bridge.js").replace("__COVO_APP_VERSION__", env!("CARGO_PKG_VERSION")).replace(
                         "__COVO_BETA_VERSION__",
                         if cfg!(feature = "beta") {
                             env!("CARGO_PKG_VERSION")

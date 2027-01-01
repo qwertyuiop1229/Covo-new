@@ -90,6 +90,9 @@ try{
       assert.equal((await bar.boundingBox()).height,38);
       await button('このタブを再読み込み').click({button:'right'});
       await page.getByRole('menu').getByText('全体を再読み込み').waitFor();
+      await page.evaluate(()=>window.addEventListener('covo-desktop-manual',()=>window.combined=true,{once:true}));
+      await page.getByRole('menu').getByText('更新を確認する').click();
+      assert.ok(await page.evaluate(()=>window.combined));
       await page.keyboard.press('Escape');
       assert.equal(await page.evaluate(()=>window.dispatchEvent(new MouseEvent('contextmenu',{cancelable:true}))),false);
       await page.keyboard.press('Control+k');
@@ -171,8 +174,7 @@ try{
       await tabs.last().click();
       await page.locator('output').getByText('b',{exact:true}).waitFor();
       await tabs.last().click({button:'right'});
-      page.once('dialog',d=>d.dismiss());
-      await button('全体を再読み込み').click();
+      await button('更新を確認する').click();
       assert.equal(await tabs.count(),2);
       await tabs.first().dragTo(tabs.last());
       assert.deepEqual(await tabs.allTextContents(),[...order].reverse());
@@ -248,7 +250,7 @@ try{
       await page.keyboard.press('Control+Shift+Digit2');
       await page.locator('output').getByText('b',{exact:true}).waitFor();
       await tabs.nth(1).click({button:'right'});
-      page.once('dialog',d=>d.accept());
+      page.once('dialog',()=>assert.fail('full reload must not prompt'));
       await Promise.all([page.waitForEvent('load'),button('全体を再読み込み').click()]);
       await page.addStyleTag({content:css});
       await page.evaluate(()=>{

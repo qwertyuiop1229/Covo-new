@@ -5,7 +5,7 @@ import {auth} from '../admission/auth-bridge';
 import {enablePush,registeredPush,savedPush,subscription,pairedEndpoints} from './push';
 
 type Props={uid:string};
-type Link={at:number;id:string};
+type Link={at:number;id:string;dm:boolean;group:boolean;all:boolean};
 const windows=()=>/Windows NT/i.test(navigator.userAgent);
 const pairing=()=> (window as Window & {__COVO_DESKTOP__?:{pair?:()=>Promise<string|null>}}).__COVO_DESKTOP__?.pair;
 const code=(token:string)=>token.slice(0,6).toUpperCase();
@@ -78,18 +78,20 @@ export function PairPrompt({uid}:Props){
    suggest();
    return;
   }
-  let active=true;
+  let active=true,received=false;
   const suggest=()=>{
    try{
     if(document.querySelector<HTMLElement>('section[data-pair-account]')?.dataset.pairAccount!==uid||localStorage.getItem(key+'/windows'))return;
     localStorage.setItem(key+'/windows','1');
-    setOffer(true);
+    void request(uid,'desktopLinks').then(({links})=>{
+     if(active&&!received&&Array.isArray(links)&&!links.length)setOffer(true);
+    }).catch(()=>{});
    }catch{}
   };
   window.addEventListener('covo-multiple-devices',suggest);
   suggest();
   const receive=()=>void take().then(value=>{
-   if(value&&active){setOffer(false);setNote('');setToken(value)}
+   if(value&&active){received=true;setOffer(false);setNote('');setToken(value)}
   }).catch(()=>{});
   window.addEventListener('covo-pair-request',receive);
   receive();
@@ -107,7 +109,7 @@ export function PairPrompt({uid}:Props){
  if(!offer&&!token&&!note)return null;
  const close=()=>{if(!busy){setToken('');setOffer(false);setNote('')}};
  if(offer)return <section aria-label="Windows 版との連携" className="covo-section covo-push-offer p-4 grid gap-3 text-sm">
-  {pairing()?<LinkedBrowsers uid={uid}/>:<BrowserLink uid={uid}/>}
+  {pairing()?<LinkedBrowsers uid={uid} initialEmpty/>:<BrowserLink uid={uid}/>}
   <button type="button" className="covo-secondary" onClick={close}>閉じる</button>
  </section>;
  return <PairSheet close={close}>
@@ -208,39 +210,51 @@ export function BrowserLink({uid}:Props){
  </div>;
 }
 
-export function LinkedBrowsers({uid}:Props){
+export function LinkedBrowsers({uid,initialEmpty=false}:Props&{initialEmpty?:boolean}){
  const openBrowser=(window as Window & {__COVO_DESKTOP__?:{pairBrowser?:()=>Promise<boolean>}}).__COVO_DESKTOP__?.pairBrowser;
  const [openFailed,setOpenFailed]=useState(false);
- const [links,setLinks]=useState<Link[]>([]);
+ const [links,setLinks]=useState<Link[]|null>(initialEmpty?[]:null);
  const [error,setError]=useState(false);
  const [busy,setBusy]=useState(false);
- async function load(id?:string){
+ const seq=useRef(0);
+ async function load(id?:string,policy?:Link){
+  const current=++seq.current;
   setBusy(true);
   try{
-   const result=await request(uid,id?'desktopUnlink':'desktopLinks',{id});
+   const result=await request(uid,policy?'desktopPolicy':id?'desktopUnlink':'desktopLinks',policy?{id,dm:policy.dm,group:policy.group,all:policy.all}:{id});
    if(!Array.isArray(result.links))throw Error();
-   setLinks(result.links);setError(false);
-  }catch{setError(true)}
-  finally{setBusy(false)}
+   if(current===seq.current){setLinks(result.links);setError(false)}
+  }catch{if(current===seq.current)setError(true)}
+  finally{if(current===seq.current)setBusy(false)}
  }
  useEffect(()=>{
   const refresh=()=>void load();
-  refresh();
+  if(!initialEmpty){setLinks(null);refresh()}
   window.addEventListener('covo-paired',refresh);
-  return ()=>window.removeEventListener('covo-paired',refresh);
- },[uid]);
- return <div className="grid gap-2 text-sm">
-  <strong>ブラウザーとの通知連携</strong>
-  <p className="text-xs text-[var(--dc-text-secondary)]">同じ PC の Web 版でも通知を受け取る場合に、通知の重複を防げます。Windows 版だけなら設定は不要です。</p>
-  {openBrowser&&<button className="covo-secondary" type="button" onClick={async()=>{
+  return ()=>{seq.current++;window.removeEventListener('covo-paired',refresh)};
+ },[uid,initialEmpty]);
+ return <div className="covo-route grid gap-3 text-sm">
+  <header><strong>ブラウザーとの通知連携</strong>{!!links?.length&&<span>連携中 · {links.length} 件</span>}</header>
+  <p>Windows 版が通知を受け取ると、連携したブラウザーの通知を止めます。Windows 版が応答しないときは Web 版に届きます。</p>
+  {links?.length===0&&!error&&<>
+   {openBrowser&&<button className="covo-primary" type="button" onClick={async()=>{
     try{setOpenFailed(!await openBrowser())}catch{setOpenFailed(true)}
-  }}>ブラウザーの通知設定を開く</button>}
-  {(!openBrowser||openFailed)&&<p>Web 版の「ユーザー設定」→「通知」を開いてください。</p>}
-  <p className="text-xs">同じアカウントで「連携用の番号を発行」を押し、両方の番号が一致したら Windows 版で許可してください。</p>
-  {error&&<button type="button" className="covo-secondary" onClick={()=>void load()}>連携情報を再取得</button>}
-  {links.map(link=><div className="flex flex-wrap gap-2 items-center justify-between" key={link.id}>
-   <span>{new Date(link.at).toLocaleString('ja-JP')} に連携</span>
-   <button className="covo-secondary" disabled={busy} type="button" onClick={()=>void load(link.id)}>連携を解除</button>
-  </div>)}
+   }}>ブラウザーの通知設定を開く</button>}
+   {(!openBrowser||openFailed)&&<p>Web 版の「ユーザー設定」→「通知」を開いてください。</p>}
+   <small>Web 版で番号を発行し、この画面で同じ番号を確認してください。</small>
+  </>}
+  {error&&<button type="button" disabled={busy} className="covo-secondary" onClick={()=>void load()}>通信に失敗しました。連携情報を再取得</button>}
+  {links?.map((link,i)=><details key={link.id} open={links.length===1}>
+   <summary>ブラウザー {i+1}　{link.dm&&link.group&&!link.all?'自動':'カスタム'}<small>{new Date(link.at).toLocaleString('ja-JP')} に連携</small></summary>
+   {(['dm','group','all'] as const).map((field,j)=><label key={field}>
+    <span>{['個チャで Windows 版を優先','サーバーで Windows 版を優先','ほかの端末の Web 通知も止める'][j]}</span>
+    <input type="checkbox" role="switch" checked={link[field]} disabled={busy||field==='all'&&!link.dm&&!link.group}
+     onChange={e=>{const next={...link,[field]:e.target.checked};if(!next.dm&&!next.group)next.all=false;void load(link.id,next)}}/>
+   </label>)}
+   <small>ほかの端末も対象にすると、優先した種類の通知は同じアカウントのスマホや未連携のブラウザーでも止まります。</small>
+   <footer><button type="button" disabled={busy} onClick={()=>void load(link.id,{...link,dm:true,group:true,all:false})}>自動に戻す</button>
+    <button disabled={busy} type="button" onClick={()=>void load(link.id)}>連携を解除</button></footer>
+  </details>)}
+  {!!links?.length&&<small>追加するには、別のブラウザーで「ユーザー設定」→「通知」から番号を発行してください。</small>}
  </div>;
 }

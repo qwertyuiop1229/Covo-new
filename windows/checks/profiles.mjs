@@ -12,12 +12,13 @@ async function bundle(published){
   const result=await build({stdin:{resolveDir:process.cwd(),loader:'tsx',contents:`
     import React from 'react';
     import {createRoot} from 'react-dom/client';
-    import {PairPrompt} from './full-app/pairing';
+    import {PairPrompt,LinkedBrowsers} from './full-app/pairing';
     const root=createRoot(document.querySelector('main'));
     window.render=uid=>{
       window.auth.currentUser={uid};
       root.render(<PairPrompt key={uid} uid={uid}/>);
     };
+    window.settings=()=>root.render(<LinkedBrowsers uid="alex"/>);
     window.render('alex');
   `},jsx:'automatic',bundle:true,write:false,define:{'process.env.NODE_ENV':'"production"'},plugins:[{name:'fixture',setup(b){
     b.onResolve({filter:/.*/},a=>a.importer.endsWith('pairing.tsx')&&stub[a.path]?{path:a.path,namespace:'stub'}:undefined);
@@ -92,6 +93,31 @@ for(const channel of ['chrome','msedge']){
     await win.getByText(/^連携しました。/).waitFor();
     await win.getByText('閉じる').click();
     assert.ok(await win.locator('#settings:modal').count());
+    await win.evaluate(()=>{
+      document.querySelector('#settings').close();
+      window.__COVO_DESKTOP__.pairBrowser=()=>true;
+      window.action=async(uid,{op,...data})=>{
+        if(op==='desktopPolicy')window.policy=data;
+        return {links:[{id:'one',at:1,dm:true,group:true,all:false,...window.policy}]};
+      };
+      window.settings();
+    });
+    await win.getByText('連携中 · 1 件').waitFor();
+    assert.equal(await win.getByText('ブラウザーの通知設定を開く').count(),0);
+    await win.getByRole('switch').last().click();
+    await win.getByRole('switch').first().click();
+    assert.deepEqual(await win.evaluate(()=>window.policy),{id:'one',dm:false,group:true,all:true});
+    await win.getByText('自動に戻す').click();
+    await win.waitForFunction(()=>window.policy.dm&&!window.policy.all);
+    await win.evaluate(()=>{
+      localStorage.removeItem('covo.pair.offered/alex/windows');
+      window.pendingCode=null;
+      window.action=async()=>{window.checked=true;return {links:[{id:'one',at:1}]}};
+      window.render('alex');
+    });
+    await win.waitForFunction(()=>window.checked);
+    await win.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+    assert.equal(await win.getByText('ブラウザーとの通知連携').count(),0);
     console.log(channel,browser.version(),'isolated profile UI, release gate, unlink and account switch passed (mock endpoints)');
   }finally{await browser.close()}
 }

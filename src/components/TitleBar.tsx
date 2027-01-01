@@ -204,7 +204,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({ state, dispatch }) => {
         </AnimatedPresence>
       </div>
       {desktop && <CaptionControls/>}
-      {desktop && state.currentUserId && desktopHost()?.betaVersion &&
+      {desktop && state.currentUserId &&
         <BetaUpdates key={state.currentUserId} uid={state.currentUserId} host={desktopHost()!}/>}
     </header>
   );

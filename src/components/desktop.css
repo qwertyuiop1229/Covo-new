@@ -122,3 +122,10 @@
 .covo-win-info .covo-beta-action:disabled{opacity:.7;cursor:progress}
 
 [data-theme=light] .covo-tab-slot[data-active=true]{background:#cdd1d7;color:#171a20}
+
+.covo-update-parts{display:grid;gap:10px;text-align:left;margin:18px 0 12px}
+.covo-update-parts section{padding:14px 16px;background:var(--dc-bg-sidebar);border:1px solid var(--dc-border-subtle);border-radius:12px}
+.covo-update-parts strong{display:flex;justify-content:space-between;gap:8px}
+.covo-update-parts strong span{font-variant-numeric:tabular-nums;font-weight:500}
+.covo-update-parts [role=status]{margin-top:4px;font-size:13px;color:var(--dc-text-secondary)}
+.covo-update-parts button{margin-top:10px;width:100%}

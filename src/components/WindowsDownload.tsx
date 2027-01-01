@@ -120,15 +120,30 @@ function DownloadButton({uid,onOpen,version,beta=false}:Props&{version:string,be
   </>;
 }
 
-// Only the beta binary supplies the installed version. Never persist an entitlement.
-export function BetaUpdates({uid,host}:{uid:string,host:{betaVersion?:string,window:(op:string)=>Promise<boolean>}}){
+import {version as webVersion} from '../../package.json';
+import {hasNewRelease,readRelease,reloadRelease} from '../utils/appRelease';
+
+type WebCheck={state:'checking'|'latest'|'error'}|{state:'update';version:string;revision:string};
+// Never persist a beta entitlement.
+export function BetaUpdates({uid,host}:{uid:string,host:{betaVersion?:string,appVersion?:string,checkUpdate?:()=>Promise<boolean>,window:(op:string)=>Promise<boolean>}}){
   const dialog=useRef<HTMLDialogElement>(null);
   const [result,setResult]=useState({title:'',detail:'',available:false});
   const installed=host.betaVersion;
+  const [web,setWeb]=useState<WebCheck>();
+  const webRequest=useRef<AbortController|null>(null);
+  const checkWeb=()=>{
+    webRequest.current?.abort();
+    const request=new AbortController();
+    webRequest.current=request;
+    setWeb({state:'checking'});
+    void readRelease(AbortSignal.any([request.signal,AbortSignal.timeout(10000)])).then(release=>{
+      if(!request.signal.aborted)setWeb(hasNewRelease(release,webVersion)?{state:'update',...release}:{state:'latest'});
+    }).catch(()=>{if(!request.signal.aborted)setWeb({state:'error'})});
+  };
   useEffect(()=>{
     const user=auth?.currentUser;
     const valid=(v:unknown):v is string=>typeof v==='string'&&/^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(v);
-    if(!user||user.uid!==uid||!valid(installed))return;
+    if(!user||user.uid!==uid)return;
     const key='covo.beta.checked/'+uid+'/'+installed;
     let disposed=false,checking=false,requested=false;
     const box=dialog.current;
@@ -144,11 +159,18 @@ export function BetaUpdates({uid,host}:{uid:string,host:{betaVersion?:string,win
       if(!active())return;
       if(manual){
         requested=true;
+        checkWeb();
         show('更新を確認中','Covo for Windows');
       }
       if(checking)return;
       checking=true;
       try{
+        if(!installed){
+          const opened=await (host.checkUpdate?.()??host.window('update'));
+          if(requested)show('更新の確認',opened?'Windows 版の結果は更新ウィンドウに表示されます。':'Windows 版の更新画面を開けませんでした。');
+          return;
+        }
+        if(!valid(installed))throw Error();
         const {version}=await (await betaRequest(uid,'status')).json();
         if(!active()||!valid(version))throw Error();
         try{localStorage.setItem(key,String(Date.now()))}catch{}
@@ -165,23 +187,38 @@ export function BetaUpdates({uid,host}:{uid:string,host:{betaVersion?:string,win
       }finally{checking=false;requested=false}
     }
     const run=(event:Event)=>{event.preventDefault();void check(true)};
-    window.addEventListener('covo-beta-manual',run);
+    window.addEventListener('covo-desktop-manual',run);
+    if(installed)window.addEventListener('covo-beta-manual',run);
     const stop=auth.onAuthStateChanged(next=>{
       if(next?.uid!==uid){disposed=true;dialog.current?.close()}
     });
     const timer=setTimeout(async()=>{
       try{
+        if(!installed)return;
         const age=Date.now()-Number(localStorage.getItem(key));
         if(age>=0&&age<43200000)return;
         if(active()&&await host.window('beta-auto'))void check(false);
       }catch{}
     },2000+Math.random()*28000);
-    return ()=>{disposed=true;box?.removeEventListener("close",dismiss);stop();clearTimeout(timer);window.removeEventListener('covo-beta-manual',run)};
+    return ()=>{disposed=true;webRequest.current?.abort();window.removeEventListener('covo-desktop-manual',run);box?.removeEventListener("close",dismiss);stop();clearTimeout(timer);window.removeEventListener('covo-beta-manual',run)};
   },[uid,installed,host]);
   return <dialog ref={dialog} className="covo-win-download" aria-label="Windows 版の更新">
     <article><div className="covo-win-info" style={{textAlign:'center'}}>
       {result.title&&<div style={{position:"relative",width:88,padding:8,background:"#25384f",borderRadius:24,margin:"24px auto 18px"}}><img width={72} height={72} alt="" src="/covo-splash-mark.png"/>{result.title==="ベータ版は最新です"&&<CheckCircle2 aria-hidden size={26} style={{position:"absolute",right:-4,top:-4,background:"#173445",color:"#75edc7",borderRadius:"50%"}}/>}</div>}
-      <h2>{result.title}</h2><p style={{justifyContent:"center"}}>{result.detail}</p>
+      <h2>{web?'更新の確認':result.title}</h2>
+      {web&&<div className="covo-update-parts">
+        <section>
+          <strong>Web 版 <span>{webVersion}</span></strong>
+          <div role="status">{web.state==='checking'?'確認しています…':web.state==='latest'?'Web 版は最新です':web.state==='update'?'更新できます　'+web.version:'Web 版の更新を確認できませんでした'}</div>
+          {web.state==='update'&&<button className="covo-beta-action" onClick={()=>reloadRelease(web.revision)}>Web 版を更新して再読み込み</button>}
+          {web.state==='error'&&<button className="covo-secondary" onClick={checkWeb}>Web 版を再確認</button>}
+        </section>
+        <section><strong>Windows 版{installed?' Beta':''} <span>{host.appVersion||installed||'バージョン不明'}</span></strong>
+         <div role="status">{result.title==='更新の確認'?result.detail:result.title}</div>
+         {result.available&&<small>{result.detail}</small>}
+        </section>
+      </div>}
+      {!web&&<p style={{justifyContent:"center"}}>{result.detail}</p>}
       {result.available&&<button className="covo-beta-action" onClick={async()=>{
         if(auth.currentUser?.uid===uid&&await host.window('beta-download').catch(()=>false))dialog.current?.close();
         else setResult({title:'Web 版を開けませんでした',detail:'ブラウザーでCovoを開いてください。',available:false});

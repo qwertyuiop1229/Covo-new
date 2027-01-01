@@ -126,15 +126,17 @@ export function previewTab(root:ShadowRoot,uid:string,id:string,key:string,serve
       else {n.removeAttribute('src');n.style.visibility='hidden'}
       return;
     }
-    if(!/^(blob:|data:)/.test(n.getAttribute('src')||'')){n.removeAttribute('src');n.style.visibility='hidden'}
+    const path=n.getAttribute('src')||'';
+    if(/^\/[a-f0-9]+(?:-[a-f0-9]+)*\.png$/i.test(path)){n.src=location.origin+path;return}
+    if(!/^(blob:|data:)/.test(path)){n.removeAttribute('src');n.style.visibility='hidden'}
   });
   const shell=slot.closest<HTMLElement>('.covo-app-shell');
   if(shell)for(const attr of ['data-theme','data-density','data-reduce-motion']){
     const value=shell.getAttribute(attr);
     if(value!==null)copy.setAttribute(attr,value);
   }
-  copy.querySelectorAll('textarea,input,button,select').forEach(control=>{
-    control.removeAttribute('aria-label');control.setAttribute('disabled','');
+  copy.querySelectorAll('textarea,input,select').forEach(control=>{
+    control.removeAttribute('aria-label');
   });
   copy.inert=true;
   copy.style.display='flex';

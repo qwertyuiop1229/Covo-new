@@ -95,6 +95,9 @@ try{
       window.render('me');
     });
     await page.waitForSelector('.covo-desktop-bar');
+    const installed=JSON.parse(await readFile('package.json','utf8')).version;
+    let web=installed;
+    await page.route('**/release.json',r=>r.fulfill({json:{version:web,revision:'b'.repeat(64)}}));
     const check=()=>page.evaluate(()=>window.dispatchEvent(new Event('covo-beta-manual',{cancelable:true})));
     assert.equal(await check(),true,'stable app ignores beta checks');
     await page.evaluate(()=>{
@@ -114,8 +117,12 @@ try{
     await page.route('**/direct',r=>r.fulfill({json:{version:'0.1.4'}}),{times:1});
     await check();
     await page.getByText('ベータ版は最新です').waitFor();
+    await page.getByText('Web 版は最新です').waitFor();
+    assert.ok((await page.locator('.covo-update-parts').innerText()).includes(installed));
+    web='888.0.1';
     await check();
     await page.getByText('新しいベータ版があります').waitFor();
+    await page.getByText('Web 版を更新して再読み込み').waitFor();
     await page.evaluate(()=>window.signed(null));
     await page.getByRole('dialog').waitFor({state:'hidden'});
     await page.close();
