@@ -23,7 +23,7 @@ import {getFirestore as getReadDatabase,connectFirestoreEmulator as connectReadE
 import {createGeneratedDeviceVault,openGeneratedDeviceSecret} from '../src/crypto/generatedDeviceVault';
 import {openDeviceVaultStore} from '../src/crypto/deviceStore';
 import {deviceKeysEqual,unlockDeviceVault} from '../src/crypto/deviceKeys';
-import {reviewerKey,sign,valid,type Entry} from './approval';
+import {reviewerKey,sign,valid,validGrant,grantRecord,grantScope,type Grant,type Entry} from './approval';
 import {loadUi,type UiPackage} from '../full-app/ui-modules';
 import {clearDiagnostics,describeDiagnostic,nameDiagnosticModule,recordDiagnostic,recordFirestoreDiagnostic,startDiagnostics} from '../src/security/diagnostics';
 import {watchReports} from '../src/security/autoDiagnostics';
@@ -195,9 +195,9 @@ function verification(user:User,apply?:(deviceName:string)=>Promise<void>){
   else await run(refresh);
  },apply);
 }
-type Pair=Entry & {retired?:string[],extras?:Record<string,Pair>,slot?:string,prior?:string,signedOutAt?:number,primary?:boolean,swap?:Pair,old?:string,method:'admin'|'device',parentId:string,reviewer?:string};
+type Pair=Entry & {chain?:Grant[],retired?:string[],extras?:Record<string,Pair>,slot?:string,prior?:string,signedOutAt?:number,primary?:boolean,swap?:Pair,old?:string,method:'admin'|'device',parentId:string,reviewer?:string};
 function pairScope(p:Pair){
- return JSON.stringify(['Covo link v1',scope,p.method,p.parentId,...(p.old?[p.old]:[]),...(p.slot?[p.slot,p.prior??'']:[])]);
+ return grantScope(scope,p);
 }
 async function numberFor(uid:string,p:Pair){
  const value=JSON.stringify([p.primary?'primary':pairScope(p),uid,p.created.seconds,p.created.nanoseconds,p.keys.deviceId,p.keys.deviceSigningPublicKey]);
@@ -254,7 +254,7 @@ function approvalClock(created:Pair['created'],label:HTMLElement,number?:HTMLEle
  update();
 }
 
-async function review(user:User,key:CryptoKey,uid:string,p:Pair,dialog?:HTMLDialogElement,stillCurrent=()=>true,retired:string[]=[]){
+async function review(user:User,key:CryptoKey,uid:string,p:Pair,dialog?:HTMLDialogElement,stillCurrent=()=>true,retired:string[]=[],issuer?:Pair){
  const draw:typeof screen=dialog?((heading,text)=>{
   const title=document.createElement('h2'),detail=document.createElement('p');
   title.textContent=heading;detail.textContent=text??'';dialog.replaceChildren(title,detail);
@@ -284,20 +284,31 @@ async function review(user:User,key:CryptoKey,uid:string,p:Pair,dialog?:HTMLDial
    if(auth.currentUser!==user||!now||now.status!=='pending'||!now.created.isEqual(p.created)||
       now.primary!==p.primary||now.method!==p.method||now.parentId!==p.parentId||now.provider!==p.provider||
       now.email!==p.email||now.deviceName!==p.deviceName||!deviceKeysEqual(now.keys,p.keys))throw Error('changed');
+   let witness:{chain?:Grant[]}={};
+   if(p.method==='device'&&p.old){
+    if(!row||p.primary||replacesDevice(p,row.retired)||user.uid!==uid)throw Error('changed');
+    if(issuer){
+     const active=issuer.slot?row.extras?.[issuer.slot]:row;
+     if(!active||!deviceKeysEqual(active.keys,issuer.keys)||active.status!=='approved'||row.retired?.includes(active.keys.deviceId))throw Error('changed');
+     if((active.chain?.length??0)>=12)throw Error('別の登録済み端末で承認してください。');
+     witness={chain:[...(active.chain??[]),grantRecord(active)]};
+    }
+   }
    if(ok&&p.primary){
-    const app=doc(db,'applications',uid),prior=(await tx.get(app)).data();
+    const app=doc(db,'applications',uid),prior=(await tx.get(app)).data() as (Entry & {retired?:string[]})|undefined;
     if(prior?.keys.deviceId!==p.parentId||prior.keys.accountSigningPublicKey!==p.keys.accountSigningPublicKey||p.method!=='admin')throw Error('changed');
     tx.update(doc(db,'keyRecovery',uid),{device:p.keys.deviceId});
     tx.set(app,{keys:p.keys,...(p.deviceName?{deviceName:p.deviceName}:{}),email:p.email,provider:p.provider,created:p.created,status:'approved',signature,reviewer:user.uid,reviewed:serverTimestamp(),replaced:p.parentId,retired:[...(prior.retired??[]),p.parentId]});
     tx.set(doc(db,'streamControl','generation'),{changed:serverTimestamp()});
     if(p.old&&row){
      if(row.status!=='approved'||row.parentId!==prior.keys.deviceId||row.email!==prior.email||
-       !await valid(row.method==='admin'?TRUSTED_PIN:prior.keys.deviceSigningPublicKey,pairScope(row),uid,row))throw Error('changed');
+       !await validGrant(TRUSTED_PIN,scope,uid,prior,row))throw Error('changed');
      const retained:Pair={keys:row.keys,...(row.deviceName?{deviceName:row.deviceName}:{}),...(row.signedOutAt?{signedOutAt:row.signedOutAt}:{}),email:row.email,provider:row.provider,created:row.created,status:'approved',method:'admin',parentId:p.keys.deviceId};
      const extras:Record<string,Pair>={};
      for(const [slot,old] of Object.entries(row.extras??{})){
-      if(old.slot!==slot||old.parentId!==prior.keys.deviceId||old.method!=='admin'||!await valid(TRUSTED_PIN,pairScope(old),uid,old))throw Error('changed');
-      const updated={...old,parentId:p.keys.deviceId,reviewer:user.uid};
+      if(old.slot!==slot||old.parentId!==prior.keys.deviceId||!await validGrant(TRUSTED_PIN,scope,uid,prior,old))throw Error('changed');
+      const updated:Pair={...old,method:'admin',parentId:p.keys.deviceId,reviewer:user.uid};
+      delete updated.chain;
       extras[slot]={...updated,signature:await sign(key,pairScope(updated),uid,updated)};
      }
      tx.set(ref,{...retained,retired:row.retired??[],...(row.extras?{extras}:{}),reviewer:user.uid,reviewed:serverTimestamp(),signature:await sign(key,pairScope(retained),uid,retained)});
@@ -305,20 +316,20 @@ async function review(user:User,key:CryptoKey,uid:string,p:Pair,dialog?:HTMLDial
     return;
    }
    if(p.old){
-    const retired=[...(row?.retired??[]),...(p.slot?(p.prior?[p.prior]:[]):[p.old])];
-    if(ok&&(!p.slot||p.prior))tx.set(doc(db,'streamControl','generation'),{changed:serverTimestamp()});
+    const retired=p.method==='device'?row!.retired??[]:[...(row?.retired??[]),...(p.slot?(p.prior?[p.prior]:[]):[p.old])];
+    if(ok&&p.method==='admin'&&(!p.slot||p.prior))tx.set(doc(db,'streamControl','generation'),{changed:serverTimestamp()});
     if(ok&&p.slot&&row){
      if(row.extras?.[p.slot]?.keys.deviceId!==p.prior)throw Error('changed');
      const {swap,...keep}=row;
-     tx.set(ref,{...keep,retired,extras:{...row.extras,[p.slot]:{...now,status:'approved',signature,reviewer:user.uid,reviewed:serverTimestamp()}}});
+     tx.set(ref,{...keep,retired,extras:{...row.extras,[p.slot]:{...now,...witness,status:'approved',signature,reviewer:user.uid,reviewed:serverTimestamp()}}});
     }
-    else if(ok)tx.set(ref,{...now,retired,...(row?.extras?{extras:row.extras}:{}),status:'approved',signature,reviewer:user.uid,reviewed:serverTimestamp()});
+    else if(ok)tx.set(ref,{...now,...witness,retired,...(row?.extras?{extras:row.extras}:{}),status:'approved',signature,reviewer:user.uid,reviewed:serverTimestamp()});
     else tx.update(ref,{'swap.status':'denied'});
     return;
    }
    tx.update(ref,{signature,status:ok?'approved':'denied',reviewer:user.uid,reviewed:serverTimestamp()});
   });
-  if(ok&&(p.primary||(p.slot?p.prior:p.old))){
+  if(ok&&p.method==='admin'&&(p.primary||(p.slot?p.prior:p.old))){
    dialog?.close();
    const finish=async()=>{
     screen(replacesDevice(p,retired)?'交換の完了を確認しています':'追加の完了を確認しています','接続が戻ると自動で続けます。','waiting');
@@ -516,11 +527,11 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
    }
    const slots=['2','3','4','5'];
    const available=request.retired?.includes(request.keys.deviceId)?'1':slots.find(k=>!request.extras?.[k]||request.retired?.includes(request.extras[k].keys.deviceId));
-   async function extra(slot:string){
+   async function extra(slot:string,method:'device'|'admin'){
     if(!local){local=await createGeneratedDeviceVault(namespace,u.uid);await store.add({...local,firstRegistrationPending:true})}
     if(auth.currentUser!==u||!request)return;
     const prior=request.extras?.[slot]?.keys.deviceId;
-    await updateDoc(ref,{swap:{...(slot==='1'?{}:{slot}),...(prior?{prior}:{}),email:u.email,keys:local.publicKeys,deviceName:nameFor(local.publicKeys.deviceId),created:serverTimestamp(),provider,method:'admin',status:'pending',parentId:parent.keys.deviceId,old:request.keys.deviceId}});
+    await updateDoc(ref,{swap:{...(slot==='1'?{}:{slot}),...(prior?{prior}:{}),email:u.email,keys:local.publicKeys,deviceName:nameFor(local.publicKeys.deviceId),created:serverTimestamp(),provider,method,status:'pending',parentId:parent.keys.deviceId,old:request.keys.deviceId}});
     await refresh();
    }
    if(!recovered){
@@ -528,13 +539,17 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
      available?'登録済み '+(1+[request,...Object.values(request.extras??{})].filter(r=>!request.retired?.includes(r.keys.deviceId)).length)+' / 6台。ログアウトした端末も登録数に含まれます。':'登録が上限に達しています。ログアウトした端末も登録数に含まれます。使わなくなった端末を選んでください。','choose');
    }
    if(!recovered)nameFor=deviceNameField(existing);
-   if(available)button('この端末を追加する',()=>extra(available),!recovered);
-   if(!recovered)add('p',own?'追加・交換の申請は、運営コンソールを使っている端末で確認してください。':'新しい端末にメッセージを届ける前に、Covo運営が本人の申請か確認します。招待した人やサーバーの所有者は承認できません。');
+   if(available){
+    button('この端末を追加する',()=>extra(available,'device'),!recovered);
+    add('p','同じアカウントでログイン中の登録済み端末で、6桁の番号を確認して許可してください。');
+    button('登録済み端末が使えないのでCovo運営に頼む',()=>extra(available,'admin'));
+   }
+   if(!recovered)add('p','登録中の端末を交換する場合はCovo運営が確認します。');
    const choose=add('details','');choose.className='device-replace-list';const heading=document.createElement('summary');heading.textContent='登録済みの端末を交換する';choose.append(heading);
    choose.open=!available;
    for(const [k,v] of Object.entries(request.extras??{})){
     if(request.retired?.includes(v.keys.deviceId))continue;
-    button(deviceLabel(v,existing)+'を交換する',()=>extra(k)).dataset.replaceDeviceSlot=k;
+    button(deviceLabel(v,existing)+'を交換する',()=>extra(k,'admin')).dataset.replaceDeviceSlot=k;
     choose.append(box.lastElementChild!);
    }
    if(available!=='1'){
@@ -548,9 +563,9 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
    if(!choose.querySelector('button'))choose.remove();
    lostApprovalDevice();recovery();leave();return;
   }
-  const pin=request.method==='admin'?TRUSTED_PIN:parent.keys.deviceSigningPublicKey;
+
   if(request.parentId!==parent.keys.deviceId||request.email!==u.email||!local||!deviceKeysEqual(local.publicKeys,request.keys)
-     ||!await valid(pin,pairScope(request),u.uid,request)){
+     ||!await validGrant(TRUSTED_PIN,scope,u.uid,parent,request)){
    screen('この端末の登録を確認できません','登録済みの端末で設定を確認してください。手元にない場合は、Covo運営にお問い合わせください。');
    button('もう一度確認',refresh,true);leave();return;
   }
@@ -562,6 +577,7 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
    const title=box.querySelector('h1');
    const signedInAt=Number((await u.getIdTokenResult()).claims.auth_time);
    if(auth.currentUser!==u||title!==box.querySelector('h1'))return;
+   const receive=bindApprovals(u,parent,unlocked.deviceSigningKey,false,request);
    const stop=onSnapshot(ref,{includeMetadataChanges:true},snap=>{
     if(snap.metadata.fromCache||snap.metadata.hasPendingWrites)return;
     const pair=request.slot?snap.data()?.extras?.[request.slot]:snap.data();
@@ -569,7 +585,8 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
     if(snap.data()?.retired?.includes(local?.publicKeys.deviceId)&&local&&auth.currentUser===u&&box.querySelector('h1')===title){
      retiredLinkedDevice(u,local);return;
     }
-    if(pair?.status!=='approved'||pair.keys?.deviceId!==local?.publicKeys.deviceId)revoke();
+    if(pair?.status!=='approved'||pair.keys?.deviceId!==local?.publicKeys.deviceId)return revoke();
+    receive(snap.data() as Pair);
    },()=>revoke());
    function revoke(){
     if(auth.currentUser!==u||box.querySelector('h1')!==title)return;
@@ -593,13 +610,14 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
   nameFor=deviceNameField(existing);
   button(deviceLabel(parent,existing)+'を交換する',()=>ask('admin',true),true).dataset.replaceDeviceSlot='primary';
   button(own?'運営コンソールに申請する':'手元にないのでCovo運営に頼む',()=>ask('admin'));
-  if(!own)button('普段の端末に申請する',()=>ask('device'));
+  button('普段の端末に申請する',()=>ask('device'));
   lostApprovalDevice();leave();return;
  }
  if(own){
-  screen('この端末でも使いますか？','運営コンソールを使っている端末で、この端末の追加を許可してください。登録後は、この端末で番号を確認する必要はありません。','choose');
+  screen('この端末でも使いますか？','登録済み端末のチャット画面で番号を確認してください。運営コンソールでの承認も選べます。','choose');
   nameFor=deviceNameField(existing);
-  button('運営コンソールに申請する',()=>ask('admin'),true);lostApprovalDevice();recovery();leave();return;
+  button('普段の端末に申請する',()=>ask('device'),true);
+  button('運営コンソールに申請する',()=>ask('admin'));lostApprovalDevice();recovery();leave();return;
  }
  let draft:string|undefined;
  const backToMethods=async()=>{
@@ -761,7 +779,8 @@ async function admin(user:User,explicitConsole:boolean){
   const d=results.docs.find(d=>d.id===user.uid)??results.docs.find(d=>d.data().method==='admin'&&Date.now()-d.data().created.toMillis()<600000);
   if(!d){
    const swaps=await getDocsFromServer(query(collection(db,'secondDevice'),where('swap.status','==','pending'),where('swap.created','>',new Date(Date.now()-600000)),limit(30)));
-   const next=swaps.docs.find(d=>d.id===user.uid)??swaps.docs[0];
+   const adminRequests=swaps.docs.filter(d=>d.data().swap?.method==='admin');
+   const next=adminRequests.find(d=>d.id===user.uid)??adminRequests[0];
    if(next)return review(user,signer.key,next.id,next.data().swap,undefined,undefined,next.data().retired);
    reviewNotice('確認が必要な端末はありません。');return;
   }
@@ -949,6 +968,16 @@ async function refresh(){
  const unlocked=await unlockDeviceVault(vault,await openGeneratedDeviceSecret(namespace,vault));
  if(auth.currentUser!==u)return;
  screen('承認と端末の確認が完了しました','この端末では次回から確認は不要です。');
+ bindApprovals(u,entry,unlocked.deviceSigningKey,reviewer);
+ leave();
+ {
+  const controls=Array.from(box.querySelectorAll('button'));
+  controls.forEach(b=>b.disabled=true);
+  try{await chat(u,vault.publicKeys,unlocked.deviceSigningKey,unlocked.agreementKey)}
+  finally{controls.forEach(b=>b.disabled=false)}
+ }
+}
+function bindApprovals(u:User,entry:Entry,deviceKey:CryptoKey,reviewer:boolean,issuer?:Pair){
  const refPair=pairRef(u.uid);
  let retired:string[]=[];
  const pending=(row?:Pair)=>{
@@ -959,13 +988,17 @@ async function refresh(){
  const present=async(p:Pair,allowed=()=>true)=>{
   const signer=p.method==='admin'&&reviewer?await reviewerKey(scope,u.uid).catch(()=>null):null;
   if(auth.currentUser!==u||locked(u)||!allowed())return false;
-  const key=p.method==='device'?unlocked.deviceSigningKey:signer?.key;
+  const key=p.method==='device'?deviceKey:signer?.key;
   if(!key)return false;
+  if(issuer&&(issuer.chain?.length??0)>=12){
+   window.dispatchEvent(new CustomEvent('next-system-notice',{detail:{uid:u.uid,message:'この端末では追加の承認ができません。最初の端末を開いてください。'}}));
+   return true;
+  }
   const dialog=openDeviceDialog(box,'端末の申請');
   if(!dialog)return false;
   dialog.dataset.requestId=requestId(p);
   try{
-   await review(u,key,u.uid,p,dialog,allowed,retired);
+   await review(u,key,u.uid,p,dialog,allowed,retired,issuer);
    if(dialog.querySelector('output')&&dialog.open)return true;
   }catch{
    // A request that could not be rendered is still eligible on the next focus.
@@ -1005,16 +1038,19 @@ async function refresh(){
    if(candidate&&requestId(candidate)!==id)maybeOpen();
   });
  };
- const watch=()=>{
-  if(!active()||unsubscribe||!navigator.onLine)return;
-  unsubscribe=onSnapshot(refPair,{includeMetadataChanges:true},snap=>{
-   if(snap.metadata.fromCache||snap.metadata.hasPendingWrites||!active())return;
-   candidate=pending(snap.data() as Pair|undefined);
+ const receive=(row?:Pair)=>{
+   if(!active())return;
+   candidate=pending(row);
    const open=box.querySelector<HTMLDialogElement>('dialog[data-device-approval][open]');
    if(open&&(!candidate||open.dataset.requestId!==requestId(candidate))){
     open.addEventListener('close',maybeOpen,{once:true});
     open.close();
    }else maybeOpen();
+ };
+ const watch=()=>{
+  if(issuer||!active()||unsubscribe||!navigator.onLine)return;
+  unsubscribe=onSnapshot(refPair,{includeMetadataChanges:true},snap=>{
+   if(!snap.metadata.fromCache&&!snap.metadata.hasPendingWrites)receive(snap.data() as Pair|undefined);
   },error=>{
    unsubscribe=undefined;
    candidate=undefined;
@@ -1029,13 +1065,7 @@ async function refresh(){
  window.addEventListener('covo-admission-idle',maybeOpen,{signal:stop.signal});
  document.addEventListener('visibilitychange',resume,{signal:stop.signal});
  watch();
- leave();
- {
-  const controls=Array.from(box.querySelectorAll('button'));
-  controls.forEach(b=>b.disabled=true);
-  try{await chat(u,vault.publicKeys,unlocked.deviceSigningKey,unlocked.agreementKey)}
-  finally{controls.forEach(b=>b.disabled=false)}
- }
+ return receive;
 }
 const chatEndpoint='https://covo-next-chat.astro-fray-server.workers.dev/direct';
 const pagesStartup='https://covo-talk.pages.dev/_chat/startup';

@@ -752,7 +752,7 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   await close(mail);
   await open(mail,'dev');
   await send(mail,g,'元の端末は利用可能');
-  await click(phone,'この端末を追加する');
+  await click(phone,'登録済み端末が使えないのでCovo運営に頼む');
   await phone.getByText('端末を追加しています',{exact:true}).waitFor();
   await click(reviewer,'戻る');
   await reviewer.locator('details.admission-tools').waitFor();
@@ -801,11 +801,23 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
     await fresh.getByText('交換する端末を選んでください').waitFor();
     assert.equal(await fresh.getByText('この端末を追加する',{exact:true}).count(),0);
     await fresh.locator('[data-replace-device-slot="'+(n===7?'2':'1')+'"]').click();
-   }else await click(fresh,n===2?'手元にないのでCovo運営に頼む':'この端末を追加する');
+   }else if(n===2){
+    await click(fresh,'元の端末で承認する');await click(fresh,'普段の端末に申請する');
+   }else await click(fresh,'この端末を追加する');
    const code=await fresh.locator('output').innerText();
-   await click(reviewer,'端末の申請を確認');
-   assert.equal(await reviewer.locator('output').innerText(),code);
-   await click(reviewer,'許可する');await click(reviewer,'戻る');
+   if(n<=6){
+    const previous=family[n-2];
+    await previous.bringToFront();
+    const dialog=previous.getByRole('dialog',{name:'端末の申請'});
+    await dialog.waitFor({timeout:10000});
+    assert.equal(await dialog.locator('output').innerText(),code);
+    await dialog.getByRole('button',{name:'許可する'}).click();
+    await dialog.waitFor({state:'hidden',timeout:10000});
+   }else{
+    await click(reviewer,'端末の申請を確認');
+    assert.equal(await reviewer.locator('output').innerText(),code);
+    await click(reviewer,'許可する');await click(reviewer,'戻る');
+   }
    await fresh.locator('.covo-app-shell').first().waitFor();
    console.log('approved device',n);
    if(n>=7){
@@ -857,9 +869,10 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
    const reuse=await newBrowser(390);
    await password(reuse,email,false);await click(reuse,'この端末を追加する');
    await reuse.locator('output').waitFor();
-   await click(reviewer,'端末の申請を確認');
-   assert.equal(await reviewer.locator('output').innerText(),await reuse.locator('output').innerText());
-   await click(reviewer,'許可する');await reuse.locator('.covo-app-shell').first().waitFor();
+   await mail.bringToFront();
+   const reuseDialog=mail.getByRole('dialog',{name:'端末の申請'});
+   assert.equal(await reuseDialog.locator('output').innerText(),await reuse.locator('output').innerText());
+   await reuseDialog.getByRole('button',{name:'許可する'}).click();await reuse.locator('.covo-app-shell').first().waitFor();
    assert.equal((await liveTest.db.prepare("SELECT count(*) n FROM channel_keys WHERE uid=(SELECT uid FROM handles WHERE name='sora') AND retired=0").first()).n,6);
    console.log('stopped slot reusable at 390px');
   }
@@ -2853,7 +2866,7 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
     for(let n=3;n<=6;n++){
      await click(reviewer,'戻る');
      const phone=await newBrowser(1280);
-     await password(phone,email,false);await click(phone,'この端末を追加する');
+     await password(phone,email,false);await click(phone,'登録済み端末が使えないのでCovo運営に頼む');
      await phone.locator('output').waitFor();
      await click(reviewer,'端末の申請を確認');
      assert.equal(await reviewer.locator('output').innerText(),await phone.locator('output').innerText());

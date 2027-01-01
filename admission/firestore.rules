@@ -184,9 +184,29 @@ service cloud.firestore {
           (provider=='google.com' && parent().provider=='google.com' &&
            parent().reviewer==request.auth.uid && parent().email==request.auth.token.email));
       }
+      function freeSlot(s){
+        let retired=resource.data.get('retired',[]);
+        return !s.get('primary',false) && ('slot' in s
+          ? (!('prior' in s) || s.prior in retired)
+          : s.old in retired);
+      }
+      function witness(chain,grant){
+        let source=grant.get('slot','1')=='1'?resource.data:resource.data.extras[grant.slot];
+        return source.status=='approved' && activeName(source)
+          && request.auth.token.auth_time>source.get('signedOutAt',0)
+          && grant.diff(source).affectedKeys().hasOnly(['chain','retired','extras','swap','reviewed','reviewer','deviceName','signedOutAt'])
+          && grant.keys().hasOnly(['keys','email','provider','created','status','signature','method','parentId','old','slot','prior'])
+          && chain==source.get('chain',[]).concat([grant]);
+      }
+      function accepted(s,item){
+        let chain=item.get('chain',[]);
+        return s.method=='admin'? (!('chain' in item) && signatureFormat(item.signature))
+          : item.signature.matches('^[a-zA-Z0-9_-]{86}$') && chain is list && chain.size()<=12
+            && (chain.size()==0 || witness(chain,chain[chain.size()-1]));
+      }
       function changing(){
         let s=resource.data.swap;
-        return reviewerFor(uid,s.provider) && eligible() && resource.data.status=='approved' && s.status=='pending'
+        return (s.method=='device'?owner(uid) && freeSlot(s):reviewerFor(uid,s.provider)) && eligible() && resource.data.status=='approved' && s.status=='pending'
           && s.old==resource.data.keys.deviceId && s.parentId==parent().keys.deviceId
           && request.time.toMillis()-s.created.toMillis()<600000;
       }
@@ -207,12 +227,12 @@ service cloud.firestore {
        let item=n.extras[s.slot];
        return s.slot in ['2','3','4','5'] && !('swap' in n)
         && n.diff(resource.data).affectedKeys().hasOnly(['swap','extras','retired'])
-        && n.retired==resource.data.get('retired',[]).concat(('prior' in s)?[s.prior]:[])
+        && n.retired==resource.data.get('retired',[]).concat((s.method=='admin' && 'prior' in s)?[s.prior]:[])
         && n.extras.diff(resource.data.get('extras',{})).affectedKeys().hasOnly([s.slot])
-        && item.diff(s).affectedKeys().hasOnly(['status','reviewer','reviewed','signature'])
+        && item.diff(s).affectedKeys().hasOnly(['status','reviewer','reviewed','signature','chain'])
         && item.status=='approved' && item.reviewer==request.auth.uid && item.reviewed==request.time
-        && signatureFormat(item.signature)
-        && (!('prior' in s)||getAfter(/databases/$(database)/documents/streamControl/generation).data.changed==request.time);
+        && accepted(s,item)
+        && (s.method=='device'||!('prior' in s)||getAfter(/databases/$(database)/documents/streamControl/generation).data.changed==request.time);
       }
       allow update: if resource.data.get('swap',{}).get('slot','')!='' && changing() && addSlot();
       function alreadyLinked(id){
@@ -226,16 +246,16 @@ service cloud.firestore {
         && s.email==parent().email && s.email==request.auth.token.email && s.provider==request.auth.token.firebase.sign_in_provider
         && !(s.keys.deviceId in resource.data.get('retired',[]))
         && !alreadyLinked(s.keys.deviceId)
-        && s.created==request.time && s.status=='pending' && s.method=='admin' && s.old==resource.data.keys.deviceId
+        && s.created==request.time && s.status=='pending' && (s.method=='admin'||(s.method=='device' && freeSlot(s))) && s.old==resource.data.keys.deviceId
         && s.parentId==parent().keys.deviceId && validKeys(s.keys,uid) && s.keys.deviceId!=s.old && !(s.keys.deviceId in parent().get('retired',[])) && s.keys.deviceId!=s.parentId;
       }
       allow update: if resource.data.status=='approved' && changing() && ((!resource.data.swap.get('primary',false) && !('slot' in resource.data.swap)
        && request.resource.data.get('extras',{})==resource.data.get('extras',{})
-       && request.resource.data.diff(resource.data.swap).affectedKeys().hasOnly(['status','signature','reviewed','reviewer','extras','retired'])
-       && request.resource.data.retired==resource.data.get('retired',[]).concat([resource.data.keys.deviceId])
+       && request.resource.data.diff(resource.data.swap).affectedKeys().hasOnly(['status','signature','reviewed','reviewer','extras','retired','chain'])
+       && request.resource.data.retired==resource.data.get('retired',[]).concat(resource.data.swap.method=='device'?[]:[resource.data.keys.deviceId])
        && request.resource.data.status=='approved' && request.resource.data.reviewer==request.auth.uid && request.resource.data.reviewed==request.time
-       && getAfter(/databases/$(database)/documents/streamControl/generation).data.changed==request.time
-       && signatureFormat(request.resource.data.signature)) ||
+       && (resource.data.swap.method=='device'||getAfter(/databases/$(database)/documents/streamControl/generation).data.changed==request.time)
+       && accepted(resource.data.swap,request.resource.data)) ||
        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['swap']) && request.resource.data.swap.diff(resource.data.swap).affectedKeys().hasOnly(['status']) && request.resource.data.swap.status=='denied'));
       allow create: if fresh();
       allow update: if (resource.data.status=='denied' ||

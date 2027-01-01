@@ -1,5 +1,5 @@
 import {checkDevice} from './device-proof';
-import {valid,type Entry} from './approval';
+import {valid,validGrant,type Entry} from './approval';
 import type {DevicePublicKeys} from '../src/crypto/deviceKeys';
 
 // Only call from the trusted delivery handler. Never take policy or the signed
@@ -99,11 +99,14 @@ export async function session(token:string,proof:string,policy:Policy,transport:
   if(method==='device'&&row.reviewer.stringValue!==account.localId)return false;
   if(method==='admin'&&row.reviewer.stringValue===account.localId&&
     (parent.provider!=='google.com'||child.provider!=='google.com'||claims.covoReviewer!==true||claims.firebase?.sign_in_provider!=='google.com'))return false;
-  const pin=method==='admin'?policy.pin:parent.keys.deviceSigningPublicKey;
+  const grant=(v:any)=>({...unpack(v),parentId:v.parentId.stringValue,method:v.method.stringValue,
+    old:v.old?.stringValue,slot:v.slot?.stringValue,prior:v.prior?.stringValue});
   const old=row.old?.stringValue;
-  if(row.old&&(!old||method!=='admin'||old===id||old===child.keys.deviceId))return false;
-  const purpose=JSON.stringify(['Covo link v1',scope,method,id,...(old?[old]:[]),...(approvedSlot>1?[String(approvedSlot),row.prior?.stringValue??'']:[])]);
-  if(!await valid(pin,purpose,account.localId,child))return false;
+  if(row.old&&(!old||old===id||old===child.keys.deviceId))return false;
+  if((row.slot?.stringValue??'1')!==String(approvedSlot))return false;
+  const witnesses=row.chain?.arrayValue?.values??[];
+  if(witnesses.length>12||!await validGrant(policy.pin,scope,account.localId,parent,
+    {...grant(row),chain:witnesses.map((w:any)=>grant(w.mapValue.fields))}))return false;
   const link=child.keys.deviceId;
   if(directory.retired?.arrayValue?.values?.some((x:any)=>x.stringValue===link))return false;
   if(approvedSlot===1&&!await checkDevice(proof,message,child.keys.deviceSigningPublicKey))return false;

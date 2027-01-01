@@ -44,6 +44,19 @@ for(const method of ['admin','device']){
   signature:{stringValue:await sign(signer,purpose,uid,child)}};
  const opts={childDoc,device,policy:{allowLinked:true}};
  await check(200,opts);
+ const third=await createDeviceVault(uid,secret),thirdEntry={...entry,keys:third.publicKeys};
+ const thirdKey=(await unlockDeviceVault(third,secret)).deviceSigningKey;
+ const old=child.keys.deviceId,thirdPurpose=JSON.stringify(['Covo link v1',scope,'device',keys.deviceId,old,'2','']);
+ const grant={...childDoc,method:{stringValue:'device'},reviewer:{stringValue:uid},old:{stringValue:old},slot:{stringValue:'2'},
+  chain:{arrayValue:{values:[{mapValue:{fields:childDoc}}]}},
+  keys:{mapValue:{fields:Object.fromEntries(Object.entries(third.publicKeys).map(([k,v])=>[k,k==='version'?{integerValue:String(v)}:{stringValue:v}]))}},
+  signature:{stringValue:await sign(device,thirdPurpose,uid,thirdEntry)}};
+ const attempt=(status,patch)=>check(status,{...opts,device:thirdKey,childDoc:{...childDoc,extras:{mapValue:{fields:{2:{mapValue:{fields:{...grant,...patch}}}}}}}});
+ await attempt(200,{});
+ await attempt(403,{chain:undefined});
+ await attempt(403,{signature:{stringValue:await sign(thirdKey,thirdPurpose,uid,thirdEntry)}});
+ await attempt(403,{reviewer:{stringValue:'someone-else'}});
+ await attempt(403,{chain:{arrayValue:{values:[{mapValue:{fields:{...childDoc,status:{stringValue:'pending'}}}}]}}});
  const loggedOut={...childDoc,signedOutAt:{integerValue:String(now)}};
  await check(403,{...opts,childDoc:loggedOut});
  await check(200,{...opts,childDoc:loggedOut,token:{auth_time:now+1}});
@@ -53,5 +66,5 @@ for(const method of ['admin','device']){
   {parentId:{stringValue:'stale'}},{signature:{stringValue:await sign(signer,'decline:'+purpose,uid,child)}}])
    await check(403,{...opts,childDoc:{...childDoc,...change}});
 }
-assert.equal(reads,5);
+assert.equal(reads,7);
 console.log('40K-8 linked gate, denial, obsolete parent, per-device logout and fresh login passed');
