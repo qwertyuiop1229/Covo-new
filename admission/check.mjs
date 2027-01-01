@@ -107,12 +107,12 @@ async function open(width=390,tablet=false){
  await page.goto(origin+(direct?"/friends":""));return page;
 }
 const click=async(p,name)=>{
- if(name==='手元にないので管理者に頼む' || name==='バックアップから再開'){
+ if(name==='手元にないのでCovo運営に頼む' || name==='バックアップから再開'){
   const alternative=p.getByRole('button',{name:'元の端末が使えない',exact:true});
   await alternative.or(p.getByRole('button',{name,exact:true})).first().waitFor();
   if(await alternative.isVisible()){
    await alternative.click();
-   if(name==='手元にないので管理者に頼む')name='管理者に申請する';
+   if(name==='手元にないのでCovo運営に頼む')name='Covo運営に申請する';
   }
  }
  if(['端末の申請を確認','承認用の端末の紛失に備える','管理者用コードを再発行'].includes(name)){
@@ -182,7 +182,7 @@ walkthrough: try{
    await api('/identitytoolkit.googleapis.com/v1/accounts:update?key=demo-key',{oobCode:code.oobCode});
    await tab.evaluate(()=>window.dispatchEvent(new Event('focus')));
    await see(tab,'利用を申請しますか？');
-   await click(tab,'管理者に申請する');await see(tab,'承認を待っています');
+   await click(tab,'Covo運営に申請する');await see(tab,'承認を待っています');
    await reviewer.reload();await click(reviewer,'承認');
    await tab.bringToFront();await see(tab,'あなたのIDを決めましょう');
    await tab.getByLabel('ユーザーID',{exact:true}).fill(name);await click(tab,'このIDで始める');
@@ -420,11 +420,11 @@ walkthrough: try{
  }
  if(!ipadStartup){
  await env.withSecurityRulesDisabled(async c=>setDoc(doc(c.firestore(),'serviceState/admission'),{revision:0,paused:true}));
- await click(mail,'管理者に申請する');await see(mail,'現在、新規申請の受付を停止しています');
+ await click(mail,'Covo運営に申請する');await see(mail,'現在、新規申請の受付を停止しています');
  const setDeadline=until=>env.withSecurityRulesDisabled(async c=>setDoc(doc(c.firestore(),'serviceState/admission'),{revision:1,paused:true,until}));
  await setDeadline(new Date(Date.now()+3600000));
  await mail.reload();await see(mail,'利用を申請しますか？');
- await click(mail,'管理者に申請する');await see(mail,'現在、新規申請の受付を停止しています');
+ await click(mail,'Covo運営に申請する');await see(mail,'現在、新規申請の受付を停止しています');
  await setDeadline(new Date(Date.now()-5000));
  await mail.reload();await see(mail,'利用を申請しますか？');
  const memberId=(await api(admin+'lookup',{email:['member@example.com']})).users[0].localId;
@@ -433,17 +433,17 @@ walkthrough: try{
   await setDoc(doc(c.firestore(),'serviceState/admission'),{revision,paused:true,scoped:true});
  });
  await setScope(2,'only');
- await click(mail,'管理者に申請する');await see(mail,'現在、新規申請の受付を停止しています');
+ await click(mail,'Covo運営に申請する');await see(mail,'現在、新規申請の受付を停止しています');
  await setScope(3,'except');
- await click(g,'管理者に申請する');await see(g,'現在、新規申請の受付を停止しています');
+ await click(g,'Covo運営に申請する');await see(g,'現在、新規申請の受付を停止しています');
  await setScope(4,'only');
  await g.reload();await see(g,'利用を申請しますか？');
- await click(g,'管理者に申請する');await see(g,'承認を待っています');
+ await click(g,'Covo運営に申請する');await see(g,'承認を待っています');
  await setScope(5,'except');
  await mail.reload();await see(mail,'利用を申請しますか？');
- }else await click(g,'管理者に申請する');
+ }else await click(g,'Covo運営に申請する');
  for(const p of [mail,g]){
-   if(p===mail)await click(p,'管理者に申請する');
+   if(p===mail)await click(p,'Covo運営に申請する');
    await see(p,'承認を待っています');
   assert.ok(await p.locator('main[data-auth-view=waiting] .admission-status').isVisible());
   assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
@@ -654,7 +654,7 @@ walkthrough: try{
   await click(newDevice,'戻る');
   await click(newDevice,'元の端末が使えない');
   assert.equal(await newDevice.locator('input[name=deviceName]').inputValue(),'確認用タブレット');
-  await newDevice.getByRole('button',{name:'管理者に申請する',exact:true}).waitFor();
+  await newDevice.getByRole('button',{name:'Covo運営に申請する',exact:true}).waitFor();
   await newDevice.getByRole('button',{name:'バックアップから再開',exact:true}).waitFor();
   assert.equal(await newDevice.locator('output').count(),0);
   await newDevice.context().close();
@@ -694,7 +694,7 @@ walkthrough: try{
    return route.fulfill({status:204,headers:{'Access-Control-Allow-Origin':origin}});
   });
   const approval=new URL('/#talk',reviewer.url());
-  approval.searchParams.set('setupBeta','0.1.9');
+  approval.searchParams.set('setupBeta','0.1.10');
   approval.searchParams.set('approveBeta','0123abcd'.repeat(8));
   await setup.goto(approval.href);
   await setup.getByRole('button',{name:'インストールを許可'}).waitFor();
@@ -706,7 +706,7 @@ walkthrough: try{
    console.log('Approval result',approvals.length,await setup.locator('[role=alert]').textContent());throw err;
   });
   assert(!setup.url().includes('approveBeta'));
-  assert.deepEqual(approvals,[{op:'control',cmd:'windowsBeta',action:'approve',version:'0.1.9',challenge:'0123abcd'.repeat(8)}]);
+  assert.deepEqual(approvals,[{op:'control',cmd:'windowsBeta',action:'approve',version:'0.1.10',challenge:'0123abcd'.repeat(8)}]);
   await setup.close();
   console.log('Lightweight installer approval without chat passed');
   const mine=await reviewer.context().newPage();
@@ -804,7 +804,7 @@ walkthrough: try{
    await google(extra,'after@example.com');
    const after=(await api(admin+'lookup',{email:['after@example.com']})).users[0];
    if(!after.validSince)await api(admin+'update',{localId:after.localId,validSince:Math.floor(Number(after.createdAt)/1000)-1});
-   await click(extra,'管理者に申請する');await see(extra,'承認を待っています');
+   await click(extra,'Covo運営に申請する');await see(extra,'承認を待っています');
    await click(latest,'申請一覧を更新');await see(latest,'after@example.com');await click(latest,'承認');
    await extra.bringToFront();await see(extra,'あなたのIDを決めましょう');
    await reviewer.reload();
@@ -963,7 +963,7 @@ walkthrough: try{
   await see(chat,'利用を申請しますか？');
   const personalUser=(await api(admin+'lookup',{email:['personal@example.com']})).users[0];
   if(!personalUser.validSince)await api(admin+'update',{localId:personalUser.localId,validSince:Math.floor(Number(personalUser.createdAt)/1000)-1});
-  await click(chat,'管理者に申請する');await see(chat,'承認を待っています');
+  await click(chat,'Covo運営に申請する');await see(chat,'承認を待っています');
   await click(reviewer,'申請一覧を更新');
   await see(reviewer,'personal@example.com');
   await click(reviewer,'承認');

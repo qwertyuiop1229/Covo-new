@@ -5,7 +5,7 @@ import {AvatarWithStatus} from './AvatarWithStatus';
 import {CornerDownLeft, Compass, Hash, Users, ArrowLeft, ArrowRight, Pin, MessageCircle, Minus, Plus, RefreshCw, Search, Square, X} from 'lucide-react';
 import type {CovoAction,CovoState} from '../state/covoReducer';
 
-type Host = {version: number; window:(operation:string)=>Promise<boolean>};
+type Host = {version: number; betaVersion?:string; window:(operation:string)=>Promise<boolean>};
 export function desktopHost() {
   const host=(window as Window & {__COVO_DESKTOP__?:Host}).__COVO_DESKTOP__;
   return host?.version===1 ? host : undefined;

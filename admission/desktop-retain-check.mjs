@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {build} from 'esbuild';
+import {chromium,webkit} from 'playwright';
+import {adapted} from '../full-app/original-view.mjs';
+const fixture=await build({
+ plugins:[{name:'production-thread',setup(b){b.onLoad({filter:/thread\.tsx$/},()=>({contents:adapted(),resolveDir:import.meta.dirname,loader:'tsx'}))}}],
+ stdin:{resolveDir:import.meta.dirname,loader:'tsx',contents:`
+ import {renderThread} from './thread';
+ import {activateTab,keepTabs} from '../src/utils/desktopSession';
+ keepTabs(['a','b']);
+ window.count=0;
+ window.switchTo=async id=>{
+  const panel=document.querySelector('article');
+  panel.querySelector('[data-timeline]')?.remove();
+  await new Promise(r=>setTimeout(r,40));
+  activateTab(id);
+  const log=document.createElement('div');
+  panel.lastElementChild.replaceWith(log);
+  const rows=Array.from({length:60},(_,i)=>({id:id+i,body:'message '+i,name:'peer',actor:'peer',mine:false,seq:i+1,posted:Math.floor(Date.now()/1000),read:[],likes:[]}));
+  Object.assign(rows.at(-1),{body:'photo.png',open:async()=>{
+   window.count++;
+   return new Promise(r=>document.createElement('canvas').toBlob(r,'image/png'))
+  }});
+  renderThread(log,{uid:'qa',room:id,direct:id==='a',me:'qa',title:'test',locked:false,waiting:false,rows,observer:new IntersectionObserver(()=>{})});
+ };
+ `},format:'iife',jsx:'automatic',bundle:true,write:false
+});
+for(const engine of [chromium,webkit]){
+ const browser=await engine.launch();
+ try{
+  const page=await browser.newPage();
+  page.setDefaultTimeout(5000);
+  let css=0;
+  page.on('pageerror',e=>console.error(e.message));
+  await page.route('https://covo.test/**',r=>{
+   const path=new URL(r.request().url()).pathname;
+   if(path==='/account.css'){css++;return r.fulfill({contentType:'text/css',body:readFileSync('site/account.css')})}
+   if(path==='/')return r.fulfill({contentType:'text/html',body:'<!doctype html><body style="margin:0"><article style="height:100dvh"><h2></h2><div></div><div></div></article>'});
+   return r.abort();
+  });
+  await page.goto('https://covo.test/');
+  await page.evaluate(()=>window.__COVO_DESKTOP__={version:1});
+  await page.addScriptTag({content:fixture.outputFiles[0].text});
+  const urls={},tops={};
+  for(let i=0;i<4;i++)for(const id of ['a','b']){
+   await page.evaluate(id=>window.switchTo(id),id);
+   const image=page.locator('img[data-cached-image]');
+   await image.waitFor();
+   await page.waitForTimeout(120);
+   const url=await image.getAttribute('src');
+   const top=await page.getByRole('log').evaluate(async(log,first)=>{
+    if(first)log.scrollTop-=140;
+    await new Promise(r=>setTimeout(r,180));
+    return log.scrollTop;
+   },!i);
+   if(!i){urls[id]=url;tops[id]=top;assert(top>0)}
+   else{assert.equal(url,urls[id]);assert.equal(top,tops[id])}
+   await page.waitForTimeout(100);
+  }
+  assert.equal(css,1);
+  assert.equal(await page.evaluate(()=>window.count),2);
+  console.log(engine.name(),tops,'8 displays, 2 images, 1 stylesheet');
+ }finally{await browser.close()}
+}

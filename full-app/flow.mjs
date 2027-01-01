@@ -654,14 +654,14 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   await g.context().setOffline(true);
   const phone=await newBrowser(375);
   await password(phone,email,false);
-  await click(phone,'手元にないので管理者に頼む');
+  await click(phone,'手元にないのでCovo運営に頼む');
   await phone.locator('output').waitFor();
   await expireDeviceRequest();
   await phone.getByText('この端末でも使いますか？',{exact:true}).waitFor();
   assert.equal(await phone.locator('output').count(),0);
   assert.equal(await phone.locator('.covo-app-shell').count(),0);
   await phone.waitForTimeout(1100);
-  await click(phone,'手元にないので管理者に頼む');
+  await click(phone,'手元にないのでCovo運営に頼む');
   const code=await phone.locator('output').innerText();
   assert.match(code,/^[0-9]{3} [0-9]{3}$/);
   console.log('expired device request returned to choices automatically and could be sent again');
@@ -801,7 +801,7 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
     await fresh.getByText('交換する端末を選んでください').waitFor();
     assert.equal(await fresh.getByText('この端末を追加する',{exact:true}).count(),0);
     await fresh.locator('[data-replace-device-slot="'+(n===7?'2':'1')+'"]').click();
-   }else await click(fresh,n===2?'手元にないので管理者に頼む':'この端末を追加する');
+   }else await click(fresh,n===2?'手元にないのでCovo運営に頼む':'この端末を追加する');
    const code=await fresh.locator('output').innerText();
    await click(reviewer,'端末の申請を確認');
    assert.equal(await reviewer.locator('output').innerText(),code);
@@ -2843,7 +2843,7 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
   let kept;
   if(process.env.COVO_KEEP){
    kept=await newBrowser(1280);await password(kept,email,false);
-   await click(kept,'手元にないので管理者に頼む');await kept.locator('output').waitFor();
+   await click(kept,'手元にないのでCovo運営に頼む');await kept.locator('output').waitFor();
    await click(reviewer,'端末の申請を確認');await see(reviewer,'端末を追加しますか？');
    await click(reviewer,'許可する');
    await kept.locator('.covo-app-shell').first().waitFor({timeout:15000});
@@ -2870,7 +2870,7 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
   const restored=await restore();
   const primary=!!process.env.COVO_FIRST_CHECK;
   if(primary)await restored.locator('[data-replace-device-slot="primary"]').click();
-  else await click(restored,'手元にないので管理者に頼む');
+  else await click(restored,'手元にないのでCovo運営に頼む');
   await restored.locator('output').waitFor();
   await click(reviewer,'端末の申請を確認');await see(reviewer,primary?'最初の端末を交換しますか？':'端末を追加しますか？');
   assert.ok(await reviewer.locator('output').innerText()===await restored.locator('output').innerText());

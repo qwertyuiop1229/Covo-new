@@ -13,7 +13,7 @@ export function rememberPosition(key:string,value?:{id:string;top:number}){
 }
 export function positionFor(key:string){return positions.get(key)}
 let selectedTab='';
-type Preview=()=>{surface:HTMLElement|null;top:number;token?:symbol;image?:(id:string)=>Blob|undefined};
+type Preview=()=>{surface:HTMLElement|null;top:number;token?:symbol;source?:(id:string)=>string|undefined;image?:(id:string)=>Blob|undefined};
 const retained=new Map<string,{scope:string;preview:Preview;resume:(log:HTMLElement)=>void;dispose:()=>void}>();
 let openTabs=new Set<string>();
 export function keepTabs(ids:string[]){
@@ -68,7 +68,7 @@ export function previewTab(root:ShadowRoot,uid:string,id:string,key:string){
   if(!view||!slot?.parentElement||slot.inert)return;
   const [owner,room,direct,,locked]=JSON.parse(view.scope);
   if(locked||uid!==owner||key!==(direct?'dm:':'c:')+room)return;
-  const {surface,top,token,image}=view.preview();
+  const {surface,top,token,image,source}=view.preview();
   if(!surface||!token||previewToken(uid)!==token)return;
   const inertDoc=document.createElement('template').content.ownerDocument;
   const copy=inertDoc.importNode(surface,true);
@@ -77,6 +77,8 @@ export function previewTab(root:ShadowRoot,uid:string,id:string,key:string){
   copy.querySelectorAll('img').forEach(n=>{
     n.removeAttribute('srcset');
     if(n.dataset.cachedImage){
+      const cached=source?.(n.dataset.cachedImage);
+      if(cached){n.src=cached;return}
       const blob=image?.(n.dataset.cachedImage);
       if(blob){n.src=URL.createObjectURL(blob);urls.push(n.src)}
       else {n.removeAttribute('src');n.style.visibility='hidden'}

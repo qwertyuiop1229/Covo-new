@@ -423,7 +423,7 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
     }
    }else if(thisDevice)screen('端末の承認を待っています','申請はそのままです。承認待ちの間は番号をもう一度表示できます。','waiting');
    else screen('別の端末の申請が残っています',request.method==='admin'
-    ?'端末を追加する申請が承認待ちです。心当たりがなければ管理者に連絡してください。'
+    ?'端末を追加する申請が承認待ちです。心当たりがなければCovo運営に連絡してください。'
     :'端末を追加する申請が承認待ちです。心当たりがなければ、登録済みの端末で申請を断ってください。','waiting');
    const countdown=add('p');
    if(showNumber)box.querySelector('output')?.after(countdown);
@@ -450,7 +450,7 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
    const nav=document.querySelector('nav')!,bars=Array.from(nav.childNodes),hidden=nav.hidden;
    const main=box.closest('main')!,previousDeviceView=main.dataset.deviceView;
    const label=nav.getAttribute('aria-label');
-   screen('バックアップから再開','保存した回復コードを貼り付けてください。次に、普段の端末か管理者に承認を頼みます。','code');
+   screen('バックアップから再開','保存した回復コードを貼り付けてください。次に、普段の端末かCovo運営に承認を頼みます。','code');
    const hint=box.querySelector('p')!;
    let mode:'code'|'passphrase'='code';
    const input=add('input');input.type='password';input.maxLength=512;input.autocomplete='off';input.setAttribute('aria-label','復旧情報');
@@ -503,7 +503,7 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
    if(swap?.status==='pending'&&Date.now()-swap.created.toMillis()<600000)return showPending(swap,true);
    const recovered=local&&local.publicKeys.accountSigningPublicKey===parent.keys.accountSigningPublicKey&&parent.provider===provider;
    if(recovered){
-    screen('端末をどう使いますか？','使わなくなった端末を選んでください。管理者が許可すると、選んだ端末だけが使えなくなります。','choose');
+    screen('端末をどう使いますか？','使わなくなった端末を選んでください。Covo運営が許可すると、選んだ端末だけが使えなくなります。','choose');
     nameFor=deviceNameField(existing);
     button(deviceLabel(parent,existing)+'を交換する',async()=>{
      if(!local||auth.currentUser!==u)return;
@@ -526,7 +526,7 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
    }
    if(!recovered)nameFor=deviceNameField(existing);
    if(available)button('この端末を追加する',()=>extra(available),!recovered);
-   if(!recovered)add('p',own?'追加・交換の申請は、運営コンソールを使っている端末で確認してください。':'端末の追加・交換はCovoの運営担当者が承認します。サーバーの管理者や招待者には承認できません。');
+   if(!recovered)add('p',own?'追加・交換の申請は、運営コンソールを使っている端末で確認してください。':'端末の追加・交換はCovoの運営担当者が承認します。招待した人やサーバーの所有者は承認できません。');
    const choose=add('details','');choose.className='device-replace-list';const heading=document.createElement('summary');heading.textContent='登録済みの端末を交換する';choose.append(heading);
    choose.open=!available;
    for(const [k,v] of Object.entries(request.extras??{})){
@@ -548,7 +548,7 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
   const pin=request.method==='admin'?TRUSTED_PIN:parent.keys.deviceSigningPublicKey;
   if(request.parentId!==parent.keys.deviceId||request.email!==u.email||!local||!deviceKeysEqual(local.publicKeys,request.keys)
      ||!await valid(pin,pairScope(request),u.uid,request)){
-   screen('この端末の登録を確認できません','登録済みの端末で設定を確認してください。手元にない場合は、管理者にお問い合わせください。');
+   screen('この端末の登録を確認できません','登録済みの端末で設定を確認してください。手元にない場合は、Covo運営にお問い合わせください。');
    button('もう一度確認',refresh,true);leave();return;
   }
   const unlocked=await unlockDeviceVault(local,await openGeneratedDeviceSecret(namespace,local));
@@ -589,7 +589,7 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
   screen('端末をどう使いますか？','今の端末を残すなら追加、使わなくなった端末があるなら交換を選んでください。どちらも承認が必要です。','choose');
   nameFor=deviceNameField(existing);
   button(deviceLabel(parent,existing)+'を交換する',()=>ask('admin',true),true).dataset.replaceDeviceSlot='primary';
-  button(own?'運営コンソールに申請する':'手元にないので管理者に頼む',()=>ask('admin'));
+  button(own?'運営コンソールに申請する':'手元にないのでCovo運営に頼む',()=>ask('admin'));
   if(!own)button('普段の端末に申請する',()=>ask('device'));
   lostApprovalDevice();leave();return;
  }
@@ -613,11 +613,11 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
   const hasOriginal=method==='device';
   screen(hasOriginal?'元の端末で承認する':'元の端末が使えない',
    hasOriginal?'元の端末でCovoを開いてください。ログアウトしている場合は、同じアカウントでログインし直してください。申請を送ると、元の端末を前面にしたときに確認画面が開きます。'
-    :'管理者に承認を依頼できます。回復コードを保存している場合は、バックアップから再開する方法もあります。','choose');
+    :'Covo運営に承認を依頼できます。回復コードを保存している場合は、バックアップから再開する方法もあります。','choose');
   nameFor=deviceNameField(existing);
   const name=box.querySelector<HTMLInputElement>('input[name="deviceName"]');
   if(name&&draft!==undefined)name.value=draft;
-  button(hasOriginal?'普段の端末に申請する':'管理者に申請する',()=>ask(method),true);
+  button(hasOriginal?'普段の端末に申請する':'Covo運営に申請する',()=>ask(method),true);
   if(!hasOriginal)recovery();
   button('戻る',backToMethods);
   leave();
@@ -924,7 +924,7 @@ async function refresh(){
   if(manual)return verification(u,(name)=>run(()=>apply(id=>registrationDeviceName(name,id))));
   screen('利用を申請しますか？',u.email+(personal?' で申請します。元の管理画面で「申請一覧を更新」を押して承認してください。':' で申請します。許可されたら、この画面に戻ってください。'));
   const nameFor=deviceNameField();
-  button('管理者に申請する',()=>apply(nameFor),true);leave();return;
+  button('Covo運営に申請する',()=>apply(nameFor),true);leave();return;
  }
  advanceSplash(39);
  const entry=snapshot.data() as Entry;
@@ -932,7 +932,7 @@ async function refresh(){
  if(entry.email!==u.email){screen('登録情報が変わっています','以前の申請内容を確認してください。');leave();return}
  if(entry.status==='pending')return waiting();
  if(!await valid(TRUSTED_PIN,scope,u.uid,entry)){
-  screen('承認を確認できません','管理者に確認してください。この端末ではまだチャットを開けません。');
+  screen('承認を確認できません','Covo運営に確認してください。この端末ではまだチャットを開けません。');
   button('もう一度確認',refresh);leave();return;
  }
  advanceSplash(44);

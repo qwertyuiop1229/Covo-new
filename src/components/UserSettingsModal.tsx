@@ -319,10 +319,15 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
   useEffect(() => () => updateRequest.current?.abort(), []);
 
   async function checkForUpdate() {
-    const desktop=(window as Window & {__COVO_DESKTOP__?:{checkUpdate?:()=>Promise<boolean>,window:(op:string)=>Promise<boolean>}}).__COVO_DESKTOP__;
+    const desktop=(window as Window & {__COVO_DESKTOP__?:{betaVersion?:string,checkUpdate?:()=>Promise<boolean>,window:(op:string)=>Promise<boolean>}}).__COVO_DESKTOP__;
     if(desktop){
       setUpdateStatus('checking');
       try{
+        if(desktop.betaVersion){
+          const event=new Event('covo-beta-manual',{cancelable:true});
+          setUpdateStatus(window.dispatchEvent(event)?'failed':'idle');
+          return;
+        }
         const opened=await (desktop.checkUpdate?.()??desktop.window('update'));
         setUpdateStatus(opened?'idle':'failed');
       }catch{setUpdateStatus('failed')}

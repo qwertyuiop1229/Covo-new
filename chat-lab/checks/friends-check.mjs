@@ -279,7 +279,7 @@ export async function exercise({count,liveTest,mail,g,click:press,see:waitText,h
  if(liveTest){
   await mail.goto('about:blank');await g.goto('about:blank');
   await mail.context().setOffline(true);await g.context().setOffline(true);
-  await click(phone,'手元にないので管理者に頼む');await see(phone,'番号を確認してください');
+  await click(phone,'手元にないのでCovo運営に頼む');await see(phone,'番号を確認してください');
   await click(reviewer,'端末の申請を確認');await see(reviewer,'端末を追加しますか？');
   assert.equal(await reviewer.locator('output').innerText(),await phone.locator('output').innerText());
   await click(reviewer,'許可する');await click(reviewer,'戻る');

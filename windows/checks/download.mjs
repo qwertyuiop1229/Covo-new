@@ -17,7 +17,7 @@ try{
       window.render=(currentUserId)=>root.render(<TitleBar state={{currentUserId,users:{me:{id:'me'}},servers:[],friends:[],dmThreads:[],activeNav:'dm',dmSubView:'friends',appSettings:{}}} dispatch={()=>{}}/>);
       window.render('');
     `},bundle:true,write:false,define:{'process.env.NODE_ENV':'"production"'},plugins:[{name:'fixture',setup(b){
-      b.onLoad({filter:/auth-bridge\.ts$/},()=>({contents:"export const auth={currentUser:{uid:'me',getIdTokenResult:async()=>({token:'fixture',claims:{covoReviewer:window.reviewer===true},signInProvider:'google.com'})}}"}));
+      b.onLoad({filter:/auth-bridge\.ts$/},()=>({contents:"export const auth={onAuthStateChanged:cb=>{window.signed=cb;return ()=>{}},currentUser:{uid:'me',getIdTokenResult:async()=>({token:'fixture',claims:{covoReviewer:window.reviewer===true},signInProvider:'google.com'})}}"}));
       b.onLoad({filter:/WindowsDownload\.tsx$/},async a=>({loader:'tsx',contents:(await readFile(a.path,'utf8')).replace(/publishedWindowsVersion: string = '[^']*'/,"publishedWindowsVersion: string = '"+(published?'0.1.0':'')+"'")}));
     }}]});
     const page=await browser.newPage();
@@ -87,6 +87,37 @@ try{
     await page.getByText('ベータ版を入手').waitFor();
     assert.equal(page.url(),'https://local.test/#talk');
     assert.deepEqual(actions,['status','approve','download','status']);
+    await page.keyboard.press('Escape');
+    await page.evaluate(()=>window.render(''));
+    await blue.waitFor({state:'detached'});
+    await page.evaluate(()=>{
+      window.__COVO_DESKTOP__={version:1,betaVersion:'',window:async()=>true};
+      window.render('me');
+    });
+    await page.waitForSelector('.covo-desktop-bar');
+    const check=()=>page.evaluate(()=>window.dispatchEvent(new Event('covo-beta-manual',{cancelable:true})));
+    assert.equal(await check(),true,'stable app ignores beta checks');
+    await page.evaluate(()=>{
+      window.reviewer=false;
+      window.__COVO_DESKTOP__.betaVersion='0.1.4';
+      window.render('me');
+    });
+    await page.waitForSelector('dialog[aria-label="Windows 版の更新"]',{state:'attached'});
+    const before=actions.length;
+    assert.equal(await check(),false);
+    await page.getByText('このアカウントで確認できる更新はありません。').waitFor();
+    assert.equal(actions.length,before);
+    await page.evaluate(()=>window.reviewer=true);
+    await page.route('**/direct',r=>r.fulfill({status:403}),{times:1});
+    await check();
+    await page.getByText('このアカウントで確認できる更新はありません。').waitFor();
+    await page.route('**/direct',r=>r.fulfill({json:{version:'0.1.4'}}),{times:1});
+    await check();
+    await page.getByText('ベータ版は最新です').waitFor();
+    await check();
+    await page.getByText('新しいベータ版があります').waitFor();
+    await page.evaluate(()=>window.signed(null));
+    await page.getByRole('dialog').waitFor({state:'hidden'});
     await page.close();
   }
   console.log('Release gate, login, logout, Escape, public URL and widths passed');

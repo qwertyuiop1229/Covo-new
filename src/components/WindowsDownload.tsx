@@ -1,22 +1,24 @@
 import {auth} from '../../admission/auth-bridge';
 import React, {useEffect,useState,useRef} from 'react';
-import {Bell, Download, PanelsTopLeft, X} from 'lucide-react';
+import {Bell, CheckCircle2, Download, PanelsTopLeft, X} from 'lucide-react';
 import {Tooltip} from './Tooltip';
 
 // Set only after the public, versioned installer has passed the download check.
 export const publishedWindowsVersion: string = '';
 
 type Props={uid:string,onOpen:()=>void};
+class NotEligible extends Error {}
 async function betaRequest(uid:string,action:string,version='',challenge=''){
   const user=auth?.currentUser;
   if(!user||user.uid!==uid)throw Error();
   const token=await user.getIdTokenResult();
-  if(token.claims.covoReviewer!==true||token.signInProvider!=='google.com'||user!==auth.currentUser)throw Error();
+  if(token.claims.covoReviewer!==true||token.signInProvider!=='google.com'||user!==auth.currentUser)throw new NotEligible();
   const response=await fetch('https://covo-next-chat.astro-fray-server.workers.dev/direct',{
     method:'POST',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(30000),
     headers:{Authorization:'Bearer '+token.token,'Content-Type':'application/json'},
     body:JSON.stringify({op:'control',cmd:'windowsBeta',action,version,challenge})
   });
+  if(response.status===403)throw new NotEligible();
   if(!response.ok||user!==auth.currentUser)throw Error();
   return response;
 }
@@ -115,4 +117,75 @@ function DownloadButton({uid,onOpen,version,beta=false}:Props&{version:string,be
       </article>
     </dialog>
   </>;
+}
+
+// Only the beta binary supplies the installed version. Never persist an entitlement.
+export function BetaUpdates({uid,host}:{uid:string,host:{betaVersion?:string,window:(op:string)=>Promise<boolean>}}){
+  const dialog=useRef<HTMLDialogElement>(null);
+  const [result,setResult]=useState({title:'',detail:'',available:false});
+  const installed=host.betaVersion;
+  useEffect(()=>{
+    const user=auth?.currentUser;
+    const valid=(v:unknown):v is string=>typeof v==='string'&&/^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(v);
+    if(!user||user.uid!==uid||!valid(installed))return;
+    const key='covo.beta.checked/'+uid+'/'+installed;
+    let disposed=false,checking=false,requested=false;
+    const box=dialog.current;
+    const dismiss=()=>{if(!box?.open)requested=false};
+    box?.addEventListener("close",dismiss);
+    const active=()=>!disposed&&auth.currentUser===user;
+    const show=(title:string,detail:string,available=false)=>{
+      if(!active())return;
+      setResult({title,detail,available});
+      if(!dialog.current?.open)dialog.current?.showModal();
+    };
+    async function check(manual:boolean){
+      if(!active())return;
+      if(manual){
+        requested=true;
+        show('更新を確認中','Covo for Windows');
+      }
+      if(checking)return;
+      checking=true;
+      try{
+        const {version}=await (await betaRequest(uid,'status')).json();
+        if(!active()||!valid(version))throw Error();
+        try{localStorage.setItem(key,String(Date.now()))}catch{}
+        const parts=installed!.split('.').map(Number);
+        const diff=version.split('.').map((n,i)=>Number(n)-parts[i]).find(n=>n!==0)??0;
+        if(manual&&!requested)return;
+        if(diff>0)show('新しいベータ版があります','バージョン '+version+' をWeb版から入手できます。',true);
+        else if(requested)show('ベータ版は最新です','Covo for Windows  '+installed);
+      }catch(error){
+        if(requested){
+          if(error instanceof NotEligible)show('更新の確認','このアカウントで確認できる更新はありません。');
+          else show('更新を確認できませんでした','時間をおいてもう一度お試しください。');
+        }
+      }finally{checking=false;requested=false}
+    }
+    const run=(event:Event)=>{event.preventDefault();void check(true)};
+    window.addEventListener('covo-beta-manual',run);
+    const stop=auth.onAuthStateChanged(next=>{
+      if(next?.uid!==uid){disposed=true;dialog.current?.close()}
+    });
+    const timer=setTimeout(async()=>{
+      try{
+        const age=Date.now()-Number(localStorage.getItem(key));
+        if(age>=0&&age<43200000)return;
+        if(active()&&await host.window('beta-auto'))void check(false);
+      }catch{}
+    },2000+Math.random()*28000);
+    return ()=>{disposed=true;box?.removeEventListener("close",dismiss);stop();clearTimeout(timer);window.removeEventListener('covo-beta-manual',run)};
+  },[uid,installed,host]);
+  return <dialog ref={dialog} className="covo-win-download" aria-label="Windows 版の更新">
+    <article><div className="covo-win-info" style={{textAlign:'center'}}>
+      {result.title&&<div style={{position:"relative",width:88,padding:8,background:"#25384f",borderRadius:24,margin:"24px auto 18px"}}><img width={72} height={72} alt="" src="/covo-splash-mark.png"/>{result.title==="ベータ版は最新です"&&<CheckCircle2 aria-hidden size={26} style={{position:"absolute",right:-4,top:-4,background:"#173445",color:"#75edc7",borderRadius:"50%"}}/>}</div>}
+      <h2>{result.title}</h2><p style={{justifyContent:"center"}}>{result.detail}</p>
+      {result.available&&<button className="covo-beta-action" onClick={async()=>{
+        if(auth.currentUser?.uid===uid&&await host.window('beta-download').catch(()=>false))dialog.current?.close();
+        else setResult({title:'Web 版を開けませんでした',detail:'ブラウザーでCovoを開いてください。',available:false});
+      }}>Web 版で入手</button>}
+      <button style={{padding:10}} onClick={()=>dialog.current?.close()}>{result.available?'あとで':'閉じる'}</button>
+    </div></article>
+  </dialog>;
 }

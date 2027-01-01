@@ -14,7 +14,7 @@ import { InboxPopover } from './InboxPopover';
 import { Tooltip } from './Tooltip';
 import { AnimatedPresence } from './AnimatedPresence';
 
-import {WindowsDownload} from './WindowsDownload';
+import {WindowsDownload,BetaUpdates} from './WindowsDownload';
 import {CaptionControls,DesktopBar,desktopHost} from './DesktopBar';
 
 interface TitleBarProps {
@@ -204,6 +204,8 @@ export const TitleBar: React.FC<TitleBarProps> = ({ state, dispatch }) => {
         </AnimatedPresence>
       </div>
       {desktop && <CaptionControls/>}
+      {desktop && state.currentUserId && desktopHost()?.betaVersion &&
+        <BetaUpdates key={state.currentUserId} uid={state.currentUserId} host={desktopHost()!}/>}
     </header>
   );
 };

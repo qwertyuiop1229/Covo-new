@@ -66,10 +66,11 @@ function createAutomaticPreviews(){
 const imageCacheLimit=24*1024*1024;
 const imageCacheLifetime=(inDesktop()?30:3)*60_000;
 function createImagePreviewCache(){
- const entries=new Map<string,{id:string,blob:Blob,expires:number}>();
+ const entries=new Map<string,{id:string,blob:Blob,expires:number,parked?:string}>();
  let bytes=0;
  function remove(key:string){
   const entry=entries.get(key);
+  if(entry?.parked)URL.revokeObjectURL(entry.parked);
   if(entry)bytes-=entry.blob.size;
   entries.delete(key);
  }
@@ -81,6 +82,20 @@ function createImagePreviewCache(){
    if(entry.expires<=Date.now()){remove(slot);return}
    entries.delete(slot);entries.set(slot,entry);
    return entry.blob;
+  },
+  // Transfer ownership only for an already decoded, unexpired image.
+  park(id:string,small:boolean,url:string){
+   if(!url)return;
+   const entry=inDesktop()&&entries.get(key(id,small));
+   if(!entry||entry.expires<=Date.now()||entry.parked)URL.revokeObjectURL(url);
+   else entry.parked=url;
+  },
+  url(id:string,small:boolean,take=false){
+   const entry=entries.get(key(id,small));
+   if(!entry||entry.expires<=Date.now())return;
+   const url=entry.parked;
+   if(take)delete entry.parked;
+   return url;
   },
   put(row:Row,small:boolean,blob:Blob){
    if(document.hidden||!blob.size||blob.size>imageCacheLimit)return;
@@ -96,7 +111,7 @@ function createImagePreviewCache(){
   },
   remove:(id:string,small:boolean)=>remove(key(id,small)),
   prune(ids:Set<string>){for(const [slot,entry] of entries)if(!ids.has(entry.id)||entry.expires<=Date.now())remove(slot)},
-  clear(){entries.clear();bytes=0},
+  clear(){for(const slot of entries.keys())remove(slot)},
  };
 }
 function MessageContent({row,observer,image,children}:{row:Row,observer:IntersectionObserver,image:boolean,children:React.ReactNode}){
@@ -191,13 +206,13 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
  }
  useLayoutEffect(()=>{
   if(image&&!document.hidden){
-   // Object URLs are invalid after Activity cleanup, but the scoped blobs survive.
+   // Reuse the same source across tab switches so the browser can reuse decoded pixels.
    set('');setThumbnail('');lock(false);
    const original=imageCache.get(row.id,false);
-   if(original)showSource(objectUrl(original,false),false);
+   if(original)showSource(imageCache.url(row.id,false,true)??objectUrl(original,false),false);
    else{
     const small=imageCache.get(row.id,true);
-    if(small)showSource(objectUrl(small,true),true);
+    if(small)showSource(imageCache.url(row.id,true,true)??objectUrl(small,true),true);
    }
   }
   let timer:number|undefined;
@@ -248,8 +263,8 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
    window.removeEventListener('pagehide',cancelAutomatic);
    window.removeEventListener('pageshow',start);
    request.current?.controller.abort();request.current=null;
-   if(address.current)URL.revokeObjectURL(address.current);
-   if(smallAddress.current)URL.revokeObjectURL(smallAddress.current);
+   imageCache.park(row.id,false,address.current);
+   imageCache.park(row.id,true,smallAddress.current);
    address.current=smallAddress.current='';
   };
  },[]);
@@ -875,6 +890,26 @@ function Thread({m,painted,imageCache}:{m:Model,painted:()=>void,imageCache:Retu
   </main>
  </div>
 }
+// A linked stylesheet is detached with its tab. Keep one immutable sheet per
+// desktop release, so returning to any parked thread needs no CSS load event.
+let desktopStyles:{href:string,sheet:CSSStyleSheet}|undefined;
+function useDesktopStyles(shadow:ShadowRoot,link:HTMLLinkElement){
+ if(!inDesktop()||!('adoptedStyleSheets' in shadow))return false;
+ try{
+  if(desktopStyles?.href!==link.href){
+   if(!link.sheet)return false;
+   const rules=Array.from(link.sheet.cssRules);
+   if(!rules.length||rules.some(rule=>rule.type===CSSRule.IMPORT_RULE))return false;
+   const sheet=new CSSStyleSheet();
+   sheet.replaceSync(rules.map(rule=>rule.cssText).join('\n'));
+   if(sheet.cssRules.length!==rules.length)return false;
+   desktopStyles={href:link.href,sheet};
+  }
+  shadow.adoptedStyleSheets=[desktopStyles.sheet];
+  link.remove();
+  return true;
+ }catch{return false}
+}
 export function renderThread(log:HTMLElement,m:Model){
  let existing=log as HTMLElement & {viewport?:()=>Element|null,renderThread?:(model:Model)=>void};
  if(existing.renderThread)return existing.renderThread(m);
@@ -896,12 +931,15 @@ export function renderThread(log:HTMLElement,m:Model){
  const painted=()=>{mounted=true;reveal();if(host.isConnected&&styled&&inDesktop())finishTabPreview(owner)};
  el.style.cssText="height:100%;visibility:hidden";
  let latest=m;
- link.onload=()=>{if(!host.isConnected)return;styled=true;existing.renderThread?.(latest)};
+ link.onload=()=>{if(!host.isConnected)return;useDesktopStyles(shadow,link);styled=true;existing.renderThread?.(latest)};
  link.onerror=()=>{
   delete host.dataset.timelinePending;
   placeholder.render(<div role="alert" style={{padding:16}}>画面を読み込めませんでした。<button type="button" onClick={()=>location.reload()}>再読み込み</button></div>);
  };
- link.rel="stylesheet";link.href=releaseAsset('/account.css');shadow.append(link,el,loader);
+ link.rel="stylesheet";link.href=releaseAsset('/account.css');
+ styled=useDesktopStyles(shadow,link);
+ if(!styled)shadow.append(link);
+ shadow.append(el,loader);
  const panel=log.closest('article')!,list=panel.children[1];
  host.dataset.timeline='true';
  const nav=(name:string)=>name==='フレンドに戻る'&&!panel.dispatchEvent(new Event('covo-back',{bubbles:true,cancelable:true}))?undefined:Array.from(list.querySelectorAll('button')).find(b=>b.textContent===name)?.click();
@@ -914,6 +952,7 @@ export function renderThread(log:HTMLElement,m:Model){
  },true);
  let imageCache=createImagePreviewCache(),cacheScope=scope(m);
  const preview=()=>({surface:el.querySelector<HTMLElement>('.covo-thread-surface'),top,token,
+  source:(id:string)=>imageCache.url(id,true)??imageCache.url(id,false),
   image:(id:string)=>imageCache.get(id,true)??imageCache.get(id,false)});
 
  const dispose=()=>{imageCache.clear();cleanup.disconnect();detachScrollbars();root.unmount();placeholder.unmount()};
@@ -935,8 +974,8 @@ export function renderThread(log:HTMLElement,m:Model){
  });
  function attach(next:HTMLElement){
   if(mounted){
-   // A detached shadow link loses its CSS sheet. Measure only after it is active again.
-   styled=false;
+   // Only the link fallback needs to wait for styles again.
+   styled=shadow.adoptedStyleSheets?.length>0;
    el.dataset.resumed='';
    const viewport=el.querySelector<HTMLElement>('[role=log]');
    if(viewport)viewport.dataset.resumeTop=String(top);
