@@ -2748,6 +2748,7 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
   console.log('Tray channel preview used authorized ciphertext, no extra scan or premature read, restored on focus');
   const strip=mail.getByRole('tablist',{name:'会話タブ'}).getByRole('tab');
   const activeIndex=await strip.evaluateAll(items=>items.findIndex(t=>t.ariaSelected==='true'));
+  const tabServer=await mail.locator('.covo-server-title').innerText();
   await mail.getByRole('button',{name:'新しいタブ',exact:true}).click();
   await mail.getByRole('dialog',{name:'会話を検索'}).getByRole('button',{name:'フレンド',exact:true}).click();
   await mail.getByRole('log').getByText(text,{exact:true}).waitFor({state:'hidden'});
@@ -2758,6 +2759,8 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
   await mail.route('**/direct',delayHistory);
   await strip.nth(activeIndex).click();
   await mail.locator('[data-covo-tab-preview]').getByText(text,{exact:true}).waitFor({timeout:700});
+  assert.equal(await mail.locator('.covo-server-title').innerText({timeout:150}),tabServer);
+  assert.equal(await mail.locator('[data-covo-tab-preview]').count(),1);
   await mail.getByRole('log').getByText(text,{exact:true}).waitFor();
   await mail.unroute('**/direct',delayHistory);
   await strip.last().click({button:'middle'});

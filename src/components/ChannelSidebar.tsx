@@ -95,7 +95,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
     previousServer.current = activeServer?.id;
     if (!changed) return;
     setServerMenuOpen(false);
-    if (!activeServer || state.appSettings.reduceMotion || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if ('__COVO_DESKTOP__' in window || !activeServer || state.appSettings.reduceMotion || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const animation = directory.current?.animate(
       [{ opacity: .72, transform: 'translateX(-4px)' }, { opacity: 1, transform: 'none' }],
       { duration: 155, easing: 'cubic-bezier(.2,.75,.3,1)' }

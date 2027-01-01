@@ -1,4 +1,4 @@
-import {activeTabId,positionFor,inDesktop,previewToken,finishTabPreview,parkTab,resumeTab} from '../src/utils/desktopSession';
+import {timelineOwner,activeTabId,positionFor,inDesktop,previewToken,finishTabPreview,parkTab,resumeTab} from '../src/utils/desktopSession';
 import {useThreadPolicy} from './useThreadPolicy';
 import {dayLabel,messageDay,messageTime,useSwipeReply,useThreadDay} from './thread-gestures';
 import {useLocalChatDraft} from '../src/hooks/useLocalChatDraft';
@@ -207,13 +207,16 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
  useLayoutEffect(()=>{
   if(image&&!document.hidden){
    // Reuse the same source across tab switches so the browser can reuse decoded pixels.
-   set('');setThumbnail('');lock(false);
+   lock(false);
    const original=imageCache.get(row.id,false);
+   const small=imageCache.get(row.id,true);
    if(original)showSource(imageCache.url(row.id,false,true)??objectUrl(original,false),false);
-   else{
-    const small=imageCache.get(row.id,true);
-    if(small)showSource(imageCache.url(row.id,true,true)??objectUrl(small,true),true);
-   }
+   else set('');
+   if(small)showSource(imageCache.url(row.id,true,true)??objectUrl(small,true),true);
+   else setThumbnail('');
+   // Both cache entries have already passed decodeSource. Restoring a parked
+   // element may not fire a second load event when its URL is unchanged.
+   if(inDesktop())setReady(!!(small||original));
   }
   let timer:number|undefined;
   let cancelQueued:(()=>void)|undefined;
@@ -993,7 +996,7 @@ export function renderThread(log:HTMLElement,m:Model){
   existing.renderThread=model=>{
    latest=model;
    if(inDesktop())token=previewToken(model.uid);
-   owner=activeTabId();
+   owner=timelineOwner((model.direct?'dm:':'c:')+model.room);
    if(restore&&!model.locked&&model.history&&!model.rows.some(row=>row.id===restore?.id)){
     if(seeking)return;
     seeking=true;

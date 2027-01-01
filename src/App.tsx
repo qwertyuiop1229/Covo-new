@@ -18,6 +18,7 @@ import { restrictedFeatures, type RestrictedFeature } from './types/accountAcces
 import { canOpenServerChannel } from './utils/covoModel';
 import React, { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { TitleBar } from './components/TitleBar';
+import {pendingNavigation,subscribeNavigation,settleNavigation} from './utils/desktopSession';
 import { ServerRail } from './components/ServerRail';
 import { ChannelSidebar } from './components/ChannelSidebar';
 import { UserDock } from './components/UserDock';
@@ -95,6 +96,16 @@ export default function App({ preview, serverDirectory, pushOffer, FullProfile, 
     notifyTyping,
     ensureUsersCached,
   } = useCovoSession(preview);
+  const pending=React.useSyncExternalStore(subscribeNavigation,pendingNavigation,()=>undefined);
+  const nav=pending?.uid===state.currentUserId?pending:undefined;
+  const currentKey=state.activeNav==='server'?'c:'+state.activeChannelId:
+    state.activeNav==='discover'?'discover':state.dmSubView==='friends'?'home':'dm:'+state.dmSubView.threadId;
+  const matched=nav&&(nav.key===currentKey||nav.key==='s:'+state.activeServerId);
+  useLayoutEffect(()=>{if(nav&&matched)settleNavigation(nav)},[nav,matched]);
+  const sidebar:CovoState=!nav||matched?state:nav.server?
+    {...state,activeNav:'server',activeServerId:nav.server,activeChannelId:nav.key.startsWith('c:')?nav.key.slice(2):nav.server}:
+    {...state,activeNav:nav.key==='discover'?'discover':'dm',activeServerId:'',activeChannelId:'',
+      dmSubView:nav.key.startsWith('dm:')?{threadId:nav.key.slice(3)}:'friends'};
   const pushQuiet=state.users[state.currentUserId]?.status==='dnd';
   useEffect(()=>{
     if(!firebaseUser || demoMode || state.currentUserId!==firebaseUser.uid || !state.users[state.currentUserId]) return;
@@ -460,8 +471,8 @@ export default function App({ preview, serverDirectory, pushOffer, FullProfile, 
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {!compact && (
           <div className="covo-wide-navigation relative flex min-h-0 shrink-0">
-            <ServerRail state={state} dispatch={dispatch} />
-            <ChannelSidebar state={state} dispatch={dispatch} onSelectProfilePopout={handleOpenProfilePopout}
+            <ServerRail state={sidebar} dispatch={dispatch} />
+            <ChannelSidebar state={sidebar} dispatch={dispatch} onSelectProfilePopout={handleOpenProfilePopout}
               onLeaveServer={leaveServer} />
             <UserDock state={state} dispatch={dispatch} />
           </div>

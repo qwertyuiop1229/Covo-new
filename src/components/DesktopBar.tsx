@@ -1,4 +1,4 @@
-import {previewTab,activateTab,clearDesktopSession,keepTabs} from '../utils/desktopSession';
+import {settleNavigation,pendingNavigation,previewTab,activateTab,clearDesktopSession,keepTabs} from '../utils/desktopSession';
 import {ChatDraftRooms} from './ChatDraftRooms';
 import React, {useEffect, useRef, useState} from 'react';
 import {AvatarWithStatus} from './AvatarWithStatus';
@@ -154,6 +154,9 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
         if(previous){dispatch(previous.action);return}
       }
     }
+    const pending=pendingNavigation();
+    if(pending&&pending.key!==active&&pending.key!=='s:'+state.activeServerId)return;
+    if(pending)settleNavigation(pending);
     setModel(old=>{
       const t=old.tabs[old.selected];
       if(latest(t)===active)return old;
@@ -258,10 +261,15 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
       }
       return;
     }
-    if(target.key!==active)previewTab(dialog.current?.getRootNode() as ShadowRoot,state.currentUserId,visible.id,target.key);
-    activateTab(visible.id,target.key===active);
+    const switching=target.key!==active||!!pendingNavigation()&&latest(tab)!==target.key;
+    if(switching){
+      const action=target.action;
+      previewTab(dialog.current?.getRootNode() as ShadowRoot,state.currentUserId,visible.id,target.key,
+        action.type==='SELECT_CHANNEL'||action.type==='SELECT_SERVER'?action.serverId:undefined);
+    }
+    activateTab(visible.id,!switching);
     update(next,i);
-    if(target.key!==active)dispatch(target.action);
+    if(switching)dispatch(target.action);
   }
   function open(key=active,background=false){
     if(tabs.length===9)return;

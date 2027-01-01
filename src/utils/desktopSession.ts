@@ -18,17 +18,26 @@ const retained=new Map<string,{scope:string;preview:Preview;resume:(log:HTMLElem
 let openTabs=new Set<string>();
 export function keepTabs(ids:string[]){
   openTabs=new Set(ids);
+  for(const [key,id] of destinations)if(!openTabs.has(id))destinations.delete(key);
   for(const [id,view] of retained)if(!openTabs.has(id)){
     retained.delete(id);view.dispose();
   }
 }
 export function parkTab(id:string,scope:string,resume:(log:HTMLElement)=>void,dispose:()=>void,preview:Preview){
   if(!openTabs.has(id))return false;
+  if(retained.has(id)&&id!==selectedTab&&pendingNav)return false;
   retained.get(id)?.dispose();
   retained.set(id,{scope,resume,dispose,preview});
   return true;
 }
+const destinations=new Map<string,string>();
+export function timelineOwner(key:string){
+  return pendingNav&&pendingNav.key!==key?destinations.get(key)??'':selectedTab;
+}
 export function resumeTab(scope:string,log:HTMLElement){
+  const [,room,direct]=JSON.parse(scope);
+  const owner=timelineOwner((direct?'dm:':'c:')+room);
+  if(owner!==selectedTab)return false;
   const view=retained.get(selectedTab);
   if(!view){dismissPreview?.();return false}
   retained.delete(selectedTab);
@@ -45,7 +54,28 @@ export function activateTab(id:string, sameRoom=false){
   selectedTab=id;
   if(sameRoom)window.dispatchEvent(new Event('covo-timeline-switch'));
 }
+// The sidebar reads only navigation IDs. Access, reads and actions still use
+// the live workspace until its authorized model arrives.
+type Navigation={uid:string;key:string;server?:string};
+let pendingNav:Navigation|undefined;
+const listeners=new Set<()=>void>();
+let navTimer:number|undefined;
+function publishNav(value?:Navigation){
+  clearTimeout(navTimer);
+  pendingNav=value;
+  if(value)navTimer=window.setTimeout(()=>publishNav(),4000);
+  for(const notify of listeners)notify();
+}
+export function subscribeNavigation(notify:()=>void){
+  listeners.add(notify);
+  return ()=>{listeners.delete(notify)};
+}
+export function pendingNavigation(){return pendingNav}
+export function settleNavigation(value:Navigation){
+  if(value===pendingNav)publishNav();
+}
 export function clearDesktopSession(){
+  publishNav();
   dismissPreview?.();
   selectedTab='';
 
@@ -61,8 +91,11 @@ export function previewToken(uid:string){
 }
 // Only display a passive copy during the same uninterrupted authorized session.
 // The live log and its actions stay detached until the server returns the new model.
-export function previewTab(root:ShadowRoot,uid:string,id:string,key:string){
+export function previewTab(root:ShadowRoot,uid:string,id:string,key:string,server?:string){
   dismissPreview?.();
+  const nav={uid,key,server};
+  destinations.set(key,id);
+  publishNav(nav);
   const view=retained.get(id);
   const slot=root?.querySelector<HTMLElement>('.covo-conversation');
   if(!view||!slot?.parentElement||slot.inert)return;
@@ -103,6 +136,7 @@ export function previewTab(root:ShadowRoot,uid:string,id:string,key:string){
     document.removeEventListener('visibilitychange',close);
     for(const url of urls)URL.revokeObjectURL(url);
     slot.inert=false;cover.remove();dismissPreview=undefined;
+    settleNavigation(nav);
   };
   const timer=setTimeout(close,4000);
   dismissPreview=close;

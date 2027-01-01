@@ -47,6 +47,18 @@ for(const engine of [chromium,webkit]){
    await page.evaluate(id=>window.switchTo(id),id);
    const image=page.locator('img[data-cached-image]');
    await image.waitFor();
+   if(i){
+    const frames=await image.evaluate(async el=>{
+     const frames=[];
+     for(let n=0;n<7;n++){
+      await new Promise(requestAnimationFrame);
+      const style=getComputedStyle(el);
+      frames.push([el.isConnected,el.complete,el.naturalWidth>0,style.opacity,style.animationName]);
+     }
+     return frames;
+    });
+    for(const frame of frames)assert.deepEqual(frame,[true,true,true,'1','none']);
+   }
    await page.waitForTimeout(120);
    const url=await image.getAttribute('src');
    const top=await page.getByRole('log').evaluate(async(log,first)=>{
