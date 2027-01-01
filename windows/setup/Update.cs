@@ -216,38 +216,17 @@ namespace Covo {
         }
         // The public manifest only announces a version. Download and approval
         // still require the signed-in owner. Never execute a URL from metadata.
-        static Version BetaVersion(string manifest){
-            var versions=Regex.Matches(manifest,@"""windowsBeta"":""([0-9]{1,5}[.][0-9]{1,5}[.][0-9]{1,5})""");
-            if(versions.Count!=1||!manifest.StartsWith("{")||!manifest.TrimEnd().EndsWith("}"))throw new InvalidDataException();
-            return new Version(versions[0].Groups[1].Value);
-        }
-        static Version CheckBeta(bool manual){
-            if(!manual&&(Policy()==2||File.Exists(Stamp)&&DateTime.UtcNow-File.GetLastWriteTimeUtc(Stamp)<TimeSpan.FromHours(12)))return null;
-            var latest=BetaVersion(Encoding.UTF8.GetString(ReadRemote("https://covo-talk.web.app/release.json",65536)));
-            var current=Installed(Pointer);
-            Exclusive(()=>{if(File.Exists(Pointer))Atomic(Stamp,new byte[0]);});
-            return latest>current.Number?latest:null;
-        }
-        static void BetaResult(Version next){
-            if(next==null){
-                ui.Page("ベータ版は最新です","Covo for Windows  "+Installed(Pointer).Number+"  ベータ版\n新しいベータ版はありません。","閉じる",()=>ui.Close(),-1,null);
-                ui.UpToDate=true;
-                return;
-            }
-            ui.Page("新しいベータ版があります","バージョン "+next+" を入手できます。\nWeb 版で管理者アカウントを確認してください。","Web 版で入手",()=>{
-                try{System.Diagnostics.Process.Start("https://covo-talk.web.app/?windowsBeta=1#talk");ui.Close();}
-                catch{ui.Page("ブラウザーを開けませんでした","Web 版で受信ボックスの左にある青い矢印を押してください。","閉じる",()=>ui.Close(),-1,null);}
-            },-1,"あとで");
-        }
+#if BETA
+        static void CheckNow(bool standalone){
+#else
         static async void CheckNow(bool standalone){
+#endif
             try{
                 var mode=ui.Startup;
                 if(!standalone&&mode>=0)Atomic(Mode,Encoding.ASCII.GetBytes(mode.ToString()));
                 ui.Progress("更新を確認中",1);
 #if BETA
-                var beta=await Task.Run(()=>CheckBeta(true));
-                Active();
-                BetaResult(beta);
+                ui.Page(standalone?"更新の確認":"設定を保存しました","Covo にログインし、「アプリ情報」で更新を確認してください。","閉じる",()=>ui.Close(),-1,null);
 #else
                 if(await Task.Run(()=>ReadyOffline())){PresentReady();return;}
                 bool ready=await Task.Run(()=>Stage(true,Download,ui.Progress));
@@ -275,7 +254,7 @@ namespace Covo {
         static void UpdatePage(){
             ui.UpdateChoices();
 #if BETA
-            ui.Page("ベータ版の更新","入手には Web 版での管理者確認が必要です。","保存して更新を確認",()=>CheckNow(false),Policy()==2?2:0);
+            ui.Page("ベータ版の更新","更新はログイン後に「アプリ情報」から確認できます。","保存する",()=>CheckNow(false),Policy()==2?2:0);
 #else
             ui.Page("Covo の更新と修復","Windows 版の更新方法を選択してください。","保存して更新を確認",()=>CheckNow(false),Policy());
 #endif

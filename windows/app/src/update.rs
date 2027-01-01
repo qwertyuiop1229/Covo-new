@@ -98,6 +98,10 @@ pub fn idle(win: &tauri::WebviewWindow) -> bool {
     true
 }
 pub fn check(app: AppHandle) {
+    if cfg!(feature = "beta") {
+        // The signed-in UI checks the private channel after authorization.
+        return;
+    }
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()

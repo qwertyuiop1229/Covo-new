@@ -1,8 +1,11 @@
 [package]
 name = "covo-desktop"
-version = "0.1.9"
+version = "0.1.10"
 edition = "2021"
 publish = false
+
+[features]
+beta = []
 
 [build-dependencies]
 tauri-build = "=2.7.4"

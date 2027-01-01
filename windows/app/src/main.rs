@@ -56,14 +56,28 @@ fn desktop_window(window: WebviewWindow, action: String) -> Result<bool, String>
             window.app_handle().exit(0);
             return Ok(true);
         }
-        "pair-browser" => {
+        "beta-auto" if cfg!(feature = "beta") => {
+            return Ok(resident::launcher()
+                .and_then(|path| Some(path.parent()?.join("mode")))
+                .is_some_and(|mode| match std::fs::read(mode) {
+                    Ok(value) => value == b"0" || value == b"1",
+                    Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+                }));
+        }
+        "pair-browser" | "beta-download" => {
             use windows::core::w;
             use windows::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
             let result = unsafe {
                 ShellExecuteW(
                     None,
                     w!("open"),
-                    w!("https://covo-talk.web.app/?pairWindows=1#talk"),
+                    if action == "pair-browser" {
+                        w!("https://covo-talk.web.app/?pairWindows=1#talk")
+                    } else if cfg!(feature = "beta") {
+                        w!("https://covo-talk.web.app/?windowsBeta=1#talk")
+                    } else {
+                        return Ok(false);
+                    },
                     None,
                     None,
                     SW_SHOWNORMAL,
@@ -166,7 +180,14 @@ fn main() {
                     .min_inner_size(800., 480.)
                     .visible(visible)
                     .focused(visible)
-                    .initialization_script(include_str!("bridge.js"))
+                    .initialization_script(include_str!("bridge.js").replace(
+                        "__COVO_BETA_VERSION__",
+                        if cfg!(feature = "beta") {
+                            env!("CARGO_PKG_VERSION")
+                        } else {
+                            ""
+                        },
+                    ))
                     .on_navigation(|url| {
                         trusted(url)
                             || (url.scheme() == "http"

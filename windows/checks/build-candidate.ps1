@@ -22,7 +22,9 @@ try{
     try{
         $env:COVO_GOOGLE_DESKTOP_ID=$desktop.client_id
         $env:COVO_GOOGLE_DESKTOP_SECRET=$desktop.client_secret
-        & cargo build --manifest-path windows/app/Cargo.toml --release --locked
+        $channelArgs=@()
+        if($Beta){$channelArgs=@('--features','beta')}
+        & cargo build --manifest-path windows/app/Cargo.toml --release --locked @channelArgs
         if($LASTEXITCODE){throw 'Desktop build failed'}
     }finally{
         $env:COVO_GOOGLE_DESKTOP_ID=$oldId

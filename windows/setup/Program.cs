@@ -171,11 +171,7 @@ namespace Covo {
                     }else UpdatePage();
                 }else if(args.Length==1&&args[0]=="--check"){
 #if BETA
-                    try{
-                        var beta=CheckBeta(false);
-                        if(beta==null)return 0;
-                        ui=new Window();ui.Text="Covo の更新";BetaResult(beta);
-                    }catch{return 2;}
+                    return 0; // No anonymous beta checks.
 #else
                     try{Stage(false,Download,(s,p)=>{});return 0;}catch{return 2;}
 #endif
