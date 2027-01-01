@@ -801,22 +801,25 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
     await fresh.getByText('交換する端末を選んでください').waitFor();
     assert.equal(await fresh.getByText('この端末を追加する',{exact:true}).count(),0);
     await fresh.locator('[data-replace-device-slot="'+(n===7?'2':'1')+'"]').click();
+    await click(fresh,'別の登録済み端末で承認する');
    }else if(n===2){
     await click(fresh,'元の端末で承認する');await click(fresh,'普段の端末に申請する');
    }else await click(fresh,'この端末を追加する');
    const code=await fresh.locator('output').innerText();
-   if(n<=6){
-    const previous=family[n-2];
+   {
+    const previous=n<=6?family[n-2]:n===7?family[5]:family[0];
+    if(n>=7){
+     const old=family[n===7?2:1];
+     await old.bringToFront();
+     await old.waitForTimeout(500);
+     assert.equal(await old.getByRole('dialog',{name:'端末の申請'}).count(),0);
+    }
     await previous.bringToFront();
     const dialog=previous.getByRole('dialog',{name:'端末の申請'});
     await dialog.waitFor({timeout:10000});
     assert.equal(await dialog.locator('output').innerText(),code);
     await dialog.getByRole('button',{name:'許可する'}).click();
     await dialog.waitFor({state:'hidden',timeout:10000});
-   }else{
-    await click(reviewer,'端末の申請を確認');
-    assert.equal(await reviewer.locator('output').innerText(),code);
-    await click(reviewer,'許可する');await click(reviewer,'戻る');
    }
    await fresh.locator('.covo-app-shell').first().waitFor();
    console.log('approved device',n);

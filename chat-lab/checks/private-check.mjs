@@ -99,6 +99,33 @@ try{
    assert.ok((await call(root+'/streamControl/generation')).fields.changed.timestampValue);
    console.log('REST linked logout, preservation of signed timestamp, self removal and retry passed');
   }finally{await call(root+':commit',{writes:[{delete:ref}]})}
+  // Exercise the REST transaction adapter, including its timestamp precision.
+  const child='d'.repeat(22),pub='test-primary',grant={parentId:primary,old,method:'device',
+   keys:{deviceId:child},signature:'s'.repeat(86),created:{seconds:now,nanoseconds:123456000}};
+  const string=stringValue=>({stringValue});
+  const stamp=new Date(now*1000).toISOString().replace('.000Z','.123456Z');
+  const exchange=(patch={})=>run(new Request('https://auth.internal/exchangeDevice',{method:'POST',
+    body:JSON.stringify({uid,device:primary,old,grant,at:now,pub,...patch})}));
+  const rootKeys=idKey(primary);
+  rootKeys.mapValue.fields.deviceSigningPublicKey=string(pub);
+  await call(root+':commit',{writes:[{update:{name:parent,fields:{status:string('approved'),keys:rootKeys}}},
+   {update:{name:ref,fields:{status:string('approved'),keys:idKey(old),parentId:string(primary),
+    swap:{mapValue:{fields:{parentId:string(primary),method:string('device'),old:string(old),keys:idKey(child),
+     status:string('pending'),created:{timestampValue:stamp}}}},
+    extras:{mapValue:{fields:{'2':{mapValue:{fields:{keys:idKey(other),status:string('approved'),created:{timestampValue:timestamp}}}}}}}
+   }}}]});
+  try{
+   assert.equal((await exchange({device:old})).status,400);
+   await assert.rejects(exchange({device:prior}),/access/);
+   await assert.rejects(exchange({grant:{...grant,created:{...grant.created,nanoseconds:123000000}}}),/expired/);
+   assert.equal((await exchange()).status,204);
+   assert.equal((await exchange()).status,204);
+   const result=(await call(root+'/secondDevice/'+uid)).fields;
+   assert.equal(result.created.timestampValue,stamp);
+   assert.equal(result.extras.mapValue.fields['2'].mapValue.fields.created.timestampValue,timestamp);
+   assert.deepEqual(result.retired.arrayValue.values,[string(old)]);
+   console.log('linked exchange: signer, request, retry and microseconds passed');
+  }finally{await call(root+':commit',{writes:[{delete:ref}]})}
   const save=(id,previous,device=primary)=>run(new Request('https://auth.internal/backup',{method:'POST',body:JSON.stringify({uid,device,previous,backup:{id,version:1,code:{iv:'test',ciphertext:'fixture'}}})}));
   await assert.rejects(save('a',null,'other'),/access/);
   assert.equal((await save('a',null)).status,204);

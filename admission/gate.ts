@@ -1,5 +1,5 @@
 import {checkDevice} from './device-proof';
-import {valid,validGrant,type Entry} from './approval';
+import {valid,validGrant,grantScope,type Grant,type Entry} from './approval';
 import type {DevicePublicKeys} from '../src/crypto/deviceKeys';
 
 // Only call from the trusted delivery handler. Never take policy or the signed
@@ -156,6 +156,12 @@ export async function confirmedReplacement(token:string,pin:string,uid:string,ol
  const fields=(await r.json()).fields,entry=unpack(fields);
  if(fields.reviewer?.stringValue!==reviewer||fields.replaced?.stringValue!==old||!await valid(pin,scope,uid,entry))throw Error('changed');
  return entry.keys;
+}
+
+export async function verifyExchange(uid:string,pub:string,parent:string,old:string,g:Grant){
+ if(!g||g.method!=='device'||g.parentId!==parent||!g.old||!old||old===parent||
+    (g.slot?g.prior:g.old)!==old||g.signature?.length!==86||g.keys.deviceId===old)return false;
+ return valid(pub,grantScope(scope,g),uid,g);
 }
 
 export async function confirmedLinked(token:string,pin:string,uid:string,old:string,reviewer:string,slot:string){

@@ -17,7 +17,7 @@ import {channelFiles} from './channel-files.mjs';
 import {inspectStorage} from './storage-inspection.mjs';
 import {storageAction} from './storage-actions.mjs';
 import {delivery,current,generationQueue,channelRecipient} from './channel-push.mjs';
-import {confirmedLinked,confirmedReplacement,session,generation,reviewerIdentity,targetReviewer} from '../admission/gate.ts';
+import {verifyExchange,confirmedLinked,confirmedReplacement,session,generation,reviewerIdentity,targetReviewer} from '../admission/gate.ts';
 import {movePrimary,dispatch} from './direct-core.mjs';
 import {Store} from './store.mjs';
 import app from './private.generated.txt';
@@ -822,12 +822,14 @@ export default {
    if(!s)return reject();
    if(s.signedOut)return reject(401);
    if(fileHeader&&p.op!=='file')return reject();
-   if(p.op==='stopDevice'||p.op==='logoutDevice'){
+   if(p.op==='stopDevice'||p.op==='logoutDevice'||p.op==='exchangeDevice'){
     const {uid,device}=s,old=p.old;
     const managed=s.parent===device&&old!==device;
     const ownLinked=p.op==='stopDevice'&&s.link===device&&old===device;
-    if(!env.NEXT_AUTH_ADMIN||(!managed&&!ownLinked)||typeof old!=='string'||!/^[-\w]{22}$/.test(old)||await blocked(env.DIRECT,uid,s.at))return reject();
-    const ack=await env.NEXT_AUTH_ADMIN.fetch('https://auth.internal/'+p.op,{method:'POST',body:JSON.stringify({uid,device,old})});
+    const exchange=p.op==='exchangeDevice';
+    if(exchange&&(old===device||!await verifyExchange(uid,s.pub,s.parent,old,p.grant)))return reject();
+    if(!env.NEXT_AUTH_ADMIN||(!exchange&&!managed&&!ownLinked)||typeof old!=='string'||!/^[-\w]{22}$/.test(old)||await blocked(env.DIRECT,uid,s.at))return reject();
+    const ack=await env.NEXT_AUTH_ADMIN.fetch('https://auth.internal/'+p.op,{method:'POST',body:JSON.stringify({uid,device,old,...(exchange?{grant:p.grant,at:s.at,pub:s.pub}:{})})});
     if(!ack.ok)return reject(503);
     if(p.op==='logoutDevice'){
      const {signedOutAt:cutoff}=await ack.json();

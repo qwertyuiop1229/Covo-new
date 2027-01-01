@@ -277,7 +277,25 @@ async function review(user:User,key:CryptoKey,uid:string,p:Pair,dialog?:HTMLDial
   if(p.method==='admin')await confirmReviewer(user);
   const signature=await sign(key,ok&&p.primary?scope:ok?pairScope(p):'decline:'+pairScope(p),uid,p);
   if(auth.currentUser!==user)return;
-  await runTransaction(db,async tx=>{
+  const exchange=p.method==='device'&&p.old&&replacesDevice(p,retired);
+  if(ok&&exchange){
+   if(p.primary||uid!==user.uid)throw Error('changed');
+   const old=p.slot?p.prior:p.old;
+   if(!old||issuer?.keys.deviceId===old)throw Error('changed');
+   const grant={...grantRecord({...p,status:'approved',signature}),deviceName:p.deviceName,
+    created:{seconds:p.created.seconds,nanoseconds:p.created.nanoseconds}};
+   const body=JSON.stringify({op:'exchangeDevice',old,grant});
+   // The same signed grant is idempotent even if the first response was lost.
+   await retryFinish(()=>auth.currentUser===user&&!locked(user),async()=>{
+    const token=await user.getIdToken();
+    const proof=await prove(key,JSON.stringify(['friends-v1',token,body]));
+    if(auth.currentUser!==user||locked(user))throw Error('changed');
+    const response=await fetch(reportsEndpoint,{method:'POST',body,headers:{Authorization:'Bearer '+token,'X-Device':proof},
+      signal:AbortSignal.timeout(15000),cache:'no-store',redirect:'error'});
+    if(response.status>=500)throw Error('temporary');
+    if(!response.ok||!(await response.json()).ok)throw Error('changed');
+   });
+  }else await runTransaction(db,async tx=>{
    const ref=pairRef(uid),row=(await tx.get(ref)).data() as Pair|undefined;
    const now=p.old?row?.swap:row;
    if(p.old&&(row?.keys.deviceId!==p.old||now?.slot!==p.slot||now?.prior!==p.prior))throw Error("changed");
@@ -285,7 +303,7 @@ async function review(user:User,key:CryptoKey,uid:string,p:Pair,dialog?:HTMLDial
       now.primary!==p.primary||now.method!==p.method||now.parentId!==p.parentId||now.provider!==p.provider||
       now.email!==p.email||now.deviceName!==p.deviceName||!deviceKeysEqual(now.keys,p.keys))throw Error('changed');
    let witness:{chain?:Grant[]}={};
-   if(p.method==='device'&&p.old){
+   if(ok&&p.method==='device'&&p.old){
     if(!row||p.primary||replacesDevice(p,row.retired)||user.uid!==uid)throw Error('changed');
     if(issuer){
      const active=issuer.slot?row.extras?.[issuer.slot]:row;
@@ -358,7 +376,7 @@ async function review(user:User,key:CryptoKey,uid:string,p:Pair,dialog?:HTMLDial
   }
   if(dialog){
    dialog.close();
-   window.dispatchEvent(new CustomEvent('next-system-notice',{detail:{uid:user.uid,message:ok?'新しい端末を許可しました。':'端末の申請を断りました。'}}));
+   window.dispatchEvent(new CustomEvent('next-system-notice',{detail:{uid:user.uid,message:ok?(exchange?'端末を交換しました。':'新しい端末を許可しました。'):'端末の申請を断りました。'}}));
    return;
   }
   if(ok&&uid===user.uid&&!p.primary&&(!LOCAL||location.pathname==='/friends')){
@@ -517,7 +535,7 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
    if(swap?.status==='pending'&&Date.now()-swap.created.toMillis()<600000)return showPending(swap,true);
    const recovered=local&&local.publicKeys.accountSigningPublicKey===parent.keys.accountSigningPublicKey&&parent.provider===provider;
    if(recovered){
-    screen('端末をどう使いますか？','使わなくなった端末を選んでください。Covo運営が許可すると、選んだ端末だけが使えなくなります。','choose');
+    screen('端末をどう使いますか？','交換後は選んだ端末が使えなくなります。最初の端末の復旧はCovo運営が確認します。','choose');
     nameFor=deviceNameField(existing);
     button(deviceLabel(parent,existing)+'を交換する',async()=>{
      if(!local||auth.currentUser!==u)return;
@@ -544,21 +562,22 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
     add('p','同じアカウントでログイン中の登録済み端末で、6桁の番号を確認して許可してください。');
     button('登録済み端末が使えないのでCovo運営に頼む',()=>extra(available,'admin'));
    }
-   if(!recovered)add('p','登録中の端末を交換する場合はCovo運営が確認します。');
+   const exchangeMethod=async(slot:string,old:Pair)=>{
+    screen('交換を承認する方法','「'+deviceLabel(old,existing)+'」を交換します。許可すると、この端末ではログインできなくなります。','choose');
+    add('p','交換する端末以外で、同じアカウントにログイン中の端末を使ってください。');
+    button('別の登録済み端末で承認する',()=>extra(slot,'device'),true);
+    button('交換をCovo運営に頼む',()=>extra(slot,'admin'));
+    button('戻る',refresh);
+   };
    const choose=add('details','');choose.className='device-replace-list';const heading=document.createElement('summary');heading.textContent='登録済みの端末を交換する';choose.append(heading);
    choose.open=!available;
    for(const [k,v] of Object.entries(request.extras??{})){
     if(request.retired?.includes(v.keys.deviceId))continue;
-    button(deviceLabel(v,existing)+'を交換する',()=>extra(k,'admin')).dataset.replaceDeviceSlot=k;
+    button(deviceLabel(v,existing)+'を交換する',()=>exchangeMethod(k,v)).dataset.replaceDeviceSlot=k;
     choose.append(box.lastElementChild!);
    }
    if(available!=='1'){
-   button(deviceLabel(request,existing)+'を交換する',async()=>{
-    if(!local){local=await createGeneratedDeviceVault(namespace,u.uid);await store.add({...local,firstRegistrationPending:true})}
-    if(auth.currentUser!==u)return;
-    await updateDoc(ref,{swap:{email:u.email,keys:local.publicKeys,deviceName:nameFor(local.publicKeys.deviceId),created:serverTimestamp(),provider,method:'admin',status:'pending',parentId:parent.keys.deviceId,old:request.keys.deviceId}});
-    await refresh();
-   }).dataset.replaceDeviceSlot='1';choose.append(box.lastElementChild!);
+   button(deviceLabel(request,existing)+'を交換する',()=>exchangeMethod('1',request)).dataset.replaceDeviceSlot='1';choose.append(box.lastElementChild!);
    }
    if(!choose.querySelector('button'))choose.remove();
    lostApprovalDevice();recovery();leave();return;
@@ -979,10 +998,13 @@ async function refresh(){
 }
 function bindApprovals(u:User,entry:Entry,deviceKey:CryptoKey,reviewer:boolean,issuer?:Pair){
  const refPair=pairRef(u.uid);
- let retired:string[]=[];
+ let retired:string[]=[],targetLabel='';
  const pending=(row?:Pair)=>{
   retired=row?.retired??[];
   const p=row?.status==='approved'?row.swap:row;
+  const target=p?.slot?row?.extras?.[p.slot]:row;
+  targetLabel=target&&p?.old&&replacesDevice(p,retired)?deviceLabel(target):'';
+  if(p?.method==='device'&&issuer&&(p.slot?p.prior:p.old)===issuer.keys.deviceId)return;
   return p?.status==='pending'&&p.parentId===entry.keys.deviceId&&Date.now()-p.created.toMillis()<600000?p:undefined;
  };
  const present=async(p:Pair,allowed=()=>true)=>{
@@ -999,7 +1021,13 @@ function bindApprovals(u:User,entry:Entry,deviceKey:CryptoKey,reviewer:boolean,i
   dialog.dataset.requestId=requestId(p);
   try{
    await review(u,key,u.uid,p,dialog,allowed,retired,issuer);
-   if(dialog.querySelector('output')&&dialog.open)return true;
+   if(dialog.querySelector('output')&&dialog.open){
+    if(targetLabel){
+     const label=document.createElement('p');label.textContent='利用を停止する端末 '+targetLabel;
+     dialog.querySelector('output')?.before(label);
+    }
+    return true;
+   }
   }catch{
    // A request that could not be rendered is still eligible on the next focus.
   }

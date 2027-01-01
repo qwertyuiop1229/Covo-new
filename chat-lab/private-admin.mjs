@@ -21,18 +21,24 @@ async function access(env,mark){
  expires=now+Math.min(3600,Number(t.expires_in));return token=t.access_token;
 }
 const map=(obj,fn)=>Object.fromEntries(Object.entries(obj).map(([k,v])=>[k,fn(v)]));
+// Preserve Firestore microseconds when writing signed device grants back.
+const timestamp=Symbol('firestoreTimestamp');
 function decode(v){
  if(v.arrayValue)return (v.arrayValue.values??[]).map(decode);
  if(v.mapValue)return map(v.mapValue.fields??{},decode);
  if(v.integerValue!=null)return Number(v.integerValue);
- if(v.timestampValue)return new Date(v.timestampValue);
+ if(v.timestampValue){
+  const date=new Date(v.timestampValue);
+  Object.defineProperty(date,timestamp,{value:v.timestampValue});
+  return date;
+ }
  if(Object.hasOwn(v,'nullValue'))return null;
  return v.booleanValue??v.stringValue;
 }
 function encode(v){
  if(v===null)return {nullValue:null};
  if(Array.isArray(v))return {arrayValue:{values:v.map(encode)}};
- if(v instanceof Date)return {timestampValue:v.toISOString()};
+ if(v instanceof Date)return {timestampValue:v[timestamp]??v.toISOString()};
  if(typeof v==='string')return {stringValue:v};
  if(typeof v==='boolean')return {booleanValue:v};
  if(Number.isSafeInteger(v))return {integerValue:String(v)};
@@ -86,7 +92,10 @@ export function adapter(call){
    const result=await call(accounts+'update',{localId:uid,validSince:String(cutoff)});
    if(result.localId!==uid)throw Error();
   }
- },{doc,runTransaction});
+ },{doc,runTransaction,timeOf(date){
+  const iso=date[timestamp]??date.toISOString();
+  return {seconds:Math.floor(date.getTime()/1000),nanoseconds:Number((iso.split('.')[1]??'').replace('Z','').padEnd(9,'0'))};
+ }});
 }
 export default {async fetch(req,env){
  if(req.method!=='POST'||new URL(req.url).origin!=='https://auth.internal')return new Response(null,{status:403});

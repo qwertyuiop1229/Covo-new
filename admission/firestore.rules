@@ -234,6 +234,13 @@ service cloud.firestore {
         && accepted(s,item)
         && (s.method=='device'||!('prior' in s)||getAfter(/databases/$(database)/documents/streamControl/generation).data.changed==request.time);
       }
+      // A live replacement is committed by the authenticated service only.
+      // An owner can still decline a pending request without retiring anything.
+      allow update: if owner(uid) && eligible() && resource.data.status=='approved'
+        && resource.data.swap.status=='pending' && resource.data.swap.method=='device'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['swap'])
+        && request.resource.data.swap.diff(resource.data.swap).affectedKeys().hasOnly(['status'])
+        && request.resource.data.swap.status=='denied';
       allow update: if resource.data.get('swap',{}).get('slot','')!='' && changing() && addSlot();
       function alreadyLinked(id){
        let m=resource.data.get('extras',{});
@@ -246,7 +253,7 @@ service cloud.firestore {
         && s.email==parent().email && s.email==request.auth.token.email && s.provider==request.auth.token.firebase.sign_in_provider
         && !(s.keys.deviceId in resource.data.get('retired',[]))
         && !alreadyLinked(s.keys.deviceId)
-        && s.created==request.time && s.status=='pending' && (s.method=='admin'||(s.method=='device' && freeSlot(s))) && s.old==resource.data.keys.deviceId
+        && s.created==request.time && s.status=='pending' && (s.method=='admin'||(s.method=='device' && !s.get('primary',false))) && s.old==resource.data.keys.deviceId
         && s.parentId==parent().keys.deviceId && validKeys(s.keys,uid) && s.keys.deviceId!=s.old && !(s.keys.deviceId in parent().get('retired',[])) && s.keys.deviceId!=s.parentId;
       }
       allow update: if resource.data.status=='approved' && changing() && ((!resource.data.swap.get('primary',false) && !('slot' in resource.data.swap)

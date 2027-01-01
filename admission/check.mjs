@@ -819,7 +819,7 @@ walkthrough: try{
    await phone.evaluate(()=>window.mockGoogle('reviewer@example.com'));
    await phone.reload();
    if(swap)await phone.getByText('登録済みの端末を交換する').click();
-   if(swap)await phone.locator('[data-replace-device-slot="1"]').click();
+   if(swap){await phone.locator('[data-replace-device-slot="1"]').click();await click(phone,'交換をCovo運営に頼む')}
    else await click(phone,'運営コンソールに申請する');
    const code=await phone.locator('output').innerText();
    async function pending(){
@@ -1116,7 +1116,7 @@ walkthrough: try{
  await mail.context().setOffline(true);
  await click(second,'個チャ');await second.fill('input[aria-label=メッセージ]','切断中');await click(second,'送信');await see(second,'受信 切断中');
  const alternative=await open(360);await password(alternative,email,false);
- await alternative.getByText('登録済みの端末を交換する').click();await alternative.locator('[data-replace-device-slot="1"]').click();await see(alternative,'入れ替えの確認中です');
+ await alternative.getByText('登録済みの端末を交換する').click();await alternative.locator('[data-replace-device-slot="1"]').click();await alternative.getByRole('button',{name:'交換をCovo運営に頼む'}).click();await see(alternative,'入れ替えの確認中です');
  await alternative.setViewportSize({width:320,height:568});
  assert.ok(await alternative.evaluate(()=>document.documentElement.scrollWidth<=innerWidth&&document.documentElement.scrollHeight<=innerHeight));
  await click(reviewer,'端末の申請を確認');await see(reviewer,'端末を交換しますか？');
