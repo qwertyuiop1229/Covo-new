@@ -54,7 +54,9 @@ for(const channel of ['chrome','msedge']){
       await page.evaluate(value=>{window.auth={};window.endpoint=value},id);
       await page.addScriptTag({content:enabled});
       await page.getByText('連携用の番号を発行').click();
-      await page.getByText('Windows 版を開く').waitFor();
+      const stable=await page.getByText('Covo を開く',{exact:true}).getAttribute('href');
+      assert.match(stable,/^covo-stable:\/\/pair\//);
+      assert.equal(await page.getByText('Covo Beta で開く').getAttribute('href'),stable.replace('covo-stable:','covo:'));
       links.add('alex/'+id);
       await page.getByText('連携を確認').click();
       await page.getByText('Windows 版と連携中').waitFor();

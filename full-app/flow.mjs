@@ -3284,6 +3284,7 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  mail.off('request',collectPush);
  await mail.evaluate(()=>{
   for(const key of Object.keys(sessionStorage))if(key.startsWith('next-push-offer/'))sessionStorage.removeItem(key);
+  sessionStorage.setItem('covo.pair.channel','beta');
  });
  await mail.reload();
  await pushOffer.waitFor();
