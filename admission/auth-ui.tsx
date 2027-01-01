@@ -223,7 +223,7 @@ export async function reviewerPanel(box:HTMLElement,alert:Element,canSign=true){
   else node.slot='signing-tools';
  }
  const hasRestore=controls.some(node=>node.getAttribute('slot')==='review-restore');
- const hasDeviceRequests=controls.some(node=>node.getAttribute('slot')==='device-requests');
+ const canCheckDeviceRequests=controls.some(node=>node.getAttribute('slot')==='device-requests');
  const hasSigningTools=controls.some(node=>node.getAttribute('slot')==='signing-tools');
  alert.slot='review-feedback';
  const view=mount(box);
@@ -274,7 +274,7 @@ export async function reviewerPanel(box:HTMLElement,alert:Element,canSign=true){
        <summary><span>端末の申請・署名端末の管理</span><small>{canSign?'署名端末を確認済み':'署名端末の確認が必要'}</small></summary>
        <div className="admission-tools-content">
         <slot name="signing-help"/>
-        {hasDeviceRequests&&<section><h3>端末の申請</h3><p>利用者から届いた端末追加・交換の申請を確認します。</p><slot name="device-requests"/></section>}
+        {canCheckDeviceRequests&&<section><h3>端末の申請</h3><p>このボタンは申請がないときも表示されます。利用者から端末の追加・交換を頼まれたときに、本人と6桁の番号を照合してください。</p><slot name="device-requests"/></section>}
         {hasSigningTools&&<section><h3>署名端末</h3><p>管理者の端末を紛失したときの備えや引き継ぎを行います。</p><slot name="signing-tools"/></section>}
        </div>
       </details>

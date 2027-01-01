@@ -7,7 +7,10 @@ export function cleanDeviceName(value: unknown) {
 
 export function suggestedDeviceName(agent = navigator.userAgent, platform = navigator.platform, touch = navigator.maxTouchPoints,
  desktop = !!(globalThis as {__COVO_DESKTOP__?:unknown}).__COVO_DESKTOP__) {
- if(desktop)return 'Covo Windows App';
+ if(desktop){
+  const version=(globalThis as {__COVO_DESKTOP__?:{betaVersion?:string}}).__COVO_DESKTOP__?.betaVersion;
+  return version?'Covo Windows App（ベータ）':'Covo Windows App';
+ }
  const browser=/Edg(?:A|iOS|e)?\//i.test(agent)?'Edge':/OPR\/|OPiOS\//i.test(agent)?'Opera':
   /SamsungBrowser\//i.test(agent)?'Samsung Internet':/Firefox\/|FxiOS\//i.test(agent)?'Firefox':
   /Chrome\/|CriOS\//i.test(agent)?'Chrome':/Safari\//i.test(agent)?'Safari':'';

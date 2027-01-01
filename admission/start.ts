@@ -412,7 +412,10 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
   if(auth.currentUser!==u)return;
   const title=swap?(replacesDevice(request,directory?.retired)?'入れ替えの確認中です':'端末を追加しています'):'番号を確認してください';
   const self=request.method==='device'||own;
-  const guide=self?instructions:'端末登録のため、この6桁をCovoの運営担当者だけに伝えてください。';
+  const reason=swap&&!replacesDevice(request,directory?.retired)
+   ?'追加端末を登録済みです。'
+   :swap||request.primary?'端末交換の本人確認です。':'元の端末に代わる本人確認です。';
+  const guide=self?instructions:reason+'この6桁はCovo運営だけに伝えてください。';
   const draw=(showNumber:boolean)=>{
    if(showNumber){
     screen(title,(request.primary?'最初の端末を交換する申請です。':'')+guide,'approval');
@@ -526,7 +529,7 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
    }
    if(!recovered)nameFor=deviceNameField(existing);
    if(available)button('この端末を追加する',()=>extra(available),!recovered);
-   if(!recovered)add('p',own?'追加・交換の申請は、運営コンソールを使っている端末で確認してください。':'端末の追加・交換はCovoの運営担当者が承認します。招待した人やサーバーの所有者は承認できません。');
+   if(!recovered)add('p',own?'追加・交換の申請は、運営コンソールを使っている端末で確認してください。':'新しい端末にメッセージを届ける前に、Covo運営が本人の申請か確認します。招待した人やサーバーの所有者は承認できません。');
    const choose=add('details','');choose.className='device-replace-list';const heading=document.createElement('summary');heading.textContent='登録済みの端末を交換する';choose.append(heading);
    choose.open=!available;
    for(const [k,v] of Object.entries(request.extras??{})){
