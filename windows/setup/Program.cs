@@ -26,7 +26,11 @@ namespace Covo {
             }else{
                 ui.Page(File.Exists(Pointer)?"Covo を再インストール":"Covo をインストール",
                     "Windows へのサインイン時に、Covo をどう起動しますか？\nあとからトレイのメニューで変更できます。",
+                    #if BETA && SETUP
+                    "本人確認に進む",InstallClicked,Choice());
+#else
                     "インストール",InstallClicked,Choice());
+#endif
             }
         }
         static string Reason(Exception e){
@@ -54,19 +58,19 @@ namespace Covo {
             using(var random=System.Security.Cryptography.RandomNumberGenerator.Create())random.GetBytes(nonce);
             string challenge=Digest(nonce).ToLowerInvariant();
             try{
-                Process.Start(new ProcessStartInfo("https://covo-talk.web.app/?approveBeta="+challenge+"#talk"){UseShellExecute=true});
-                ShowApproval(mode,nonce,challenge,false);
+                Process.Start(new ProcessStartInfo("https://covo-talk.web.app/?setupBeta="+Build.Version+"&approveBeta="+challenge+"#talk"){UseShellExecute=true});
+                WaitForApproval(mode,nonce,challenge);
             }catch{ui.Page("ブラウザーを開けませんでした","既定のブラウザーを確認してください。","戻る",Configure);}
         }
-        static void ShowApproval(int mode,byte[] nonce,string challenge,bool retry){
-            ui.Page(retry?"承認を確認できませんでした":"ベータ版のインストール",
-                "管理者の Web 版で確認番号 "+challenge.Substring(0,8).ToUpperInvariant()+" を照合し、\n許可してから 2 分以内に続行してください。",
-                "承認を確認して続行",()=>Redeem(mode,nonce,challenge));
-        }
-        static async void Redeem(int mode,byte[] nonce,string challenge){
-            ui.Progress("管理者の承認を確認中",1);
-            try{
-                await Task.Run(()=>{
+        static async void WaitForApproval(int mode,byte[] nonce,string challenge){
+            ui.Page("ブラウザーで本人確認","管理者限定のベータ版です。下のコードが一致したら、\nブラウザーで「インストールを許可」を押してください。",null,null);
+            ui.ApprovalCode(challenge.ToUpperInvariant());
+            var timer=Stopwatch.StartNew();
+            while(timer.Elapsed.TotalMinutes<3){
+                await Task.Delay(timer.Elapsed.TotalSeconds<20?2000:5000);
+                if(ui.IsDisposed||!ui.Visible)return;
+                try{
+                    await Task.Run(()=>{
                     var req=(System.Net.HttpWebRequest)System.Net.WebRequest.Create("https://covo-next-chat.astro-fray-server.workers.dev/windows/beta/confirm");
                     req.Method="POST";req.Timeout=10000;req.ReadWriteTimeout=10000;
                     req.AllowAutoRedirect=false;req.ContentLength=nonce.Length;
@@ -74,8 +78,14 @@ namespace Covo {
                     using(var response=(System.Net.HttpWebResponse)req.GetResponse())
                         if(response.StatusCode!=System.Net.HttpStatusCode.NoContent)throw new InvalidDataException();
                 });
-            }catch{ShowApproval(mode,nonce,challenge,true);return;}
-            InstallMode(mode,false);
+                }catch{continue;}
+                if(ui.IsDisposed||!ui.Visible)return;
+                ui.Page("本人確認ができました","Covo for Windows  "+Build.Version+"  ベータ版\n起動中の Covo は自動で終了します。","インストール",()=>InstallMode(mode,Running()));
+                ui.WindowState=FormWindowState.Normal;
+                ui.TopMost=true;ui.Activate();ui.BringToFront();ui.TopMost=false;
+                return;
+            }
+            if(!ui.IsDisposed)ui.Page("確認がタイムアウトしました","接続を確認して、新しいコードでもう一度お試しください。","やり直す",()=>BeginApproval(mode));
         }
 #endif
         static async void InstallMode(int mode,bool approved){
@@ -90,7 +100,7 @@ namespace Covo {
                         for(int i=0;i<100&&Running();i++)System.Threading.Thread.Sleep(100);
                     });
                     if(Running()){
-                        ui.Page("終了を確認できませんでした","以前のバージョンでは、トレイの Covo を右クリックし、\n「Covo を終了」を選んでください。","終了を再確認",()=>InstallMode(mode,false));
+                        ui.Page("終了を確認できませんでした","ログインや端末の解除が完了してから、もう一度お試しください。","終了を再試行",()=>InstallMode(mode,true));
                         return;
                     }
                 }

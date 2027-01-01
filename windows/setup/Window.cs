@@ -200,10 +200,20 @@ namespace Covo {
             choices[2]="手動で更新";
             for(int i=0;i<choices.Length;i++)menu.Items[i].Text=choices[i];
         }
+        public void ApprovalCode(string code){
+            amount.Font=heading;
+            amount.BackColor=Color.FromArgb(42,48,68);
+            amount.ForeColor=Color.FromArgb(210,224,255);
+            amount.SetBounds(WidthAt(60),WidthAt(272),WidthAt(400),WidthAt(54));
+            amount.Text=code.Substring(0,4)+"   "+code.Substring(4,4);
+            amount.Visible=true;
+        }
         public bool UpToDate;
         public int Startup {get{return selected;}}
         public void Page(string caption,string message,string button,Action callback,int choice=-1,string back="キャンセル"){
             UpToDate=false;
+            amount.Font=normal;amount.BackColor=BackColor;amount.ForeColor=Ink;
+            amount.SetBounds(WidthAt(30),WidthAt(276),WidthAt(460),WidthAt(36));
             frames.Stop();time.Reset();toggle.Visible=false;amount.Visible=false;
             purge.Visible=false;working=false;title.Text=caption;detail.Text=message;amount.Text="";
             startup.Visible=choice>=0;SelectMode(choice);detail.Visible=true;
