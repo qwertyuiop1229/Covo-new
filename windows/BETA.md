@@ -27,6 +27,12 @@ Web の受信ボックス左に、ベータ版、一般版の順に入手ボタ�
 
 運営所有者、権限管理、登録署名のすべてが必要。入手時と許可時に再判定する。公開ソースからの独自ビルドや正規取得者によるファイルの再配布まで制御する機能はない。0.1.10 からはベータビルドにだけ実際のバージョンを渡し、ログイン後の手動確認と自動確認で windowsBeta の status を使う。自動確認は同じ利用者と版で成功後12時間省略する。旧版の未ログイン時の誤通知防止のため、公開 release.json の windowsBeta は 0.1.9 に固定する。手動設定時は自動確認しない。新版の「Web 版で入手」から管理者のダウンロード画面を開く。旧版では受信ボックスの左の青いボタンから入手する。インストール時の管理者確認は毎回必要。
 
+### 0.1.12 以降のセットアップ通信の検証
+
+Windows の配布候補では、起動する EXE 自身が .NET Framework 4.8 を対象にしていることを package.ps1 で検査する。PowerShell 内だけで実行するとホストの TLS 設定が適用されるので、単独起動の不具合を見落とす。windows-beta-check.mjs は Windows 上でセットアップと同じソースからテスト用 EXE を作り、ローカルの許可に対して「インストール」が押せる状態になることを確認する。実際のインストールは行わない。
+
+配信後はリポジトリのルートで `node windows/checks/approval-runtime.mjs <候補フォルダー>` を実行する。ランダムな未承認の申請で本番の status に一度接続し、202 が返ることを確認する。許可は発行・消費しない。
+
 ## 一般版
 
 -Beta を外して別の新しいバージョンをビルドする。公開タグ windows-v<バージョン> に署名済みの windows.release、app.gz、Covo.exe、CovoSetup.exe を公開して latest とする。windows/checks/package.ps1 -Candidate <候補フォルダー> -Public で照合後、src/components/WindowsDownload.tsx の publishedWindowsVersion にバージョンを設定して Web を更新する。GitHub の一般版ファイルはログインなしでも取得できる。

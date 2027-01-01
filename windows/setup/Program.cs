@@ -5,6 +5,9 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Text.RegularExpressions;
 
+// csc.exe otherwise runs with legacy TLS compatibility switches even on .NET 4.8.
+[assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
+
 namespace Covo {
     internal static partial class Program {
         static Window ui;
@@ -114,6 +117,14 @@ namespace Covo {
                 if(status==409||status==410){RetryApproval(mode,status);return;}
                 if(status!=204){
                     errors=status==202?0:errors+1;
+                    if(errors>=4){
+                        string detail=status==0?"通信を開始できません。ネットワーク接続を確認してください。":
+                            "確認サービスから応答がありました（HTTP "+status+"）。";
+                        ui.Page("許可を取得できません",detail+"\n許可済みなら、同じコードで再試行できます。",
+                            "同じコードで再試行",()=>WaitForApproval(mode,nonce,challenge),-1,"閉じる");
+                        ui.ApprovalCode(challenge.ToUpperInvariant());
+                        return;
+                    }
                     ui.ApprovalHint(errors>0?"通信を再試行中です。許可済みの場合はそのままお待ちください。":"コードが一致したら、ブラウザーで「インストールを許可」を押してください。");
                     continue;
                 }

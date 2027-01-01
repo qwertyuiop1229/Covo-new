@@ -3,6 +3,15 @@ $ErrorActionPreference='Stop'
 $dir=Join-Path $env:LOCALAPPDATA 'Covo-dev-tools/windows54-setup/package'
 $installer=Join-Path $dir 'CovoSetup.exe'
 $assembly=[Reflection.Assembly]::LoadFile($installer)
+function Test-CovoTargetFramework($file) {
+    $target=[Reflection.Assembly]::LoadFile($file).GetCustomAttributesData() |
+        Where-Object { $_.AttributeType.FullName -eq 'System.Runtime.Versioning.TargetFrameworkAttribute' }
+    if(!$target -or $target.ConstructorArguments[0].Value -ne '.NETFramework,Version=v4.8'){
+        throw 'Missing setup TLS runtime policy'
+    }
+}
+Test-CovoTargetFramework $installer
+Test-CovoTargetFramework (Join-Path $dir 'Covo.exe')
 function Read-CovoResource([string]$name) {
     $stream=$assembly.GetManifestResourceStream($name)
     $copy=[IO.MemoryStream]::new()

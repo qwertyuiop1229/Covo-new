@@ -30,6 +30,10 @@ assert.equal((await send('status')).status,200);
 const download=await send('download');
 assert.equal(download.status,200);assert(Buffer.from(await download.arrayBuffer()).equals(readFileSync(dir+'/CovoSetup.exe')));
 assert.equal((await send('approve')).status,204);
+if(process.platform==='win32'){
+ const {checkRuntime}=await import('../../windows/checks/approval-runtime.mjs');
+ await checkRuntime(dir,(await mf.ready).origin,nonce);
+}
 const changed=Buffer.from(exe);changed[changed.length-1]^=1;
 assert.equal((await confirm('confirm',changed)).status,409);
 assert.equal((await confirm('status')).status,204);
