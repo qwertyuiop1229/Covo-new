@@ -169,6 +169,24 @@ namespace Covo {
                     Console.WriteLine("300 animation frames in "+watch.ElapsedMilliseconds+" ms");
                 }
             }
+#if BETA && SETUP
+            using(ui=new Window()){
+                ui.Page("ブラウザーで本人確認","管理者限定のベータ版です。下のコードが一致したら、\nブラウザーで「インストールを許可」を押してください。",null,null);
+                ui.ApprovalCode("1234ABCD");
+                Capture("approval-code");
+                var code=ui.Controls;
+                bool centered=false;
+                foreach(Control label in code){
+                    if(label.Text=="1234   ABCD"&&label.Visible){
+                        centered=Math.Abs(label.Left*2+label.Width-ui.ClientSize.Width)<=1;
+                        Check(label.Top>ui.ClientSize.Height/2&&label.Bottom<ui.ClientSize.Height*0.81,"approval layout");
+                    }
+                }
+                Check(centered,"approval code centered");
+                ui.Page("本人確認ができました","Covo for Windows  ベータ版\n起動中の Covo は自動で終了します。","インストール",()=>{});
+                Capture("approval-ready");
+            }
+#endif
             using(ui=new Window()){OfferExit(1);Capture("confirm-exit");}
             using(ui=new Window()){
                 RemovePage();Check(!ui.Purge,"purge must be opt-in");Capture("uninstall");
