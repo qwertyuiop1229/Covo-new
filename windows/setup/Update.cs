@@ -214,11 +214,41 @@ namespace Covo {
             if(Running())ui.Page("更新の準備ができました","送信中の操作や未保存の入力を確認してください。\n後で更新する場合は、トレイから終了したときに適用します。","再起動して更新",RestartNow,-1,"後で");
             else ui.Page("更新しました","新しいバージョンを起動できます。","Covo を開く",RestartNow,-1,"閉じる");
         }
+        // The public manifest only announces a version. Download and approval
+        // still require the signed-in owner. Never execute a URL from metadata.
+        static Version BetaVersion(string manifest){
+            var versions=Regex.Matches(manifest,@"""windowsBeta"":""([0-9]{1,5}[.][0-9]{1,5}[.][0-9]{1,5})""");
+            if(versions.Count!=1||!manifest.StartsWith("{")||!manifest.TrimEnd().EndsWith("}"))throw new InvalidDataException();
+            return new Version(versions[0].Groups[1].Value);
+        }
+        static Version CheckBeta(bool manual){
+            if(!manual&&(Policy()==2||File.Exists(Stamp)&&DateTime.UtcNow-File.GetLastWriteTimeUtc(Stamp)<TimeSpan.FromHours(12)))return null;
+            var latest=BetaVersion(Encoding.UTF8.GetString(ReadRemote("https://covo-talk.web.app/release.json",65536)));
+            var current=Installed(Pointer);
+            Exclusive(()=>{if(File.Exists(Pointer))Atomic(Stamp,new byte[0]);});
+            return latest>current.Number?latest:null;
+        }
+        static void BetaResult(Version next){
+            if(next==null){
+                ui.Page("ベータ版は最新です","Covo for Windows  "+Installed(Pointer).Number+"  ベータ版\n新しいベータ版はありません。","閉じる",()=>ui.Close(),-1,null);
+                ui.UpToDate=true;
+                return;
+            }
+            ui.Page("新しいベータ版があります","バージョン "+next+" を入手できます。\nWeb 版で管理者アカウントを確認してください。","Web 版で入手",()=>{
+                try{System.Diagnostics.Process.Start("https://covo-talk.web.app/?windowsBeta=1#talk");ui.Close();}
+                catch{ui.Page("ブラウザーを開けませんでした","Web 版で受信ボックスの左にある青い矢印を押してください。","閉じる",()=>ui.Close(),-1,null);}
+            },-1,"あとで");
+        }
         static async void CheckNow(bool standalone){
             try{
                 var mode=ui.Startup;
                 if(!standalone&&mode>=0)Atomic(Mode,Encoding.ASCII.GetBytes(mode.ToString()));
                 ui.Progress("更新を確認中",1);
+#if BETA
+                var beta=await Task.Run(()=>CheckBeta(true));
+                Active();
+                BetaResult(beta);
+#else
                 if(await Task.Run(()=>ReadyOffline())){PresentReady();return;}
                 bool ready=await Task.Run(()=>Stage(true,Download,ui.Progress));
                 if(ready||File.Exists(Pending)){
@@ -227,7 +257,8 @@ namespace Covo {
                     Active();
                     NoUpdate();
                 }
-             }catch(WebException error){
+#endif
+            }catch(WebException error){
                 CheckFailed(standalone,error.Status==WebExceptionStatus.ProtocolError?"配信サービスが応答エラーを返しました。時間をおいて再度お試しください。":null);
             }catch(InvalidDataException){CheckFailed(standalone,"更新ファイルの検証に失敗しました。インストールは行っていません。");}
             catch(Exception){CheckFailed(standalone,"端末上の更新処理を完了できませんでした。空き容量や他の更新処理をご確認ください。");}
@@ -243,7 +274,11 @@ namespace Covo {
         }
         static void UpdatePage(){
             ui.UpdateChoices();
+#if BETA
+            ui.Page("ベータ版の更新","入手には Web 版での管理者確認が必要です。","保存して更新を確認",()=>CheckNow(false),Policy()==2?2:0);
+#else
             ui.Page("Covo の更新と修復","Windows 版の更新方法を選択してください。","保存して更新を確認",()=>CheckNow(false),Policy());
+#endif
         }
     }
 }

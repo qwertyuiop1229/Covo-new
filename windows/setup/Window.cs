@@ -196,9 +196,15 @@ namespace Covo {
             AutoScaleMode=AutoScaleMode.Dpi;
         }
         public void UpdateChoices(){
+#if BETA
+            choices[0]="自動でベータ版を確認して通知";
+            menu.Items[1].Available=false;
+            choices[2]="手動で確認";
+#else
             choices[0]="自動取得し、終了・再起動時に更新";
             choices[1]="自動取得し、非操作時に更新";
             choices[2]="手動で更新";
+#endif
             for(int i=0;i<choices.Length;i++)menu.Items[i].Text=choices[i];
         }
         public void ApprovalCode(string code){

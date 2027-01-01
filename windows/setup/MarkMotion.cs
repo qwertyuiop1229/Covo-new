@@ -106,7 +106,7 @@ namespace Covo {
                 if(shade==0)continue;
                 float radius=p.size*(1-.6f*t);
                 float x=198+p.x*.5f+p.dx*t*t;
-                float y=30+p.y*.5f-p.dy*t;
+                float y=41+p.y*.5f-p.dy*t;
                 g.FillRectangle(shades[shade],x,y,radius,radius);
             }
         }

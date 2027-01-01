@@ -170,7 +170,15 @@ namespace Covo {
                         ui.Shown+=(s,e)=>CheckNow(true);
                     }else UpdatePage();
                 }else if(args.Length==1&&args[0]=="--check"){
+#if BETA
+                    try{
+                        var beta=CheckBeta(false);
+                        if(beta==null)return 0;
+                        ui=new Window();ui.Text="Covo の更新";BetaResult(beta);
+                    }catch{return 2;}
+#else
                     try{Stage(false,Download,(s,p)=>{});return 0;}catch{return 2;}
+#endif
                 }else if(args.Length==1&&(args[0]=="--finish"||args[0]=="--idle")){
                     try{
                         for(int i=0;i<100&&Running();i++)System.Threading.Thread.Sleep(100);

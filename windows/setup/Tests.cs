@@ -87,6 +87,10 @@ namespace Covo {
             Check(!Stage(true,feed,log),"unchanged");
             Check(!Stage(true,(n,l)=>null,log)&&!File.Exists(Pending),"empty feed");
             using(ui=new Window()){
+                Check(BetaVersion("{\"windowsBeta\":\"0.1.10\"}")>new Version("0.1.9"),"beta ordering");
+                try{BetaVersion("{\"version\":\"1.0.2\"}");throw new Exception("invalid beta");}catch(InvalidDataException){}
+                BetaResult(new Version("0.1.10"));Capture("beta-available");
+                BetaResult(null);Capture("beta-current");Check(ui.UpToDate,"current beta");
                 NoUpdate();Capture("no-update");
                 Check(ui.UpToDate,"up-to-date face");
                 ((System.Windows.Forms.Button)ui.AcceptButton).PerformClick();
