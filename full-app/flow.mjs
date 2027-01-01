@@ -3298,7 +3298,7 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
    if(event.target?.protocol==='covo:'){event.preventDefault();window.pairLaunched=true}
   },true));
   await button('連携用の番号を発行').click();
-  const href=await mail.getByRole('link',{name:'Windows 版を開く'}).getAttribute('href');
+  const href=await mail.getByRole('link',{name:'Covo Beta を開く'}).getAttribute('href');
   assert.ok(await mail.evaluate(()=>window.pairLaunched));
   assert.match(href,/^covo:\/\/pair\/[a-f0-9-]{36}$/);
   await mail.evaluate(token=>{

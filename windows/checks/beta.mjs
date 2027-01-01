@@ -11,16 +11,24 @@ const signals={fetch:(url,opts)=>authorization({transaction:fn=>fn({get:k=>recor
 const nonce=crypto.getRandomValues(new Uint8Array(32));
 const challenge=Buffer.from(await crypto.subtle.digest('SHA-256',nonce)).toString('hex');
 const approve=()=>betaAction({action:'approve',version,challenge},signals);
-const redeem=(body=nonce,headers={})=>confirmBeta(new Request('https://example.org/windows/beta/confirm',{method:'POST',headers:{'Content-Length':'32',...headers},body}),signals);
+const digest=(await readFile(new URL('../../chat-lab/windows-beta.mjs',import.meta.url),'utf8')).match(/const digest='([0-9a-f]{64})'/)[1];
+const proof=Buffer.concat([nonce,Buffer.from(digest,'hex')]);
+const redeem=(body=proof,headers={},op='confirm')=>confirmBeta(new Request('https://example.org/windows/beta/'+op,{method:'POST',headers:{'Content-Length':String(body.length),...headers},body}),signals);
+const status=()=>redeem(proof,{},'status');
+assert.equal((await status()).status,202);
 assert.equal((await redeem()).status,403);
 assert.equal((await approve()).status,204);
-assert.equal((await redeem(nonce,{Origin:'https://example.org'})).status,403);
+assert.equal((await redeem(proof,{Origin:'https://example.org'})).status,403);
 assert.equal((await redeem(new Uint8Array(32))).status,403);
+const altered=Buffer.from(proof);altered[63]^=1;
+assert.equal((await redeem(altered)).status,409);
+assert.equal((await status()).status,204);
+assert.equal((await status()).status,204);
 assert.equal((await redeem()).status,204);
 assert.equal((await redeem()).status,403);
 await approve();
 records.get('windows-beta').until=Date.now();
-assert.equal((await redeem()).status,403);
+assert.equal((await redeem()).status,410);
 await assert.rejects(betaAction({action:'approve',version:'0.0.1',challenge},signals));
 if(process.argv[2]){
  const path=process.argv[2];

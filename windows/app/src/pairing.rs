@@ -6,7 +6,7 @@ use tauri::{Manager, WebviewWindow};
 pub struct Pending(Mutex<Option<(String, Instant)>>);
 
 fn parse(arg: &str) -> Option<String> {
-    let token = arg.strip_prefix("covo://pair/")?;
+    let token = arg.strip_prefix(crate::SCHEME)?.strip_prefix("://pair/")?;
     if token.len() != 36
         || !token.bytes().enumerate().all(|(i, b)| {
             if matches!(i, 8 | 13 | 18 | 23) {
@@ -35,7 +35,7 @@ pub fn desktop_activation(
 }
 pub fn receive(app: &tauri::AppHandle, arg: Option<&str>) {
     if let Some(tag) = arg
-        .and_then(|v| v.strip_prefix("covo://notice/"))
+        .and_then(|v| v.strip_prefix(crate::SCHEME)?.strip_prefix("://notice/"))
         .filter(|tag| crate::notification::valid_tag(tag))
     {
         if let Ok(mut pending) = app.state::<Activation>().0.lock() {
@@ -76,7 +76,10 @@ pub fn verify_notice(app: &tauri::AppHandle) -> bool {
 
 #[test]
 fn accepts_only_pair_links() {
-    let url = "covo://pair/6f708551-3624-4c74-abca-ff1234567890";
+    let url = &format!(
+        "{}://pair/6f708551-3624-4c74-abca-ff1234567890",
+        crate::SCHEME
+    );
     assert!(parse(url).is_some());
     for bad in [
         format!("{url}/"),

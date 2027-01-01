@@ -669,7 +669,7 @@ export class DirectSignals{
 export default {
  scheduled(_event,env,ctx){ctx.waitUntil(pruneDiagnostics(env.DIRECT))},
  async fetch(req,env,ctx){
-  if(new URL(req.url).pathname==='/windows/beta/confirm')return confirmBeta(req,env.SIGNALS.get(env.SIGNALS.idFromName('covo-next-chat-v1')));
+  if(['/windows/beta/confirm','/windows/beta/status'].includes(new URL(req.url).pathname))return confirmBeta(req,env.SIGNALS.get(env.SIGNALS.idFromName('covo-next-chat-v1')));
   if(req.headers.get('Origin')!==origin)return reject();
   const path=new URL(req.url).pathname;
   if(path==="/release"&&req.method==="GET"&&/^[a-f0-9]{64}$/.test(env.PRIVATE_CHAT_REV??""))

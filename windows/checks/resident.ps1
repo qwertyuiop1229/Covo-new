@@ -3,8 +3,10 @@ $ErrorActionPreference = 'Stop'
 $Exe = (Resolve-Path -LiteralPath $Exe).Path
 if (Get-Process -Name 'covo-desktop' -ErrorAction SilentlyContinue) {throw 'Close the existing test app first.'}
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$protocol=if((Get-Content -LiteralPath "$PSScriptRoot/0.1.1.release")[1] -eq 'covo.windows.x64.stable.v1'){'covo-stable'}else{'covo'}
+$runName=if($protocol -eq 'covo-stable'){'CovoStable'}else{'CovoDesktop'}
 function Get-CovoStartupValue {
-    (Get-ItemProperty -LiteralPath $run -Name CovoDesktop -ErrorAction SilentlyContinue).CovoDesktop
+    (Get-ItemProperty -LiteralPath $run -Name $runName -ErrorAction SilentlyContinue).$runName
 }
 $before = Get-CovoStartupValue
 if($SoakSeconds){$env:COVO_TEST_SOAK='1'}
@@ -21,7 +23,7 @@ if($SoakSeconds){
     Write-Output "Native host after $SoakSeconds s: CPU delta $(($first.TotalProcessorTime-$cpu).TotalMilliseconds) ms, private $memory -> $($first.PrivateMemorySize64) B (WebView subprocesses excluded)"
 }
 if ($first.HasExited) {throw "No resident process $($first.ExitCode)"}
-$notice = Start-Process -FilePath $Exe -ArgumentList 'covo://notice/CovoTest12345678' -WindowStyle Hidden -PassThru
+$notice = Start-Process -FilePath $Exe -ArgumentList "${protocol}://notice/CovoTest12345678" -WindowStyle Hidden -PassThru
 if (!$notice.WaitForExit(8000) -or $notice.ExitCode -ne 0) {throw "Protocol instance $($notice.ExitCode)"}
 $second = Start-Process -FilePath $Exe -ArgumentList '--verify-resident' -WindowStyle Hidden -PassThru
 if (!$second.WaitForExit(8000) -or $second.ExitCode -ne 0) {throw "Duplicate instance $($second.ExitCode)"}

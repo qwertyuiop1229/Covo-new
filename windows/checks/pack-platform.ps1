@@ -17,7 +17,11 @@ try{
             $env:COVO_GOOGLE_DESKTOP_ID=$client.client_id
             $env:COVO_GOOGLE_DESKTOP_SECRET=$client.client_secret
         }
-        $rows=& cargo test --locked --release --no-run --message-format=json
+        $format=(Get-Content "$tools/windows54-setup/package/windows.release")[1]
+        if($format -notin @('covo.windows.x64.beta.v1','covo.windows.x64.stable.v1')){throw 'Build the matching candidate first'}
+        $channelArgs=@()
+        if($format -eq 'covo.windows.x64.beta.v1'){$channelArgs=@('--features','beta')}
+        $rows=& cargo test @channelArgs --locked --release --no-run --message-format=json
     }finally{
         $env:COVO_GOOGLE_DESKTOP_ID=$priorId
         $env:COVO_GOOGLE_DESKTOP_SECRET=$priorSecret
@@ -29,6 +33,7 @@ try{
     Copy-Item -LiteralPath $checks[0].executable -Destination "$dest\CovoChecks.exe"
     Copy-Item -LiteralPath "$env:CARGO_TARGET_DIR\release\covo-desktop.exe" -Destination $dest
     foreach($file in 'README.md','verify-platform.ps1','resident.ps1','banner.ps1','notice-history.ps1','platform.ps1'){Copy-Item -LiteralPath "$PSScriptRoot\$file" -Destination $dest}
+    if((Get-Content "$lab/0.1.1.release")[1] -ne $format){throw 'Lab channel mismatch'}
     foreach($file in 'CovoSetup.exe','0.1.1.release','0.1.2.release','0.1.1.gz','0.1.2.gz','manager-test.exe'){Copy-Item -LiteralPath "$lab\$file" -Destination $dest}
     $items=Get-ChildItem -LiteralPath $dest -File
     $items|ForEach-Object{(Get-FileHash -LiteralPath $_.FullName).Hash+' '+$_.Name}|Set-Content -LiteralPath "$dest\files.sha256" -Encoding ASCII

@@ -79,7 +79,7 @@ try{
     await blue.click();
     const download=page.waitForEvent('download');
     await page.getByText('ベータ版を入手').click();
-    assert.equal((await download).suggestedFilename(),'CovoSetup-beta-0.1.5.exe');
+    assert.equal((await download).suggestedFilename(),'CovoBetaSetup-0.1.5.exe');
     assert.deepEqual(actions,['status','approve','download']);
     await page.evaluate(()=>window.render(''));
     await blue.waitFor({state:'detached'});

@@ -48,7 +48,7 @@ fn desktop_window(window: WebviewWindow, action: String) -> Result<bool, String>
         }
         "remove-confirmed" if removing() => {
             let _ = windows::UI::Notifications::ToastNotificationManager::History()
-                .and_then(|history| history.ClearWithId(&"dev.covo.windows".into()));
+                .and_then(|history| history.ClearWithId(&APP_ID.into()));
             window.app_handle().exit(47);
             return Ok(true);
         }
@@ -72,7 +72,11 @@ fn desktop_window(window: WebviewWindow, action: String) -> Result<bool, String>
                     None,
                     w!("open"),
                     if action == "pair-browser" {
-                        w!("https://covo-talk.web.app/?pairWindows=1#talk")
+                        if BETA {
+                            w!("https://covo-talk.web.app/?pairWindows=1&pairChannel=beta#talk")
+                        } else {
+                            w!("https://covo-talk.web.app/?pairWindows=1&pairChannel=stable#talk")
+                        }
                     } else if cfg!(feature = "beta") {
                         w!("https://covo-talk.web.app/?windowsBeta=1#talk")
                     } else {
@@ -102,7 +106,19 @@ fn desktop_window(window: WebviewWindow, action: String) -> Result<bool, String>
     };
     outcome.map(|_| true).map_err(|e| e.to_string())
 }
+const BETA: bool = cfg!(feature = "beta");
+const PRODUCT: &str = if BETA { "Covo Beta" } else { "Covo" };
+const APP_ID: &str = if BETA {
+    "dev.covo.windows"
+} else {
+    "dev.covo.windows.stable"
+};
+const SCHEME: &str = if BETA { "covo" } else { "covo-stable" };
+
 fn main() {
+    let mut context = tauri::generate_context!();
+    context.config_mut().identifier = APP_ID.into();
+    context.config_mut().product_name = Some(PRODUCT.into());
     if std::env::args().nth(1).as_deref() == Some("--check-google-client") {
         std::process::exit(if google::client_id().is_some() { 0 } else { 3 });
     }
@@ -174,7 +190,7 @@ fn main() {
                 && !(tray && std::env::args().nth(1).as_deref() == Some("--tray"));
             let mut view =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                    .title("Covo")
+                    .title(PRODUCT)
                     .decorations(false)
                     .inner_size(1200., 800.)
                     .min_inner_size(800., 480.)
@@ -245,7 +261,7 @@ fn main() {
             }
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("Covo startup")
         .run(move |_, event| {
             if !check && !verify_tray && !removing() && matches!(event, tauri::RunEvent::Ready) {

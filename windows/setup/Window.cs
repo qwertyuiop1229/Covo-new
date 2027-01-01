@@ -66,8 +66,9 @@ namespace Covo {
                 image.Save(file,System.Drawing.Imaging.ImageFormat.Png);
                 if(image.GetPixel(12,12).R>120)throw new Exception("Dropdown background");
             }
-            ((ToolStripMenuItem)menu.Items[1]).PerformClick();
-            if(selected!=1||!((ToolStripMenuItem)menu.Items[1]).Checked)throw new Exception("Dropdown selection");
+            int index=menu.Items[1].Available?1:2;
+            ((ToolStripMenuItem)menu.Items[index]).PerformClick();
+            if(selected!=index||!((ToolStripMenuItem)menu.Items[index]).Checked)throw new Exception("Dropdown selection");
         }
 #endif
         readonly Button startup=new Button();
@@ -132,7 +133,7 @@ namespace Covo {
         static Color Panel=Color.FromArgb(27,30,35);
         static Color Accent=Color.FromArgb(48,74,104);
         public Window() {
-            Text="Covo"; Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            Text=Program.Product; Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             BackColor=Panel; ForeColor=Ink; Font=normal;
             DoubleBuffered=true; FormBorderStyle=FormBorderStyle.FixedSingle;
             MaximizeBox=false; StartPosition=FormStartPosition.CenterScreen;
@@ -207,6 +208,7 @@ namespace Covo {
 #endif
             for(int i=0;i<choices.Length;i++)menu.Items[i].Text=choices[i];
         }
+        public void ApprovalHint(string message){detail.Text=message;}
         public void ApprovalCode(string code){
             amount.Font=heading;
             amount.BackColor=Color.FromArgb(42,48,68);
@@ -222,7 +224,7 @@ namespace Covo {
             amount.Font=normal;amount.BackColor=BackColor;amount.ForeColor=Ink;
             amount.SetBounds(WidthAt(30),WidthAt(276),WidthAt(460),WidthAt(36));
             frames.Stop();time.Reset();toggle.Visible=false;amount.Visible=false;
-            purge.Visible=false;working=false;title.Text=caption;detail.Text=message;amount.Text="";
+            purge.Visible=false;working=false;title.Text=caption.Replace("Covo ",Program.Product+" ");detail.Text=message;amount.Text="";
             startup.Visible=choice>=0;SelectMode(choice);detail.Visible=true;
             primary.Visible=button!=null;primary.Text=button;action=callback;
             cancel.Visible=back!=null;cancel.Text=back;

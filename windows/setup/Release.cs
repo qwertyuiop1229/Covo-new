@@ -58,7 +58,7 @@ internal static class Release {
                     using(var file=File.OpenWrite(fixture)){file.Position=file.Length;file.WriteByte(2);}
                     manager=fixture;
                 }
-                string data=String.Join("\n",new[]{"covo.windows.x64.v1",target,floor,
+                string data=String.Join("\n",new[]{args[6],target,floor,
                     new FileInfo(packed).Length.ToString(),Hash(packed),Hash(source), "1",Hash(manager)});
                 byte[] message=Encoding.ASCII.GetBytes(data);
                 var signer=lab&&target=="0.1.2"?backup:rsa;

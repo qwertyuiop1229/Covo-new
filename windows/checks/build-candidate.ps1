@@ -30,14 +30,14 @@ try{
         $env:COVO_GOOGLE_DESKTOP_ID=$oldId
         $env:COVO_GOOGLE_DESKTOP_SECRET=$oldSecret
     }
-    & ./windows/setup/build.ps1 -Lab -FilesOnly:$FilesOnly
+    & ./windows/setup/build.ps1 -Lab -Beta:$Beta -FilesOnly:$FilesOnly
     & ./windows/setup/build.ps1 -Beta:$Beta
     $dest=Join-Path $tools ('windows54-candidate-'+[Guid]::NewGuid().ToString('N'))
     [IO.Directory]::CreateDirectory($dest)|Out-Null
     foreach($file in 'CovoSetup.exe','Covo.exe','app.gz','windows.release'){
         Copy-Item -LiteralPath "$tools/windows54-setup/package/$file" -Destination $dest
     }
-    & ./windows/checks/package.ps1 -Candidate $dest -RequireGoogle
+    & ./windows/checks/package.ps1 -Candidate $dest -RequireGoogle -Beta:$Beta
     if($FilesOnly){Write-Warning "Private test candidate only. Resident notification activation has not been checked."}
     Write-Output $dest
 }finally{

@@ -2,6 +2,20 @@
 
 Web の受信ボックス左に、ベータ版、一般版の順に入手ボタンを表示する。未ログインでは両方を非表示にする。
 
+## インストール先と本人確認
+
+0.1.11 以降、既存端末の登録と WebView2 のログイン状態を維持するため、旧ベータ版の保存先を Covo Beta が引き継ぐ。一般版は別のアプリとしてインストールする。
+
+| 項目 | Covo Beta | Covo |
+| --- | --- | --- |
+| LocalAppData 内 | Programs/Covo | Programs/Covo Stable |
+| アプリ ID・個人データ | dev.covo.windows | dev.covo.windows.stable |
+| 自動起動・削除の登録 | CovoDesktop | CovoStable |
+| 通知・連携リンク | covo | covo-stable |
+| 署名対象の配布形式 | covo.windows.x64.beta.v1 | covo.windows.x64.stable.v1 |
+
+セットアップの許可待ちは status で照会する。この時点で許可は消費しない。インストール時には confirm で同じ申請の許可を一度だけ消費する。どちらも配布中のセットアップ全体の SHA-256 を照合する。照合は正規クライアントでの整合性チェックであり、OS の発行元証明や改変された別プログラムの実行防止を保証しない。
+
 ## 管理者ベータ版
 
 1. Windows のバージョンを上げ、windows/checks/build-candidate.ps1 に -Beta と -ClientFile を指定する。署名鍵、OAuth 設定、出力先はリポジトリの外に置く。

@@ -64,6 +64,8 @@ export function PairPrompt({uid}:Props){
 }
 
 export function BrowserLink({uid}:Props){
+ const stable=sessionStorage.getItem('covo.pair.channel')==='stable'||(!!publishedWindowsVersion&&sessionStorage.getItem('covo.pair.channel')!=='beta');
+ const prefix=stable?'covo-stable://pair/':'covo://pair/';
  const [paired,setPaired]=useState(()=>pairedEndpoints.get(uid)===true);
  const [token,setToken]=useState('');
  const [note,setNote]=useState('');
@@ -87,7 +89,7 @@ export function BrowserLink({uid}:Props){
    setToken(result.token||'');
    if(op==='desktopOffer'&&/^[a-f0-9-]{36}$/.test(result.token??'')){
     const link=document.createElement('a');
-    link.href='covo://pair/'+result.token;
+    link.href=prefix+result.token;
     document.body.append(link);
     try{link.click()}finally{link.remove()}
    }
@@ -99,7 +101,8 @@ export function BrowserLink({uid}:Props){
   <strong>{paired?'Windows 版と連携中':'Windows 版と通知をまとめる'}</strong>
   <p className="text-xs text-[var(--dc-text-secondary)]">この PC の Windows 版で受け取れなかったときは、このブラウザーに通知します。</p>
   {token&&!paired?<><p>確認番号 <strong>{code(token)}</strong>（2 分間有効）</p>
-   <a className="covo-primary text-center" href={'covo://pair/'+token}>Windows 版を開く</a>
+   <a className="covo-primary text-center" href={prefix+token}>{stable?'Covo':'Covo Beta'} を開く</a>
+   {publishedWindowsVersion&&<a className="covo-secondary text-center" href={(stable?'covo://pair/':'covo-stable://pair/')+token}>{stable?'Covo Beta':'Covo'} で開く</a>}
    <button className="covo-secondary" type="button" disabled={busy} onClick={()=>void change('desktopStatus')}>連携を確認</button></>:
    <button className="covo-secondary" type="button" disabled={busy} onClick={()=>void change(paired?'desktopDetach':'desktopOffer')}>{paired?'このブラウザーの連携を解除':'連携用の番号を発行'}</button>}
   {note&&<p role="status">{note}</p>}

@@ -54,11 +54,12 @@ function DownloadButton({uid,onOpen,version,beta=false}:Props&{version:string,be
       return;
     }
     if(!code||!/^[a-f0-9]{64}$/.test(code))return;
+    if(url.searchParams.has('setupBeta')&&url.searchParams.get('setupBeta')!==version)return;
     url.searchParams.delete('approveBeta');
     history.replaceState(history.state,'',url);
     setChallenge(code);
     dialog.current?.showModal();
-  },[beta]);
+  },[beta,version]);
   async function run(){
     if(busy)return;
     setBusy(true);
@@ -74,7 +75,7 @@ function DownloadButton({uid,onOpen,version,beta=false}:Props&{version:string,be
         if(blob.type!=='application/octet-stream'||auth.currentUser?.uid!==uid||!dialog.current)return;
         const link=document.createElement('a');
         link.href=URL.createObjectURL(blob);
-        link.download='CovoSetup-beta-'+version+'.exe';
+        link.download='CovoBetaSetup-'+version+'.exe';
         link.click();
         setTimeout(()=>URL.revokeObjectURL(link.href),60000);
       }
@@ -100,10 +101,10 @@ function DownloadButton({uid,onOpen,version,beta=false}:Props&{version:string,be
           <button type="button" aria-label="紹介画面を閉じる" onClick={()=>dialog.current?.close()}><X size={20}/></button>
         </div>
         <div className="covo-win-info">
-          <h2>Covo for Windows{beta?' ベータ版':''}</h2>
+          <h2>{beta?'Covo Beta':'Covo for Windows'}</h2>
           <small>Windows 11 x64　v{version}</small>
           <small>Windows 10 22H2 x64 は動作未検証です。</small>
-          {beta?<>{challenge?<p>今ご自身で開始したインストールですか？ 画面の確認番号が {challenge.slice(0,8).toUpperCase()} と一致する場合のみ許可してください。</p>:<p>運営管理者専用です。旧版はトレイから終了し、セットアップ中にこのブラウザーで確認番号を照合してください。</p>}
+          {beta?<>{challenge?<p>今ご自身で開始したインストールですか？ 画面の確認番号が {challenge.slice(0,8).toUpperCase()} と一致する場合のみ許可してください。</p>:<p>Covo運営専用です。一般版と別にインストールできます。セットアップで表示されるコードをこのブラウザーで確認してください。</p>}
           <button className="covo-beta-action" type="button" disabled={busy} onClick={run}>
             {busy?'処理中…':challenge?'番号が一致したのでインストールを許可':'ベータ版を入手'}
           </button>

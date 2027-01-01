@@ -26,7 +26,7 @@ namespace Covo {
             public Package(byte[] raw){
                 if(raw.Length>4096)throw new InvalidDataException();
                 string[] parts=Encoding.ASCII.GetString(raw).Split('\n');
-                if(parts.Length!=9||parts[1]!="covo.windows.x64.v1"||parts[7]!="1")throw new InvalidDataException();
+                if(parts.Length!=9||parts[7]!="1")throw new InvalidDataException();
                 var data=Encoding.ASCII.GetBytes(String.Join("\n",parts,1,8));
                 bool valid=false;
                 foreach(var anchor in Encoding.ASCII.GetString(Resource("trust")).Trim().Split('\n')){
@@ -37,6 +37,11 @@ namespace Covo {
                 }
                 if(!valid)throw new InvalidDataException();
                 Number=new Version(parts[2]);Floor=new Version(parts[3]);Size=int.Parse(parts[4]);
+#if BETA
+                if(parts[1]!="covo.windows.x64.beta.v1"&&!(parts[1]=="covo.windows.x64.v1"&&Number<=new Version("0.1.10")))throw new InvalidDataException();
+#else
+                if(parts[1]!="covo.windows.x64.stable.v1")throw new InvalidDataException();
+#endif
                 Packed=parts[5];Hash=parts[6];Shell=parts[8];Data=raw;
                 if(Number<Floor||Size<1||Size>64000000)throw new InvalidDataException();
                 Payload(Hash);

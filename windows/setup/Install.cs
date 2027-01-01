@@ -18,18 +18,25 @@ namespace Covo {
         static readonly string Scope=@"Software\CovoTest\"+Lab+@"\";
         static readonly string Menu=Path.Combine(Root,"Menu");
 #else
-        static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","Covo");
+        static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs",Folder);
         const string Scope="";
-        static readonly string Menu=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),"Covo");
+        static readonly string Menu=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),MenuFolder);
 #endif
-        const string Identity="dev.covo.windows",Name="CovoDesktop";
+#if BETA
+        // The previously distributed builds were beta. Preserve their login store and ownership marker.
+        internal const string Product="Covo Beta";
+        const string Identity="dev.covo.windows",Name="CovoDesktop",Scheme="covo",Folder="Covo",MenuFolder="Covo Beta";
+#else
+        internal const string Product="Covo";
+        const string Identity="dev.covo.windows.stable",Name="CovoStable",Scheme="covo-stable",Folder="Covo Stable",MenuFolder="Covo Stable";
+#endif
         const string Run=@"Software\Microsoft\Windows\CurrentVersion\Run";
-        const string Protocol=@"Software\Classes\covo";
+        const string Protocol=@"Software\Classes\"+Scheme;
         const string AppId=@"Software\Classes\AppUserModelId\"+Identity;
         const string Remove=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\"+Name;
         static readonly string Launcher=Path.Combine(Root,"Covo.exe");
         static readonly string Pointer=Path.Combine(Root,"active");
-        static readonly string[] Shortcuts={"Covo","Covo の更新と修復","Covo のアンインストール"};
+        static readonly string[] Shortcuts={Product,Product+" の更新と修復",Product+" のアンインストール"};
         static readonly string[] Options={"","--repair","--uninstall"};
         static string Quote(string path){return "\""+path+"\"";}
         static string Read(string key,string name){
@@ -83,17 +90,36 @@ namespace Covo {
             }finally{Marshal.FinalReleaseComObject(link);Marshal.FinalReleaseComObject(shell);}
         }
         static void Register(int startup,string version){
+#if BETA && !LAB
+            bool upgrading=Read(Remove,"CovoOwner")==Launcher;
+#endif
             Write(Remove,"CovoOwner",Launcher);
             EnsureFolder(Menu);
             for(int i=0;i<Shortcuts.Length;i++)Shortcut(i);
+#if BETA && !LAB
+            if(upgrading){
+                var oldMenu=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),"Covo");
+                if(FolderExists(oldMenu)){
+                    foreach(var shortcut in Shortcuts){
+                        var path=Path.Combine(oldMenu,shortcut.Replace("Covo Beta","Covo")+".lnk");
+                        if(!File.Exists(path))continue;
+                        dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+                        dynamic link=shell.CreateShortcut(path);
+                        try{if(String.Equals(link.TargetPath,Launcher,StringComparison.OrdinalIgnoreCase))File.Delete(path);}
+                        finally{Marshal.FinalReleaseComObject(link);Marshal.FinalReleaseComObject(shell);}
+                    }
+                    EmptyFolder(oldMenu);
+                }
+            }
+#endif
             Write(Protocol, "CovoOwner",Launcher);
-            Write(Protocol,"","URL:Covo");Write(Protocol,"URL Protocol","");
+            Write(Protocol,"","URL:"+Product);Write(Protocol,"URL Protocol","");
             Write(Protocol+@"\DefaultIcon","",Quote(Launcher)+",0");
             Write(Protocol+@"\shell\open\command","",Quote(Launcher)+" --link \"%1\"");
             Write(AppId,"CovoOwner",Launcher);
-            Write(AppId,"DisplayName","Covo");Write(AppId,"IconUri",Path.Combine(Root,"Covo.png"));
+            Write(AppId,"DisplayName",Product);Write(AppId,"IconUri",Path.Combine(Root,"Covo.png"));
             Write(AppId,"IconBackgroundColor","0");
-            Write(Remove,"DisplayName","Covo");
+            Write(Remove,"DisplayName",Product);
             Write(Remove,"Publisher","Covo");Write(Remove,"InstallLocation",Root);
             Write(Remove,"DisplayVersion",version);Write(Remove,"DisplayIcon",Launcher);
             Write(Remove,"UninstallString",Quote(Launcher)+" --uninstall");

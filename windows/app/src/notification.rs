@@ -237,22 +237,29 @@ fn protocol_xml(xml: &str, tag: &str) -> String {
     }
     xml.replacen(
         "<toast",
-        &format!(r#"<toast activationType="protocol" launch="covo://notice/{tag}""#),
+        &format!(
+            r#"<toast activationType="protocol" launch="{}://notice/{tag}""#,
+            crate::SCHEME
+        ),
         1,
     )
 }
 #[test]
 fn protocol_uses_only_opaque_tags() {
     let source = "<toast></toast>";
-    assert!(protocol_xml(source, "1234567890abcdef").contains("covo://notice/1234567890abcdef"));
+    assert!(protocol_xml(source, "1234567890abcdef")
+        .contains(&format!("{}://notice/1234567890abcdef", crate::SCHEME)));
     assert_eq!(protocol_xml(source, "bad"), source);
     let long = protocol_xml(r#"<toast duration="long"></toast>"#, "CovoTest12345678");
     assert_eq!(
         long,
-        r#"<toast activationType="protocol" launch="covo://notice/CovoTest12345678" duration="long"></toast>"#
+        format!(
+            r#"<toast activationType="protocol" launch="{}://notice/CovoTest12345678" duration="long"></toast>"#,
+            crate::SCHEME
+        )
     );
 }
-const APP_ID: &str = "dev.covo.windows";
+use crate::APP_ID;
 fn submit(
     app: &str,
     tag: &str,
@@ -329,7 +336,10 @@ mod tests {
             r#"<toast duration="long"><visual><binding template="ToastGeneric"><text>Covo 通知テスト</text><text>起動確認用のテスト通知です。</text></binding></visual><audio silent="true"/></toast>"#,
             tag,
         );
-        assert!(xml.contains(r#"launch="covo://notice/CovoTest12345678""#));
+        assert!(xml.contains(&format!(
+            r#"launch="{}://notice/CovoTest12345678""#,
+            crate::SCHEME
+        )));
         let silent = std::env::var_os("COVO_TEST_URI_ONLY").is_some();
         assert_eq!(submit(&app, tag, &xml, silent, None)?, "submitted");
         let mut seen = false;
@@ -404,7 +414,7 @@ mod tests {
 
             assert!(tags(app)?.contains(&tag));
             let value = content.expect("notification missing in Windows history");
-            assert!(value.contains(&format!("covo://notice/{tag}")));
+            assert!(value.contains(&format!("{}://notice/{tag}", crate::SCHEME)));
             assert_eq!(value.contains("Alice"), i <= 1);
             assert_eq!(value.contains("Club"), i <= 1);
             assert_eq!(value.contains("private"), i == 0);

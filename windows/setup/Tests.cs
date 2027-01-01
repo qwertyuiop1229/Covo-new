@@ -37,7 +37,7 @@ namespace Covo {
                 try{
                     System.Threading.Thread.Sleep(4000);
                     Check(!first.HasExited&&Running(),"installed resident");
-                    RunInstalled("--link \"covo://notice/CovoTest12345678\"");
+                    RunInstalled("--link \""+Scheme+"://notice/CovoTest12345678\"");
                     Check(!first.HasExited&&Active()==path&&File.Exists(Pending)==pending,"resident version retained");
                     using(var probe=Process.Start(info))Check(probe.WaitForExit(8000)&&probe.ExitCode==0,"resident probe");
                     Check(first.WaitForExit(12000)&&first.ExitCode==10,"installed notification dispatch");
@@ -152,8 +152,8 @@ namespace Covo {
         static int Test(){
             Check(Supported()&&RuntimePresent(),"Windows/WebView2");
             Check(!Directory.Exists(Root),"Test isolation");
-            Check(Arguments(new[]{"--link","covo://notice/abcdefghijklmnop"})=="covo://notice/abcdefghijklmnop","notice link");
-            foreach(string bad in new[]{"--tray","covo://notice/abc","covo://pair/not-a-token","covo://notice/abcdefghijklmnop?x=1"}){
+            Check(Arguments(new[]{"--link",Scheme+"://notice/abcdefghijklmnop"})==Scheme+"://notice/abcdefghijklmnop","notice link");
+            foreach(string bad in new[]{"--tray",Scheme+"://notice/abc",Scheme+"://pair/not-a-token",Scheme+"://notice/abcdefghijklmnop?x=1"}){
                 try{Arguments(new[]{"--link",bad});throw new Exception("invalid link");}catch(ArgumentException){}
             }
             using(ui=new Window()){
@@ -222,7 +222,9 @@ namespace Covo {
                     Check(Choice()==mode&&Active()==active,"startup");
                     Check(Directory.GetFiles(Menu,"*.lnk").Length==3,"shortcut count");
                     Check(Read(Protocol+@"\shell\open\command","")==Quote(Launcher)+" --link \"%1\"","protocol");
-                    Check(Read(AppId,"DisplayName")=="Covo","AUMID");
+                    Check(Read(AppId,"DisplayName")==Product&&Read(Remove,"DisplayName")==Product,"AUMID");
+                    Check(File.Exists(Path.Combine(Menu,Product+".lnk")),"channel shortcut");
+                    Check(Read(Protocol,"")=="URL:"+Product,"channel protocol");
                 }
                 File.WriteAllText(active,"damaged");
                 try{Active();throw new Exception("damage not detected");}catch(InvalidDataException){}

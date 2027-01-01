@@ -798,7 +798,7 @@ async function refresh(){
    button('アカウントを選び直す',async()=>{await signOut(auth);login()},true);
    button('キャンセル',done);return;
   }
-  screen('インストールの確認','Covo for Windows  '+version+'  ベータ版','approval');
+  screen('インストールの確認','Covo Beta  '+version,'approval');
   const output=add('output',challenge.slice(0,8).toUpperCase().replace(/^(.{4})/,'$1  '));
   output.setAttribute('aria-label','インストーラーの確認コード');
   add('p','この PC で開始したセットアップとコードが一致する場合だけ、許可してください。');
@@ -813,7 +813,7 @@ async function refresh(){
    if(res?.status!==204){alert.textContent=res?.status===403?'管理者権限とベータ版のバージョンを確認してください。':'接続できませんでした。もう一度お試しください。';return}
    route.searchParams.delete('approveBeta');route.searchParams.delete('setupBeta');
    history.replaceState(history.state,'',route);
-   screen('確認できました','数秒後にセットアップが前面に戻ります。「インストール」を押してください。このタブは閉じても大丈夫です。');
+   screen('確認できました','Covo Beta のセットアップに戻り、2分以内に「インストール」を押してください。前面に出ない場合はタスクバーから開けます。');
    button('Covo を開く',refresh,true);
   },true);
   button('キャンセル',done);

@@ -1,4 +1,4 @@
-param([switch]$Reserve,[string]$Candidate,[switch]$Public,[switch]$RequireGoogle)
+param([switch]$Beta,[switch]$Reserve,[string]$Candidate,[switch]$Public,[switch]$RequireGoogle)
 $ErrorActionPreference='Stop'
 $dir=Join-Path $env:LOCALAPPDATA 'Covo-dev-tools/windows54-setup/package'
 $installer=Join-Path $dir 'CovoSetup.exe'
@@ -28,7 +28,9 @@ try{
 }finally{$rsa.Dispose();$key.Dispose()}
 if($lines[5] -ne (Get-CovoDigest (Read-CovoResource 'app')) -or $lines[8] -ne (Get-CovoDigest (Read-CovoResource 'launcher'))){throw 'signed hashes'}
 if($lines[6] -ne (Get-FileHash (Join-Path $env:LOCALAPPDATA 'Covo-dev-tools/windows54-target/release/covo-desktop.exe')).Hash){throw 'app mismatch'}
-if($lines.Count -ne 9 -or $lines[1] -cne 'covo.windows.x64.v1' -or $lines[7] -ne '1' -or
+if($Public -and $Beta){throw 'Private beta cannot use the public release channel'}
+$format=if($Beta){'covo.windows.x64.beta.v1'}else{'covo.windows.x64.stable.v1'}
+if($lines.Count -ne 9 -or $lines[1] -cne $format -or $lines[7] -ne '1' -or
    [version]$lines[3] -gt [version]$version -or $raw.Length -gt 4096){throw 'manifest format'}
 $packed=Read-CovoResource 'app'
 if($packed.Length -ne [int]$lines[4] -or $packed.Length -gt 64000000 -or

@@ -44,7 +44,8 @@ if($Lab){
 if($Beta){$common+='/define:BETA'}
 & $compiler @common "/out:$dir\Covo.exe" @files
 if($LASTEXITCODE){throw 'Launcher compilation failed'}
-& "$dir\Release.exe" $action $dir $version $anchors $native '0.1.0'
+$format=if($Beta){'covo.windows.x64.beta.v1'}else{'covo.windows.x64.stable.v1'}
+& "$dir\Release.exe" $action $dir $version $anchors $native '0.1.0' $format
 if($LASTEXITCODE){throw 'Signature failed'}
 & $compiler @common '/define:SETUP' "/resource:$dir\windows.release,release" "/resource:$payload,app" "/resource:$dir\Covo.exe,launcher" "/out:$dir\CovoSetup.exe" @files
 if($LASTEXITCODE){throw 'Installer compilation failed'}

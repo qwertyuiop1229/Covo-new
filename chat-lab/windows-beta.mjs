@@ -1,5 +1,5 @@
-export const version='0.1.10';
-const digest='8d58c14065181a2a2ab077878e4ebd51acd7c9741de34ead63c82f20a25f2084';
+export const version='0.1.11';
+const digest='b9ef769dbc641dc35c1d884b4df25f7f736309bff780cc1f52828a1f24bc9f19';
 const internal='https://signals.internal/beta/';
 const valid=value=>typeof value==='string'&&/^[0-9a-f]{64}$/.test(value);
 const hex=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),n=>n.toString(16).padStart(2,'0')).join('');
@@ -8,27 +8,33 @@ export function betaAdmin(fields){
 }
 export async function authorization(storage,req){
  const approve=req.url===internal+'approve';
- if(!approve&&req.url!==internal+'redeem')return new Response(null,{status:403});
+ const checking=req.url===internal+'status';
+ if(!approve&&!checking&&req.url!==internal+'redeem')return new Response(null,{status:403});
  const id=await req.text();
  if(!valid(id))return new Response(null,{status:403});
  const key='windows-beta';
- const ok=await storage.transaction(async tx=>{
+ const status=await storage.transaction(async tx=>{
   if(approve){
    await tx.put(key,{version,id,until:Date.now()+120000});
-   return true;
+   return 204;
   }
   const record=await tx.get(key);
-  if(record?.version!==version||record.id!==id||Date.now()>=record.until)return false;
-  await tx.delete(key);
-  return true;
+  if(record?.version!==version||record.id!==id)return checking?202:403;
+  if(Date.now()>=record.until)return 410;
+  if(!checking)await tx.delete(key);
+  return 204;
  });
- return new Response(null,{status:ok?204:403});
+ return new Response(null,{status,headers:{'Cache-Control':'no-store'}});
 }
 export async function confirmBeta(req,signals){
- if(req.method!=='POST'||req.headers.has('Origin')||req.headers.get('Content-Length')!=='32')return new Response(null,{status:403});
- const nonce=await req.arrayBuffer();
- if(nonce.byteLength!==32)return new Response(null,{status:403});
- return signals.fetch(internal+'redeem',{method:'POST',body:await hex(nonce)});
+ const path=new URL(req.url).pathname;
+ const checking=path==='/windows/beta/status';
+ if((!checking&&path!=='/windows/beta/confirm')||req.method!=='POST'||req.headers.has('Origin')||req.headers.get('Content-Length')!=='64')return new Response(null,{status:403});
+ const data=new Uint8Array(await req.arrayBuffer());
+ if(data.length!==64)return new Response(null,{status:403});
+ // Check the complete installer before reading or consuming an approval.
+ if(Array.from(data.subarray(32),n=>n.toString(16).padStart(2,'0')).join('')!==digest)return new Response(null,{status:409});
+ return signals.fetch(internal+(checking?'status':'redeem'),{method:'POST',body:await hex(data.subarray(0,32))});
 }
 export async function installer(store){
  const raw=await store.get('windows-beta:'+version,'arrayBuffer');
@@ -51,7 +57,7 @@ export async function betaAction(p,signals,store,headers){
    return new Response(null,{headers,status:r.status});
   }
   if(p.action==='download')return new Response(await installer(store),{headers:{...headers,
-    'Content-Type':'application/octet-stream','Content-Disposition':'attachment; filename="CovoSetup-beta-'+version+'.exe"'}});
+    'Content-Type':'application/octet-stream','Content-Disposition':'attachment; filename="CovoBetaSetup-'+version+'.exe"'}});
  }
  throw Error('access');
 }

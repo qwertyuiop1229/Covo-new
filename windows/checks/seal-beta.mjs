@@ -5,7 +5,7 @@ import {execFileSync} from 'node:child_process';
 const dir=resolve(process.argv[2]);
 if(!relative(process.cwd(),dir).startsWith('..\\'))throw Error('Use a private folder outside the repository');
 delete process.env.PSModulePath;
-execFileSync('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File','windows/checks/package.ps1','-Candidate',dir,'-RequireGoogle'],{stdio:'inherit'});
+execFileSync('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File','windows/checks/package.ps1','-Candidate',dir,'-RequireGoogle','-Beta'],{stdio:'inherit'});
 const file=await readFile(join(dir,'CovoSetup.exe'));
 if(!file.includes(Buffer.from('BeginApproval\0')))throw Error('Beta installer required');
 const key=randomBytes(32),iv=randomBytes(12);

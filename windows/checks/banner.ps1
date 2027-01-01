@@ -4,10 +4,11 @@ $ErrorActionPreference='Stop'
 $exe=(Resolve-Path -LiteralPath "$PSScriptRoot\covo-desktop.exe").Path
 $runner=(Resolve-Path -LiteralPath "$PSScriptRoot\CovoChecks.exe").Path
 if(Get-Process -Name 'covo-desktop','CovoDesktop' -ErrorAction SilentlyContinue){throw 'Another instance is running'}
-$scheme='HKCU:\Software\Classes\covo'
+$protocol=if((Get-Content -LiteralPath "$PSScriptRoot/0.1.1.release")[1] -eq 'covo.windows.x64.stable.v1'){'covo-stable'}else{'covo'}
+$scheme="HKCU:\Software\Classes\$protocol"
 $toast='HKCU:\Software\Classes\AppUserModelId\dev.covo.test.banner.'+$PID
-if((Test-Path Registry::HKEY_CLASSES_ROOT\covo) -or (Test-Path $scheme) -or (Test-Path $toast) -or
-   (Test-Path 'HKCU:\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\covo\UserChoice')){throw 'Existing registration, skipping'}
+if((Test-Path "Registry::HKEY_CLASSES_ROOT\$protocol") -or (Test-Path $scheme) -or (Test-Path $toast) -or
+   (Test-Path "HKCU:\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\$protocol\UserChoice")){throw 'Existing registration, skipping'}
 $command='"'+$exe+'" "%1"'
 $env:COVO_TEST_PID=[string]$PID
 $env:COVO_TEST_SOAK='1'
@@ -30,7 +31,7 @@ try{
             & $runner banner_activation --ignored --nocapture | Out-Host
             if ($LASTEXITCODE -ne 0){throw 'Windows notification test failed'}
             if($ProtocolOnly){
-                Start-Process -FilePath 'covo://notice/CovoTest12345678' -WindowStyle Hidden
+                Start-Process -FilePath "${protocol}://notice/CovoTest12345678" -WindowStyle Hidden
             }
             Start-Sleep -Seconds 2
             $second=Start-Process -FilePath $exe -ArgumentList '--verify-resident' -WindowStyle Hidden -PassThru

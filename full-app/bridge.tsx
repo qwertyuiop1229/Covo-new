@@ -246,6 +246,9 @@ export function useCovoSession(){
  useLayoutEffect(()=>{
   const url=new URL(location.href);
   if(url.searchParams.get('pairWindows')==='1'&&!('__COVO_DESKTOP__' in window)){
+   const channel=url.searchParams.get('pairChannel');
+   if(channel==='stable'||channel==='beta')sessionStorage.setItem('covo.pair.channel',channel);
+   url.searchParams.delete('pairChannel');
    url.searchParams.delete('pairWindows');
    history.replaceState(history.state,'',url);
    raw({type:'SET_MODAL',modal:{type:'settings',tab:'notifications'}});

@@ -10,7 +10,11 @@ use winreg::{
 };
 
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-const VALUE: &str = "CovoDesktop";
+const VALUE: &str = if crate::BETA {
+    "CovoDesktop"
+} else {
+    "CovoStable"
+};
 const OPTIONS: [(&str, &str); 3] = [
     ("off", "起動しない"),
     ("tray", "トレイに常駐"),
@@ -80,11 +84,17 @@ pub fn restore(app: &AppHandle) {
 }
 
 pub fn install(app: &tauri::App) -> tauri::Result<()> {
-    let show = MenuItem::with_id(app, "show", "Covo を開く", true, None::<&str>)?;
+    let show = MenuItem::with_id(
+        app,
+        "show",
+        format!("{} を開く", crate::PRODUCT),
+        true,
+        None::<&str>,
+    )?;
     let repair = MenuItem::with_id(
         app,
         "repair",
-        "Covo の更新と修復",
+        format!("{} の更新と修復", crate::PRODUCT),
         launcher().is_some(),
         None::<&str>,
     )?;
@@ -95,7 +105,13 @@ pub fn install(app: &tauri::App) -> tauri::Result<()> {
         true,
         None::<&str>,
     )?;
-    let quit = MenuItem::with_id(app, "quit", "Covo を終了", true, None::<&str>)?;
+    let quit = MenuItem::with_id(
+        app,
+        "quit",
+        format!("{} を終了", crate::PRODUCT),
+        true,
+        None::<&str>,
+    )?;
     let settings = Submenu::new(app, "サインイン時の起動", true)?;
     let current = startup();
     let mut items = Vec::new();
@@ -107,7 +123,7 @@ pub fn install(app: &tauri::App) -> tauri::Result<()> {
     let menu = Menu::with_items(app, &[&show, &settings, &repair, &reload, &quit])?;
     TrayIconBuilder::with_id("covo")
         .icon(app.default_window_icon().expect("Covo icon").clone())
-        .tooltip("Covo")
+        .tooltip(crate::PRODUCT)
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id.as_ref() {

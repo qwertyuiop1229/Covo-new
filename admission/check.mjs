@@ -694,7 +694,7 @@ walkthrough: try{
    return route.fulfill({status:204,headers:{'Access-Control-Allow-Origin':origin}});
   });
   const approval=new URL('/#talk',reviewer.url());
-  approval.searchParams.set('setupBeta','0.1.10');
+  approval.searchParams.set('setupBeta','0.1.11');
   approval.searchParams.set('approveBeta','0123abcd'.repeat(8));
   await setup.goto(approval.href);
   await setup.getByRole('button',{name:'インストールを許可'}).waitFor();
@@ -706,7 +706,7 @@ walkthrough: try{
    console.log('Approval result',approvals.length,await setup.locator('[role=alert]').textContent());throw err;
   });
   assert(!setup.url().includes('approveBeta'));
-  assert.deepEqual(approvals,[{op:'control',cmd:'windowsBeta',action:'approve',version:'0.1.10',challenge:'0123abcd'.repeat(8)}]);
+  assert.deepEqual(approvals,[{op:'control',cmd:'windowsBeta',action:'approve',version:'0.1.11',challenge:'0123abcd'.repeat(8)}]);
   await setup.close();
   console.log('Lightweight installer approval without chat passed');
   const mine=await reviewer.context().newPage();
