@@ -90,6 +90,16 @@ export function AppNotifications({state,dispatch,account,systemMessages,clearSys
    return [...rows,...current].filter(item=>++count[item.kind]<=recent);
   });
  },[uid]);
+ const inviteHistory=useRef<{uid:string;ids:Set<string>}|null>(null);
+ useEffect(()=>{
+  if(!state?.serverInvites||!dispatch)return;
+  const prior=inviteHistory.current;
+  inviteHistory.current={uid,ids:new Set(state.serverInvites.map(item=>item.ticket))};
+  if(prior?.uid!==uid||document.hidden)return;
+  const incoming=state.serverInvites.filter(item=>!prior.ids.has(item.ticket)&&!state.mutedServerIds?.includes(item.room));
+  if(incoming.length)add(incoming.map(item=>({kind:'message',text:item.title,detail:item.sender+'さんからサーバーへの招待が届きました',
+    open:()=>dispatch({type:'SET_MODAL',modal:{type:'create_server'}})})));
+ },[uid,state?.serverInvites,dispatch,add]);
  const handled=useRef<string|string[]|null>(null);
  useEffect(()=>{
   const messages=systemMessages??(state?.toastQueue?.length?state.toastQueue:state?.toastMessage?[state.toastMessage]:[]);

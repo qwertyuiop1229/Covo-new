@@ -695,7 +695,7 @@ walkthrough: try{
    return route.fulfill({status:204,headers:{'Access-Control-Allow-Origin':origin}});
   });
   const approval=new URL('/#talk',reviewer.url());
-  approval.searchParams.set('setupBeta','0.1.12');
+  approval.searchParams.set('setupBeta','0.1.13');
   approval.searchParams.set('approveBeta','0123abcd'.repeat(8));
   await setup.goto(approval.href);
   await setup.getByRole('button',{name:'インストールを許可'}).waitFor();
@@ -707,7 +707,7 @@ walkthrough: try{
    console.log('Approval result',approvals.length,await setup.locator('[role=alert]').textContent());throw err;
   });
   assert(!setup.url().includes('approveBeta'));
-  assert.deepEqual(approvals,[{op:'control',cmd:'windowsBeta',action:'approve',version:'0.1.12',challenge:'0123abcd'.repeat(8)}]);
+  assert.deepEqual(approvals,[{op:'control',cmd:'windowsBeta',action:'approve',version:'0.1.13',challenge:'0123abcd'.repeat(8)}]);
   await setup.close();
   console.log('Lightweight installer approval without chat passed');
   let mine=await reviewer.context().newPage();
@@ -752,6 +752,17 @@ walkthrough: try{
    const heading=mine.getByRole('heading',{name:'運営コンソール',exact:true});
    await heading.waitFor();
    await mine.getByRole('tab').first().click();
+   await heading.waitFor({state:'hidden'});
+   await management.click();
+   await heading.waitFor();
+   await mine.getByRole('button',{name:'運営コンソールを閉じる'}).click();
+   await heading.waitFor({state:'detached'});
+   await mine.getByRole('button',{name:'新しいタブ',exact:true}).click();
+   const picker=mine.getByLabel('移動先',{exact:true});
+   await picker.fill('運営コンソール');
+   await picker.press('Enter');
+   await heading.waitFor();
+   await mine.getByText('チャットに戻る',{exact:true}).first().click();
    await heading.waitFor({state:'hidden'});
    await management.click();
    await heading.waitFor();

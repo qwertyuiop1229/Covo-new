@@ -1,5 +1,5 @@
 export type UserStatus = 'online' | 'idle' | 'dnd' | 'offline';
-export type ThemeId = 'ash' | 'dark' | 'onyx' | 'light';
+export type ThemeId = 'ash' | 'dark' | 'onyx' | 'midnight' | 'light';
 export type UiDensity = 'compact' | 'default' | 'spacious';
 export type ChannelType = 'text' | 'voice' | 'announcement' | 'forum';
 export type FriendsTab = 'online' | 'all' | 'pending' | 'blocked' | 'add';

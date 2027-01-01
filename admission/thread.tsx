@@ -102,7 +102,7 @@ function createImagePreviewCache(){
    const now=Date.now();
    // The attachment service expires uploads after 3 days. Do not cache old posts
    // in the last hour, since an upload can begin before its post is published.
-   const expires=Math.min(now+imageCacheLifetime,row.posted?(row.posted+71*3600)*1000:Infinity);
+   const expires=now+imageCacheLifetime;
    if(expires<=now)return;
    const slot=key(row.id,small);
    remove(slot);
@@ -210,7 +210,7 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
  }
  useLayoutEffect(()=>{
   if(image&&!document.hidden){
-   if(failed.current==='automatic'&&(!row.posted||Date.now()<(row.posted+72*3600)*1000))failed.current=undefined;
+   if(failed.current==='automatic')failed.current=undefined;
    // Reuse the same source across tab switches so the browser can reuse decoded pixels.
    lock(false);
    const original=imageCache.get(row.id,false);
@@ -292,7 +292,7 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
     if(!address.current)void load(true);
    }}/>:null}</>:'プレビュー'}
   </button>
-  {broken&&<p role="status">{awaitingUpload?'添付の準備ができていません。':row.posted&&Date.now()>=(row.posted+72*3600)*1000?'保存期限が過ぎた可能性があります。':'開けませんでした。'}{!url&&<button type="button" disabled={busy} onClick={()=>{thumbnailRetryAt.current=0;void load(!!image)}}>再試行</button>}</p>}
+  {broken&&<p role="status">{awaitingUpload?'添付の準備ができていません。':'添付を取得できませんでした。'}{!url&&<button type="button" disabled={busy} onClick={()=>{thumbnailRetryAt.current=0;void load(!!image)}}>再試行</button>}</p>}
   </div>
   {!image&&<div className="flex items-center gap-2"><span className="truncate">{row.body}</span>{url&&<a href={url} download={row.body} aria-label="保存する"><Download size={16}/></a>}</div>}
   {url&&format?.kind==='text'&&(textPreview?

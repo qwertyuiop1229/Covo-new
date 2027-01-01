@@ -1584,6 +1584,7 @@ await isolated(async(store,mf,restart)=>{
   const stored=await run('SELECT part,expires FROM channel_parts WHERE room=? AND post=? ORDER BY part',room,post.id);
   assert.equal(stored[0].part,-1);
   assert.equal(stored[0].expires,stored[1].expires);
+  assert.equal(stored[1].expires,Number.MAX_SAFE_INTEGER);
   await run('UPDATE channel_parts SET expires=unixepoch()-1 WHERE room=? AND post=? AND part=-1',room,post.id);
   await assert.rejects(get(last,-1),/denied/);
   assert.equal((await get(last,1)).byteLength,parts[1].byteLength);

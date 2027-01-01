@@ -187,7 +187,7 @@ export async function channel(store,notify,s,p){
   WHERE room=?1 AND pinned=0 AND body<>'' AND posted<=unixepoch()-604800
   AND seq<(SELECT seq FROM channel_posts WHERE room=?1 AND body<>'' ORDER BY seq DESC LIMIT 1 OFFSET 99)
   AND NOT EXISTS(SELECT 1 FROM channel_posts c INDEXED BY channel_children WHERE c.room=?1 AND c.reply<>'' AND c.body<>'' AND c.reply=channel_posts.id)
-  RETURNING seq`,room).then(rows=>{if(rows.length)store.pruneMedia?.(room);return rows});
+  RETURNING id`,room).then(rows=>{if(rows.length)store.pruneMedia?.(room,rows.map(item=>item.id));return rows});
  const announce=async()=>{
   const peers=await run("SELECT uid FROM members WHERE room=? AND role NOT IN ('out','ban')",room);
   for(const x of peers)notify(x.uid,'edit/'+room,x.uid===uid?p.client:undefined);

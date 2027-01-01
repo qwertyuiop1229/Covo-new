@@ -105,7 +105,7 @@ export function guildUI({desktop,receiptPaused,secondary,profiles,local,leave,ui
   if(room){
    button(bar,'サーバー一覧',async()=>{clear();room=selected=null;await show(me)});
    if(modern)button(bar,'チャンネルに戻る',()=>{talking=true;selected??=room;return show(me,data)},true);
-  }else button(bar,'フレンドに戻る',async()=>{clear();active=false;room=null;await back()});
+  }else if(!modern)button(bar,'フレンドに戻る',async()=>{clear();active=false;room=null;await back()});
   async function change(cmd,fields={}){
    const result=await api(cmd,{view:true,rev:data.rev,...fields});
    if(result.error){hint.textContent=notices[result.error];if(result.error==='membership')room=null}
@@ -120,23 +120,41 @@ export function guildUI({desktop,receiptPaused,secondary,profiles,local,leave,ui
    const joined=document.createElement('section');joined.dataset.serverSection='';columns.append(joined);
    const create=document.createElement('section');create.dataset.serverSection='';columns.append(create);
    const invites=document.createElement('section');invites.dataset.serverSection='';
-   if(invited.length){list.append(invites);text(invites,'届いた招待','h2')}
+   const avatar=(parent,name,src,color,person=false)=>{
+    const badge=text(parent,'','span');badge.dataset.directoryAvatar=person?'person':'server';
+    badge.setAttribute('aria-hidden','true');badge.style.backgroundColor=color||'#354961';
+    badge.textContent=Array.from(name).slice(0,person?1:3).join('');
+    if(src&&/^data:image\//.test(src)){
+     const img=document.createElement('img');img.alt='';img.src=src;
+     img.onerror=()=>img.remove();badge.append(img);
+    }
+   };
+   if(invited.length){columns.before(invites);text(invites,'届いた招待','h2')}
    for(const item of invited){
     const line=row(invites);
-    text(line,item.title+'　@'+item.sender+' から','strong').style.flex='1';
+    line.dataset.directoryInvite='';
+    avatar(line,item.title,item.icon,item.accent);
+    const details=document.createElement('div');line.append(details);
+    text(details,item.title,'strong');
+    const from=text(details,'','small'),person=profiles?.()?.[item.senderId]?.value;
+    const name=person?.displayName||item.sender;
+    avatar(from,name,person?.avatarUrl,person?.avatarColor,true);
+    from.append(name+' さんからの招待');
     const fields={room:item.room,ticket:item.ticket};
     button(line,'参加する',()=>change('join',fields),true);
     button(line,'見送る',()=>change('decline',fields));
    }
-   text(joined,'参加中','h2');
+   if(invited.length)text(invites,'参加後に届くメッセージから読めます。以前の内容が必要な場合は、メンバーに再送を依頼してください。','small');
+   text(joined,'参加中のサーバー','h2');
    if(!data.rows.some(x=>!x.ticket))text(joined,'まだ参加しているサーバーはありません。');
    for(const item of data.rows.filter(x=>!x.ticket)){
     const line=row(joined);line.dataset.serverEntry='';
-    const badge=text(line,Array.from(item.title).slice(0,2).join(''),'span');badge.setAttribute('aria-hidden','true');
+    avatar(line,item.title,item.icon,item.accent);
     button(line,item.title,async()=>{if(modern)return openChannel(item.room);room=item.room;await show(me)});
-    text(line,labels[item.role],'small');
+    text(line,item.ownerId===uid?'あなたが作成':item.role==='owner'?'管理者':labels[item.role],'small');
    }
    text(create,'サーバーを作成','h2');
+   text(create,'名前を決めて、フレンドを招待しましょう。','p');
    const input=form(create,'サーバー名','例　放課後の部屋','作成する',title=>change('create',{room:'srv/'+crypto.randomUUID(),title}));
    input.maxLength=40;input.value=draft;input.oninput=()=>draft=input.value;
    return;

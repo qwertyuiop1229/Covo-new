@@ -79,7 +79,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({ state, dispatch }) => {
     0,
   );
   const pendingInCount = state.friends.filter((f) => f.type === 'pending_in').length;
-  const hasInboxDot = pendingInCount > 0 || (state.appSettings.unreadBadge &&
+  const hasInboxDot = !!state.serverInvites?.length || pendingInCount > 0 || (state.appSettings.unreadBadge &&
     (unreadChannelsCount > 0 || state.dmThreads.some((thread) => thread.unreadCount > 0)));
 
   return (

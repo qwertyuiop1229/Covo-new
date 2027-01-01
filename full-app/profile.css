@@ -136,7 +136,15 @@
 .covo-profile-menu-items button:is(:hover,:focus-visible) { background:var(--dc-bg-modifier-hover); }
 .covo-profile-menu-items svg { flex:none; }
 .covo-profile-menu-items .covo-profile-danger { color:var(--dc-danger,#ed6874); }
-.covo-profile-invite-list { max-height: min(30dvh, 176px); overflow:auto; border-inline-start:1px solid var(--dc-border-subtle); margin-inline:.5rem; }
+.covo-invite-picker {width:min(400px,92vw);margin:auto;padding:20px;background:var(--dc-bg-elevated);color:var(--dc-text-primary);border:1px solid var(--dc-border-strong);border-radius:16px;box-shadow:var(--dc-shadow-floating)}
+.covo-invite-picker::backdrop {background:#0009}
+.covo-invite-picker header {display:flex;align-items:center;justify-content:space-between;font-size:17px}
+.covo-invite-picker header button{width:auto;margin:0}
+.covo-invite-picker p {font-size:13px;line-height:1.6;margin:8px 0 16px;color:var(--dc-text-secondary)}
+.covo-profile-invite-list { max-height:min(48dvh,380px);overflow:auto;display:grid;gap:4px }
+.covo-profile-invite-list button{display:flex;gap:12px;align-items:center;padding:9px;border-radius:9px;cursor:pointer}
+.covo-profile-invite-list i{display:grid;place-items:center;overflow:hidden;width:36px;height:36px;border-radius:11px;color:white;font-style:normal;font-weight:600;flex:none}
+.covo-profile-invite-list img{width:100%;height:100%;object-fit:cover}
 .covo-profile-invite-list span { display:block; padding:6px; color:var(--dc-text-secondary); font-size:.78rem; }
 .covo-full-profile {
   position: fixed;

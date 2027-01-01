@@ -283,6 +283,15 @@ export const InboxPopover: React.FC<InboxPopoverProps> = ({
       <div className="max-h-[420px] overflow-y-auto dc-scroll p-3 space-y-3">
         {tab === 'for_you' && (
           <>
+            {state.serverInvites?.map(invite=><button key={invite.ticket} type="button"
+              className="flex items-center w-full text-left gap-3 p-3 rounded-lg cursor-pointer hover:bg-[var(--dc-bg-modifier-hover)]"
+              onClick={()=>{onClose();dispatch({type:'SET_MODAL',modal:{type:'create_server'}})}}>
+              <span className="grid place-items-center shrink-0 size-10 rounded-xl overflow-hidden text-white" style={{backgroundColor:invite.accent||'#354961'}}>
+               {invite.icon?<img className="size-full object-cover" alt="" src={invite.icon}/>:Array.from(invite.title).slice(0,2).join('')}
+              </span>
+              <span className="min-w-0"><strong className="block truncate">{invite.title}</strong>
+              <span className="text-xs text-[var(--dc-text-secondary)]">{invite.sender}さんからのサーバー招待</span></span>
+            </button>)}
             {pendingIncoming.length > 0 && (
               <div className="space-y-2">
                 <div className="px-1 text-[11px] font-bold text-[var(--dc-text-muted)] flex items-center gap-1.5">
@@ -350,7 +359,7 @@ export const InboxPopover: React.FC<InboxPopoverProps> = ({
                 <span>最近のハイライト</span>
               </div>
 
-              {mentionItems.length === 0 && unreadBadgeCount === 0 && pendingIncoming.length === 0 ? (
+              {mentionItems.length === 0 && unreadBadgeCount === 0 && !state.serverInvites?.length && pendingIncoming.length === 0 ? (
                 <div className="py-10 text-center space-y-2">
                   <Inbox className="w-10 h-10 mx-auto text-[var(--dc-text-muted)] opacity-50" />
                   <div className="text-xs font-semibold text-[var(--dc-text-primary)]">

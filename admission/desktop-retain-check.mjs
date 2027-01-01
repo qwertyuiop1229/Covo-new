@@ -23,7 +23,7 @@ const fixture=await build({
   window.preview=sticker&&[sticker.getAttribute('src'),getComputedStyle(sticker).visibility];
   const log=document.createElement('div');
   panel.lastElementChild.replaceWith(log);
-  const rows=Array.from({length:180},(_,i)=>({id:id+i,body:'message '+i,name:'peer',actor:'peer',mine:false,seq:i+1,posted:Math.floor(Date.now()/1000),read:[],likes:[]}));
+  const rows=Array.from({length:180},(_,i)=>({id:id+i,body:'message '+i,name:'peer',actor:'peer',mine:false,seq:i+1,posted:Math.floor(Date.now()/1000)-4*86400,read:[],likes:[]}));
   rows.at(-2).body='😀\\u2063\\u2063';
   Object.assign(rows.at(-1),{body:'photo.png',open:async()=>{
    window.count++;
@@ -61,8 +61,8 @@ for(const engine of [chromium,webkit])for(const desktop of [true,false]){
   if(desktop)await page.evaluate(()=>window.__COVO_DESKTOP__={version:1});
   await page.addScriptTag({content:fixture.outputFiles[0].text});
   const urls={},tops={};
-  for(let i=0;i<4;i++)for(const id of ['a','b']){
-   const theme=['ash','light','dark','onyx'][i];
+  for(let i=0;i<5;i++)for(const id of ['a','b']){
+   const theme=['ash','light','dark','onyx','midnight'][i];
    if(id==='a')await page.evaluate(theme=>{
     localStorage.setItem('next-display/qa',JSON.stringify({theme,density:'default',fontSize:15,appSettings:{zoomLevel:100,messageGroupSpacing:8}}));
     window.dispatchEvent(new Event('next-display'));
@@ -128,6 +128,6 @@ for(const engine of [chromium,webkit])for(const desktop of [true,false]){
   await retry.click();
   await page.locator('.covo-inline-image[data-ready]').waitFor({timeout:5000});
   assert.equal(await page.evaluate(()=>window.count),4);
-  console.log(engine.name(),desktop?"desktop":"web",tops,'8 displays, 2 images, 1 stylesheet');
+  console.log(engine.name(),desktop?"desktop":"web",tops,'10 displays, 2 images, 1 stylesheet');
  }finally{await browser.close()}
 }

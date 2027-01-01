@@ -22,7 +22,7 @@
 .covo-settings-chat-preview > div > div { min-width:0; }
 .covo-settings-chat-preview > div > div > div:first-child { flex-wrap:wrap; row-gap:0; }
 @container (min-width:32rem) {
-  .covo-settings-themes { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  .covo-settings-themes { grid-template-columns:repeat(5,minmax(0,1fr)); }
   .covo-settings-density { grid-template-columns:repeat(3,minmax(0,1fr)); }
 }
 @media (min-width:48rem) {

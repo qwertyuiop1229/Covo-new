@@ -76,7 +76,19 @@ try{
       }),false);
       const consoleTab=page.getByRole('tab',{name:'運営コンソール'});
       await page.getByText('console fixture').waitFor();
-      await page.getByRole('tab').first().click();
+      const homeTab=page.getByRole('tab').first();
+      const firstBox=await homeTab.boundingBox(),opBox=await consoleTab.boundingBox();
+      assert.ok(Math.abs(firstBox.width-opBox.width)<2);
+      await page.mouse.move(opBox.x+20,opBox.y+10);
+      await page.mouse.down();
+      await page.mouse.move(firstBox.x+20,firstBox.y+10,{steps:10});
+      await page.mouse.up();
+      await page.waitForFunction(()=>document.querySelector('[role=tab]')?.textContent.includes('運営コンソール'),null,{timeout:3000});
+      await page.evaluate(()=>window.dispatchEvent(new Event('covo-console-back')));
+      await page.getByText('console fixture').waitFor({state:'hidden'});
+      await page.keyboard.press('Control+Tab');
+      await page.getByText('console fixture').waitFor();
+      await page.keyboard.press('Control+Tab');
       await page.getByText('console fixture').waitFor({state:'hidden'});
       await consoleTab.click();
       await page.getByText('console fixture').waitFor();
@@ -109,7 +121,7 @@ try{
       assert.equal(await page.evaluate(()=>window.dispatchEvent(new MouseEvent('contextmenu',{cancelable:true}))),false);
       await page.keyboard.press('Control+k');
       const input=page.getByLabel('移動先');
-      for(const theme of ['light','ash','dark','onyx']){
+      for(const theme of ['light','ash','dark','onyx','midnight']){
         const colors=await input.evaluate((el,theme)=>{
           document.querySelector('main').dataset.theme=theme;
           const style=getComputedStyle(el.closest('dialog'));
@@ -138,7 +150,7 @@ try{
       await input.press('Enter');
       const invite=page.getByPlaceholder(/招待コード/);
       await invite.fill('test');
-      for(const theme of ['light','ash','dark','onyx']){
+      for(const theme of ['light','ash','dark','onyx','midnight']){
         const view=await invite.evaluate((el,theme)=>{
           document.querySelector('main').dataset.theme=theme;
           const card=el.closest('form').parentElement.parentElement;

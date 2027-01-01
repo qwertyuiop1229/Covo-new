@@ -26,17 +26,18 @@ export async function guild(store,notify,s,p){
   catch(e){if(/UNIQUE constraint failed: (policy.id|guild_invites|servers.id|team_roles.server)|\blimit: SQLITE_CONSTRAINT/.test(e.message))return false;throw e}
  };
  if(cmd==='index'){
-  const rows=await run(`SELECT room,title,role,rev,NULL ticket,NULL sender,accent,(SELECT icon FROM guilds WHERE id=room) icon,(SELECT owner FROM servers WHERE id=room) ownerId,
+  const rows=await run(`SELECT room,title,role,rev,NULL ticket,NULL sender,NULL senderId,accent,(SELECT icon FROM guilds WHERE id=room) icon,(SELECT owner FROM servers WHERE id=room) ownerId,
    CASE WHEN a.role='owner' THEN 1 WHEN a.role IN ('member','mod') AND NOT EXISTS(
     SELECT 1 FROM team_timeout t WHERE t.server=a.room AND t.uid=a.uid AND t.until>unixepoch()
    ) THEN EXISTS(
     SELECT 1 FROM team_grants t JOIN guild_delegation d ON d.server=t.server AND d.id=t.role
     WHERE t.server=a.room AND t.uid=a.uid
    ) ELSE 0 END manageRoles FROM guild_active a WHERE uid=? AND room LIKE 'srv/%'
-   UNION ALL SELECT room,title,NULL,NULL,ticket,name,NULL accent,NULL icon,NULL ownerId,0 manageRoles FROM guild_pending i WHERE recipient=? AND ${canInvite}`,uid,uid);
+   UNION ALL SELECT room,title,NULL,NULL,ticket,name,i.sender,(SELECT accent FROM guilds WHERE id=i.room),(SELECT icon FROM guilds WHERE id=i.room),NULL ownerId,0 manageRoles FROM guild_pending i WHERE recipient=? AND ${canInvite}`,uid,uid);
   const tags=p.iconTags;
   if(tags&&typeof tags==='object'&&!Array.isArray(tags)&&Object.keys(tags).length<=64)
    await Promise.all(rows.map(row=>omitKnownIcon(row,tags[row.room])));
+  for(const row of rows)if(!row.ticket)delete row.senderId;
   return {rows};
  }
  if(cmd==='create'){

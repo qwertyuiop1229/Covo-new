@@ -1,7 +1,7 @@
 import {rewrapPage} from './channel-crypto.mjs';
 import {recordDmPost} from '../src/utils/recentDm.ts';
 import {pausedOperation} from '../src/types/serviceOperations.ts';
-import {desktopDelivery,desktopRouting,noticeLedger} from './desktop-notices.mjs';
+import {desktopDelivery,desktopRouting,noticeLedger,desktopPrefs,noticeTag} from './desktop-notices.mjs';
 import {unpackReceiptFrame} from './channel-push.mjs';
 import {guildIconTag} from './guild-icons.mjs';
 import {retryFinish} from '../admission/retry-finish.ts';
@@ -150,7 +150,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   const show=op==='guild'&&fields.cmd==='show';
   const icons=new Map();
   if(index||show||activeGuild){
-   const eligible=(guilds??[]).filter(item=>!item.ticket&&item.icon&&(index||item.room===guildRoom));
+   const eligible=(guilds??[]).filter(item=>item.icon&&(index||item.room===guildRoom));
    const known=eligible.slice(0,64);
    const selected=activeGuild&&eligible.find(item=>item.room===guildRoom);
    if(selected&&!known.includes(selected))known[known.length-1]=selected;
@@ -217,7 +217,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    const rows=show?[view]:op==='list'?view.guilds:view.rows;
    for(const row of rows??[]){
     const icon=icons.get(show?guildRoom:row.room);
-    if(!row.ticket&&row.icon===null&&icon)row.icon=icon;
+    if(row.icon===null&&icon)row.icon=icon;
    }
    if(result.guildView?.icon===null&&icons.has(guildRoom))result.guildView.icon=icons.get(guildRoom);
   }
@@ -577,7 +577,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
       const {rooms}=await transfer({});
       if(!rooms)return;
       for(const room of rooms){
-       let before;
+       let before,rechecking=false;
        while(live()){
         const result=await transfer({room,before});
         if(!result.page)throw Error('handoff');
@@ -585,7 +585,12 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
         const items=await rewrapPage(room,result.page,keys,agreement,target,result.agreement);
         if(!live())return;
         const ack=await transfer({room,items});
-        if(ack.written!==items.length)throw Error('handoff');
+        // Another signed-in device can fill some or all of this page first.
+        if(ack.written!==items.length){
+         if(rechecking||!Number.isInteger(ack.written))throw Error('handoff');
+         rechecking=true;continue;
+        }
+        rechecking=false;
         if(!result.more)break;
         before=items.at(-1).seq;
        }
@@ -600,6 +605,23 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  }
  const entry=()=>{serverButton=action(list,'サーバー',()=>servers.open(me));};
  let guilds,dirty=true,restore=true;
+ const inviteTags=new Set();
+ async function announceInvite(item){
+  if(!desktop||!canNotify())return;
+  const tag=await noticeTag(uid,{room:item.room,id:item.ticket,epoch:0,seq:1});
+  if(!canNotify()||inviteTags.has(tag)||!guilds?.some(g=>g.ticket===item.ticket))return;
+  inviteTags.add(tag);
+  const {group,muted,preview,notifyOther}=desktopPrefs(uid);
+  if(!group||muted.includes(item.room))return;
+  const sender=me.profiles?.[item.senderId]?.value?.displayName||item.sender;
+  await host.notify({tag,preview,notifyOther,current:false,sender:preview==='hidden'?'':sender.slice(0,64),
+   room:preview==='hidden'?'':item.title,text:preview==='detail'?'サーバーへの招待が届きました。受信ボックスをご確認ください。':''});
+ }
+ function updateGuilds(rows){
+  const previous=guilds;
+  guilds=rows;dirty=false;
+  if(previous)for(const item of rows)if(item.ticket&&!previous.some(old=>old.ticket===item.ticket))void announceInvite(item).catch(()=>{});
+ }
  const lastKey='next-last/'+scope,lastDmKey='next-last-dm/'+scope;
  function savedDm(){try{return localStorage.getItem(lastDmKey)??(previous()?.kind==='dm'?previous().thread:null)}catch{return null}}
  function remember(value){try{if(value)localStorage.setItem(lastKey,JSON.stringify(value));else localStorage.removeItem(lastKey)}catch{}}
@@ -646,7 +668,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   if(!home)return;
   list.hidden=!!data.selected;
   if(!id){
-   remember(null);guilds=data.rows;delete panel.dataset.dmView;
+   remember(null);updateGuilds(data.rows);delete panel.dataset.dmView;
    if(home.supportsServerDirectory)home.show({...me,guilds},undefined,false,true);
    else home.hide();
    return
@@ -863,7 +885,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   }catch{}
   if(registeredForChannels&&!me.name)throw Error('access');
   registeredForChannels=!!me.name;
-  if(me.guilds){guilds=me.guilds;dirty=false}
+  if(me.guilds)updateGuilds(me.guilds);
   if(!me.name){
    if(main.dataset.authView!=='profile-setup'||!list.querySelector('form')){
     admissionCard('profile-setup','あなたのIDを決めましょう','友だちがあなたを探すときに使うIDです。半角英数字と _ で3〜24文字で入力してください。');
@@ -1362,9 +1384,14 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    if(rooms.size===1&&rooms.has('profile')&&servers.active)return servers.refreshProfiles(me);
    if(rooms.has(null)||rooms.has(''))return refresh({resumeGuild:true});
    if(rooms.has('guild')){
-    if(home&&!servers.active){
+    if(home&&(!servers.active||servers.room)){
      const result=await call('guild',{cmd:'index',client});
-     if(live()&&result.rows){guilds=result.rows;dirty=false;home.show({...me,guilds},current)}
+     if(live()&&result.rows){
+      const active=servers.room;
+      const detail=active&&guilds?.find(g=>g.room===active&&!g.ticket);
+      updateGuilds(result.rows.map(g=>detail&&g.room===active&&!g.ticket?detail:g));
+      if(!active||guilds.includes(detail))home.show({...me,guilds},active??current,false,servers.active&&!active);
+     }
     }
     if(servers.active)return servers.show(me);
     if(serverButton?.isConnected)serverButton.textContent='サーバー（更新あり）';

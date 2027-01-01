@@ -42,6 +42,7 @@ import type { RtdbReadState } from '../utils/rtdbModel';
 import type { PresenceRecord } from '../services/rtdbService';
 
 export interface CovoState {
+  serverInvites?: {ticket:string;room:string;title:string;sender:string;icon?:string;accent?:string}[];
   appMode: 'demo' | 'firebase';
   currentUserId: string;
   messagesLoading: boolean;

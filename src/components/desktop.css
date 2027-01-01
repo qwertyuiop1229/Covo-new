@@ -6,10 +6,16 @@
 .covo-desktop-bar button:disabled{opacity:.36}
 .covo-tab-strip [role=tablist]{display:flex;gap:3px;min-width:0}
 .covo-tab-slot{display:flex;align-items:center;min-width:0;width:232px;height:30px;border-radius:7px;position:relative}
-.covo-console-slot{max-width:180px}
+.covo-app-shell:has(.covo-console-panel:not([hidden])) .covo-desktop-bar{z-index:120}
 .covo-console-panel{position:fixed;inset:38px 0 0;z-index:5;overflow:auto;cursor:auto;user-select:text;background:var(--dc-bg-frame,#1b1c20);color:var(--dc-text-primary)}
 .covo-console-panel>section,.covo-console-panel>p{padding:20px}
 .covo-console-panel button{cursor:pointer}
+.covo-console-panel>section:not(:has([data-reviewer-frame])){margin:clamp(32px,12vh,140px) auto 0;max-width:min(94%,460px);border:1px solid var(--dc-border-subtle);border-radius:16px;background:var(--dc-bg-elevated);display:grid;gap:14px;white-space:normal}
+.covo-console-panel>section>h1{font-size:20px;font-weight:bold}
+.covo-console-panel>section>p{font-size:14px;line-height:1.7;color:var(--dc-text-secondary)}
+.covo-console-panel>section>:is(input,button){padding:10px;border:1px solid var(--dc-border-strong);border-radius:9px;min-width:0;background:var(--dc-bg-input)}
+.covo-console-panel>section>button.primary{background:#354961;color:white}
+.covo-console-panel>section>input{user-select:text}
 .covo-tab-slot:hover{background:var(--dc-bg-modifier-hover)}
 .covo-tab-slot[data-active=true]{background:color-mix(in srgb,var(--dc-bg-sidebar) 91%,var(--dc-text-primary));color:var(--dc-text-primary)}
 .covo-tab-slot button{cursor:pointer}
@@ -48,7 +54,7 @@
 .covo-chat-tab svg{flex-shrink:0}
 
 .covo-win-download{padding:0;border:none;border-radius:20px;margin:auto;width:min(440px,94vw);max-height:90dvh;overflow:auto;color:var(--dc-text-primary,#fff);background:var(--dc-bg-elevated,#202124);box-shadow:0 18px 70px #0006;text-align:left;white-space:normal}
-.covo-win-download::backdrop{background:#070918ad}
+.covo-win-download::backdrop{background:#0009}
 .covo-win-sky{height:134px;position:relative;display:grid;place-items:center;background:linear-gradient(150deg,#263565,#526bd3)}
 .covo-win-sky img{margin-bottom:18px;object-fit:contain}
 .covo-win-sky>svg{position:absolute;bottom:-1px;width:100%;height:40px}
@@ -122,8 +128,8 @@
 .covo-destination-picker footer input[type=checkbox]{appearance:none;width:28px;height:16px;border:0;background:radial-gradient(circle at 8px 50%,white 5px,transparent 6px) var(--dc-text-muted);border-radius:10px;cursor:pointer}
 .covo-destination-picker footer input[type=checkbox]:checked{background:radial-gradient(circle at 20px 50%,white 5px,transparent 6px) #5467c8}
 
-.covo-win-info .covo-beta-action{width:100%;margin:20px 0 12px;padding:12px;border-radius:10px;background:#205cce;color:white;font-weight:650;cursor:pointer}
-.covo-win-info .covo-beta-action:hover{background:#194cad}
+.covo-win-info .covo-beta-action{width:100%;margin:20px 0 12px;padding:12px;border-radius:10px;background:#354961;color:white;font-weight:650;cursor:pointer}
+.covo-win-info .covo-beta-action:hover{background:#425d7c}
 .covo-win-info .covo-beta-action:disabled{opacity:.7;cursor:progress}
 
 [data-theme=light] .covo-tab-slot[data-active=true]{background:#cdd1d7;color:#171a20}

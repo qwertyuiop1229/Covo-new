@@ -58,6 +58,8 @@ const legacyFriendDate = '2026年12月30日';
 export function ProfileMenu({user,state,dispatch,onClose,insideDetails}:Controls & {insideDetails?:boolean}){
  const menu=useRef<HTMLDetailsElement>(null);
  const [inviting,setInviting]=useState(false);
+ const invitePicker=useRef<HTMLDialogElement>(null);
+ useLayoutEffect(()=>{if(inviting&&!invitePicker.current?.open)invitePicker.current?.showModal()},[inviting]);
  const [pending,setPending]=useState<string>();
  const ignored=useProfilePreference(state.currentUserId,user.id,'ignore')==='1';
  const self=user.id===state.currentUserId;
@@ -68,7 +70,7 @@ export function ProfileMenu({user,state,dispatch,onClose,insideDetails}:Controls
  function closeMenu(){if(menu.current)menu.current.open=false;setInviting(false)}
  useEffect(()=>{
   const dismiss=(event:PointerEvent)=>{
-   if(menu.current?.open&&!event.composedPath().includes(menu.current))closeMenu();
+   if(!invitePicker.current?.open&&menu.current?.open&&!event.composedPath().includes(menu.current))closeMenu();
   };
   document.addEventListener('pointerdown',dismiss);
   return ()=>document.removeEventListener('pointerdown',dismiss);
@@ -95,10 +97,15 @@ export function ProfileMenu({user,state,dispatch,onClose,insideDetails}:Controls
    {self?<button type="button" onClick={()=>finish({type:'SET_MODAL',modal:{type:'settings',tab:'profile'}})}><Pencil size={16}/>プロフィールを編集</button>:<>
     {!blocked&&<>
      {relation?.type==='friend'&&<button type="button" aria-expanded={inviting} onClick={()=>setInviting(open=>!open)}><ServerIcon size={16}/>サーバーに招待</button>}
-     {inviting&&<div className="covo-profile-invite-list">
+     {inviting&&<dialog ref={invitePicker} className="covo-invite-picker" aria-label="招待先のサーバーを選択"
+       onKeyDown={e=>e.stopPropagation()} onClose={()=>closeMenu()} onClick={e=>{if(e.target===e.currentTarget)closeMenu()}}>
+       <header><strong>招待先を選択</strong><button type="button" aria-label="閉じる" onClick={closeMenu}><X size={18}/></button></header>
+       <p>{user.displayName}さんを招待するサーバーを選んでください。</p>
+       <div className="covo-profile-invite-list">
       {targets.length?targets.map(server=><button type="button" key={server.id} disabled={!!pending} onClick={()=>invite(server.id)}>
+       <i style={{backgroundColor:server.accentColor}}>{server.iconUrl?<img alt="" src={server.iconUrl}/>:server.shortName}</i>
        {pending===server.id?'送信中…':server.name}</button>):<span>招待できるサーバーがありません</span>}
-     </div>}
+     </div></dialog>}
      <button type="button" onClick={()=>{
       const ok=saveProfilePreference(state.currentUserId,user.id,'ignore',ignored?'':'1');
       closeMenu();

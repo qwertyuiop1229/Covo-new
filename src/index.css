@@ -68,6 +68,32 @@
   --dc-shadow-floating: 0 12px 32px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(255, 255, 255, 0.06);
 }
 
+[data-theme="midnight"] {
+  --dc-bg-frame: #0d1020;
+  --dc-bg-titlebar: var(--dc-bg-frame);
+  --dc-bg-rail: var(--dc-bg-frame);
+  --dc-bg-sidebar: #14182a;
+  --dc-bg-canvas: #101326;
+  --dc-bg-floating: #1e243c;
+  --dc-bg-elevated: #191e33;
+  --dc-bg-modifier-hover: #adbcff17;
+  --dc-bg-modifier-selected: #adbcff2b;
+  --dc-bg-modifier-active: #adbcff23;
+  --dc-bg-composer: #1c2137;
+  --dc-bg-input: #0d1121;
+  --dc-bg-dock: #1a2036;
+  --dc-bg-mention: #ecbb4320;
+  --dc-border-mention: #ecbb43;
+  --dc-text-primary: #eef1ff;
+  --dc-text-secondary: #c0c9e2;
+  --dc-text-muted: #929ebf;
+  --dc-text-link: #accaff;
+  --dc-border-subtle: #adbfff26;
+  --dc-border-strong: #adbfff45;
+  --dc-scrollbar-thumb: #475273;
+  --dc-scrollbar-track: transparent;
+  --dc-shadow-floating: 0 14px 36px #03051599, 0 0 0 1px #adbfff26;
+}
 [data-theme="onyx"] {
   --dc-bg-frame: #070709;
   --dc-bg-titlebar: var(--dc-bg-frame);

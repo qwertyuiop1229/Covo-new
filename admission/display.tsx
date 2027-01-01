@@ -43,6 +43,15 @@ const THEMES: Array<{
     textBg: '#f2f3f5',
   },
   {
+    id: 'midnight',
+    label: 'ミッドナイト',
+    desc: '青みを帯びた深い夜の色',
+    frameBg: '#0d1020',
+    sidebarBg: '#14182a',
+    canvasBg: '#101326',
+    textBg: '#eef1ff',
+  },
+  {
     id: 'onyx',
     label: 'オニキス',
     desc: 'OLED向けの漆黒ブラック',

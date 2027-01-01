@@ -674,7 +674,9 @@ async function updateStandby(user:User,key:CryptoKey,mode:'save'|'activate',back
   headers:{Authorization:'Bearer '+token},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(25000)});
  if(!response.ok||!(await response.json()).ok)throw Error('changed');
 }
-async function createStandby(user:User,key:CryptoKey,chain:string,previous?:string){
+const defaultStandby={screen,box,add,button,alert,refresh,leave};
+async function createStandby(user:User,key:CryptoKey,chain:string,previous?:string,ui=defaultStandby){
+ const {screen,box,add,button,alert,refresh}=ui;
  if(chain.length>1470){alert.textContent='署名端末の再登録が必要です。';return}
  const {backup,code}=await prepare(key,user.uid,chain);
  if(auth.currentUser!==user||locked(user))return;
@@ -690,7 +692,8 @@ async function createStandby(user:User,key:CryptoKey,chain:string,previous?:stri
  },true);
  button('キャンセル',refresh);
 }
-function restoreStandby(user:User,b:Standby){
+function restoreStandby(user:User,b:Standby,ui=defaultStandby){
+ const {screen,box,add,button,alert,refresh,leave}=ui;
  screen('管理者の承認をこの端末に引き継ぐ','保存した管理者用コードを入力してください。引き継ぐと全端末からログアウトし、この端末で登録申請を承認できるようになります。','code');
  const field=add('input');field.type='password';field.autocomplete='off';field.placeholder='管理者用コード';field.setAttribute('aria-label','管理者用コード');
  button('この端末に引き継ぐ',async()=>{
@@ -829,7 +832,8 @@ window.addEventListener('covo-console-mount',event=>{
    const node=document.createElement(tag);node.textContent=text;panel.append(node);return node;
   };
   const screen:typeof defaultReview.screen=(title,hint)=>{
-   panel.replaceChildren();status.textContent='';add('h1',title);if(hint)add('p',hint);
+   panel.dispatchEvent(new Event('dispose'));
+   panel.replaceChildren();container.append(status);status.textContent='';add('h1',title);if(hint)add('p',hint);
   };
   const back=async()=>{window.dispatchEvent(new Event('covo-console-back'))};
   const button:typeof defaultReview.button=(label,action,primary)=>{
@@ -842,7 +846,7 @@ window.addEventListener('covo-console-mount',event=>{
    };
    return node;
   };
-  const standalone=async()=>location.assign(consoleUrl().href);
+  const standby={screen,box:panel,add,button,alert:status,refresh:open,leave:()=>{button('戻る',open)}};
   const showRequest:typeof review=async(u,key,uid,p,_dialog,_check,retired)=>{
    if(!valid())return;
    const dialog=document.createElement('dialog');dialog.className='covo-device-dialog';
@@ -860,7 +864,7 @@ window.addEventListener('covo-console-mount',event=>{
     return;
    }
    await admin(user!,true,{box:panel,alert:status,add,button,screen,leave:()=>{},refresh:open,returnToChat:back,
-    review:showRequest,createStandby:standalone,restoreStandby:standalone});
+    review:showRequest,createStandby:(u,k,c,p)=>createStandby(u,k,c,p,standby),restoreStandby:(u,b)=>restoreStandby(u,b,standby)});
   }catch{if(valid()){screen('運営コンソールを開けませんでした');button('再試行',open)}}
  }
  void open();

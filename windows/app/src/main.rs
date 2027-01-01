@@ -9,6 +9,45 @@ use tauri::{
     webview::NewWindowResponse, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
 
+// Keep Tauri's corner and side grips, but pass top-edge clicks to the tab strip.
+fn install_tab_edge(window: &WebviewWindow) {
+    use windows::{
+        core::w,
+        Win32::{
+            Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+            UI::{
+                Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+                WindowsAndMessaging::{
+                    FindWindowExW, HTTOP, HTTRANSPARENT, WM_NCDESTROY, WM_NCHITTEST,
+                },
+            },
+        },
+    };
+    unsafe extern "system" fn edge(
+        hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, id: usize, _: usize,
+    ) -> LRESULT {
+        if msg == WM_NCDESTROY {
+            let _ = RemoveWindowSubclass(hwnd, Some(edge), id);
+        }
+        let hit = DefSubclassProc(hwnd, msg, wp, lp);
+        if msg == WM_NCHITTEST && hit.0 == HTTOP as isize {
+            LRESULT(HTTRANSPARENT as isize)
+        } else {
+            hit
+        }
+    }
+    if let Ok(parent) = window.hwnd() {
+        unsafe {
+            if let Ok(child) = FindWindowExW(
+                Some(HWND(parent.0)), None,
+                w!("TAURI_DRAG_RESIZE_BORDERS"), w!("TAURI_DRAG_RESIZE_WINDOW"),
+            ) {
+                let _ = SetWindowSubclass(child, Some(edge), 1, 0);
+            }
+        }
+    }
+}
+
 fn trusted(url: &Url) -> bool {
     url.scheme() == "https"
         && url.host_str() == Some("covo-talk.web.app")
@@ -92,7 +131,12 @@ fn desktop_window(window: WebviewWindow, action: String) -> Result<bool, String>
         "check-update" => return update::open_check(true),
         "update" => return update::open(),
         "idle-update" => return Ok(update::idle(&window)),
-        "custom" => window.set_decorations(false),
+        "custom" => {
+            let result = window.set_decorations(false);
+            let native = window.clone();
+            let _ = window.run_on_main_thread(move || install_tab_edge(&native));
+            result
+        }
         "standard" => window.set_decorations(true),
         "minimize" => window.minimize(),
         "maximize" => match window.is_maximized() {
@@ -249,6 +293,7 @@ fn main() {
                 });
             }
             let main = view.build()?;
+            install_tab_edge(&main);
             // Offline bootstrap cannot invoke commands reserved for the hosted application.
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_secs(9));

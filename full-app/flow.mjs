@@ -1757,6 +1757,11 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await click(mail,'招待する');
  await mail.getByText('招待を取り消す',{exact:true}).first().waitFor();
  const invite=(await liveTest.db.prepare("SELECT ticket FROM guild_invites").first()).ticket;
+ const inviteInbox=g.getByRole('button',{name:'受信ボックス',exact:true}).first();
+ await inviteInbox.click();
+ await g.locator('[aria-label="受信ボックス"]').getByText(/さんからのサーバー招待/).waitFor({timeout:8000});
+ await inviteInbox.click();
+ console.log('Friend invitation delivered to inbox');
  await click(g,'公開サーバーを発見');
  await g.getByPlaceholder(/招待コード/).fill(invite);
  if(process.env.COVO_EPOCH_RACE==='1'){
@@ -1800,6 +1805,12 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  }
  console.log('discovery join passed');
  await g.locator('.covo-server-title').click();
+ g.once('dialog',dialog=>dialog.dismiss());
+ await click(g,'サーバーから脱退');
+ await g.locator('.covo-server-title').waitFor();
+ await g.getByRole('button',{name:'サーバーから脱退',exact:true}).first().waitFor({state:'hidden'});
+ await g.locator('.covo-server-title').click();
+ g.once('dialog',dialog=>dialog.accept());
  await click(g,'サーバーから脱退');
  await g.locator('.covo-server-title').waitFor({state:'detached',timeout:6000});
  assert.equal((await liveTest.db.prepare("SELECT count(*) n FROM members WHERE room LIKE 'srv/%' AND role='out'").first()).n,1);

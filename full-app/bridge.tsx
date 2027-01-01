@@ -280,7 +280,9 @@ export function useCovoSession(){
  const messages={...summary.messages};
  if(inbox?.uid===uid&&inbox.room===active&&!messages[inbox.room])messages[inbox.room]=inbox.messages;
  const hiddenItems=data.hiddenItems??[];
- const state={...ui,...displayPrefs,serverOrderEdit,folders:folders.filter(f=>index.servers.some(g=>f.servers.includes(g.id))),messages,dismissedMentionIds:[...ui.dismissedMentionIds,...hiddenItems.map(h=>h.id).filter(Boolean)],...parseMutes(snapshot),users,friends:index.friends,dmThreads:index.dmThreads.filter(t=>(!closed.has(t.id)&&!hiddenItems.some(h=>!h.id&&h.room===t.id))||room===t.id||dmUnread.has(t.id)).map(t=>{
+ const serverInvites=data.guilds.flatMap(g=>g.ticket?[{ticket:g.ticket,room:g.room,title:g.title,
+  sender:(g.senderId&&index.users[g.senderId]?.displayName)||g.sender||'フレンド',icon:g.icon,accent:g.accent}]:[]);
+ const state={...ui,serverInvites,...displayPrefs,serverOrderEdit,folders:folders.filter(f=>index.servers.some(g=>f.servers.includes(g.id))),messages,dismissedMentionIds:[...ui.dismissedMentionIds,...hiddenItems.map(h=>h.id).filter(Boolean)],...parseMutes(snapshot),users,friends:index.friends,dmThreads:index.dmThreads.filter(t=>(!closed.has(t.id)&&!hiddenItems.some(h=>!h.id&&h.room===t.id))||room===t.id||dmUnread.has(t.id)).map(t=>{
    const unread=dmUnread.get(t.id);
    return {...t,unreadCount:t.id===active&&!unread?.unreadSeq?0:unread?.unread??0};
   }),servers:servers.map(g=>withUnread({...g,folderId:folders.find(f=>(f as typeof f&{servers:string[]}).servers?.includes(g.id))?.id},summary,active)).map(g=>({...g,categories:g.categories.map(c=>({...c,collapsed:folded.has(g.id+'|'+c.id)}))})),
@@ -531,6 +533,7 @@ export function useCovoSession(){
  const leaveServer=(serverId:string)=>{
   const item=data.guilds.find(x=>x.room===serverId);
   if(!item?.rev||item.role==='owner')return raw({type:'SHOW_TOAST',message:'サーバーを退出できません。参加状況を確認してください。'});
+  if(!window.confirm('「'+item.title+'」から脱退しますか？\n再参加しても、参加前のメッセージは表示されません。'))return;
   perform({type:'COMMUNITY',serverId,change:{cmd:'leave',target:uid,rev:item.rev},
    done:(ok:boolean)=>raw({type:'SHOW_TOAST',message:ok?'サーバーから脱退しました':'サーバーの脱退に失敗しました'})} as unknown as CovoAction);
  };

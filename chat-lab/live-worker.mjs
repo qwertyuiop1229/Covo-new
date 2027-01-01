@@ -943,7 +943,7 @@ export default {
    }
    const notices=[];
    const store=new Store(env.DIRECT);
-   if(env.CHANNEL_MEDIA)store.pruneMedia=room=>ctx.waitUntil(channelFiles(store,env.CHANNEL_MEDIA,false).then(files=>files.prune(room)));
+   if(env.CHANNEL_MEDIA)store.pruneMedia=(room,ids)=>ctx.waitUntil(channelFiles(store,env.CHANNEL_MEDIA,false).then(files=>files.clean(room,ids)));
    store.dmRetention=true;
    if(env.CHANNEL_MEDIA)store.cleanDirect=(room,ids)=>ctx.waitUntil(channelFiles(store,env.CHANNEL_MEDIA,false,true).then(f=>f.clean(room,ids)));
    store.checkPolicy=(c,uid,request)=>{const service=statusFor(c,uid);

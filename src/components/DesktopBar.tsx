@@ -89,6 +89,9 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
   React.useLayoutEffect(()=>activateTab(tab.id),[tab.id]);
   const restoring=useRef(true);
   const [consoleTab,setConsoleTab]=useState<'open'|'parked'>();
+  const [consolePosition,setConsolePosition]=useState<number>(Infinity);
+  const order=[...tabs];
+  if(consoleTab)order.splice(Math.min(consolePosition,tabs.length),0,{id:'operator',keys:['operator'],at:0,pinned:false});
   const [generation,reloadConsole]=useState(0);
   const panel=useRef<HTMLDivElement>(null);
   const inConsole=consoleTab==='open';
@@ -161,11 +164,14 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
     const q=query.trim().toLowerCase(),prefix=q.startsWith('@')?'dm:':q.startsWith('#')?'c:':filter;
     const term=/^[@#]/.test(q)?q.slice(1).trim():q;
     const list=[...new Set([...recent,...targets.map(t=>t.key)])];
-    return list.flatMap(k=>{
+    const matches=list.flatMap(k=>{
       const t=indexed.get(k);
       return t&&k.startsWith(prefix)&&(t.label+' '+(t.subtitle??'')).toLowerCase().includes(term)?[t]:[];
     });
-  },[indexed,targets,query,recent,filter]);
+    if(!prefix&&document.querySelector<HTMLElement>('section[data-reviewer]')?.dataset.reviewer===state.currentUserId&&'運営コンソール'.includes(term))
+      matches.push({key:'operator',label:'運営コンソール',subtitle:'管理者',action:{type:'SELECT_HOME',subView:'friends'}});
+    return matches;
+  },[indexed,targets,query,recent,filter,state.currentUserId]);
   const update=(next:Tab[],at=selected)=>setModel({tabs:next,selected:at});
   const change=(t:Tab)=>update(tabs.map(item=>item.id===t.id?t:item));
   useEffect(()=>{
@@ -368,6 +374,8 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
     return ()=>window.removeEventListener('contextmenu',block);
   },[]);
   function go(t:Destination,background=false){
+    if(t.key==='operator'){setConsoleTab('open');closeSearch();return}
+    if(inConsole&&!background)setConsoleTab('parked');
     if(compact||background)open(t.key,background);
     else dispatch(t.action);
     closeSearch();
@@ -380,9 +388,10 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
     for(const node of el.parentElement!.querySelectorAll<HTMLElement>('.covo-tab-slot')){
       node.style.transform='';node.style.zIndex='';node.style.transition='';
     }
-    const from=tabs.findIndex(t=>t.id===state.id);
+    const from=order.findIndex(t=>t.id===state.id);
     if(commit&&from>=0&&from!==state.to){
-      const next=[...tabs];next.splice(state.to,0,...next.splice(from,1));
+      const next=[...order];next.splice(state.to,0,...next.splice(from,1));
+      if(hasConsole){const at=next.findIndex(t=>t.id==="operator");setConsolePosition(at);next.splice(at,1)}
       update(next,next.indexOf(tab));
     }
   }
@@ -414,8 +423,13 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
       else if(k==='t'){e.preventDefault();add()}
       else if(k==='w'){e.preventDefault();close(selected)}
       else if(k==='p'&&e.shiftKey){e.preventDefault();pin(tab)}
-      else if(k==='tab'){e.preventDefault();select(tabs,(selected+(e.shiftKey?-1:1)+tabs.length)%tabs.length)}
-      else if(e.shiftKey&&/^Digit[1-9]$/.test(e.code)){e.preventDefault();select(tabs,Number(e.code.at(-1))-1)}
+      else if(k==='tab'||(e.shiftKey&&/^Digit[1-9]$/.test(e.code))){
+        e.preventDefault();
+        const here=order.findIndex(item=>item.id===(inConsole?'operator':tab.id));
+        const next=order[k==='tab'?(here+(e.shiftKey?-1:1)+order.length)%order.length:Number(e.code.at(-1))-1];
+        if(next?.id==='operator')setConsoleTab('open');
+        else if(next)select(tabs,tabs.indexOf(next));
+      }
     };
     window.addEventListener('covo-background-tab',openTab);
     window.addEventListener('mousedown',outside);
@@ -440,11 +454,12 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
       </div>}
     </div>
     <div className="covo-tab-strip">
-      <div role="tablist" aria-label="会話タブ" style={{'--tab-count':tabs.length} as React.CSSProperties}>
-        {tabs.map((t,i)=>{
-          const target=lookup(latest(t)),name=!inConsole&&i===selected&&active===latest(t)?title:target?.label??'利用できない会話';
-          return <div key={t.id} className="covo-tab-slot" data-active={!inConsole&&i===selected}
-            onAuxClick={e=>{if(e.button===1)close(i)}}
+      <div role="tablist" aria-label="会話タブ" style={{'--tab-count':order.length} as React.CSSProperties}>
+        {order.map((t,i)=>{
+          const operator=t.id==='operator',chatIndex=tabs.indexOf(t);
+          const target=lookup(latest(t)),name=operator?"運営コンソール":!inConsole&&chatIndex===selected&&active===latest(t)?title:target?.label??'利用できない会話';
+          return <div key={t.id} className="covo-tab-slot" data-active={operator?inConsole:!inConsole&&chatIndex===selected}
+            onAuxClick={e=>{if(e.button===1){if(operator)setConsoleTab(undefined);else close(chatIndex)}}}
             onPointerDown={e=>{
               if(e.button!==0||!(e.target as Element).closest('.covo-chat-tab'))return;
               slide.current={id:t.id,x:e.clientX,to:i,moving:false};
@@ -456,9 +471,9 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
               const dx=e.clientX-drag.x,step=el.getBoundingClientRect().width+3;
               if(!drag.moving&&Math.abs(dx)<5)return;
               drag.moving=true;
-              drag.to=Math.max(0,Math.min(tabs.length-1,i+Math.round(dx/step)));
+              drag.to=Math.max(0,Math.min(order.length-1,i+Math.round(dx/step)));
               el.parentElement!.querySelectorAll<HTMLElement>('.covo-tab-slot').forEach((node,n)=>{
-                const offset=n===i?Math.max(-i*step,Math.min((tabs.length-1-i)*step,dx)):
+                const offset=n===i?Math.max(-i*step,Math.min((order.length-1-i)*step,dx)):
                   n>i&&n<=drag.to?-step:n<i&&n>=drag.to?step:0;
                 if(n===i){node.style.transition='none';node.style.zIndex='3'}
                 node.style.transform='translateX('+offset+'px)';
@@ -473,38 +488,34 @@ export function DesktopBar({state,dispatch,title,icon}:Props){
               }
               finishSlide(e.currentTarget,true);
             }}
-            onContextMenu={e=>{e.preventDefault();setMenu(t.id)}}>
-            <button role="tab" aria-selected={!inConsole&&i===selected} className="covo-chat-tab" title={name}
-              onClick={()=>select(tabs,i)}>
-              {t.pinned?<Pin size={13}/>:target?.action.type==='OPEN_DM_WITH_USER'?<AvatarWithStatus user={state.users[target.action.userId]} size={18} showStatus={false}/>:target?.icon?<img draggable={false} src={target.icon} alt=""/>:i===selected&&active===latest(t)?icon:<MessageCircle size={14}/>}
+            onContextMenu={e=>{e.preventDefault();if(!operator)setMenu(t.id)}}>
+            <button role="tab" aria-selected={operator?inConsole:!inConsole&&chatIndex===selected} className="covo-chat-tab" title={name}
+              onClick={()=>operator?setConsoleTab('open'):select(tabs,chatIndex)}>
+              {t.pinned?<Pin size={13}/>:target?.action.type==='OPEN_DM_WITH_USER'?<AvatarWithStatus user={state.users[target.action.userId]} size={18} showStatus={false}/>:target?.icon?<img draggable={false} src={target.icon} alt=""/>:chatIndex===selected&&active===latest(t)?icon:<MessageCircle size={14}/>}
               <span>{name}</span>
-              {i!==selected && !!(target?.mentions||target?.unread) &&
+              {chatIndex!==selected && !!(target?.mentions||target?.unread) &&
                 <b aria-label={target?.mentions?'メンション':'未読'}>{target?.mentions?'@'+target.mentions:target?.unread}</b>}
             </button>
-            <button aria-label={name+' のタブを閉じる'} onClick={()=>close(i)}><X size={13}/></button>
+            <button aria-label={operator?'運営コンソールを閉じる':name+' のタブを閉じる'} onClick={()=>operator?setConsoleTab(undefined):close(chatIndex)}><X size={13}/></button>
             {menu===t.id&&<div className="covo-tab-menu" role="menu" ref={el=>{
               if(!el)return;
               el.style.left='0px';
               const rect=el.getBoundingClientRect();
               el.style.left=Math.min(0,window.innerWidth-rect.right-8)+'px';
             }}>
-              <button disabled={refreshing===t.id} onClick={()=>reloadTab(i)}>このタブを再読み込み</button>
+              <button disabled={refreshing===t.id} onClick={()=>reloadTab(chatIndex)}>このタブを再読み込み</button>
               <button onClick={reloadAll}>全体を再読み込み</button>
         <button onClick={()=>{setMenu(undefined);window.dispatchEvent(new Event('covo-desktop-manual',{cancelable:true}))}}>更新を確認する</button>
               <button onClick={()=>void repair()}>アプリの更新と修復</button>
               <hr/>
               <button onClick={()=>pin(t)}>{t.pinned?'固定を解除':'タブを固定'}</button>
-              <button onClick={()=>close(i,'others')}>ほかのタブを閉じる</button>
-              <button onClick={()=>close(i,'right')}>右側のタブを閉じる</button>
-              <button onClick={()=>close(i)}>タブを閉じる</button>
+              <button onClick={()=>close(chatIndex,'others')}>ほかのタブを閉じる</button>
+              <button onClick={()=>close(chatIndex,'right')}>右側のタブを閉じる</button>
+              <button onClick={()=>close(chatIndex)}>タブを閉じる</button>
             </div>}
           </div>
         })}
       </div>
-      {hasConsole&&<div className="covo-console-slot covo-tab-slot" data-active={inConsole}>
-        <button className="covo-chat-tab" role="tab" aria-selected={inConsole} onClick={()=>setConsoleTab('open')}><span>運営コンソール</span></button>
-        <button aria-label="運営コンソールを閉じる" onClick={()=>setConsoleTab(undefined)}><X size={14}/></button>
-      </div>}
       {hasConsole&&<div ref={panel} key={generation} className="covo-console-panel" hidden={!inConsole}/>}
       <button ref={plus} aria-label="新しいタブ" disabled={tabs.length>=9} onClick={add}><Plus size={17}/></button>
     </div>

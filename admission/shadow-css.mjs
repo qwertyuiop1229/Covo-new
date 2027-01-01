@@ -6,6 +6,6 @@ export function shadowCss(css){
   return name+":"+value+";";
  });
  return css.replace(/:root(\[[^\]]+\])/g,":host($1)").replaceAll(":root",":host")
-  .replace(/^(\[data-(?:theme="(?:ash|dark|onyx|light)"|density="(?:compact|spacious)")\]) \{/gm,":host($1), $1 {")
+  .replace(/^(\[data-(?:theme="(?:ash|dark|onyx|midnight|light)"|density="(?:compact|spacious)")\]) \{/gm,":host($1), $1 {")
   +"\n@layer properties { *, ::before, ::after, ::backdrop {"+defaults.join("")+"} }";
 }

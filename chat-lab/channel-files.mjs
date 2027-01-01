@@ -58,7 +58,9 @@ export async function channelFiles(store,kv,install=true,dm=false,{thumbnails=fa
    const quota=" AND ((SELECT coalesce(sum(bytes),0) FROM channel_parts WHERE expires>unixepoch())+?<=805306368 OR EXISTS(SELECT 1 FROM channel_parts WHERE room=? AND post=? AND tag=?))";
    const original=thumbnail?` JOIN channel_parts base ON base.room=t.room AND base.post=t.id
     AND base.slot=? AND base.part=0 AND base.ready=1 AND base.expires>unixepoch()`:'';
-   const expiry=thumbnail?'base.expires':'unixepoch()+259200';
+   // Preserve legacy deadlines. New media is removed with the owning post.
+   const persistent=Number.MAX_SAFE_INTEGER;
+   const expiry=thumbnail?'base.expires':String(persistent);
    const [saved]=await run(`INSERT INTO channel_parts SELECT t.room,t.id,?,?,?,${expiry},0,? ${uploadSource(original)} ${uploadAllowed} ${quota}
     ON CONFLICT(room,post,slot,part) DO UPDATE SET tag=excluded.tag WHERE channel_parts.tag=excluded.tag AND channel_parts.expires>unixepoch()
     RETURNING expires,ready`,slot,part,tag,data.byteLength,...(thumbnail?[slot]:[]),room,id,s.device,s.uid,s.pub,data.byteLength,room,id,tag);
@@ -71,7 +73,7 @@ export async function channelFiles(store,kv,install=true,dm=false,{thumbnails=fa
      if(error.message==='media-limit')await run('DELETE FROM channel_parts WHERE room=? AND post=? AND slot=? AND part=? AND ready=0 AND tag=?',...args,tag);
      throw error;
     }
-    await kv.put(tag,data,{expiration:saved.expires});
+    await kv.put(tag,data,saved.expires===persistent?{}:{expiration:saved.expires});
     const [committed]=await run('UPDATE channel_parts SET ready=1 WHERE room=? AND post=? AND slot=? AND part=? AND tag=? RETURNING ready',...args,tag);
     if(!committed){
      await run("INSERT OR IGNORE INTO team_cleanup VALUES(?,?)",tag,saved.expires);

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {isolated} from '../fixture.mjs';
+import {channelFiles} from '../channel-files.mjs';
 import {dispatch} from '../direct-core.mjs';
 import {registerChannelKey} from '../channel.mjs';
 import {sealPost,openPost,rewrapPage} from '../channel-crypto.mjs';
@@ -36,12 +37,22 @@ await isolated(async(store,mf,restart)=>{
  const post=await a.seal(initial,'端末追加前の投稿');
  await api(a,'publish',{post,epoch:initial.epoch});
  assert.equal((await api(a,'history')).page.length,1);
+ const objects=new Map();
+ const media=await channelFiles(store,{
+  async put(tag,data,options){assert.equal(options.expiration,undefined);objects.set(tag,data)},
+  async get(tag){return objects.get(tag)},
+  async delete(tag){objects.delete(tag)}
+ },true,false,{thumbnails:true});
+ const parts=[0,-1];
+ for(const part of parts)await media.put(a.s,room,post.id,0,part,new ArrayBuffer(128+part));
+ await run('UPDATE channel_posts SET posted=unixepoch()-345600 WHERE room=? AND id=?',room,post.id);
  const events=[];
  const list=x=>dispatch(store,(...args)=>events.push(args),x.s,{op:'list',channels:true});
  await list(phone);
  assert(events.some(e=>e[1]==='channel-sync/'+phone.s.device));
  assert.deepEqual((await list(a)).historyTargets,[phone.s.device]);
  assert.equal((await api(phone,'history')).page.length,0);
+ for(const part of parts)await assert.rejects(media.get(phone.s,room,post.id,0,part),/denied/);
  const send=fields=>dispatch(store,(...args)=>events.push(args),a.s,{op:'channel',cmd:'handoff',target:phone.s.device,...fields});
  store.reset();
  assert.deepEqual((await send({})).rooms,[room]);
@@ -56,6 +67,10 @@ await isolated(async(store,mf,restart)=>{
  assert.deepEqual((await send({})).rooms,[]);
  const view=await api(phone,'history');
  assert.equal(await phone.open(view.page[0]),'端末追加前の投稿');
+ for(const part of parts){
+  assert.equal((await media.get(phone.s,room,post.id,0,part)).byteLength,128+part);
+  await assert.rejects(media.get(other.s,room,post.id,0,part),/denied/);
+ }
  const seq=view.page[0].seq;
  for(const [bit,on,expected] of [[2,true,2],[4,true,6],[2,false,4],[4,false,0]]){
   const activity=await api(phone,'like',{seq,bit,on,epoch:view.epoch});
@@ -65,6 +80,9 @@ await isolated(async(store,mf,restart)=>{
  assert.equal((await api(a,'remove',{id:post.id,epoch:view.epoch,revision:view.revision})).error,undefined);
  assert.equal((await api(phone,'history')).page.length,0);
  assert.equal((await send({room,items})).written,0);
+ await run('CREATE TABLE IF NOT EXISTS team_cleanup(tag TEXT PRIMARY KEY,expires INTEGER NOT NULL) WITHOUT ROWID');
+ await media.clean(room,post.id);
+ assert.equal(objects.size,0);
  const current=await api(a,'history');
  for(let i=0;i<65;i++){
   const entry=await a.seal(current,'履歴'+i);

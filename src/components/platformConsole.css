@@ -114,7 +114,8 @@
  .admission-footer {justify-content:space-between;align-items:stretch;padding-inline:0}
  .next-control-panel .covo-section {padding-inline:12px}
 }
-.admission-empty ::slotted(button) { margin-block-start:12px; }
+.admission-empty slot[name=review-restore] { display:flex;justify-content:center;margin:16px auto 0;max-width:100% }
+.admission-empty slot::slotted(button){margin:0!important;max-width:100%;white-space:normal}
 
 .operations-editor fieldset,.operations-live{min-width:0;border:1px solid var(--dc-border-subtle);border-radius:16px;padding:clamp(12px,2vw,24px);background:var(--dc-bg-elevated)}
 .operations-editor legend{font-size:17px;padding-inline:8px}
