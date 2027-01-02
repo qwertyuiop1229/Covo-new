@@ -60,7 +60,7 @@ export async function dispatch(store,notify,s,p){
     if(room===p.room||child&&[null,undefined,'text','announcement'].includes(child.kind)){
      // The directory describes the selected channel. Its history still performs
      // the same independent device, membership and history-cursor checks.
-     const history=await channel(store,notify,s,{room,cmd:'history',client:p.client,epoch,since,revision,after,seen,cursors,compactKeys,emptyDelta,receiptDelta,receiptVersion,receiptSize,cross});
+     const history=await channel(store,notify,s,{room,cmd:'history',cachedSeq:p.history.cachedSeq,client:p.client,epoch,since,revision,after,seen,cursors,compactKeys,emptyDelta,receiptDelta,receiptVersion,receiptSize,cross});
      return {...result,history};
     }
    }

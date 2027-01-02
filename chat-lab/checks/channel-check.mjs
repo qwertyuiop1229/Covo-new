@@ -843,6 +843,12 @@ await isolated(async(store,mf,restart)=>{
   const initialWindow=await api(a,'history');
   const last=initialWindow.page.at(-1);
   const cachedPosts=[last.id];
+  const cachedSeq=initialWindow.page.map(row=>row.seq);
+  const compact=await api(a,'history',{cachedSeq});
+  assert.deepEqual(compact.page,initialWindow.page.map(({body,box,...row})=>({...row,reuse:true})));
+  const size=x=>Buffer.byteLength(JSON.stringify(x));
+  console.log('Revisited history bytes including cache hints',size(initialWindow),size(compact)+size({cachedSeq}));
+  assert(size(compact)+size({cachedSeq})<size(initialWindow));
   const partial=await api(a,'history',{overview:true,cachedPosts});
   const reused=partial.page.at(-1);
   assert.equal(reused.reuse,true);

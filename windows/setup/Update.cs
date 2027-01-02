@@ -204,19 +204,29 @@ namespace Covo {
         }
         static async void RestartNow(){
             try{
-                ui.Progress("更新の準備中",15);
+                ui.Progress("更新ファイルを確認中",10);
                 await Task.Run(()=>{
-                    if(Running())Start(Active(),"--restart-update");
+                    if(File.Exists(Pending)&&!ReadyOffline())throw new InvalidDataException();
+                    if(Running()){
+                        ui.Progress("Covo の終了を待っています",30);
+                        Start(Active(),"--restart-update");
+                    }
                     for(int i=0;i<100&&Running();i++)System.Threading.Thread.Sleep(100);
                     if(Running())throw new IOException("running");
+                    ui.Progress("更新を適用中",60);
                     for(int i=0;;i++){
                         try{Exclusive(ApplyPending);break;}
                         catch(IOException ex){if(ex.Message!="busy"||i>=30)throw;System.Threading.Thread.Sleep(100);}
                     }
+                    if(File.Exists(Pending))throw new IOException("running");
+                    ui.Progress("起動ファイルを確認中",82);
                     Active();
+                    ui.Progress("Covo を起動中",94);
+                    Start(Launcher,"");
                 });
-                Start(Launcher,"");
-                ui.Close();
+                ui.Progress("更新が完了しました",100);
+                await ui.FinishMotion();
+                ui.CompleteUpdate();
             }catch(Exception e){
                 ui.Page("更新を完了できませんでした",Reason(e),"再試行",RestartNow);
             }
@@ -230,9 +240,12 @@ namespace Covo {
                     (Digest(File.ReadAllBytes(Launcher))==staged.Shell||Digest(File.ReadAllBytes(Manager(staged.Hash)))==staged.Shell);
             }catch(IOException){return false;}catch(InvalidDataException){return false;}catch(FormatException){return false;}
         }
-        static void PresentReady(){
-            Exclusive(ApplyPending);
-            if(Running())ui.Page("更新の準備ができました","送信中の操作や未保存の入力を確認してください。\n後で更新する場合は、トレイから終了したときに適用します。","再起動して更新",RestartNow,-1,"後で");
+        static async Task PresentReady(){
+            bool running=await Task.Run(()=>{
+                Exclusive(ApplyPending);
+                return Running();
+            });
+            if(running)ui.Page("更新の準備ができました","送信中の操作や未保存の入力を確認してください。\n後で更新する場合は、トレイから終了したときに適用します。","再起動して更新",RestartNow,-1,"後で");
             else ui.Page("更新しました","新しいバージョンを起動できます。","Covo を開く",RestartNow,-1,"閉じる");
         }
         // The public manifest only announces a version. Download and approval
@@ -242,12 +255,12 @@ namespace Covo {
                 var mode=ui.Startup;
                 if(!standalone&&mode>=0)Atomic(Mode,Encoding.ASCII.GetBytes(mode.ToString()));
                 ui.Progress("更新を確認中",1);
-                if(await Task.Run(()=>ReadyOffline())){PresentReady();return;}
+                if(await Task.Run(()=>ReadyOffline())){await PresentReady();return;}
                 bool ready=await Task.Run(()=>Stage(true,Download,ui.Progress));
                 if(ready||File.Exists(Pending)){
-                    PresentReady();
+                    await PresentReady();
                 }else{
-                    Active();
+                    await Task.Run(()=>Active());
                     NoUpdate();
                 }
             }catch(WebException error){

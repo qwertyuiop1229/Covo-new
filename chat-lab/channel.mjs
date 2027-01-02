@@ -333,6 +333,12 @@ export async function channel(store,notify,s,p){
    delete row.body;delete row.box;row.reuse=true;
   }
  }
+ if(cmd==='history'&&!after&&!before&&!p.overview&&Array.isArray(p.cachedSeq)&&p.cachedSeq.length<=30){
+  const known=new Set(p.cachedSeq.filter(Number.isSafeInteger));
+  for(const row of readable)if(known.has(row.seq)){
+   delete row.body;delete row.box;row.reuse=true;
+  }
+ }
  // Older clients still receive a public key on every row.
  let scanKeys;
  if(cmd==='history'&&(p.scan===true||pageOnly||after)&&p.compactKeys===true&&readable.length){

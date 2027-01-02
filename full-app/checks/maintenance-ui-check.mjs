@@ -12,7 +12,7 @@ const code=await build({
  "const me={displayName:'テスト',avatarColor:'#314969'};",
  "const root=createRoot(document.querySelector('main'));",
  "const notice={title:'配信テスト',text:'<b>本文</b> https://example.org/abc。'+'長文'.repeat(220),start:0,end:Date.now()+60000,audience:'all'};",
- "window.show=show=>root.render(<><MaintenanceSummary uid='self' features={['roles','channels','dmSeen','backup','pushSave','artRead']}/><DisplayStudio state={{appSettings:INITIAL_APP_SETTINGS,fontSize:15}} me={me} peer={me} dispatch={()=>{}}/>{show&&<ServiceAnnouncement status={{revision:1,notice}}/>}</>);window.show(true);"
+ "window.show=show=>root.render(<><MaintenanceSummary uid='self' features={['roles','channels','dmSeen','backup','pushSave','artRead']}/><DisplayStudio state={{appSettings:INITIAL_APP_SETTINGS,fontSize:15}} me={me} peer={me}/>{show&&<ServiceAnnouncement status={{revision:1,notice}}/>}</>);window.show(true);"
  ].join('')},
  bundle:true,write:false,jsx:'automatic',format:'iife',define:{'import.meta.env.PROD':'false'},
  plugins:[{name:'notice',setup(b){
@@ -52,10 +52,8 @@ for(const engine of [chromium,webkit]){
    assert.match(await summary.textContent(),/チャンネルの作成.*個チャの既読送信.*回復コードの作成.*プッシュ通知の新規登録.*サーバー素材/);
    assert.ok(await summary.evaluate(e=>e.scrollWidth<=e.clientWidth));
    await summary.waitFor({state:'detached'});
-   await page.getByRole('button',{name:'プレビューを拡大'}).click();
-   assert.equal(await page.getByRole('slider').count(),4);
-   assert.ok(await page.locator('.covo-studio').evaluate(d=>d.scrollWidth<=d.clientWidth&&d.scrollHeight<=d.clientHeight));
-   await page.getByRole('button',{name:'調整を閉じる'}).click();
+   assert.equal(await page.locator('.covo-settings-chat-preview .covo-message-body').count(),2);
+   assert.ok(await page.locator('.covo-settings-chat-preview').evaluate(d=>d.scrollWidth<=d.clientWidth));
    console.log(engine.name(),width,'notice and studio passed');
    await page.close();
   }

@@ -130,7 +130,18 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   if(!policy||policy.maintenanceUntil&&policy.maintenanceUntil<=(policy.serverNow??Date.now())+performance.now()-policyReceived)return false;
   return pausedOperation(policy.maintenance,op,fields.cmd,fields.event?.kind,fields.forumTopic,fields.data,fields.action);
  }
- async function call(op,fields={},signal,binary){
+ // Reuse encrypted payloads only. A new authorized response still supplies
+ // membership, signed identities, visible rows, reactions and receipts.
+ const windowsByRoom=new Map();
+ async function call(op,fields={},signal,binary,fullPage=false){
+  const directHistory=op==='channel'&&fields.cmd==='history';
+  const query=directHistory?fields:op==='guild'&&fields.cmd==='show'?fields.history:null;
+  const cacheRoom=query&&!query.after&&!query.before&&!query.overview&&!query.around?query.room:null;
+  const known=!fullPage&&cacheRoom?windowsByRoom.get(cacheRoom):null;
+  if(known?.size){
+   const compact={...query,cachedSeq:[...known.keys()]};
+   fields=directHistory?compact:{...fields,history:compact};
+  }
   if(isPaused(op,fields)){
    if(op==='typing')return {ok:true};
    if(!(op==='file'&&fields.cmd==='get'&&fields.availability))
@@ -211,6 +222,29 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    return r.arrayBuffer();
   }
   const result=await r.json();
+  const page=cacheRoom&&(directHistory?result.page:result.history?.page);
+  if(Array.isArray(page)&&live()){
+   const latest=new Map();
+   let remaining=128*1024;
+   for(const row of page){
+    if(row.reuse){
+     const cached=known?.get(row.seq);
+     if(!cached||cached.id!==row.id||cached.sig!==row.sig){
+      if(fullPage)throw Error('channelChanged');
+      return call(op,directHistory?query:{...fields,history:query},signal,binary,true);
+     }
+     row.body=cached.body;row.box=cached.box;
+     delete row.reuse;
+    }
+    if(!row.body||!row.box||!row.sig||latest.size>=30)continue;
+    remaining-=row.body.length+row.box.length+row.sig.length+row.id.length;
+    if(remaining<0)continue;
+    latest.set(row.seq,{id:row.id,sig:row.sig,body:row.body,box:row.box});
+   }
+   windowsByRoom.delete(cacheRoom);
+   if(latest.size)windowsByRoom.set(cacheRoom,latest);
+   if(windowsByRoom.size>16)windowsByRoom.delete(windowsByRoom.keys().next().value);
+  }
   const view=result.view??result;
   if(icons.size){
    // Only decorate authorized rows sent by the server. A removed icon is an empty string.

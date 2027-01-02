@@ -1476,57 +1476,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
               </div>
 
               {/* Live Chat Preview */}
-              <div
-                className="covo-settings-chat-preview rounded-xl border p-4"
-                aria-label="メッセージ表示のプレビュー"
-                data-layout={state.appSettings.bubbleMessageMode ? 'bubbles' : state.appSettings.compactMessageMode ? 'compact' : 'standard'}
-                style={{
-                  position:"relative",paddingBottom:48,
-                  backgroundColor: 'var(--dc-bg-canvas)',
-                  borderColor: 'var(--dc-border-strong)',
-                }}
-              >
-                <div className="flex items-start gap-3">
-                  <AvatarWithStatus
-                    user={state.users['u_yuki'] ?? PREVIEW_YUKI_USER}
-                    size={38}
-                    showStatus={false}
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-baseline gap-2">
-                      <span className="text-sm font-bold text-[var(--dc-text-primary)]">ユキ</span>
-                      <span className="text-[11px] text-[var(--dc-text-muted)]">今日 04:15</span>
-                    </div>
-                    <p
-                      className="covo-settings-preview-body text-[var(--dc-text-primary)] mt-0.5"
-                      style={{ fontSize: `${state.fontSize}px` }}
-                    >
-                      今日の予定、確認しました！
-                    </p>
-                  </div>
-                </div>
-                <div
-                  className="flex items-start gap-3 covo-settings-preview-own"
-                  style={{ marginTop: `${getMessageGroupSpacing(state.appSettings)}px` }}
-                >
-                  <AvatarWithStatus user={me} size={38} showStatus={false} />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-baseline gap-2">
-                      <span className="text-sm font-bold text-[var(--dc-text-primary)]">
-                        {me.displayName}
-                      </span>
-                      <span className="text-[11px] text-[var(--dc-text-muted)]">今日 04:16</span>
-                    </div>
-                    <p
-                      className="covo-settings-preview-body text-[var(--dc-text-primary)] mt-0.5"
-                      style={{ fontSize: `${state.fontSize}px` }}
-                    >
-                      テーマやフォントサイズの変更がここにリアルタイム反映されます ✨
-                    </p>
-                  </div>
-                </div>
-                <DisplayStudio state={state} me={me} peer={PREVIEW_YUKI_USER} dispatch={dispatch}/>
-              </div>
+              <DisplayStudio state={state} me={me} peer={state.users['u_yuki'] ?? PREVIEW_YUKI_USER}/>
 
               {/* Miniature Visual Theme Selector */}
               <div className="space-y-3">

@@ -101,7 +101,8 @@ namespace Covo {
         }
         void Tick(){
             double now=time.Elapsed.TotalSeconds;
-            shown=Math.Min(percent,shown+Math.Max(0,now-last)*78);
+            double elapsed=Math.Max(0,now-last);
+            shown=Math.Min(percent,shown+elapsed*Math.Max(10,(percent-shown)*5));
             last=now;
             if(details){
                 amount.Text=(int)shown+" %";
@@ -112,6 +113,13 @@ namespace Covo {
                 frames.Stop();shown=percent;
                 if(finished!=null)finished.TrySetResult(true);
             }else if(shown==percent)frames.Stop();
+        }
+        // Close() also raises UserClosing in WinForms. Only release the
+        // guard once the verified launcher has started successfully.
+        public void CompleteUpdate(){
+            frames.Stop();
+            working=false;
+            Close();
         }
         public async Task FinishMotion(){
             if(!working||percent<100)return;
@@ -247,7 +255,7 @@ namespace Covo {
             }
             if(!frames.Enabled)last=time.Elapsed.TotalSeconds;
             percent=Math.Max(0,Math.Min(100,value));
-            if(value<100)title.Text=caption;
+            if(value<100||caption=="更新が完了しました")title.Text=caption;
             if(!Motion)shown=percent;
             DisplayMode();
         }

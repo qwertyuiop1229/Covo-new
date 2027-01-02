@@ -121,7 +121,7 @@ try{
   panel.className='covo-settings-chat-preview rounded-xl border p-4';
   panel.style.borderColor='var(--dc-border-strong)';
   panel.style.backgroundColor='var(--dc-bg-canvas)';
-  panel.innerHTML='<div></div><div class="covo-settings-preview-own" style="display:flex"><span></span><div><p class="covo-settings-preview-body">Sample</p></div></div>';
+  panel.innerHTML='<div></div><div data-mine="true" class="covo-message covo-settings-preview-own" style="display:flex"><span></span><div><p class="covo-message-body">Sample</p></div></div>';
   const slider=document.createElement('input');
   slider.type='range';slider.min='12';slider.max='20';slider.value='16';
   slider.className='covo-settings-range';slider.style.setProperty('--covo-range-progress','50%');
@@ -156,7 +156,7 @@ try{
    return getComputedStyle(panel).getPropertyValue('--dc-channel-h').trim();
   });
   const normal=getComputedStyle(row).flexDirection;
-  panel.dataset.layout='bubbles';
+  panel.dataset.bubbles='true';
   const bubbles=getComputedStyle(row).flexDirection;
   const radius=getComputedStyle(row.querySelector('p')).borderTopLeftRadius;
   row.style.transitionDuration='1s';

@@ -161,6 +161,15 @@ namespace Covo {
                 ui.Progress("インストール中",1);
                 ui.Sample(45,false);Capture("progress");ui.CheckSwitch();
                 ui.Sample(65,true);Capture("gauge");
+                ui.Close();Application.DoEvents();
+                Check(ui.Visible,"manual close while applying");
+                ui.Progress("更新が完了しました",100);
+                var animation=ui.FinishMotion();
+                var limit=Stopwatch.StartNew();
+                while(!animation.IsCompleted&&limit.ElapsedMilliseconds<3000){Application.DoEvents();System.Threading.Thread.Sleep(10);}
+                Check(animation.Status==System.Threading.Tasks.TaskStatus.RanToCompletion,"finish animation timeout");
+                ui.CompleteUpdate();Application.DoEvents();
+                Check(!ui.Visible&&ui.IsDisposed,"update window must close");
                 using(var motion=new MarkMotion())
                 using(var bitmap=new Bitmap(520,432))
                 using(var g=Graphics.FromImage(bitmap)){

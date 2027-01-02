@@ -33,10 +33,33 @@ for(const engine of [chromium,webkit]){
   await gallery.locator('.color-cards button').first().click();
   const studio=p.locator('.color-studio');
   assert(await studio.evaluate(el=>el.scrollWidth<=el.clientWidth+1&&el.getBoundingClientRect().left>=0));
+  const field=studio.locator('.color-field');
+  await field.waitFor();
+  await p.waitForTimeout(250);
+  const area=await field.boundingBox();
+  {
+   await p.mouse.move(area.x+10,area.y+14);
+   await p.mouse.down();await p.mouse.move(area.x+area.width*.65,area.y+area.height*.65,{steps:5});await p.mouse.up();
+  }
+  await p.waitForTimeout(80);
+  assert(Math.abs(Number(await field.getAttribute('aria-valuenow'))-233)<10);
+  await field.press('Home');
+  assert.equal(await field.getAttribute('aria-valuenow'),'0');
+  await studio.getByRole('button',{name:'隠す'}).click();
+  const handle=studio.getByRole('button',{name:'パレットを表示'});
+  await handle.waitFor();
+  await p.waitForTimeout(200);
+  const box=await handle.boundingBox();
+  await p.mouse.move(box.x+24,box.y+24);
+  await p.mouse.down();
+  await p.mouse.move(width-42,92,{steps:6});
+  await p.mouse.up();
+  assert((await handle.boundingBox()).x>width-86);
+  await handle.click();
   await studio.getByText('キャンセル').click();
   await gallery.waitFor();
   assert.equal(await gallery.locator('.color-cards button').count(),2);
-  await gallery.getByText('閉じる').click();
+  await gallery.getByRole('button',{name:'閉じる'}).click();
   await gallery.waitFor({state:'hidden'});
   await p.locator('.covo-dock-switch-trigger').evaluate(el=>el.click());
   assert.equal(await p.locator('.covo-dock-switch-panel img').count(),1);

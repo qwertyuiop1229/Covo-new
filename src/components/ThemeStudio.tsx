@@ -1,8 +1,8 @@
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
-import {Palette,ChevronDown,Check,Plus} from 'lucide-react';
+import {Palette,ChevronDown,Check,Plus,ChevronLeft,ChevronRight,X} from 'lucide-react';
 import {nextAction} from '../../full-app/actions';
-import {themes,names,colors,hues,book,paint,base,tone,hue,saturation,accent,custom,type Layout,preview,receive} from './palette';
+import {themes,names,colors,hues,tint,book,paint,base,tone,hue,saturation,accent,custom,type Layout,preview,receive} from './palette';
 import type {ThemeId} from '../types/covo';
 
 export function HistorySync({uid}:{uid:string}){
@@ -26,7 +26,61 @@ export function HistorySync({uid}:{uid:string}){
  {info&&<p role="status">{info}</p>}</section>;
 }
 
+const clamp=(x:number,max:number)=>Math.max(0,Math.min(max,x));
+const spectrum=Array.from({length:13},(_,i)=>tint(i*30,3)).join(',');
+function ColorField({h,s,update}:{h:number;s:number;update:(h:number,s:number)=>void}){
+ function point(e:React.PointerEvent<HTMLDivElement>){
+  const el=e.currentTarget;
+  if(!el.hasPointerCapture(e.pointerId))return;
+  const rect=el.getBoundingClientRect();
+  const x=clamp(Math.round((e.clientX-rect.left)*359/rect.width),359);
+  const y=3-clamp(Math.round((e.clientY-rect.top)*3/rect.height),3);
+  if(x!==h||y!==s)update(x,y);
+ }
+ return <div className="color-picker">
+  <div className="color-field" role="slider" aria-label="色相" tabIndex={0} aria-valuemin={0} aria-valuemax={359} aria-valuenow={h}
+   aria-valuetext={h+'度、鮮やかさ '+(s+1)+'/4'} style={{background:'linear-gradient(transparent,#8585857b),linear-gradient(to right,'+spectrum+')'}}
+   onPointerDown={e=>{if(e.button===0){e.currentTarget.setPointerCapture(e.pointerId);point(e)}}} onPointerMove={point}
+   onKeyDown={e=>{
+    const step=e.shiftKey?10:1;
+    if(e.key==='ArrowRight'||e.key==='ArrowLeft')update((h+(e.key==='ArrowRight'?step:-step)+360)%360,s);
+    else if(e.key==='ArrowUp'||e.key==='ArrowDown')update(h,clamp(s+(e.key==='ArrowUp'?1:-1),3));
+    else if(e.key==='Home'||e.key==='End')update(e.key==='Home'?0:359,s);
+    else return;
+    e.preventDefault();
+   }}><i style={{left:h/359*100+'%',top:(3-s)/3*100+'%',background:tint(h,s)}}/></div>
+  <label>鮮やかさ<input type="range" min={0} max={3} value={s} onChange={e=>update(h,+e.target.value)}/><span>{s+1}/4</span></label>
+ </div>
+}
+function PaletteHandle({show,point}:{show:()=>void;point:React.MutableRefObject<number[]>}){
+ const ref=useRef<HTMLButtonElement>(null);
+ const drag=useRef<number[]>([]);
+ function move(x:number,y:number){
+  const el=ref.current?.parentElement;
+  if(!el)return;
+  const left=8+clamp(x-8,innerWidth-el.offsetWidth-16),top=8+clamp(y-8,innerHeight-el.offsetHeight-16);
+  point.current=[left,top];
+  Object.assign(el.style,{left:left+'px',top:top+'px',bottom:'auto'});
+ }
+ useLayoutEffect(()=>{
+  const el=ref.current!.parentElement!;
+  const place=()=>move(point.current[0]??16,point.current[1]??innerHeight-132);
+  place();window.addEventListener('resize',place);
+  return ()=>{window.removeEventListener('resize',place);for(const prop of ['top','left','bottom'])el.style.removeProperty(prop)};
+ },[]);
+ return <button ref={ref} aria-label="パレットを表示" title="ドラッグで移動" onPointerDown={e=>{
+  if(e.button!==0)return;
+  e.currentTarget.setPointerCapture(e.pointerId);
+  drag.current=[e.clientX,e.clientY,...point.current,0];
+ }} onPointerMove={e=>{
+  if(!e.currentTarget.hasPointerCapture(e.pointerId))return;
+  const d=drag.current,dx=e.clientX-d[0],dy=e.clientY-d[1];
+  if(!d[4]&&Math.hypot(dx,dy)<5)return;
+  d[4]=1;move(d[2]+dx,d[3]+dy);
+ }} onClick={e=>{if(!e.detail||!drag.current[4])show()}}><Palette size={23}/></button>
+}
 export function ThemeStudio({uid,theme,slot}:{uid:string;theme:ThemeId;slot?:number}){
+ const point=useRef<number[]>([]);
  const host=useRef<HTMLDivElement>(null);
  const [draft,set]=useState<number>(),[index,edit]=useState(0),[step,move]=useState(0);
  const [layout,resize]=useState<Layout>({fontSize:15,width:0,gap:8}),[replacing,replace]=useState(false);
@@ -86,6 +140,18 @@ export function ThemeStudio({uid,theme,slot}:{uid:string;theme:ThemeId;slot?:num
   finally{lock.current=false;wait(false)}
  }
  const requestId=useRef(0);
+ function dismissGallery(){
+  const el=galleryRef.current;
+  requestId.current++;
+  const close=()=>{list(undefined);more(0);warn('')};
+  if(!el||matchMedia('(prefers-reduced-motion: reduce)').matches)return close();
+  if(el.inert)return;
+  el.inert=true;
+  const motion=el.animate([{opacity:1,translate:'0 0'},{opacity:0,translate:'0 7px'}],{duration:145,easing:'ease-in',fill:'forwards'});
+  void motion.finished.catch(()=>{}).then(()=>{
+   el.inert=false;el.close();motion.cancel();close();
+  });
+ }
  async function loadPage(){
   if(lock.current||page===null)return;
   const request=++requestId.current;
@@ -126,13 +192,13 @@ export function ThemeStudio({uid,theme,slot}:{uid:string;theme:ThemeId;slot?:num
   <div className="color-row"><b>マイテーマ　{items.length} / 5</b><button className="covo-secondary" disabled={items.length>=5||busy} onClick={()=>start(themes.indexOf(theme)*30+1)}><Plus size={15}/>テーマを作る</button></div>
   <div className="color-cards covo-settings-themes grid grid-cols-2 gap-3">{items.map((x,i)=>card(x.id,i))}</div>
   <button className="covo-secondary" disabled={busy} onClick={()=>{list([]);more(0);void loadPage()}}>ほかのユーザーが作ったテーマを見る</button>
-  <dialog ref={galleryRef} className="color-gallery" aria-label="みんなのテーマ" onCancel={e=>{e.preventDefault();requestId.current++;list(undefined);more(0);warn('')}} onClick={e=>{if(e.target===e.currentTarget){requestId.current++;list(undefined);more(0);warn('')}}}>
+  <dialog ref={galleryRef} className="color-gallery" aria-label="みんなのテーマ" onCancel={e=>{e.preventDefault();dismissGallery()}} onClick={e=>{e.stopPropagation();if(e.target===e.currentTarget)dismissGallery()}}>
    {gallery&&<div>
-    <div className="color-row"><b>みんなのテーマ</b><button className="covo-secondary" onClick={()=>{requestId.current++;list(undefined);more(0);warn('')}}>閉じる</button></div>
-    <p>気になる配色を選んで、今のチャットで試せます。</p>
+    <header><Palette size={22}/><h3>みんなのテーマ</h3><button className="covo-icon" aria-label="閉じる" onClick={dismissGallery}><X size={18}/></button></header>
+    {gallery.length>0&&<p>配色を選んで、チャット画面で試してみましょう。</p>}
     <div className="color-pages" onScroll={e=>{const el=e.currentTarget;if(el.scrollTop+el.clientHeight>el.scrollHeight-48&&!error)void loadPage()}}>
      <div className="color-cards covo-settings-themes grid grid-cols-2 gap-3">{gallery.map(id=>card(id))}</div>
-     {!gallery.length&&!busy&&!error&&<p>まだ公開されたテーマはありません。</p>}
+     {!gallery.length&&!busy&&!error&&<div className="gallery-empty"><Palette size={32}/><strong>まだテーマがありません</strong><span>ほかの人が作った配色がここに並びます。</span></div>}
      {error&&<p role="alert">{error}</p>}
      {page!==null&&<button className="covo-secondary" disabled={busy} onClick={loadPage}>{busy?'読み込み中…':'続きを表示'}</button>}
     </div>
@@ -140,18 +206,18 @@ export function ThemeStudio({uid,theme,slot}:{uid:string;theme:ThemeId;slot?:num
   </dialog>
   {!open&&!gallery&&error&&<p role="alert">{error}</p>}
   {open&&settings?.parentElement&&createPortal(<section className={'color-box color-studio'+(hidden?' minimized':'')} data-theme={themes[b]} style={paint(draft)} aria-label="テーマを試す" onClick={e=>e.stopPropagation()}>
-   {hidden?<button aria-label="パレットを表示" onClick={()=>hide(false)}><Palette size={21}/></button>:<>
-    <div className="color-row"><b><Palette size={17}/> {['配色','チャットの幅','文字と間隔'][step]}　{step+1}/3</b>
-     <button disabled={!step} onClick={()=>move(step-1)}>戻る</button>
-     {step<2&&<button onClick={()=>move(step+1)}>次へ</button>}
-     <button onClick={()=>hide(true)}><ChevronDown size={16}/>隠す</button></div>
+   {hidden?<PaletteHandle point={point} show={()=>hide(false)}/>:<>
+    <header className="studio-nav"><b>{['配色','チャットの幅','文字と間隔'][step]}</b>
+     <div><button aria-label="戻る" disabled={!step} onClick={()=>move(step-1)}><ChevronLeft size={16}/></button>
+     <span>{step+1} / 3</span>
+     <button aria-label="次へ" disabled={step===2} onClick={()=>move(step+1)}><ChevronRight size={16}/></button></div>
+     <button aria-label="隠す" title="隠す" onClick={()=>hide(true)}><ChevronDown size={18}/></button></header>
     <div className="studio-panel" key={step}>
     {step===0?<><div className="color-row">{names.map((n,i)=><button key={n} aria-pressed={b===i} onClick={()=>change(draft<150?i*30+draft%30:custom(i,h,s,a,draft%3))}>{n}</button>)}</div>
     <div className="color-hues">{colors.map((c,i)=><button key={c} aria-label={hues[i]} aria-pressed={tone(draft)===i} style={{background:c}} onClick={()=>change(b*30+i*3+draft%3)}>{tone(draft)===i&&<Check size={16}/>}</button>)}
-     <button aria-label="自由な色" aria-pressed={draft>=150} className="spectrum" onClick={()=>wheel()}><Palette size={18}/></button></div>
+     <button aria-label="自由な色" aria-pressed={draft>=150} className="spectrum" style={{background:draft>=150?tint(h,s):"white",color:draft>=150?"white":"#263853"}} onClick={()=>wheel()}><Palette size={18}/></button></div>
     {draft>=150&&<>
-     {slider('色相',h,0,359,v=>wheel(v),1,'°')}
-     {slider('鮮やかさ',s,0,3,v=>wheel(h,v),1,'')}
+     <ColorField h={h} s={s} update={wheel}/>
      <div className="color-row">{['同系色','隣り合う色','対照色'].map((n,i)=><button key={n} aria-pressed={a===i} onClick={()=>wheel(h,s,i)}>{n}</button>)}</div>
     </>}
     <div className="color-row">{['淡く','標準','深く'].map((n,i)=><button key={n} aria-pressed={draft%3===i} onClick={()=>change(draft-draft%3+i)}>{n}</button>)}</div>
@@ -163,8 +229,7 @@ export function ThemeStudio({uid,theme,slot}:{uid:string;theme:ThemeId;slot?:num
     <button onClick={()=>adjust({fontSize:15,gap:bubbles.current?3:8})}>デフォルトに戻す</button></>}
     </div>
     {replacing&&<select aria-label="上書き先" value={index} onChange={e=>edit(+e.target.value)}><option value="5">保存先を選択</option>{items.map((x,i)=><option value={i} key={x.id}>マイテーマ {i+1} を置き換える</option>)}</select>}
-    <div className="color-row"><small>保存すると配色だけが匿名で公開されます。</small>
-     {!gallery&&index<items.length&&<button disabled={busy} onClick={()=>save(true)}>削除</button>}</div>
+    {!gallery&&index<items.length&&<button className="color-delete" disabled={busy} onClick={()=>save(true)}>削除</button>}
     {error&&<p role="alert">{error}</p>}
     <div className="color-row"><button disabled={busy} onClick={()=>{warn('');set(undefined)}}>キャンセル</button>
      <button className="color-save" disabled={busy||index>=5} onClick={()=>save()}>{busy?'保存中…':'保存して閉じる'}</button></div>
