@@ -765,7 +765,36 @@ walkthrough: try{
    await mine.getByRole('button',{name:'運営コンソールを閉じる'}).click();
    await heading.waitFor({state:'detached'});
    assert.equal(mine.url(),original);
-   await mine.evaluate(()=>sessionStorage.removeItem('test-host'));
+   await mine.locator('.covo-app-shell').getByLabel('ユーザー設定',{exact:true}).click();
+   await click(mine,'セキュリティセンター');
+   await see(mine,'チャットのロックと暗証番号');
+   await mine.getByText('チャットのロックと暗証番号',{exact:true}).click();
+   await click(mine,'今すぐロック');
+   const unlock=mine.getByRole('button',{name:'Googleで本人確認して開く',exact:true});
+   await unlock.waitFor();
+   await mine.evaluate(()=>{
+    window.__COVO_DESKTOP__.google=async cancel=>{
+     if(cancel){window.cancelGoogle('late');return ''}
+     const email=window.testIdentity;
+     if(!email)return new Promise(resolve=>window.cancelGoogle=resolve);
+     return JSON.stringify({sub:email,email,email_verified:true});
+    };
+   });
+   for(const identity of [null,'other@example.com','reviewer@example.com']){
+    await mine.evaluate(value=>window.testIdentity=value,identity);
+    await unlock.click();
+    if(!identity)await mine.locator('dialog[open]').getByRole('button',{name:'キャンセル'}).click();
+    if(identity==='reviewer@example.com')break;
+    await see(mine,'本人確認を完了できませんでした。もう一度お試しください。');
+    await unlock.waitFor();
+    assert.equal(await mine.locator('.covo-app-shell').count(),0);
+    assert.equal(await mine.locator('dialog[open]').count(),0);
+   }
+   await mine.locator('.covo-app-shell').first().waitFor({timeout:15000});
+   assert.equal(await unlock.count(),0);
+   assert.equal(mine.url(),original);
+   console.log('Desktop Google lock retained on cancellation and mismatch, same account restored the chat');
+   await mine.evaluate(()=>{delete window.__COVO_DESKTOP__.google;sessionStorage.removeItem('test-host')});
    console.log('Windows operator tab opened, parked and closed without navigating');
   }
   if(process.env.COVO_DEVICE_SYNC_CHECK==='1'){
