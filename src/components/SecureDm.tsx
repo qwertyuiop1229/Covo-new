@@ -888,7 +888,7 @@ export function SecureDm({ user, peerId, thread, name, profiles, legacy, blocked
                   {line.replyTo && <SecureReplyLink
                     removed={interactions.removed.has(line.replyTo)} removing={line.replyTo === removing}
                     label={parent ? displayName(parent.sender) + ' · ' + parent.text : undefined}
-                    jump={parent ? () => jumpToMessage(parent.id) : undefined} />}
+                    jump={parent ? () => timeline.current?.jump(parent.id,false,{id:line.id}) : undefined} />}
                   <p className="text-sm font-semibold"><span className="bubble-author"><ChatEmojiText text={sender} inline /></span>
                     {line.delivery && <span role="status" className="ml-1 text-xs font-normal text-[var(--dc-text-muted)]">
                       {sendingId === line.id ? '送信中' : line.delivery === 'queued' ? '送信待ち' : line.delivery === 'pending' ? '送信未確認' : '送信停止・未送信の内容を確認してください'}

@@ -961,7 +961,7 @@ export function SecureGroupChat({ server, channel, serverName, name, user, profi
                   {item.replyTo && <SecureReplyLink
                     removed={interactions.removed.has(item.replyTo)} removing={item.replyTo === removing}
                     label={parent ? displayName(parent.author) + ' · ' + parent.text : undefined}
-                    jump={parent ? () => jumpToMessage(parent.id) : undefined} />}
+                    jump={parent ? () => timeline.current?.jump(parent.id,false,{id:item.id}) : undefined} />}
                   <p className="text-sm font-semibold"><ChatEmojiText text={displayName(item.author)} inline /></p>
                   <div className="covo-receipted-content">
                   {item.files.length ? <div className={item.files.length > 1 ? 'covo-attachment-album' : undefined}>
@@ -996,7 +996,7 @@ export function SecureGroupChat({ server, channel, serverName, name, user, profi
                     {action?.type === 'reply' && <SecureReplyLink removed={interactions.removed.has(action.target)}
                       removing={action.target === removing}
                       label={parent ? displayName(parent.author) + ' · ' + parent.text : undefined}
-                      jump={parent ? () => jumpToMessage(parent.id) : undefined} />}
+                      jump={parent ? () => timeline.current?.jump(parent.id,false,{id:item.id}) : undefined} />}
                     <p className="text-sm font-semibold"><span className="bubble-author">自分</span> <span role="status" className="ml-1 text-xs font-normal text-[var(--dc-text-muted)]">{status}</span></p>
                     <p className="covo-message-body whitespace-pre-wrap break-words"><ChatEmojiText text={action?.type === 'reply' ? action.text :
                       parseAttachments(item.text).map(file => file.name).join('、') || item.text} /></p>

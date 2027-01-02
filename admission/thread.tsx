@@ -23,7 +23,7 @@ import {useLayoutEffect,useRef,useState,useEffect} from 'react';
 import {createPortal} from 'react-dom';
 import {createRoot} from 'react-dom/client';
 import {SendHorizontal,X,Download,Paperclip} from 'lucide-react';
-import {ChatTimeline,leaveTimeline,type PreviousPage,type TimelineHandle} from './ChatTimeline';
+import {ChatTimeline,leaveTimeline,type PreviousPage,type JumpOrigin,type TimelineHandle} from './ChatTimeline';
 import {AvatarWithStatus} from '../src/components/AvatarWithStatus';
 import {AttachmentBatchDraft,AttachmentBatchPicker} from '../src/components/DmAttachmentDraft';
 import {AttachmentZoomImage,closePhotoViewer,dismissPhotoBackdrop,useImageZoom} from '../src/components/AttachmentZoomImage';
@@ -541,7 +541,7 @@ function Thread({m,painted,imageCache}:{m:Model,painted:()=>void,imageCache:Retu
    (prev.album??=[{...prev}]).push(row);prev.readSeq=Math.max(prev.readSeq??prev.seq,row.seq);albumIds.set(row.id,prev.id);
   }else display.push({...row});
  }
- const [arrival,setArrival]=useState<string>();
+ const [arrival,setArrival]=useState<{id:string;origin?:JumpOrigin}>();
  const request=useRef(0);
  const showTimeline=!!(rows.length>0||m.older||!m.waiting&&!m.decryptFailed);
  const leaving=useRef<Animation|undefined>(undefined);
@@ -553,23 +553,24 @@ function Thread({m,painted,imageCache}:{m:Model,painted:()=>void,imageCache:Retu
   el?.addEventListener('pointerdown',cancel);
   return ()=>{cancel();el?.removeEventListener('covo-latest',cancel);el?.removeEventListener('wheel',cancel);el?.removeEventListener('pointerdown',cancel)};
  },[showTimeline]);
- const jump=async(id:string)=>{
+ const jump=async(id:string,source?:string)=>{
+  const origin=source?{id:albumIds.get(source)??source}:timeline.current?.capture();
   leaving.current?.cancel();
   const ticket=++request.current;
   setArrival(undefined);
-  if(byId.has(id)){timeline.current?.jump(albumIds.get(id)??id);return}
+  if(byId.has(id)){timeline.current?.jump(albumIds.get(id)??id,false,origin);return}
   if(!m.history)return;
   const viewport=scroll.current;
   const travel=leaving.current=leaveTimeline(viewport?.querySelector('.covo-timeline')??null,-1);
   const [ok]=await Promise.all([m.history.seek(id).catch(()=>false),travel?.finished.catch(()=>{})]);
   travel?.cancel();
   if(ticket!==request.current||abort.current.signal.aborted)return;
-  if(ok)setArrival(id);
+  if(ok)setArrival({id,origin});
   else warn('投稿が削除されたか、取得できませんでした。');
  };
  useLayoutEffect(()=>{
   if(!arrival)return;
-  if(byId.has(arrival))timeline.current?.jump(albumIds.get(arrival)??arrival,true);
+  if(byId.has(arrival.id))timeline.current?.jump(albumIds.get(arrival.id)??arrival.id,true,arrival.origin);
   else warn('この端末では投稿を表示できません。');
   setArrival(undefined);
  },[arrival]);
@@ -760,7 +761,7 @@ function Thread({m,painted,imageCache}:{m:Model,painted:()=>void,imageCache:Retu
      preview={parent&&isIgnored(parent)?'無視したユーザーのメッセージ':parent?.open?'添付ファイル':stamp?'スタンプ':parent?.body.replace(/\s+/g,' ').slice(0,180)}
      icon={stamp?<Sticker size={13} aria-hidden="true"/>:undefined}
      avatar={parentAuthor&&<AvatarWithStatus user={parentAuthor} size={16} showStatus={false}/>}
-     label="返信元を表示" jump={parent||m.history&&!retracted.has(r.reply)?()=>jump(r.reply!):undefined}/>;
+     label="返信元を表示" jump={parent||m.history&&!retracted.has(r.reply)?()=>jump(r.reply!,r.id):undefined}/>;
     const author=authorFor(r);
     const authorId=r.mine?m.uid:r.actor??(m.direct?m.peer?.uid:undefined);
     const roleColor=authorId&&!m.direct?m.nameColors?.[authorId]:undefined;

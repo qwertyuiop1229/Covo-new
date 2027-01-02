@@ -22,9 +22,10 @@ function Conversation(){
     window.addEventListener('covo-timeline-switch',sync);
     return ()=>window.removeEventListener('covo-timeline-switch',sync);
   },[]);
-  return <div id="viewport" className="covo-history" ref={scroll} style={{height:240,overflow:'auto'}}>
+  React.useLayoutEffect(()=>{window.timeline=handle},[]);
+  return <div data-bubbles="" id="viewport" className="covo-history" ref={scroll} style={{height:240,overflow:'auto'}}>
     <ChatTimeline key={tab} scroll={scroll} handle={handle} prefix="test" roomKey="test" lines={lines}
-      own={()=>true} render={m=><div style={{height:48}}>{m.id}</div>}/>
+      own={()=>true} render={m=><article className="covo-message" style={{height:48}}><div className="covo-receipted-content"><span data-id={m.id}>{m.id}</span></div></article>}/>
   </div>;
 }
 import {desktopDelivery,desktopRouting,noticeLedger,noticeTag} from './chat-lab/desktop-notices.mjs';
@@ -365,6 +366,22 @@ try{
       await settle();
       assert.ok(Math.abs(await pos()-900)<2,'resume preserved position');
       assert.equal(await tabs.count(),2);
+      await page.emulateMedia({reducedMotion:'no-preference'});
+      await page.evaluate(()=>window.timeline.current.jump('msg2'));
+      const back=button('元のスクロール位置に戻る');
+      await back.waitFor();
+      await page.locator('[data-chat-row="msg2"] [data-bubble-jump]').waitFor();
+      await back.click();
+      await page.waitForFunction(()=>Math.abs(document.querySelector('#viewport').scrollTop-900)<2);
+      await settle();
+      assert.ok(Math.abs(await pos()-900)<2,'restore original offset');
+      await page.evaluate(()=>window.timeline.current.jump('msg2',false,{id:'msg20'}));
+      await page.locator('[data-chat-row="msg2"] [data-bubble-jump]').waitFor();
+      await button('元のメッセージに戻る').click();
+      await page.locator('[data-chat-row="msg20"] [data-bubble-jump]').waitFor();
+      assert.equal(await back.count(),0);
+      assert.equal(await button('元のメッセージに戻る').count(),0);
+      await page.emulateMedia({reducedMotion:'reduce'});
       await notify('c:a');
       await page.locator('output').getByText('a',{exact:true}).waitFor();
       assert.equal(await tabs.count(),3);

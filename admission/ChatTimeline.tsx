@@ -1,5 +1,5 @@
 import {activeTabId,positionFor,rememberPosition} from '../src/utils/desktopSession';
-import { ArrowDown } from 'lucide-react';
+import { ArrowDown, Undo2 } from 'lucide-react';
 import { Component, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
 const buffer = 20;
@@ -69,7 +69,13 @@ export function leaveTimeline(list:Element|null, direction:1|-1) {
   animation.id='covo-depart';
   return animation;
 }
-export type TimelineHandle = { jump(id: string, remote?: boolean): void; latest(): void };
+export type JumpOrigin = { id:string; top?:number };
+export type TimelineHandle = {
+  back(from:JumpOrigin):void;
+  capture(): JumpOrigin | undefined;
+  jump(id: string, remote?: boolean, origin?:JumpOrigin): void;
+  latest(): void;
+};
 
 function lastRead(key: string, lines: readonly Line[]) {
   try {
@@ -120,7 +126,8 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
   const departure = useRef<Animation|undefined>(undefined);
   useLayoutEffect(()=>()=>departure.current?.cancel(),[]);
   const anchor = useRef<Position | undefined>(undefined);
-  const target = useRef<{ id?: string; focus?: boolean; measured?: boolean; direction?: number; motion?: { start:number; from:number; duration:number } } | null>({ id: lines[initial.start]?.id });
+  const [origin,setOrigin]=useState<JumpOrigin>();
+  const target = useRef<{ id?: string; origin?:JumpOrigin; restoreTop?: number; focus?: boolean; measured?: boolean; direction?: number; motion?: { start:number; from:number; duration:number } } | null>({ id: lines[initial.start]?.id });
   const paging = useRef<{ movingUp: boolean; top: number; edge?: PreviousPage['cursor']; attempted: boolean; pending: boolean }>({ movingUp: false, top: 0, attempted: false, pending: false });
   const [failed, setFailed] = useState<PreviousPage['cursor']>();
   const [windowRange, setRange] = useState<WindowState>(() => {
@@ -356,7 +363,12 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
     if (!target.current && range.start >= lines.length) target.current = {};
     const destination = target.current;
     let animationFrame=0;
-    const go = (id?: string, remote=false) => {
+    const capture=():JumpOrigin|undefined=>{
+      const row=rows.find(item=>item.getBoundingClientRect().bottom>top());
+      if(!row?.dataset.chatRow)return;
+      return {id:row.dataset.chatRow,top:(row.getBoundingClientRect().top-top())/scale()};
+    };
+    const go = (id?: string, remote=false, restoreTop?:number, from?:JumpOrigin) => {
       const index = id ? lines.findIndex((line) => line.id === id) : lines.length;
       if (index < 0) return;
       cancelAnimationFrame(animationFrame);
@@ -366,12 +378,19 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
       const direction=mounted?0:index<range.start?-1:1;
       paging.current.movingUp=false;
       follow.current=false;
-      target.current = { id, focus: true, direction:remote?-1:direction };
+      target.current = { id, origin:from, restoreTop, focus: true, direction:remote?-1:direction };
       if(mounted)move(range.start,range.end,true);
       else center(index, true);
     };
     latest.current=()=>go();
-    handle.current = { jump: go, latest: () => {
+    handle.current = { capture, jump:(id,remote=false,from=capture())=>{
+      if(!lines.some(line=>line.id===id))return;
+      go(id,remote,undefined,from);
+    }, back:from=>{
+      setOrigin(undefined);
+      go(from.id,false,from.top);
+    }, latest: () => {
+      setOrigin(undefined);
       viewport.dispatchEvent(new Event('covo-latest'));
       if(range.end===lines.length){go();return}
       departure.current?.cancel();
@@ -401,7 +420,10 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
         const height=viewport.clientHeight;
         const max=Math.max(0,viewport.scrollHeight-height);
         const clamp=(y:number)=>Math.max(0,Math.min(max,y));
-        const end=row?centeredTop(row):max;
+        const goalTop=()=>!row?Math.max(0,viewport.scrollHeight-viewport.clientHeight)
+          :destination.restoreTop===undefined?centeredTop(row)
+          :clamp(viewport.scrollTop+(row.getBoundingClientRect().top-top())/scale()-destination.restoreTop);
+        const end=goalTop();
         const reduced=list.closest('[data-reduce-motion="true"]')||matchMedia('(prefers-reduced-motion: reduce)').matches;
         if(!destination.motion&&!reduced){
           const offset=destination.direction?destination.direction*Math.min(156,height*.25):0;
@@ -423,7 +445,7 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
           const step=(now:number)=>{
             if(target.current!==destination)return;
             const t=Math.max(0,Math.min(1,(now-motion.start)/motion.duration));
-            const goal=row?centeredTop(row):Math.max(0,viewport.scrollHeight-viewport.clientHeight);
+            const goal=goalTop();
             const progress=t*t*(3-2*t);
             viewport.scrollTop=motion.from+(goal-motion.from)*progress;
             if(t<1)animationFrame=requestAnimationFrame(step);
@@ -439,17 +461,19 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
           };
         }
         viewport.scrollTop=end;
-        centered.current=destination.id;
+        if(destination.origin)setOrigin(destination.origin);
+        centered.current=destination.restoreTop===undefined?destination.id:undefined;
       }
       target.current = null;
       follow.current = !row||!!destination.focus&&viewport.scrollHeight-viewport.clientHeight-viewport.scrollTop<4;
       if (row) {
         if(!destination.focus)viewport.scrollTop += (row.getBoundingClientRect().top - top()) / scale() - (offset.current ?? 10);
         offset.current=undefined;
-        if (destination.focus) {
+        if (destination.focus && destination.restoreTop===undefined) {
           row.querySelector<HTMLElement>('article.covo-message, [data-chat-message], [tabindex="-1"]')?.focus({ preventScroll: true });
           const reduced = !!list.closest('[data-reduce-motion="true"]') || matchMedia('(prefers-reduced-motion: reduce)').matches;
-          const bubble = list.closest('[data-bubbles]') && row.querySelector<HTMLElement>('.covo-receipted-content [data-id]');
+          const bubble = (list.closest('[data-bubbles]') && row.querySelector<HTMLElement>('.covo-receipted-content [data-id]'))
+            || row.querySelector<HTMLElement>('article.covo-message');
           if (bubble) {
             bubble.getAnimations().filter(animation => animation.id === 'covo-bubble-jump').forEach(animation => animation.cancel());
             const frames = reduced
@@ -538,6 +562,11 @@ export function ChatTimeline<T extends Line>({ lines, own, initialReadThrough, o
         </div>
       ))}
     </div>
+    {origin&&lines.some(line=>line.id===origin.id)&&<button type="button" className="covo-jump-back"
+      aria-controls={prefix+'timeline'} onClick={()=>{
+        scroll.current?.focus({preventScroll:true});
+        handle.current?.back(origin);
+      }}><Undo2 size={16} aria-hidden="true"/>{origin.top===undefined?'元のメッセージに戻る':'元のスクロール位置に戻る'}</button>}
     <button type="button" aria-label="最新のメッセージへ" className="covo-jump" hidden={!away}
       aria-controls={prefix + 'timeline'} onClick={() => { scroll.current?.focus({preventScroll:true}); handle.current?.latest(); }}>
       <ArrowDown size={21} strokeWidth={2.4} aria-hidden="true" />

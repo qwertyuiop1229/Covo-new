@@ -1,13 +1,34 @@
 <!doctype html>
-<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ブラウザーでの認証が完了しました · Covo</title>
+<html lang="ja" data-result="{{result}}">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{title}} · Covo</title>
 <style>
-body{margin:0;display:grid;place-items:center;min-height:100dvh;background:radial-gradient(ellipse at top,#273953,#0f1321 72%);color:#f8faff;font:16px/1.7 system-ui;text-align:center}
-main{width:min(410px,84vw);border:1px solid #ffffff21;border-radius:28px;background:#191f30;padding:48px 4vw;box-shadow:0 24px 76px #05081166}
-svg{width:118px}h1{font-size:clamp(19px,4vw,24px);margin:20px 0 8px}p{color:#bccbe1;margin:0;font-size:14px}b{display:block;color:#89eacd;letter-spacing:.1em;margin:12px}
-@media(prefers-reduced-motion:no-preference){svg{animation:pop .36s ease-out}@keyframes pop{from{opacity:0;transform:translateY(8px) scale(.91)}}}
-</style><main>
-<svg viewBox="0 0 116 100" fill="white" aria-hidden="true"><path fill="#9cb5d9" d="M25 36Q-1 55 14 76L9 94L29 88Q45 95 60 82Q25 74 25 36"/>
-<path d="M99 63L105 82L84 75A36 36 0 1 1 99 63"/>
-<g stroke="#253550" stroke-width="5" stroke-linecap="round" fill="none"><path d="M47 42q5-10 11 0m14 0q5-10 11 0M54 54q11 13 22 0"/><path stroke="#89eacd" d="M94 12l5-9m4 18 10-4"/></g></svg>
-<b>Covo ✓</b><h1>ブラウザーでの認証が完了しました</h1><p>このタブを閉じて、Windows 版に戻ってください。</p></main></html>
+body{margin:0;display:grid;place-items:center;min-height:100vh;min-height:100dvh;background:radial-gradient(ellipse at top,#25344d,#101421 74%);color:#f8faff;font:16px/1.7 system-ui;text-align:center}
+main{box-sizing:border-box;width:min(480px,100% - 32px);margin:16px auto;border:1px solid #ffffff20;border-radius:24px;background:#191f30;padding:clamp(28px,7vw,48px) 20px;box-shadow:0 24px 76px #05081155}
+svg{display:block;width:clamp(92px,24vw,116px);margin:auto;color:white}
+h1{font-size:clamp(18px,4vw,23px);margin:24px 0 8px;line-height:1.5;text-wrap:balance}
+p{color:#c0cce1;margin:0;font-size:14px}
+[data-result=success] .failure,[data-result=failure] .success{display:none}
+[data-result=failure] svg{transform:rotate(-9deg)}
+@media(prefers-reduced-motion:no-preference){svg{animation:pop .36s ease-out}@keyframes pop{from{opacity:0;translate:0 6px;scale:.94}}}
+</style>
+<main>
+<svg viewBox="0 0 120 104" fill="currentColor" aria-hidden="true">
+ <path d="M30 39A27 27 0 0 0 9 81L5 94 20 89Q38 98 55 82A44 44 0 0 1 30 39"/>
+ <path d="M34 42a34 34 0 1 1 62 19l6 17-17-6A34 34 0 0 1 34 42"/>
+ <g class="success">
+  <g fill="none" stroke-linecap="round" stroke-width="5">
+   <path stroke="#191f30" d="M51 39q5-10 11 0m12 0q5-10 11 0"/>
+   <path stroke="white" d="M96 13l4-8m3 17 9-4"/>
+  </g>
+  <path fill="#191f30" d="M55 49Q68 54 81 49C78 66 58 66 55 49"/>
+ </g>
+ <g class="failure">
+  <g fill="#191f30"><circle cx="56" cy="40" r="4"/><circle cx="80" cy="40" r="4"/><ellipse cx="68" cy="55" rx="5" ry="6"/></g>
+  <path d="M99 16c0-10 16-10 16 0 0 6-8 6-8 12m0 8v.2" fill="none" stroke="white" stroke-linecap="round" stroke-width="5"/>
+ </g>
+</svg>
+<h1>{{title}}</h1>
+<p>{{hint}}</p>
+</main></html>

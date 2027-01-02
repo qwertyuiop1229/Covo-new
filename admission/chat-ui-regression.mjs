@@ -38,9 +38,19 @@ async function checkJumps(page,log,width){
    },id,{timeout:4000});
    await log.locator('#next-jump-100 .covo-reply-reference').click();
    await atMessage(20);
+   await page.getByRole('button',{name:'元のメッセージに戻る'}).click();
+   await page.waitForFunction(()=>document.querySelector('[data-timeline]').shadowRoot.activeElement?.id==='next-jump-100',null,{timeout:4000});
+   const back=page.getByRole('button',{name:'元のスクロール位置に戻る'});
+   const distance=()=>log.evaluate(el=>el.scrollHeight-el.scrollTop-el.clientHeight);
+   const gap=await distance();
    await page.getByRole('button',{name:'ピン留め一覧',exact:true}).click();
    await page.getByRole('button',{name:'固定された投稿'}).click();
    await atMessage(20);
+   await back.click();
+   await page.waitForFunction(gap=>{
+    const el=document.querySelector('[data-timeline]').shadowRoot.querySelector('[role=log]');
+    return Math.abs(el.scrollHeight-el.scrollTop-el.clientHeight-gap)<3;
+   },gap,{timeout:4000});
    await page.getByRole('button',{name:'復号済みメッセージを検索'}).click();
    const search=page.getByLabel('メッセージ本文を検索');
    await search.fill('投稿 45');
@@ -87,6 +97,8 @@ async function checkJumps(page,log,width){
    await goTo(51);
    await atMessage(51);
    assert.ok(await log.evaluate(el=>el.scrollTop)>beforeJump);
+   await back.click();
+   await page.waitForFunction(previous=>Math.abs(document.querySelector('[data-timeline]').shadowRoot.querySelector('[role=log]').scrollTop-previous)<3,beforeJump,{timeout:4000});
    await goTo(100);
    await page.waitForFunction(()=>{
     const root=document.querySelector('[data-timeline]').shadowRoot,view=root.querySelector('[role=log]');
@@ -234,7 +246,7 @@ for(const engine of [chromium,webkit]){
     await page.close();
     continue;
    }
-   if(tablet){
+   if(tablet||process.argv.includes('--jumps')){
     await checkJumps(page,page.getByRole('log'),width);
     await page.close();
     continue;
