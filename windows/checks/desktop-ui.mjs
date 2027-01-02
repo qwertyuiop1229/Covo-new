@@ -27,10 +27,12 @@ function Conversation(){
       own={()=>true} render={m=><div style={{height:48}}>{m.id}</div>}/>
   </div>;
 }
-function App(){
+import {desktopDelivery,desktopRouting,noticeLedger,noticeTag} from './chat-lab/desktop-notices.mjs';
+window.noticeTools={desktopDelivery,desktopRouting,noticeLedger,noticeTag};
+function App({uid}){
   const [room,setRoom]=React.useState('home');
   const state={servers:[{id:'s',name:'放課後',channels:[{id:'c',name:'連絡'},{id:'a',name:'一般',mentionCount:2},{id:'b',name:'部室'}]}],
-    currentUserId:'test',messages:{},serverInvites:[{ticket:'invitation',title:'部活',sender:'ユキ'}],friends:[],dmThreads:[{id:'dm',userId:'peer',unreadCount:0}],users:{peer:{id:'peer',displayName:'yuki'}},
+    currentUserId:uid,messages:{},serverInvites:[{ticket:'invitation',title:'部活',sender:'ユキ'}],friends:[],dmThreads:[{id:'dm',userId:'peer',unreadCount:0}],users:{peer:{id:'peer',displayName:'yuki'}},
     activeNav:room==='home'||room==='dm'?'dm':room==='discover'?'discover':'server',
     activeServerId:'s',activeChannelId:room,dmSubView:room==='dm'?{threadId:'dm'}:'friends',appSettings:{unreadBadge:true}};
   function go(a){
@@ -38,9 +40,11 @@ function App(){
     setRoom(a.type==='OPEN_DM_WITH_USER'?'dm':a.type==='SELECT_DISCOVER'?'discover':
       a.type==='SELECT_SERVER'?'a':a.channelId||'home');
   }
-  return <><ChatDraftRooms.Provider value={new Set()}><TitleBar state={state} dispatch={go}/></ChatDraftRooms.Provider><output>{room}</output><DesktopShortcut/>{room==="discover"&&<DiscoverView state={state} dispatch={go}/>}{room==="dm"&&<Conversation/>}</>;
+  return <><ChatDraftRooms.Provider value={new Set()}><TitleBar state={state} dispatch={go}/></ChatDraftRooms.Provider><output data-uid={uid}>{room}</output><DesktopShortcut/>{room==="discover"&&<DiscoverView state={state} dispatch={go}/>}{room==="dm"&&<Conversation/>}</>;
 }
-createRoot(document.querySelector('main')).render(<App/>);
+const root=createRoot(document.querySelector('main'));
+window.mountAccount=uid=>root.render(<App key={uid} uid={uid}/>);
+window.mountAccount('test');
 `},plugins:[{name:'local-invite',setup(b){
   b.onResolve({filter:/services\/covoService$/},()=>({path:'invite',namespace:'stub'}));
   b.onLoad({filter:/.*/,namespace:'stub'},()=>({contents:'export const joinServerViaInvite=()=>{throw Error("unexpected invite")}' }));
@@ -389,6 +393,82 @@ try{
       await button('元に戻す').locator('svg.lucide-copy').waitFor();
       await button('ウィンドウを閉じる').click();
       assert.deepEqual(await page.evaluate(()=>window.commands.filter(x=>x!=='restore')),['custom','minimize','maximize','close']);
+    }
+    if(desktop){
+      // Run the real delivery, ledger, activation and React navigation together.
+      // Hold both the native submission and the destination check across logout.
+      const evidence=await page.evaluate(async()=>{
+        const {desktopDelivery,desktopRouting,noticeLedger,noticeTag}=window.noticeTools;
+        const visible=new Set(),checks=[],receipts=[],destinations=[];
+        const post={room:'a',server:'s',id:'message',epoch:1,seq:1,actor:'sender',receipt:'seen'};
+        const click=tag=>window.dispatchEvent(new CustomEvent('covo-native-activation',{detail:tag}));
+        const flush=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));
+        const until=async condition=>{
+          for(let n=0;n<90;n++){
+            if(condition())return;
+            await flush();
+          }
+          throw Error('Timed out waiting for notification state');
+        };
+        window.addEventListener('covo-desktop-destination',e=>destinations.push(e.detail.uid));
+        const begin=async uid=>{
+          let active=true,release,submit;
+          const live=()=>active;
+          const host={history:async tags=>{
+            for(const tag of tags)visible.delete(tag);
+            return [...visible];
+          },notify:async({tag})=>{
+            if(uid==='alpha'&&tag===lateTag)await new Promise(resolve=>{submit=resolve});
+            visible.add(tag);
+            return 'submitted';
+          }};
+          const ledger=noticeLedger({host,live});
+          const routing=desktopRouting({uid,ledger,host,live,call:async()=>{
+            checks.push(uid);
+            if(uid==='alpha')await new Promise(resolve=>{release=resolve});
+            return {ok:true};
+          }});
+          window.mountAccount(uid);
+          await until(()=>document.querySelector('output')?.dataset.uid===uid);
+          const deliver=desktopDelivery({uid,host,live,remember:ledger.remember,known:ledger.known,
+            current:()=>false,resolve:async()=>({sender:'sender',text:uid}),report:()=>{},
+            acknowledge:()=>receipts.push(uid)});
+          await deliver(post);
+          const invite=await noticeTag(uid,{...post,id:'invite'});
+          visible.add(invite);
+          await ledger.rememberInvite(invite,live);
+          return {invite,tag:await noticeTag(uid,post),deliver,waiting:()=>!!submit,
+            resume:()=>{release();submit()},logout:async()=>{active=false;routing.dispose();await ledger.clear()}};
+        };
+        const late={...post,id:'later',seq:2};
+        const lateTag=await noticeTag('alpha',late);
+        const first=await begin('alpha');
+        click(first.tag);
+        const delayed=first.deliver(late);
+        await until(first.waiting);
+        await first.logout();
+        const second=await begin('bravo');
+        first.resume();
+        await delayed;
+        click(first.tag);
+        click(first.invite);
+        await flush();
+        const previous={room:document.querySelector('output').textContent,
+          inbox:document.querySelector('[aria-label="受信ボックス"]').ariaExpanded,
+          destinations:[...destinations],ownOnly:visible.size===2&&visible.has(second.tag)&&visible.has(second.invite)};
+        click(second.tag);
+        await until(()=>document.querySelector('output').textContent==='a');
+        click(second.invite);
+        await until(()=>document.querySelector('[aria-label="受信ボックス"]').ariaExpanded==='true');
+        const current={room:document.querySelector('output').textContent,
+          inbox:document.querySelector('[aria-label="受信ボックス"]').ariaExpanded};
+        await second.logout();
+        return {previous,current,checks,receipts,destinations,remaining:visible.size};
+      });
+      assert.deepEqual(evidence,{previous:{room:'home',inbox:'false',destinations:[],ownOnly:true},
+        current:{room:'a',inbox:'true'},checks:['alpha','bravo'],receipts:['alpha','bravo'],
+        destinations:['bravo'],remaining:0});
+      console.log('Account switch during native delivery and click validation passed',width);
     }
     assert.deepEqual(errors,[]);
     await page.close();
