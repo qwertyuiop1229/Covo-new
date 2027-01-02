@@ -105,15 +105,17 @@ fn read_callback(stream: &mut TcpStream, host: &str, state: &str) -> Option<Resu
         }
         len += n;
         if data[..len].windows(4).any(|v| v == b"\r\n\r\n") {
-            let result = callback(std::str::from_utf8(&data[..len]).ok()?, host, state)?;
-            let page = callback_page(result.is_ok());
-            let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'\r\nConnection: close\r\n\r\n{page}");
-            return Some(result);
+            return callback(std::str::from_utf8(&data[..len]).ok()?, host, state);
         }
     }
     None
 }
-fn wait(listener: TcpListener, state: &str, timeout: Duration) -> Result<String> {
+fn wait(
+    listener: TcpListener,
+    state: &str,
+    timeout: Duration,
+    exchange: impl FnOnce(String) -> Result<String>,
+) -> Result<String> {
     let host = listener.local_addr().map_err(|_| "local")?.to_string();
     listener.set_nonblocking(true).map_err(|_| "local")?;
     let start = Instant::now();
@@ -122,7 +124,16 @@ fn wait(listener: TcpListener, state: &str, timeout: Duration) -> Result<String>
             Ok((mut stream, _)) => {
                 stream.set_nonblocking(false).map_err(|_| "local")?;
                 if let Some(r) = read_callback(&mut stream, &host, state) {
-                    return r;
+                    drop(listener);
+                    let result = if FLOW.load(Ordering::SeqCst) == 2 {
+                        Err("cancel")
+                    } else {
+                        r.and_then(exchange)
+                    };
+                    let success = result.is_ok() && FLOW.load(Ordering::SeqCst) != 2;
+                    let page = callback_page(success);
+                    let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'\r\nConnection: close\r\n\r\n{page}");
+                    return result;
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -161,12 +172,16 @@ fn login() -> Result<String> {
     if opened.0 as isize <= 32 {
         return Err("browser");
     }
-    let code = wait(listener, &state, Duration::from_secs(180))?;
+    wait(listener, &state, Duration::from_secs(180), |code| {
+        exchange_code(id, &redirect, &verifier, code)
+    })
+}
+fn exchange_code(id: &str, redirect: &str, verifier: &str, code: String) -> Result<String> {
     let mut params = vec![
         ("client_id", id),
         ("code", &code),
-        ("redirect_uri", &redirect),
-        ("code_verifier", &verifier),
+        ("redirect_uri", redirect),
+        ("code_verifier", verifier),
         ("grant_type", "authorization_code"),
     ];
     if let Some(value) = option_env!("COVO_GOOGLE_DESKTOP_SECRET").filter(|v| !v.is_empty()) {
@@ -189,6 +204,9 @@ fn login() -> Result<String> {
         id_token: String,
     }
     let token: Token = serde_json::from_reader(res.take(65536)).map_err(|_| "exchange")?;
+    if token.id_token.is_empty() {
+        return Err("exchange");
+    }
     Ok(token.id_token)
 }
 #[tauri::command]
@@ -273,7 +291,7 @@ mod tests {
     fn local_redirect() {
         let l = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let host = l.local_addr().unwrap();
-        let t = std::thread::spawn(move || wait(l, "valid", Duration::from_secs(5)));
+        let t = std::thread::spawn(move || wait(l, "valid", Duration::from_secs(5), Ok));
         for s in ["wrong", "valid"] {
             let mut c = TcpStream::connect(host).unwrap();
             write!(
@@ -288,6 +306,23 @@ mod tests {
         }
         assert_eq!(t.join().unwrap().unwrap(), "a+b");
         assert!(TcpStream::connect_timeout(&host, Duration::from_millis(150)).is_err());
+    }
+    #[test]
+    fn callback_reports_exchange_failure_and_cancellation() {
+        for (query, expected) in [("code=sample", "exchange"), ("error=access_denied", "cancel")] {
+            let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let host = listener.local_addr().unwrap();
+            let task = std::thread::spawn(move || {
+                wait(listener, "valid", Duration::from_secs(5), |_| Err("exchange"))
+            });
+            let mut stream = TcpStream::connect(host).unwrap();
+            write!(stream, "GET /?state=valid&{query} HTTP/1.1\r\nHost: {host}\r\n\r\n").unwrap();
+            let mut response = String::new();
+            stream.read_to_string(&mut response).unwrap();
+            assert_eq!(task.join().unwrap(), Err(expected));
+            assert!(response.contains("data-result=\"failure\""));
+            assert!(!response.contains("sample"));
+        }
     }
     #[test]
     fn challenge() {
