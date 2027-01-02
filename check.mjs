@@ -95,7 +95,9 @@ try{
     await setup.close();
   }
   if(live)for(const path of ['/runtime-config.js','/auth-desktop.html','/_worker.js','/firebase.json','/src/App.tsx','/recovery.html']){
-    assert.equal((await fetch(origin+path)).status,404,path);
+    const response=await fetch(origin+path);
+    await response.body?.cancel();
+    assert.equal(response.status,404,path);
   }
   console.log('40B checks passed', origin);
 }finally{await browser.close();server.close()}
