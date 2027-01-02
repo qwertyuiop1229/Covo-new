@@ -766,6 +766,23 @@ walkthrough: try{
    await heading.waitFor({state:'detached'});
    assert.equal(mine.url(),original);
    await mine.locator('.covo-app-shell').getByLabel('ユーザー設定',{exact:true}).click();
+   await mine.evaluate(()=>{
+    const desktop=window.__COVO_DESKTOP__, native=desktop.window;
+    desktop.desktopShortcut=true;
+    let attempts=0;
+    desktop.window=async command=>command==='desktop-shortcut'?++attempts===2:native(command);
+   });
+   await click(mine,'アプリ情報');
+   const shortcutNotice=mine.getByRole('complementary',{name:'システム通知'}).getByText('デスクトップにショートカットを作成しました。',{exact:true});
+   await click(mine,'デスクトップにショートカットを作成');
+   await mine.getByText(/作成できませんでした。同名/).waitFor();
+   assert.equal(await shortcutNotice.count(),0);
+   await click(mine,'デスクトップにショートカットを作成');
+   await shortcutNotice.waitFor();
+   assert.equal(await shortcutNotice.count(),1);
+   assert.ok((await shortcutNotice.boundingBox()).y<110);
+   await mine.getByRole('button',{name:'デスクトップにショートカットを作成'}).waitFor();
+   console.log('App settings desktop shortcut top notice after success passed');
    await click(mine,'セキュリティセンター');
    await see(mine,'チャットのロックと暗証番号');
    const panel=mine.getByRole('region',{name:'暗号化チャットのロック'});

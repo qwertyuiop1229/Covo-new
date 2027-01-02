@@ -1,5 +1,5 @@
 # Use a verified candidate from channels.ps1. Run only the isolated login smoke profile.
-param([Parameter(Mandatory=$true)][string]$Candidate)
+param([Parameter(Mandatory=$true)][string]$Candidate,[switch]$Maximize)
 $ErrorActionPreference='Stop'
 $native=(Get-Content -LiteralPath (Join-Path $Candidate 'windows.release'))[6]
 if($native -notmatch '^[a-f0-9]{64}$'){throw 'Unexpected native digest'}
@@ -31,18 +31,72 @@ public static class CovoEdgeProbe {
     static int Hit(IntPtr hwnd,int x,int y){
         return SendMessage(hwnd,0x84,IntPtr.Zero,new IntPtr((x&65535)|(y<<16))).ToInt32();
     }
-    static string Check(Process process) {
+    [StructLayout(LayoutKind.Sequential)] struct Point { public int X,Y; }
+    [DllImport("user32")] static extern bool ClientToScreen(IntPtr hwnd,ref Point pt);
+    [DllImport("user32")] static extern bool IsZoomed(IntPtr hwnd);
+    [DllImport("user32")] static extern bool ShowWindow(IntPtr hwnd,int cmd);
+    [DllImport("user32",CharSet=CharSet.Unicode,SetLastError=true)]
+    static extern IntPtr CreateDesktop(string name,IntPtr device,IntPtr mode,uint flags,uint access,IntPtr security);
+    [DllImport("user32")] static extern bool CloseDesktop(IntPtr desktop);
+    [DllImport("user32")] static extern bool EnumDesktopWindows(IntPtr desktop,Visitor fn,IntPtr data);
+    [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
+    struct Startup {
+        public int size;
+        public string reserved, desktop, title;
+        public int x,y,width,height,columns,rows,fill,flags;
+        public short show,padding;
+        public IntPtr extra,input,output,error;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct Info { public IntPtr process, thread; public int pid, tid; }
+    [DllImport("kernel32",CharSet=CharSet.Unicode,SetLastError=true)]
+    static extern bool CreateProcess(string exe,System.Text.StringBuilder cmd,IntPtr proc,IntPtr thread,
+        bool inherit,uint flags,IntPtr env,string cwd,ref Startup startup,out Info info);
+    [DllImport("kernel32")] static extern bool GetExitCodeProcess(IntPtr handle,out uint code);
+    [DllImport("kernel32")] static extern bool CloseHandle(IntPtr handle);
+
+    // A separate desktop lets the actual window change state without taking focus
+    // or resizing anything on the user's input desktop. Never switch desktops.
+    public static string Isolated(string exe) {
+        string name="CovoProbe"+Guid.NewGuid().ToString("N");
+        var desktop=CreateDesktop(name,IntPtr.Zero,IntPtr.Zero,0,0x1ff,IntPtr.Zero);
+        if(desktop==IntPtr.Zero) throw new System.ComponentModel.Win32Exception();
+        var prior=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try {
+            Startup start=new Startup { size=Marshal.SizeOf(typeof(Startup)),desktop=name };
+            Info info;
+            if(!CreateProcess(exe,new System.Text.StringBuilder("CovoTitleCheck.exe --verify-login-screen"),
+                IntPtr.Zero,IntPtr.Zero,false,0,IntPtr.Zero,null,ref start,out info))
+                throw new System.ComponentModel.Win32Exception();
+            try {
+                using(var child=Process.GetProcessById(info.pid)) {
+                    string result;
+                    try {result=Check(child,desktop);}
+                    finally {if(!child.WaitForExit(40000))throw new Exception("Login smoke did not finish");}
+                    uint code;
+                    if(!GetExitCodeProcess(info.process,out code)||code!=0)throw new Exception("Login smoke failed: "+code);
+                    return result;
+                }
+            } finally { CloseHandle(info.thread); CloseHandle(info.process); }
+        } finally {
+            if(prior!=IntPtr.Zero) SetThreadDpiAwarenessContext(prior);
+            CloseDesktop(desktop);
+        }
+    }
+    static string Check(Process process,IntPtr desktop) {
         IntPtr main=IntPtr.Zero, grip=IntPtr.Zero;
         var timer=Stopwatch.StartNew();
         while(!process.HasExited && timer.ElapsedMilliseconds<10000 && grip==IntPtr.Zero) {
-            EnumWindows(delegate(IntPtr hwnd, IntPtr unused) {
+            Visitor visit=delegate(IntPtr hwnd, IntPtr unused) {
                 uint pid;
                 GetWindowThreadProcessId(hwnd,out pid);
                 if(pid!=process.Id || IsWindowVisible(hwnd)) return true;
                 grip=FindWindowEx(hwnd,IntPtr.Zero,"TAURI_DRAG_RESIZE_BORDERS","TAURI_DRAG_RESIZE_WINDOW");
                 if(grip!=IntPtr.Zero) main=hwnd;
                 return grip==IntPtr.Zero;
-            },IntPtr.Zero);
+            };
+            if(desktop==IntPtr.Zero) EnumWindows(visit,IntPtr.Zero);
+            else EnumDesktopWindows(desktop,visit,IntPtr.Zero);
             Thread.Sleep(10);
         }
         if(grip==IntPtr.Zero) throw new Exception("No isolated resize window");
@@ -84,12 +138,39 @@ public static class CovoEdgeProbe {
                     throw new Exception("Missing side or bottom grip");
                 sizes+=" "+r.Right+"x"+r.Bottom;
             }
+            if(desktop!=IntPtr.Zero) {
+                Rect normal;
+                if(!GetWindowRect(main,out normal))throw new Exception("No normal frame");
+                for(int round=0;round<2;round++) {
+                    ShowWindow(main,3); // SW_MAXIMIZE
+                    Rect zoom,child;
+                    if(!IsZoomed(main) || !GetClientRect(main,out zoom) || !GetClientRect(grip,out child))
+                        throw new Exception("Maximize failed");
+                    if(child.Right!=0 || child.Bottom!=0)
+                        throw new Exception("Resize grip still active when maximized");
+                    var origin=new Point();
+                    if(!ClientToScreen(main,ref origin) || zoom.Right<=0 || zoom.Bottom<=0 ||
+                       Hit(main,origin.X,origin.Y)!=1 || Hit(main,origin.X+zoom.Right-1,origin.Y)!=1)
+                        throw new Exception("Maximized title corners intercepted");
+                    sizes+=" max:"+zoom.Right+"x"+zoom.Bottom;
+                    ShowWindow(main,9); // SW_RESTORE
+                    Rect restored;
+                    if(IsZoomed(main) || !GetWindowRect(main,out restored) ||
+                       restored.Right-restored.Left!=normal.Right-normal.Left ||
+                       restored.Bottom-restored.Top!=normal.Bottom-normal.Top)
+                        throw new Exception("Restore failed");
+                    if(Hit(main,restored.Left,restored.Top)!=1 || Hit(main,restored.Right-1,restored.Top)!=1 ||
+                       GetWindowRgn(grip,region)==0 || PtInRegion(region,previous-1,0) ||
+                       !PtInRegion(region,previous-1,200))throw new Exception("Restore changed title hit tests");
+                }
+                ShowWindow(main,0);
+            }
             return "DPI "+dpi+" full title strip clear, sides and bottom resizable:"+sizes;
         } finally { DeleteObject(region); }
     }
     public static string Run(Process process) {
         var prior=SetThreadDpiAwarenessContext(new IntPtr(-4));
-        try {return Check(process);}
+        try {return Check(process,IntPtr.Zero);}
         finally {if(prior!=IntPtr.Zero) SetThreadDpiAwarenessContext(prior);}
     }
 }
@@ -106,6 +187,10 @@ try {
         } finally {$source.Dispose()}
     } finally {$dest.Dispose()}
     if((Get-FileHash -LiteralPath $exe).Hash -ne $native){throw 'Native payload mismatch'}
+    if($Maximize) {
+        [CovoEdgeProbe]::Isolated($exe)
+        return
+    }
     $child=Start-Process -FilePath $exe -WindowStyle Hidden -ArgumentList '--verify-login-screen' -PassThru
     try {
         [CovoEdgeProbe]::Run($child)

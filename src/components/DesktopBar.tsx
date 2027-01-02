@@ -13,7 +13,7 @@ export function desktopHost() {
 export function nativeAction(action:string){
   void desktopHost()?.window(action).catch(()=>{ /* Keep browser controls usable during restart. */ });
 }
-export function DesktopShortcut(){
+export function DesktopShortcut({dispatch}:{dispatch:React.Dispatch<CovoAction>}){
   const host=desktopHost();
   const [status,setStatus]=useState<'idle'|'creating'|'done'|'error'>('idle');
   if(!host?.desktopShortcut)return null;
@@ -22,12 +22,13 @@ export function DesktopShortcut(){
       setStatus('creating');
       const ok=await host.window('desktop-shortcut').catch(()=>false);
       setStatus(ok?'done':'error');
+      if(ok)dispatch({type:'SHOW_TOAST',message:'デスクトップにショートカットを作成しました。'});
     }}>
       {status==='done'?<Check size={17} aria-hidden="true"/>:<Monitor size={17} aria-hidden="true"/>}
       {status==='creating'?'作成中…':'デスクトップにショートカットを作成'}
     </button>
     <div role="status" className="text-xs text-[var(--dc-text-secondary)] empty:hidden">
-      {status==='done'?'デスクトップにショートカットを用意しました。':status==='error'?'作成できませんでした。同名のファイルやデスクトップの書き込み権限を確認してください。':''}
+      {status==='error'?'作成できませんでした。同名のファイルやデスクトップの書き込み権限を確認してください。':''}
     </div>
   </div>;
 }

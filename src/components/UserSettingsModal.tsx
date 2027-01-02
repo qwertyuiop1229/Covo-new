@@ -1405,7 +1405,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                 </div>
               </div>
             </div>
-            <DesktopShortcut/>
+            <DesktopShortcut dispatch={dispatch}/>
             <div className="covo-settings-about-footer">
               <button type="button" className="covo-secondary" onClick={()=>{
                 const empty=window.dispatchEvent(new Event('covo-show-news',{cancelable:true}));

@@ -10,6 +10,7 @@ import {createRoot} from 'react-dom/client';
 import {ChatDraftRooms} from './src/components/ChatDraftRooms';
 import {DiscoverView} from './src/components/DiscoverNitroShop';
 import {DesktopShortcut} from './src/components/DesktopBar';
+import {AppNotifications} from './src/components/AppNotifications';
 import {TitleBar} from './src/components/TitleBar';
 import {ChatTimeline} from './admission/ChatTimeline';
 import {activeTabId} from './src/utils/desktopSession';
@@ -32,6 +33,7 @@ import {desktopDelivery,desktopRouting,noticeLedger,noticeTag} from './chat-lab/
 window.noticeTools={desktopDelivery,desktopRouting,noticeLedger,noticeTag};
 function App({uid}){
   const [room,setRoom]=React.useState('home');
+  const [messages,setMessages]=React.useState([]);
   const state={servers:[{id:'s',name:'放課後',channels:[{id:'c',name:'連絡'},{id:'a',name:'一般',mentionCount:2},{id:'b',name:'部室'}]}],
     currentUserId:uid,messages:{},serverInvites:[{ticket:'invitation',title:'部活',sender:'ユキ'}],friends:[],dmThreads:[{id:'dm',userId:'peer',unreadCount:0}],users:{peer:{id:'peer',displayName:'yuki'}},
     activeNav:room==='home'||room==='dm'?'dm':room==='discover'?'discover':'server',
@@ -41,7 +43,7 @@ function App({uid}){
     setRoom(a.type==='OPEN_DM_WITH_USER'?'dm':a.type==='SELECT_DISCOVER'?'discover':
       a.type==='SELECT_SERVER'?'a':a.channelId||'home');
   }
-  return <><ChatDraftRooms.Provider value={new Set()}><TitleBar state={state} dispatch={go}/></ChatDraftRooms.Provider><output data-uid={uid}>{room}</output><DesktopShortcut/>{room==="discover"&&<DiscoverView state={state} dispatch={go}/>}{room==="dm"&&<Conversation/>}</>;
+  return <><ChatDraftRooms.Provider value={new Set()}><TitleBar state={state} dispatch={go}/></ChatDraftRooms.Provider><output data-uid={uid}>{room}</output><DesktopShortcut dispatch={a=>{if(a.type==='SHOW_TOAST')setMessages([a.message])}}/><AppNotifications account={uid} systemMessages={messages} clearSystemMessages={()=>setMessages([])}/>{room==="discover"&&<DiscoverView state={state} dispatch={go}/>}{room==="dm"&&<Conversation/>}</>;
 }
 const root=createRoot(document.querySelector('main'));
 window.mountAccount=uid=>root.render(<App key={uid} uid={uid}/>);
@@ -409,8 +411,14 @@ try{
       const shortcut=button('デスクトップにショートカットを作成');
       await shortcut.click();
       await page.getByText(/作成できませんでした。同名/).waitFor();
+      const notice=page.locator('.covo-notice-system .covo-notice-card').filter({hasText:'デスクトップにショートカットを作成しました。'});
+      assert.equal(await notice.count(),0);
       await shortcut.click();
-      await page.getByText(/ショートカットを用意しました/).waitFor();
+      await notice.waitFor();
+      assert.equal(await notice.count(),1);
+      assert.ok((await notice.boundingBox()).y<100);
+      assert.equal(await page.getByText(/作成できませんでした。同名/).count(),0);
+      console.log('Shortcut failure and top system notice on retry passed',width);
       for(const uid of ['other','test']){
         await page.evaluate(uid=>window.dispatchEvent(new CustomEvent('covo-open-inbox',{detail:{uid}})),uid);
         await page.locator('[aria-label="受信ボックス"][aria-expanded="'+(uid==='test')+'"]').waitFor();
