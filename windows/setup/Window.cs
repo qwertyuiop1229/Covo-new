@@ -104,6 +104,9 @@ namespace Covo {
             menu.PerformLayout();
         }
 #if LAB
+        // Offscreen screenshots must not take keyboard focus or enter the
+        // system menu's input loop while pumping animation messages.
+        protected override bool ShowWithoutActivation {get{return true;}}
         public void CaptureMenu(string file){
             LayoutMenu();
             menu.Size=menu.GetPreferredSize(Size.Empty);
@@ -297,7 +300,8 @@ namespace Covo {
             if(back==null)primary.SetBounds(WidthAt(60),WidthAt(354),WidthAt(400),WidthAt(46));
             else primary.SetBounds(WidthAt(212),WidthAt(354),WidthAt(248),WidthAt(46));
             primary.Top=cancel.Top=WidthAt(installing?366:354);
-            primary.Focus();Invalidate();
+            if(!ShowWithoutActivation)primary.Focus();
+            Invalidate();
         }
         int WidthAt(int value){return (int)Math.Round(value*ClientSize.Width/520.0);}
         public void Progress(string caption,int value){

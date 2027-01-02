@@ -13,7 +13,11 @@ namespace Covo {
             ui.StartPosition=FormStartPosition.Manual;
             ui.Location=new Point(-24000,-24000);
             ui.ShowInTaskbar=false;
-            ui.Show();
+            bool activated=false;
+            EventHandler onActivation=(s,e)=>activated=true;
+            ui.Activated+=onActivation;
+            try{ui.Show();}finally{ui.Activated-=onActivation;}
+            Check(!activated&&!ui.ContainsFocus,"Offscreen test stole focus: "+name);
             ui.Refresh();
             using(var bitmap=new Bitmap(ui.Width,ui.Height)){
                 ui.DrawToBitmap(bitmap,new Rectangle(0,0,ui.Width,ui.Height));
