@@ -8,6 +8,19 @@
   };
   void invoke('custom').catch(()=>{});
   custom=false;
+  // WebView2 expands the HTML element. Expand the native host as well.
+  let immersive=false;
+  const syncScreen=()=>{
+    const next=!!document.fullscreenElement;
+    if(immersive!==next){
+      immersive=next;
+      void invoke(next?'enter-fullscreen':'leave-fullscreen').catch(()=>{});
+    }
+  };
+  document.addEventListener('fullscreenchange',syncScreen);
+  window.addEventListener('pagehide',()=>{
+    if(immersive){immersive=false;void invoke('leave-fullscreen').catch(()=>{})}
+  });
   const notify = (event) => window.__TAURI_INTERNALS__.invoke('desktop_notice',{event});
   const history = (remove=[]) => window.__TAURI_INTERNALS__.invoke('desktop_history',{remove});
   Object.defineProperty(window,'__COVO_DESKTOP__',{value:Object.freeze({version:1,captionState:true,desktopShortcut:true,stageBeta:true,appVersion:"__COVO_APP_VERSION__",betaVersion:"__COVO_BETA_VERSION__",pairBrowser:()=>invoke("pair-browser"),checkUpdate:()=>invoke("check-update"),google:(cancel=false)=>window.__TAURI_INTERNALS__.invoke("desktop_google",{cancel}),window:invoke,notify,history,activation:()=>window.__TAURI_INTERNALS__.invoke('desktop_activation'),pair:()=>window.__TAURI_INTERNALS__.invoke('desktop_pair')})});

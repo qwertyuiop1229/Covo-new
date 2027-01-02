@@ -81,14 +81,15 @@ function createImagePreviewCache(scope:string){
 }
 function makePreviewCache(scope:string){
  const entries=new Map<string,{blob:Blob,parked?:string,evict:()=>void}>();
+ const positions=new Map<string,number>();
  const pending=new Map<string,{abort:AbortController,task:Promise<Blob|undefined>}>();
  const key=(id:string,small:boolean)=>JSON.stringify([id,small]);
  function remove(slot:string){
-  pending.get(slot)?.abort.abort();pending.delete(slot);
+  positions.delete(slot);pending.get(slot)?.abort.abort();pending.delete(slot);
   entries.get(slot)?.evict();
  }
  function clear(){
-  for(const slot of pending.keys())remove(slot);
+  positions.clear();for(const slot of pending.keys())remove(slot);
   for(const slot of entries.keys())remove(slot);
  }
  window.addEventListener('pagehide',clear);
@@ -109,6 +110,11 @@ function makePreviewCache(scope:string){
    window.removeEventListener('pagehide',clear);
    window.removeEventListener('covo-clear-media',clear);
    clear();previewPool.delete(scope);
+  },
+  position:(id:string)=>positions.get(key(id,false))??0,
+  remember(id:string,n:number){
+   const slot=key(id,false);
+   if(entries.has(slot)&&Number.isFinite(n))positions.set(slot,n);
   },
   get(id:string,small:boolean){
    const entry=entries.get(key(id,small));
@@ -134,12 +140,12 @@ function makePreviewCache(scope:string){
    const abort=new AbortController();
    const task=Promise.resolve().then(()=>fetch(abort.signal)).then(blob=>{
     if(abort.signal.aborted)throw Error('attachment cancelled');
-    if(!blob?.size||blob.size>24*1024*1024)return blob;
+    if(!blob?.size||blob.size>48*1024*1024)return blob;
     entries.get(slot)?.evict();
     const evict=()=>{
      const item=entries.get(slot);
      if(item?.parked)URL.revokeObjectURL(item.parked);
-     entries.delete(slot);recent.delete(evict);previewBytes-=blob.size;
+     positions.delete(slot);entries.delete(slot);recent.delete(evict);previewBytes-=blob.size;
     };
     entries.set(slot,{blob,evict});recent.set(evict,blob.size);previewBytes+=blob.size;
     while(recent.size>512||previewBytes>96*1024*1024)recent.keys().next().value!();
@@ -817,6 +823,8 @@ function Thread({m,painted,imageCache}:{m:Model,painted:()=>void,imageCache:Retu
     </div>;
     const content=()=>r.uploading?<span className="covo-thread-attachment-pending">{r.uploading}</span>
      :r.open&&attachmentPreviewType(r.body)?.kind!=='image'?<AttachmentFile key={r.id} row={r} bubbles={bubbles}
+       cached={()=>imageCache.get(r.id,false)} position={()=>imageCache.position(r.id)} remember={n=>imageCache.remember(r.id,n)}
+       read={signal=>imageCache.read(r.id,false,inner=>r.open!(AbortSignal.any([inner,signal])))}
        poster={r.thumbnail?async()=>imageCache.get(r.id,true)??imageCache.read(r.id,true,signal=>r.thumbnail!(signal)):undefined}/>
      :r.open?<Media key={r.id} row={r} queuePreview={queuePreview} imageCache={imageCache}/>
      :<SafeTextLinks message linkCard={ignored||r.pending||policy?.attachment||policy?.fileGet?undefined:m.linkCard} text={r.body}
@@ -1023,7 +1031,9 @@ export function renderThread(log:HTMLElement,m:Model){
  const dispose=()=>{imageCache.release();cleanup.disconnect();detachScrollbars();root.unmount();placeholder.unmount()};
  const paint=(model:Model,hidden=false)=>{
   if(scope(model)!==cacheScope){
-   imageCache.release(true);cacheScope=scope(model);imageCache=createImagePreviewCache(cacheScope);
+   const [uid,room,,,locked]=JSON.parse(cacheScope);
+   imageCache.release(uid!==model.uid||room===model.room||!!locked||!!model.locked);
+   cacheScope=scope(model);imageCache=createImagePreviewCache(cacheScope);
   }
   const thread=<Thread imageCache={imageCache} key={cacheScope} m={{...model,nav}} painted={painted}/>;
   root.render(<Activity mode={hidden?'hidden':'visible'}>{thread}</Activity>);

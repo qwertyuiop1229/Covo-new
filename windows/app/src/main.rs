@@ -248,6 +248,8 @@ async fn desktop_window(window: WebviewWindow, action: String) -> Result<bool, S
             result
         }
         "standard" => window.set_decorations(true),
+        "enter-fullscreen" => window.set_fullscreen(true),
+        "leave-fullscreen" => window.set_fullscreen(false),
         "minimize" => window.minimize(),
         "maximize" => match window.is_maximized() {
             Ok(true) => window.unmaximize(),

@@ -3977,8 +3977,9 @@ async function verifyMediaTransport(sender,recipient,liveTest,operator){
    await preview.scrollIntoViewIfNeeded();
    const id=await preview.evaluate(el=>el.closest('[data-id]').dataset.id);
    if(element!=='img'){assert.equal(downloads.get(id)??0,0);await preview.click();}
-   const media=recipient.locator('[data-id="'+id+'"]').locator(element);
-   await media.waitFor();
+   const media=recipient.locator('[data-id="'+id+'"]').locator(element+'[src]');
+   await media.waitFor({state:element==='audio'?'attached':'visible'});
+   if(element==='audio')await recipient.locator('[data-id="'+id+'"] .cf-tools').waitFor();
    if(original&&index===0&&liveTest){
     assert.equal(previewGets.get(id),1);
     assert.equal(downloads.get(id)??0,0,'Showing the thumbnail must not download the original');
@@ -4178,8 +4179,9 @@ async function verifyUploadResume(sender,recipient,liveTest){
     const preview=recipient.getByRole('log').getByRole('button',{name:'プレビュー '+name,exact:true});
     await preview.scrollIntoViewIfNeeded();
     await preview.click();
-    const player=recipient.locator('.cf-file').filter({hasText:name}).locator(name.endsWith('.wav')?'audio':'video');
-    await player.waitFor();
+    const player=recipient.locator('.cf-file').filter({hasText:name}).locator(name.endsWith('.wav')?'audio[src]':'video[src]');
+    await player.waitFor({state:'attached'});
+    await recipient.locator('.cf-file').filter({hasText:name}).locator('.cf-tools').waitFor();
     const actual=await player.evaluate(async el=>{
      const bytes=await (await fetch(el.src)).arrayBuffer();
      return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),n=>n.toString(16).padStart(2,'0')).join('');

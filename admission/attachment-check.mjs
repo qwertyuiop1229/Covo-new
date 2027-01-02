@@ -11,6 +11,8 @@ const temp=mkdtempSync(join(tmpdir(),'covo-attachment-'));
 const bundle=await build({plugins:[{name:'thread',setup(b){b.onLoad({filter:/thread\.tsx$/},()=>({contents:adapted(),resolveDir:import.meta.dirname,loader:'tsx'}))}}],stdin:{resolveDir:import.meta.dirname,loader:'tsx',contents:`
  import {renderThread} from './thread';
  window.renderThread=renderThread;
+ import {load} from './display';
+ window.bubbles=()=>{const prefs=load("qa");localStorage.setItem("next-display/qa",JSON.stringify({...prefs,appSettings:{...prefs.appSettings,bubbleMessageMode:true}}))};
  import {createRoot} from 'react-dom/client';
  import {AttachmentFile,Outgoing} from './AttachmentFile';
  import {createAttachmentThumbnail} from '../src/utils/attachmentMedia';
@@ -21,7 +23,7 @@ const bundle=await build({plugins:[{name:'thread',setup(b){b.onLoad({filter:/thr
    const cover=await createAttachmentThumbnail(file,new AbortController().signal);
    window.opens=0;
    root.render(<div key={name+bubbles}>
-    <AttachmentFile bubbles={bubbles} row={{body:name,bytes:file.size,open:async()=>{window.opens++;return file},thumbnail:cover?async()=>cover:undefined}}/>
+    <AttachmentFile poster={cover?async()=>cover:undefined} bubbles={bubbles} row={{body:name,bytes:file.size,open:async()=>{window.opens++;return file},thumbnail:cover?async()=>cover:undefined}}/>
     <Outgoing file={file} percent={53}/>
    </div>);
    return cover?.size;
@@ -89,8 +91,24 @@ try{
   const cover=await draw(name,readFileSync(path));
   await click();
   const player=page.locator(video?'.cf-film video':'audio');
-  await page.waitForFunction(video=>document.querySelector(video?'.cf-film video':'audio')?.currentTime>0,video).catch(async()=>{throw Error(name+' '+await page.locator('.cf-file').innerText())});
-  if(video){assert.ok(cover>0);await player.evaluate(e=>e.pause());await click()}
+  await page.waitForFunction(video=>document.querySelector(video?'.cf-film video':'audio')?.currentTime>0,video).catch(async()=>{throw Error(name+' '+JSON.stringify(await player.evaluate(e=>[e.readyState,e.paused,e.currentTime,e.error?.message,e.controls]))+errors.join(' '))});
+  assert.equal(await player.evaluate(el=>el.controls),false);
+  if(video){
+   assert.ok(cover>0);
+   await player.evaluate(e=>e.pause());
+   await page.getByRole('button',{name:'全画面表示'}).click();
+   await page.getByRole('button',{name:'全画面を終了'}).waitFor();
+   assert.ok(await page.locator('.cf-film').evaluate(el=>{
+    const rect=el.getBoundingClientRect(),bar=el.querySelector('.cf-tools').getBoundingClientRect();
+    return document.fullscreenElement===el&&rect.width===innerWidth&&rect.height===innerHeight&&bar.bottom<=innerHeight&&bar.left>=0&&bar.right<=innerWidth;
+   }));
+   await page.getByRole('button',{name:'全画面を終了'}).click();
+   await page.getByRole('button',{name:'ミュート'}).click();
+   assert.ok(await player.evaluate(e=>e.muted));
+   await page.getByRole('button',{name:'音を出す'}).click();
+   await page.getByRole('slider',{name:'再生位置'}).press('Home');
+   await click();
+  }
   assert.equal(await page.evaluate(()=>window.opens),1);
   console.log(name,'playback OK',cover??'');
  }
@@ -98,22 +116,62 @@ try{
  execFileSync('ffmpeg',['-loglevel','error','-f','lavfi','-i','testsrc=size=130x60:rate=8','-t','1',gif],{windowsHide:true});
  await page.setViewportSize({width:375,height:780});
  await page.evaluate(([animation,video])=>{
+  window.bubbles();
   document.body.innerHTML='<article style="height:100dvh"><h2></h2><div></div><div id="log"></div></article>';
   const decode=raw=>new Blob([Uint8Array.from(atob(raw),x=>x.charCodeAt(0))]);
   const names=['archive.zip','資料.pdf','sample.mp4','animation.gif'];
-  window.renderThread(document.querySelector('#log'),{direct:true,title:'添付',uid:'qa',me:'qa',room:'files',waiting:false,locked:false,
+  window.calls=0;
+  const host=document.querySelector('#log');
+  const model={direct:true,title:'添付',uid:'qa',me:'qa',room:'files',waiting:false,locked:false,
    observer:new IntersectionObserver(()=>{}),rows:names.map((body,i)=>({id:'f'+i,body,name:'qa',mine:i%2===0,seq:i+1,read:[],likes:[],bytes:28005,
-    duration:1,open:async()=>decode(i===3?animation:video)}))});
+    duration:1,open:async()=>{if(i===2)window.calls++;return decode(i===3?animation:video)}}))};
+  window.switchRoom=()=>host.renderThread({...model,room:'empty',rows:[]});
+  window.restore=()=>host.renderThread(model);
+  window.covers=0;
+  window.withCover=()=>host.renderThread({...model,room:'cover',rows:[{...model.rows[2],
+   thumbnail:async()=>++window.covers===1?undefined:decode(animation)}]});
+  window.renderThread(host,model);
  },[readFileSync(gif).toString('base64'),readFileSync(join(temp,'sample.mp4')).toString('base64')]);
  await page.getByRole('button',{name:'GIFを一時停止'}).tap();
  await page.locator('.cf-still').waitFor();
  await page.getByRole('button',{name:'GIFを再生'}).tap();
  await page.locator('.cf-still').waitFor({state:'hidden'});
+ await page.locator('.cf-film video[src]').waitFor();
  await page.getByRole('button',{name:'プレビュー sample.mp4'}).click();
- await page.locator('.cf-film video').waitFor();
+ await page.locator('.cf-film video').evaluate(e=>{e.pause();e.currentTime=.4});
+ await page.getByRole('button',{name:'全画面表示'}).click();
+ await page.getByRole('button',{name:'全画面を終了'}).waitFor();
+ if(process.env.COVO_CAPTURE)await page.screenshot({path:'full-app/results/film-full.png'});
+ await page.getByRole('button',{name:'全画面を終了'}).click();
+ assert.ok(await page.locator('.cf-file .cf-save').evaluateAll(els=>els.every(el=>{
+  const a=el.getBoundingClientRect(),b=el.querySelector('svg').getBoundingClientRect();
+  return Math.abs(a.left+a.width/2-b.left-b.width/2)<1&&Math.abs(a.top+a.height/2-b.top-b.height/2)<1;
+ })));
  assert.ok(await page.getByRole('log').evaluate(el=>el.scrollWidth<=el.clientWidth));
  if(process.env.COVO_CAPTURE)await page.screenshot({path:'full-app/results/attachments.png'});
- console.log('Thread GIF pause / resume, inline video and mobile width OK');
+ await page.evaluate(()=>window.switchRoom());
+ await page.locator('.cf-film').waitFor({state:'detached'});
+ await page.evaluate(()=>window.restore());
+ await page.locator('.cf-film video[src]').waitFor();
+ assert.equal(await page.evaluate(()=>window.calls),1);
+ await page.locator('.cf-film video').evaluate(async e=>{
+  if(!e.readyState)await new Promise(resolve=>e.addEventListener('loadedmetadata',resolve,{once:true}));
+ });
+ assert.ok(await page.locator('.cf-film video').evaluate(e=>e.paused&&Math.abs(e.currentTime-.4)<.1));
+ await page.evaluate(()=>window.withCover());
+ await page.locator('.cf-film video[poster]:not([src])').waitFor();
+ await page.evaluate(()=>window.switchRoom());
+ await page.locator('.cf-film').waitFor({state:'detached'});
+ await page.evaluate(()=>window.withCover());
+ await page.locator('.cf-film video[poster]:not([src])').waitFor();
+ assert.deepEqual(await page.evaluate(()=>[window.calls,window.covers]),[1,2]);
+ console.log('Thread GIF, inline video, fullscreen, position, delayed thumbnail, cache and alignment OK');
+ await page.evaluate(()=>{window.switchRoom();Object.defineProperty(navigator,'userAgent',{value:'iPhone OS 17_0 like Mac OS X'})});
+ await page.locator('.cf-film').waitFor({state:'detached'});
+ await page.evaluate(()=>window.restore());
+ await page.locator('.cf-film video[controls][src]').waitFor();
+ assert.equal(await page.locator('.cf-film button,.cf-film .cf-tools').count(),0);
+ console.log('Apple user agent native only OK');
  }
  assert.deepEqual(errors,[]);
  }finally{await safari?.close()}

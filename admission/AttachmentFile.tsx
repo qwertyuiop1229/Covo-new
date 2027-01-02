@@ -1,10 +1,10 @@
+import {MediaPlayer,useApplePlayer} from './MediaPlayer';
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
-import {Download,FileArchive,FileText,File as FileIcon,Music,Play,LoaderCircle,X,Minus,Plus,ChevronLeft,ChevronRight} from 'lucide-react';
+import {Download,FileArchive,FileText,File as FileIcon,Music,LoaderCircle,X,Minus,Plus,ChevronLeft,ChevronRight} from 'lucide-react';
 import {attachmentPreviewType,readAttachmentText,ATTACHMENT_TEXT_LIMIT} from '../src/utils/attachmentPreview';
 
 type Source={body:string,duration?:number,bytes?:number,open?:(signal?:AbortSignal)=>Promise<Blob>,thumbnail?:(signal?:AbortSignal)=>Promise<Blob>};
 const size=(n:number)=>n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':(n/1048576).toFixed(2)+' MB';
-const clock=(n:number)=>Math.floor(n/60)+':'+String(Math.floor(n%60)).padStart(2,'0');
 function useSource(blob?:Blob){
  const [url,set]=useState('');
  useLayoutEffect(()=>{
@@ -86,66 +86,80 @@ function DocumentView({blob,name,pdf,close}:{blob:Blob,name:string,pdf:boolean,c
   </section>
  </dialog>
 }
-export function AttachmentFile({row,bubbles,poster:fetchPoster}:{row:Source,bubbles:boolean,poster?:()=>Promise<Blob|undefined>}){
+type Props={row:Source,bubbles:boolean,poster?:()=>Promise<Blob|undefined>,cached?:()=>Blob|undefined,
+ read?:(signal:AbortSignal)=>Promise<Blob|undefined>,position?:()=>number,remember?:(n:number)=>void};
+export function AttachmentFile({row,bubbles,poster:fetchPoster,cached,read,position,remember}:Props){
  const name=row.body,format=attachmentPreviewType(name),kind=/\.pdf$/i.test(name)?'pdf':format?.kind;
+ const apple=useApplePlayer(),isVideo=kind==='video';
  const [blob,setBlob]=useState<Blob>(),[poster,setPoster]=useState<Blob>(),[busy,wait]=useState(false);
- const [error,fail]=useState(''),[opened,show]=useState(false),[paused,pause]=useState(true),[duration,time]=useState(typeof row.duration==='number'&&row.duration>0&&row.duration<864000?row.duration:0);
- const [buffering,buffer]=useState(false),[loadingCover,loadCover]=useState(!!fetchPoster);
- const root=useRef<HTMLDivElement>(null),video=useRef<HTMLVideoElement>(null),request=useRef<AbortController|null>(null);
- const url=useSource(blob),cover=useSource(poster),isVideo=kind==='video';
- useEffect(()=>{
-  const controller=new AbortController();
-  loadCover(!!fetchPoster);
-  const observer=new IntersectionObserver(entries=>{
-   if(!entries.some(x=>x.isIntersecting))return;
-   observer.disconnect();
-   if(isVideo&&fetchPoster)void fetchPoster().then(b=>{if(!controller.signal.aborted)setPoster(b)}).catch(()=>{}).finally(()=>{if(!controller.signal.aborted)loadCover(false)});
-  });
-  if(root.current&&isVideo&&fetchPoster)observer.observe(root.current);
-  return ()=>{observer.disconnect();controller.abort()};
- },[!!fetchPoster]);
- useEffect(()=>()=>{request.current?.abort()},[]);
- async function open(save=false){
-  if(request.current||!row.open)return;
+ const [error,fail]=useState(''),[opened,show]=useState(false),[broken,markBroken]=useState(false);
+ const root=useRef<HTMLDivElement>(null),request=useRef<AbortController|null>(null);
+ const auto=useRef(false),offset=useRef(position?.()??0);
+ const url=useSource(blob),cover=useSource(poster);
+ const source=useRef({row,read,fetchPoster});
+ useLayoutEffect(()=>{source.current={row,read,fetchPoster}});
+ async function open(save=false,background=false){
+  if(request.current||!source.current.row.open)return;
   const controller=request.current=new AbortController();
   wait(true);if(!save)fail('');
   try{
-   const file=blob??await row.open(controller.signal);
-   if(controller.signal.aborted)return;
+   const {row,read}=source.current;
+   const file=blob??cached?.()??await (read?read(controller.signal):row.open!(controller.signal));
+   if(controller.signal.aborted||!file)return;
    if(!blob)setBlob(file.slice(0,file.size,format&&'mime' in format?format.mime:'application/octet-stream'));
    if(save){
     const a=document.createElement('a');
     a.href=URL.createObjectURL(file.slice(0,file.size,'application/octet-stream'));a.download=name;
     a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
    }else{
-    show(true);
-    if(video.current)void video.current.play().catch(()=>pause(true));
+    auto.current=!background;
+    if(!background)show(true);
    }
   }catch{if(!controller.signal.aborted)fail('取得できませんでした。もう一度お試しください。')}
-  finally{request.current=null;if(!controller.signal.aborted)wait(false)}
+  finally{if(request.current===controller){request.current=null;wait(false)}}
  }
- const unsupported=()=>{fail('この端末では再生できません。保存して開いてください。');show(false);buffer(false);pause(true)};
+ useEffect(()=>{
+  if(!isVideo||blob||!root.current)return;
+  let timer=0,active=true,attempt=0;
+  async function preview(){
+   if(!active||request.current)return;
+   // Native controls require a real media URL. Older small clips have no separate cover.
+   if(apple||cached?.()){void open(false,true);return}
+   const loader=source.current.fetchPoster;
+   if(loader){
+    const b=await loader().catch(()=>undefined);
+    if(!active)return;
+    if(b){setPoster(b);return}
+    if(++attempt<3){timer=window.setTimeout(preview,attempt*1600);return}
+   }
+   if(row.bytes&&row.bytes<=2*1024*1024)void open(false,true);
+  }
+  const observer=new IntersectionObserver(entries=>{
+   clearTimeout(timer);
+   if(entries.some(x=>x.isIntersecting)&&!poster)timer=window.setTimeout(preview,160);
+  });
+  observer.observe(root.current);
+  return ()=>{active=false;observer.disconnect();clearTimeout(timer)};
+ },[isVideo,blob,!!fetchPoster,poster]);
+ useLayoutEffect(()=>{
+  wait(false);
+  return ()=>{auto.current=false;request.current?.abort();request.current=null};
+ },[]);
+ const unsupported=()=>{fail('この端末では再生できません。保存して開いてください。');markBroken(true)};
  const download=<button type="button" className="cf-save" disabled={busy} aria-label={'保存する '+name} onClick={()=>void open(true)}><Download size={19}/></button>;
  const label=kind?'プレビュー '+name:'ダウンロード '+name;
  const Icon=kind==='audio'?Music:kind?FileText:/\.(zip|7z|rar|gz)$/i.test(name)?FileArchive:FileIcon;
  return <div className="cf-file" ref={root} data-bubble={bubbles} aria-busy={busy}>
-  {isVideo?<div className="cf-film">
-   {opened&&url?<video ref={video} controls playsInline autoPlay src={url} poster={cover||undefined} onError={unsupported}
-    onLoadedMetadata={e=>time(e.currentTarget.duration)} onPlaying={()=>{pause(false);buffer(false)}} onWaiting={()=>buffer(true)}
-    onCanPlay={()=>buffer(false)} onPause={()=>{pause(true);buffer(false)}}/>:cover?<img src={cover} alt=""/>:null}
-   <div className="cf-film-title"><strong>{name}</strong>{download}</div>
-   {(paused||busy||buffering)&&<button type="button" disabled={busy||buffering} aria-label={label} className="cf-play" onClick={()=>void open()}>
-    {busy||buffering||loadingCover&&!opened?<LoaderCircle className="cf-spin"/>:<Play fill="currentColor" strokeWidth={0} size={54}/>}
-    {!!duration&&Number.isFinite(duration)&&<span>{clock(duration)}</span>}
-   </button>}
-  </div>:<>
-   <div className="cf-card"><button type="button" aria-label={label} disabled={busy} onClick={()=>void open(!kind)}>
+  {isVideo&&!broken?<MediaPlayer video name={name} src={url} cover={cover} seconds={row.duration} loading={busy} playOnLoad={auto.current}
+   position={offset.current} remember={n=>{offset.current=n;remember?.(n)}} download={download} load={()=>void open()} unsupported={unsupported}/>:<>
+   <div className="cf-card"><button type="button" aria-label={broken?name:label} disabled={busy} onClick={()=>void open(!kind||broken)}>
     <span>{busy?<LoaderCircle className="cf-spin"/>:<Icon size={25}/>}</span>
     <div><strong dir="auto" title={name}>{name}</strong><small>{row.bytes?size(row.bytes):''}</small></div>
    </button>{download}</div>
-   {opened&&url&&kind==='audio'&&<audio controls autoPlay src={url} onError={unsupported}/>}
+   {opened&&url&&kind==='audio'&&!broken&&<MediaPlayer video={false} src={url} name={name} cover="" loading={busy} playOnLoad={auto.current}
+    download={null} load={()=>void open()} position={offset.current} remember={n=>{offset.current=n;remember?.(n)}} unsupported={unsupported}/>}
    {opened&&blob&&(kind==='pdf'||kind==='text')&&<DocumentView blob={blob} name={name} pdf={kind==='pdf'} close={()=>show(false)}/>}
   </>}
-  {error&&<p role="alert">{error}</p>}
+  {error&&<p role="alert">{error}{apple&&isVideo&&!broken&&<button type="button" onClick={()=>void open(false,true)}>再試行</button>}</p>}
  </div>
 }
