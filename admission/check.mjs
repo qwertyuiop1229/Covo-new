@@ -116,7 +116,7 @@ const click=async(p,name)=>{
    if(name==='手元にないのでCovo運営に頼む')name='Covo運営に申請する';
   }
  }
- if(['端末の申請を確認','承認用の端末の紛失に備える','管理者用コードを再発行'].includes(name)){
+ if(['端末の申請を確認','管理者用コードを作成','管理者用コードを再発行'].includes(name)){
   const tools=p.locator('details.admission-tools');
   if(name!=='端末の申請を確認')await tools.waitFor();
   if(await tools.count()&&(await tools.getAttribute('open'))===null)await tools.locator('summary').click();
@@ -798,7 +798,7 @@ walkthrough: try{
    console.log('revoked console returns to chat after access is restored; personal console without hash uses its own login');
   }
   if(process.env.COVO_STANDBY_CHECK){
-   await click(reviewer,'承認用の端末の紛失に備える');
+   await click(reviewer,'管理者用コードを作成');
    const obsolete=await reviewer.getByLabel('管理者用コード').inputValue();
    await click(reviewer,'保存したので有効にする');
    await see(reviewer,'復旧の準備ができました');
@@ -808,30 +808,62 @@ walkthrough: try{
    const added=await open(1280);
    await added.goto(origin+'/friends#manage');await see(added,'ログイン');
    await added.evaluate(()=>window.mockGoogle('reviewer@example.com'));await added.reload();
-   await click(added,'管理者用コードで引き継ぐ');
+   await click(added,'管理者用コードで端末を追加');
    await added.getByLabel('管理者用コード').fill(code);
    await click(added,'承認端末に追加する');
    await click(added,'申請一覧を更新');
    await see(added,'承認待ちの申請はありません。');
    await reviewer.goto(origin+'/admission.html?view=manage#manage');await click(reviewer,'申請一覧を更新');
    await see(reviewer,'承認待ちの申請はありません。');
-   await added.close();
-   console.log('additional reviewer and original reviewer both active');
+   const third=await open(390);
+   await third.goto(origin+'/friends#manage');await see(third,'ログイン');
+   await third.evaluate(()=>window.mockGoogle('reviewer@example.com'));await third.reload();
+   await click(third,'管理者用コードで端末を追加');
+   assert.equal(await third.getByRole('button',{name:/全端末からログアウト/}).count(),0);
+   await third.getByLabel('管理者用コード').fill(obsolete);
+   await click(third,'承認端末に追加する');await see(third,'管理者用コードを確認してください。');
+   await third.getByLabel('管理者用コード').fill(code);
+   await click(third,'承認端末に追加する');
+   await third.getByRole('button',{name:'申請一覧を更新',exact:true}).waitFor();
+   for(const device of [third,added,reviewer]){
+    await device.reload();
+    await click(device,'申請一覧を更新');
+    await see(device,'承認待ちの申請はありません。');
+   }
+   for(const [index,device] of [added,third,reviewer].entries()){
+    const applicant=await open(390);
+    const email='multi'+index+'@example.com';
+    await google(applicant,email);
+    const account=(await api(admin+'lookup',{email:[email]})).users[0];
+    if(!account.validSince)await api(admin+'update',{localId:account.localId,validSince:Math.floor(Number(account.createdAt)/1000)-1});
+    await click(applicant,'Covo運営に申請する');await see(applicant,'承認を待っています');
+    await click(device,'申請一覧を更新');await see(device,email);await click(device,'承認');
+    await applicant.bringToFront();await see(applicant,'あなたのIDを決めましょう');
+    await applicant.close();
+   }
+   await mine.reload();
+   await mine.locator('.covo-app-shell').first().waitFor();
+   console.log('original Google chat reopened without signing in again');
+   await third.close();await added.close();
+   console.log('three reviewer sessions retained after reload');
    const newPc=await open(1280);
    await newPc.goto(origin+'/friends');await see(newPc,'ログイン');
    await newPc.evaluate(()=>window.mockGoogle('reviewer@example.com'));
-   await newPc.reload();await click(newPc,'承認に使っていた端末が手元にない場合');await click(newPc,'管理者用コードで引き継ぐ');
+   await newPc.reload();await click(newPc,'承認に使っていた端末が手元にない場合');await click(newPc,'管理者用コードで端末を追加');
    await newPc.locator('main[data-device-view=code]').waitFor();
+   await click(newPc,'端末を紛失した場合');
+   await click(newPc,'端末の追加に戻る');
+   await click(newPc,'端末を紛失した場合');
    for(const width of [320,390,1280,2560]){
     await newPc.setViewportSize({width,height:width===320?568:800});
     assert.ok(await newPc.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-    assert.ok(await newPc.getByRole('button',{name:'この端末に引き継ぐ',exact:true}).isVisible());
+    assert.ok(await newPc.getByRole('button',{name:'承認権限を移して全端末からログアウト',exact:true}).isVisible());
    }
    await newPc.setViewportSize({width:320,height:568});
    await newPc.getByLabel('管理者用コード').fill(obsolete);
-   await click(newPc,'この端末に引き継ぐ');await see(newPc,'管理者用コードを確認してください。');
+   await click(newPc,'承認権限を移して全端末からログアウト');await see(newPc,'管理者用コードを確認してください。');
    await newPc.getByLabel('管理者用コード').fill(code);
-   await click(newPc,'この端末に引き継ぐ');await see(newPc,'ログイン');
+   await click(newPc,'承認権限を移して全端末からログアウト');await see(newPc,'ログイン');
    await newPc.waitForTimeout(1600);
    await newPc.evaluate(()=>window.mockGoogle('reviewer@example.com'));
    await newPc.reload();await newPc.waitForTimeout(1700);
@@ -841,10 +873,11 @@ walkthrough: try{
    await click(newPc,'保存したので有効にする');await see(newPc,'復旧の準備ができました');
    const latest=await open(1280);await latest.goto(origin+'/friends#manage');await see(latest,'ログイン');
    await latest.evaluate(()=>window.mockGoogle('reviewer@example.com'));await latest.reload();
-   await click(latest,'管理者用コードで引き継ぐ');
-   await latest.getByLabel('管理者用コード').fill(code);await click(latest,'この端末に引き継ぐ');
+   await click(latest,'管理者用コードで端末を追加');
+   await click(latest,'端末を紛失した場合');
+   await latest.getByLabel('管理者用コード').fill(code);await click(latest,'承認権限を移して全端末からログアウト');
    await see(latest,'管理者用コードを確認してください。');
-   await latest.getByLabel('管理者用コード').fill(again);await click(latest,'この端末に引き継ぐ');
+   await latest.getByLabel('管理者用コード').fill(again);await click(latest,'承認権限を移して全端末からログアウト');
    await see(latest,'ログイン');await latest.waitForTimeout(1600);
    await latest.evaluate(()=>window.mockGoogle('reviewer@example.com'));await latest.reload();
    const extra=await open(375);await extra.goto(origin+'/friends');

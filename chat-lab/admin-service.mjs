@@ -77,7 +77,10 @@ export function adminService(auth,db){
     if(!r?.active||!r.registrationSigner||!(r.manageGrants||r.registrationAllowed)||at<=(r.recoveredAt??0))throw Error('access');
     const same=r.standby&&['pin','cert','iv','box'].every(k=>r.standby[k]===backup[k]);
     if(mode==='save'&&r.activePin===active&&(same||(!r.standby&&!previous)||(previous&&r.standby?.iv===previous)))t.update(ref,{standby:backup,additionalPin:same?r.additionalPin??'':''});
-    else if(mode==='add'&&same&&r.activePin===active)t.update(ref,{additionalPin:backup.pin});
+    else if(mode==='add'&&same&&r.activePin===active){
+     // Additional devices can use the same verified standby key without rewriting it.
+     if(r.additionalPin!==backup.pin&&active!==backup.pin)t.update(ref,{additionalPin:backup.pin});
+    }
     else if(mode==='activate'&&same)t.update(ref,{activePin:backup.pin,additionalPin:'',recoveredAt:cutoff});
     else throw Error('changed');
    });

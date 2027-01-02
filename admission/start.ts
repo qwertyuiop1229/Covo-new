@@ -422,6 +422,14 @@ function retiredLinkedDevice(u:User,initial:NonNullable<Awaited<ReturnType<typeo
    await refresh();
   },true);leave();
 }
+// An approval can arrive long after the original sign-in splash was dismissed.
+// Only release the flag we acquired. The workspace keeps its own flag until paint.
+function beginApprovedChat(){
+ const ownsStartup=!document.documentElement.hasAttribute('data-covo-starting');
+ if(ownsStartup)beginStartup();
+ advanceSplash(30);
+ return ownsStartup?finishStartup:()=>{};
+}
 async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnType<typeof store.read>>,approved?:Pair){
  const ref=pairRef(u.uid);
  const latest=async()=> (await withRequestDeadline(new AbortController().signal,()=>readServer(readDoc(readDb,'secondDevice',u.uid)),8000)).data() as Pair|undefined;
@@ -583,39 +591,43 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
    lostApprovalDevice();recovery();leave();return;
   }
 
-  if(request.parentId!==parent.keys.deviceId||request.email!==u.email||!local||!deviceKeysEqual(local.publicKeys,request.keys)
-     ||!await validGrant(TRUSTED_PIN,scope,u.uid,parent,request)){
-   screen('この端末の登録を確認できません','登録済みの端末で設定を確認してください。手元にない場合は、Covo運営にお問い合わせください。');
-   button('もう一度確認',refresh,true);leave();return;
-  }
-  const unlocked=await unlockDeviceVault(local,await openGeneratedDeviceSecret(namespace,local));
-  if(auth.currentUser!==u)return;
-  screen('端末の確認が完了しました','開ける個チャを自動で準備します。この端末では次回から番号の確認は不要です。','complete');leave();
-
-  if(!LOCAL||location.pathname==='/friends'){
-   const title=box.querySelector('h1');
-   const signedInAt=Number((await u.getIdTokenResult()).claims.auth_time);
-   if(auth.currentUser!==u||title!==box.querySelector('h1'))return;
-   const receive=bindApprovals(u,parent,unlocked.deviceSigningKey,false,request);
-   const stop=onSnapshot(ref,{includeMetadataChanges:true},snap=>{
-    if(snap.metadata.fromCache||snap.metadata.hasPendingWrites)return;
-    const pair=request.slot?snap.data()?.extras?.[request.slot]:snap.data();
-    if(Number(pair?.signedOutAt??0)>=signedInAt&&auth.currentUser===u&&box.querySelector('h1')===title){void signOut(auth);return}
-    if(snap.data()?.retired?.includes(local?.publicKeys.deviceId)&&local&&auth.currentUser===u&&box.querySelector('h1')===title){
-     retiredLinkedDevice(u,local);return;
-    }
-    if(pair?.status!=='approved'||pair.keys?.deviceId!==local?.publicKeys.deviceId)return revoke();
-    receive(snap.data() as Pair);
-   },()=>revoke());
-   function revoke(){
-    if(auth.currentUser!==u||box.querySelector('h1')!==title)return;
-    screen('この端末の利用は終了しました','別の端末に入れ替えられたか、利用許可を確認できません。');
-    button('登録状況を確認',refresh);leave();
+  const release=beginApprovedChat();
+  try{
+   if(request.parentId!==parent.keys.deviceId||request.email!==u.email||!local||!deviceKeysEqual(local.publicKeys,request.keys)
+      ||!await validGrant(TRUSTED_PIN,scope,u.uid,parent,request)){
+    screen('この端末の登録を確認できません','登録済みの端末で設定を確認してください。手元にない場合は、Covo運営にお問い合わせください。');
+    button('もう一度確認',refresh,true);leave();return;
    }
-   const observer=new MutationObserver(()=>{if(box.querySelector('h1')!==title){stop();observer.disconnect()}});
-   observer.observe(box,{childList:true});
-  }
-  await chat(u,local.publicKeys,unlocked.deviceSigningKey,unlocked.agreementKey,parent);return;
+   advanceSplash(44);
+   const unlocked=await unlockDeviceVault(local,await openGeneratedDeviceSecret(namespace,local));
+   if(auth.currentUser!==u)return;
+   screen('端末の確認が完了しました','開ける個チャを自動で準備します。この端末では次回から番号の確認は不要です。','complete');leave();
+
+   if(!LOCAL||location.pathname==='/friends'){
+    const title=box.querySelector('h1');
+    const signedInAt=Number((await u.getIdTokenResult()).claims.auth_time);
+    if(auth.currentUser!==u||title!==box.querySelector('h1'))return;
+    const receive=bindApprovals(u,parent,unlocked.deviceSigningKey,false,request);
+    const stop=onSnapshot(ref,{includeMetadataChanges:true},snap=>{
+     if(snap.metadata.fromCache||snap.metadata.hasPendingWrites)return;
+     const pair=request.slot?snap.data()?.extras?.[request.slot]:snap.data();
+     if(Number(pair?.signedOutAt??0)>=signedInAt&&auth.currentUser===u&&box.querySelector('h1')===title){void signOut(auth);return}
+     if(snap.data()?.retired?.includes(local?.publicKeys.deviceId)&&local&&auth.currentUser===u&&box.querySelector('h1')===title){
+      retiredLinkedDevice(u,local);return;
+     }
+     if(pair?.status!=='approved'||pair.keys?.deviceId!==local?.publicKeys.deviceId)return revoke();
+     receive(snap.data() as Pair);
+    },()=>revoke());
+    function revoke(){
+     if(auth.currentUser!==u||box.querySelector('h1')!==title)return;
+     screen('この端末の利用は終了しました','別の端末に入れ替えられたか、利用許可を確認できません。');
+     button('登録状況を確認',refresh);leave();
+    }
+    const observer=new MutationObserver(()=>{if(box.querySelector('h1')!==title){stop();observer.disconnect()}});
+    observer.observe(box,{childList:true});
+   }
+   await chat(u,local.publicKeys,unlocked.deviceSigningKey,unlocked.agreementKey,parent);return;
+  }finally{release()}
  }
  if(request?.status==='pending'&&Date.now()-request.created.toMillis()<600000)return showPending(request);
  async function ask(method:'admin'|'device',primary=false){
@@ -680,7 +692,7 @@ async function createStandby(user:User,key:CryptoKey,chain:string,previous?:stri
  if(chain.length>1470){alert.textContent='署名端末の再登録が必要です。';return}
  const {backup,code}=await prepare(key,user.uid,chain);
  if(auth.currentUser!==user||locked(user))return;
- screen('管理者用コードを保存',(previous?'有効にすると前のコードは使えなくなります。':'')+'承認に使っている端末が手元になくなったときに必要です。チャット用の回復コードとは別に、パスワード管理アプリなどへ保存してください。','code');
+ screen('管理者用コードを保存',(previous?'再発行すると、前のコードで追加した端末は承認できなくなります。新しいコードで追加し直してください。チャットのログインは維持されます。':'')+'ほかの端末で承認を行うときや、端末を紛失したときに必要です。チャット用の回復コードとは別に、パスワード管理アプリなどへ保存してください。','code');
  const field=add('input');field.readOnly=true;field.value=code;field.setAttribute('aria-label','管理者用コード');field.onclick=()=>field.select();
  button('コピー',async()=>{await navigator.clipboard.writeText(code);reviewNotice('コピーしました。')});
  button('保存したので有効にする',async()=>{
@@ -692,37 +704,37 @@ async function createStandby(user:User,key:CryptoKey,chain:string,previous?:stri
  },true);
  button('キャンセル',refresh);
 }
-function restoreStandby(user:User,b:Standby,ui=defaultStandby){
+function restoreStandby(user:User,b:Standby,ui=defaultStandby,lost=false){
  const {screen,box,add,button,alert,refresh,leave}=ui;
- screen('承認できる端末を追加','管理者用コードを入力してください。追加すると、今の端末でも引き続き承認できます。端末を紛失した場合のみ「この端末に引き継ぐ」を選んでください。引き継ぎでは全端末からログアウトします。','code');
+ if(lost)screen('紛失した端末からのアクセスを止める','この端末に承認権限を移し、この端末を含む全端末のチャットと運営コンソールからログアウトします。再ログインには Google の本人確認が必要です。続ける場合のみ管理者用コードを入力してください。','code');
+ else screen('承認できる端末を追加','管理者用コードを入力してください。既存の端末でも引き続き承認でき、チャットのログインも維持されます。','code');
  const field=add('input');field.type='password';field.autocomplete='off';field.placeholder='管理者用コード';field.setAttribute('aria-label','管理者用コード');
- button('承認端末に追加する',async()=>{
-  const pair=await recover(TRUSTED_PIN,user.uid,b,field.value.trim()).catch(()=>null);
+ const current=()=>box.contains(field)&&field.isConnected&&auth.currentUser===user&&!locked(user);
+ button(lost?'承認権限を移して全端末からログアウト':'承認端末に追加する',async()=>{
+  const code=field.value.trim();
   field.value='';
+  const pair=await recover(TRUSTED_PIN,user.uid,b,code).catch(()=>null);
+  if(!current())return;
   if(!pair){alert.textContent='管理者用コードを確認してください。';return}
-  if(!box.contains(field)||auth.currentUser!==user||locked(user))return;
-  await confirmReviewer(user);
-  await updateStandby(user,pair.privateKey,'add',b);
-  await installStandby(scope,user.uid,pair);
-  await refresh();
- },true);
- button('この端末に引き継ぐ',async()=>{
-  const pair=await recover(TRUSTED_PIN,user.uid,b,field.value.trim()).catch(()=>null);
-  field.value='';
-  if(!pair){alert.textContent='管理者用コードを確認してください。';return}
-  if(!box.contains(field)||auth.currentUser!==user||locked(user))return;
   try{
    await confirmReviewer(user);
-   await updateStandby(user,pair.privateKey,'activate',b);
+   if(!current())return;
+   await updateStandby(user,pair.privateKey,lost?'activate':'add',b);
+   if(auth.currentUser!==user||(!lost&&!current()))return;
    await installStandby(scope,user.uid,pair);
   }catch{
+   if(!current())return;
+   if(!lost){alert.textContent='端末を追加できませんでした。接続と最新の管理者用コードを確認してください。';return}
    screen('引き継ぎの完了を確認できません','運営コンソールで再度ログインし、同じコードでやり直してください。','waiting');
    leave();return;
   }
+  if(auth.currentUser!==user)return;
+  if(!lost){if(current())await refresh();return}
   await signOut(auth);
   login();
- },true);
- button('キャンセル',refresh);
+ },!lost);
+ if(!lost)button('端末を紛失した場合',async()=>restoreStandby(user,b,ui,true));
+ button(lost?'端末の追加に戻る':'キャンセル',lost?async()=>restoreStandby(user,b,ui):refresh);
 }
 async function confirmReviewer(user:User){
  const token=await user.getIdTokenResult();
@@ -763,17 +775,17 @@ async function admin(user:User,explicitConsole:boolean,ui=defaultReview){
  const signer=await reviewerKey(scope,user.uid).catch(()=>null);
  if(!signer||(signer.pin!==(adminDoc.activePin??TRUSTED_PIN)&&signer.pin!==adminDoc.additionalPin)){
   if(adminDoc.standby){
-   screen('承認に使う端末を変更しますか？','承認に使っていた端末が手元になければ、保存した管理者用コードで引き継げます。チャットを使いたい場合は「チャットを開く」を選んでください。','choose');
-   button('管理者用コードで引き継ぐ',async()=>restoreStandby(user,adminDoc.standby),true);
+   screen('承認できる端末を追加しますか？','管理者用コードを使うと、これまでの端末とこの端末の両方で承認できます。','choose');
+   button('管理者用コードで端末を追加',async()=>restoreStandby(user,adminDoc.standby),true);
    button('チャットを開く',returnToChat);leave();return reviewerPanel(box,alert,false,tab);
   }
   if(explicitConsole){
-   screen('この端末では申請を承認できません','管理者用コードの準備がまだです。承認に使っている端末が手元にある場合は、運営コンソールで「承認用の端末の紛失に備える」を選んでください。使えない場合は署名端末の再登録が必要です。','choose');
+   screen('この端末では申請を承認できません','管理者用コードの準備がまだです。承認に使っている端末が手元にある場合は、運営コンソールで「管理者用コードを作成」を選んでください。使えない場合は署名端末の再登録が必要です。','choose');
    button('チャットに戻る',returnToChat,true);leave();return;
   }
   return restricted();
  }
- if(signer.pin===(adminDoc.activePin??TRUSTED_PIN))button(adminDoc.standby?'管理者用コードを再発行':'承認用の端末の紛失に備える',async()=>{await confirmReviewer(user);await createStandby(user,signer.key,signer.chain,adminDoc.standby?.iv)});
+ if(signer.pin===(adminDoc.activePin??TRUSTED_PIN))button(adminDoc.standby?'管理者用コードを再発行':'管理者用コードを作成',async()=>{await confirmReviewer(user);await createStandby(user,signer.key,signer.chain,adminDoc.standby?.iv)});
  const pending=await getDocsFromServer(query(collection(db,'applications'),where('status','==','pending'),limit(30)));
  if(auth.currentUser!==user)return;
 
@@ -1055,17 +1067,20 @@ async function refresh(){
  if(!vault || !deviceKeysEqual(vault.publicKeys,entry.keys)){
   return link(u,entry,token.signInProvider!,vault);
  }
- const unlocked=await unlockDeviceVault(vault,await openGeneratedDeviceSecret(namespace,vault));
- if(auth.currentUser!==u)return;
- screen('承認と端末の確認が完了しました','この端末では次回から確認は不要です。');
- bindApprovals(u,entry,unlocked.deviceSigningKey,reviewer);
- leave();
- {
-  const controls=Array.from(box.querySelectorAll('button'));
-  controls.forEach(b=>b.disabled=true);
-  try{await chat(u,vault.publicKeys,unlocked.deviceSigningKey,unlocked.agreementKey)}
-  finally{controls.forEach(b=>b.disabled=false)}
- }
+ const release=beginApprovedChat();
+ try{
+  const unlocked=await unlockDeviceVault(vault,await openGeneratedDeviceSecret(namespace,vault));
+  if(auth.currentUser!==u)return;
+  screen('承認と端末の確認が完了しました','この端末では次回から確認は不要です。');
+  bindApprovals(u,entry,unlocked.deviceSigningKey,reviewer);
+  leave();
+  {
+   const controls=Array.from(box.querySelectorAll('button'));
+   controls.forEach(b=>b.disabled=true);
+   try{await chat(u,vault.publicKeys,unlocked.deviceSigningKey,unlocked.agreementKey)}
+   finally{controls.forEach(b=>b.disabled=false)}
+  }
+ }finally{release()}
 }
 function bindApprovals(u:User,entry:Entry,deviceKey:CryptoKey,reviewer:boolean,issuer?:Pair){
  const refPair=pairRef(u.uid);

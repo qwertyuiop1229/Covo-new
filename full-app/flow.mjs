@@ -705,8 +705,34 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
   await phone.getByText('端末の承認を待っています',{exact:true}).waitFor();
   await click(reviewer,'端末の申請を確認');
   assert.equal(await reviewer.locator('output').innerText(),code);
+  const startupRequests=[];
+  const trackStartup=req=>{
+   if(req.method()==='POST'&&req.url().endsWith('/direct')&&req.postDataJSON()?.op==='app')startupRequests.push(req);
+  };
+  phone.on('request',trackStartup);
+  await phone.evaluate(()=>{
+   const splash=document.querySelector('[data-covo-splash]');
+   const steps=[];
+   const observer=new MutationObserver(()=>{
+    const progress=Number(splash.dataset.progress);
+    steps.push({progress,covered:!document.querySelector('main').checkVisibility({visibilityProperty:true})&&
+     splash.checkVisibility({visibilityProperty:true}),ready:!!document.querySelector('[data-next-workspace]')?.shadowRoot?.querySelector('.covo-app-shell')});
+   });
+   observer.observe(splash,{attributes:true,attributeFilter:['data-progress']});
+   window.approvalTrace=()=>{observer.disconnect();return steps};
+  });
   await click(reviewer,'許可する');
   await phone.locator('.covo-app-shell').first().waitFor();
+  await phone.locator('[data-covo-splash]').waitFor({state:'hidden'});
+  phone.off('request',trackStartup);
+  const steps=await phone.evaluate(()=>window.approvalTrace());
+  console.log('approval splash',JSON.stringify(steps), 'app requests',startupRequests.length);
+  assert.equal(startupRequests.length,1);
+  assert.ok(steps.some(step=>step.progress<=50&&step.progress>0));
+  assert.ok(steps.some(step=>step.progress>=79&&step.progress<100));
+  assert.ok(steps.every((step,i)=>step.progress>(steps[i-1]?.progress??0)&&(step.progress===100||step.covered)));
+  assert.equal(steps.at(-1).progress,100);
+  assert.equal(steps.at(-1).ready,true);
   await other.getByText('この端末を追加しますか？',{exact:true}).waitFor();
   assert.equal(await other.locator('.covo-app-shell').count(),0);
   await other.context().close();

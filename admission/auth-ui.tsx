@@ -223,7 +223,7 @@ export async function reviewerPanel(box:HTMLElement,alert:Element,canSign=true,t
   node.className='covo-secondary min-h-11';
   if(node.textContent==='端末の申請を確認')node.slot='device-requests';
   else if(node.textContent==='ログアウト')node.slot='review-logout';
-  else if(node.textContent==='管理者用コードで引き継ぐ')node.slot='review-restore';
+  else if(node.textContent==='管理者用コードで端末を追加')node.slot='review-restore';
   else node.slot='signing-tools';
  }
  const hasRestore=controls.some(node=>node.getAttribute('slot')==='review-restore');
