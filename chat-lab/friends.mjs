@@ -219,7 +219,16 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    }
    if(r.status===202)throw Error('attachment-pending');
    if(r.status===204)return null;
-   return r.arrayBuffer();
+   if(!fields.onBytes||!r.body)return r.arrayBuffer();
+   let received=0;
+   const stream=r.body.pipeThrough(new TransformStream({
+    transform(chunk,out){
+     received+=chunk.byteLength;
+     fields.onBytes(received);
+     out.enqueue(chunk);
+    }
+   }));
+   return new Response(stream).arrayBuffer();
   }
   const result=await r.json();
   const page=cacheRoom&&(directHistory?result.page:result.history?.page);

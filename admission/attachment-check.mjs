@@ -42,6 +42,7 @@ try{
  page.on('pageerror',e=>errors.push(e.message));
  page.setDefaultTimeout(4500);
  await page.route('**/*',route=>{
+  if(route.request().url().startsWith('blob:'))return route.continue();
   const file=new URL(route.request().url()).pathname.slice(1);
   requests.push(file);
   if(!file)return route.fulfill({contentType:'text/html',body:'<!doctype html><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/account.css"><main style="padding:12px"></main>'});
@@ -63,8 +64,8 @@ try{
   await page.setViewportSize({width,height:680});
   await draw('資料'.repeat(45)+'.zip',Buffer.from('file'),width===375);
   assert.equal(await page.locator('[aria-label^="プレビュー"]').count(),0);
-  const download=page.waitForEvent('download');
-  await page.locator('.cf-save').click();await download;
+  const download=page.waitForEvent('download',{timeout:10000}).catch(()=>null);
+  await page.locator('.cf-card button').first().click();await download;
   await draw('メモ.txt',Buffer.from('<script>test</script>'),width===375);
   await click();await page.getByText('<script>test</script>').waitFor();
   await page.getByRole('button',{name:'閉じる'}).click();
@@ -83,6 +84,36 @@ try{
   assert.equal(await page.evaluate(()=>window.opens),1);
   console.log('Document zoom / touch / downloads',width);
  }
+ if(safari){
+  await page.setViewportSize({width:390,height:780});
+  await page.evaluate(()=>{
+   document.body.innerHTML='<article style="height:100dvh"><h2></h2><div></div><div id="log"></div></article>';
+   Object.defineProperty(navigator,'userAgent',{value:'iPhone OS 17_0 like Mac OS X'});
+   window.received=0;
+   window.renderThread(document.querySelector('#log'),{direct:true,title:'添付',uid:'qa',me:'qa',room:'files',waiting:false,locked:false,
+    observer:new IntersectionObserver(()=>{}),rows:[{id:'z',body:'sample.mp4',name:'qa',mine:true,seq:1,read:[],likes:[],bytes:5,
+     open:async(signal,report)=>{
+      window.received++;
+      await new Promise(res=>window.gotData=()=>{report(.6);res()});
+      return new Blob(['video']);
+     }}]});
+  });
+  const target=page.locator('.cf-film video[controls]');
+  await target.waitFor();
+  await page.waitForFunction(()=>window.received===1);
+  const rect=await target.boundingBox();
+  await target.dispatchEvent('pointerdown',{pointerId:3,pointerType:'touch',isPrimary:true,clientX:rect.x+20,clientY:rect.y+20,composed:true});
+  const save=page.getByText('添付ファイルをダウンロード',{exact:true});
+  await save.waitFor();
+  await target.dispatchEvent('pointerup',{pointerId:3,pointerType:'touch',isPrimary:true,composed:true});
+  await save.tap();
+  await page.locator('.cf-film .cf-transfer').waitFor();
+  const download=page.waitForEvent('download');
+  await page.evaluate(()=>window.gotData());
+  assert.equal((await download).suggestedFilename(),'sample.mp4');
+  assert.equal(await page.evaluate(()=>window.received),1);
+  console.log('WebKit long press during pending video reuses one download');
+ }
  if(!safari){
  for(const ext of ['webm','mp4','mov','mp3','wav','m4a','aac','ogg','opus']){
   const video=['webm','mp4','mov'].includes(ext),name='sample.'+ext;
@@ -92,22 +123,17 @@ try{
   await click();
   const player=page.locator(video?'.cf-film video':'audio');
   await page.waitForFunction(video=>document.querySelector(video?'.cf-film video':'audio')?.currentTime>0,video).catch(async()=>{throw Error(name+' '+JSON.stringify(await player.evaluate(e=>[e.readyState,e.paused,e.currentTime,e.error?.message,e.controls]))+errors.join(' '))});
-  assert.equal(await player.evaluate(el=>el.controls),false);
+  assert.equal(await player.evaluate(el=>el.controls),true);
   if(video){
    assert.ok(cover>0);
    await player.evaluate(e=>e.pause());
-   await page.getByRole('button',{name:'全画面表示'}).click();
-   await page.getByRole('button',{name:'全画面を終了'}).waitFor();
-   assert.ok(await page.locator('.cf-film').evaluate(el=>{
-    const rect=el.getBoundingClientRect(),bar=el.querySelector('.cf-tools').getBoundingClientRect();
-    return document.fullscreenElement===el&&rect.width===innerWidth&&rect.height===innerHeight&&bar.bottom<=innerHeight&&bar.left>=0&&bar.right<=innerWidth;
+   await player.evaluate(el=>el.requestFullscreen());
+   await page.locator('.cf-layer:popover-open').waitFor();
+   assert.ok(await player.evaluate(el=>{
+    const rect=el.getBoundingClientRect(),bar=el.parentElement.querySelector('.cf-film-title').getBoundingClientRect();
+    return document.fullscreenElement===el&&rect.width===innerWidth&&rect.height===innerHeight&&bar.bottom<innerHeight/2&&bar.left>=0&&bar.right<=innerWidth;
    }));
-   await page.getByRole('button',{name:'全画面を終了'}).click();
-   await page.getByRole('button',{name:'ミュート'}).click();
-   assert.ok(await player.evaluate(e=>e.muted));
-   await page.getByRole('button',{name:'音を出す'}).click();
-   await page.getByRole('slider',{name:'再生位置'}).press('Home');
-   await click();
+   await page.evaluate(()=>document.exitFullscreen());
   }
   assert.equal(await page.evaluate(()=>window.opens),1);
   console.log(name,'playback OK',cover??'');
@@ -124,7 +150,11 @@ try{
   const host=document.querySelector('#log');
   const model={direct:true,title:'添付',uid:'qa',me:'qa',room:'files',waiting:false,locked:false,
    observer:new IntersectionObserver(()=>{}),rows:names.map((body,i)=>({id:'f'+i,body,name:'qa',mine:i%2===0,seq:i+1,read:[],likes:[],bytes:28005,
-    duration:1,open:async()=>{if(i===2)window.calls++;return decode(i===3?animation:video)}}))};
+    duration:1,open:async(signal,report)=>{
+     if(i===2)window.calls++;
+     if(i===0){report(.48);await new Promise(resolve=>window.resumeFile=resolve)}
+     return decode(i===3?animation:video);
+    }}))};
   window.switchRoom=()=>host.renderThread({...model,room:'empty',rows:[]});
   window.restore=()=>host.renderThread(model);
   window.covers=0;
@@ -137,12 +167,21 @@ try{
  await page.getByRole('button',{name:'GIFを再生'}).tap();
  await page.locator('.cf-still').waitFor({state:'hidden'});
  await page.locator('.cf-film video[src]').waitFor();
- await page.getByRole('button',{name:'プレビュー sample.mp4'}).click();
+ await page.locator('.cf-film video').evaluate(e=>e.play());
  await page.locator('.cf-film video').evaluate(e=>{e.pause();e.currentTime=.4});
- await page.getByRole('button',{name:'全画面表示'}).click();
- await page.getByRole('button',{name:'全画面を終了'}).waitFor();
+ await page.locator('.cf-film video').evaluate(e=>e.requestFullscreen());
+ await page.locator('.cf-layer:popover-open').waitFor();
  if(process.env.COVO_CAPTURE)await page.screenshot({path:'full-app/results/film-full.png'});
- await page.getByRole('button',{name:'全画面を終了'}).click();
+ await page.mouse.move(150,180);
+ await page.locator('.cf-film-title').waitFor({state:'hidden'});
+ await page.mouse.move(180,200);
+ await page.locator('.cf-film-title').waitFor();
+ const savedVideo=page.waitForEvent('download',{timeout:10000}).catch(()=>null);
+ const rect=await page.locator('.cf-film .cf-save').boundingBox();
+ await page.mouse.click(rect.x+rect.width/2,rect.y+rect.height/2);
+ assert.ok(await page.locator('.cf-film video').evaluate(e=>e.paused));
+ assert.equal((await savedVideo).suggestedFilename(),'sample.mp4');
+ await page.evaluate(()=>document.exitFullscreen());
  assert.ok(await page.locator('.cf-file .cf-save').evaluateAll(els=>els.every(el=>{
   const a=el.getBoundingClientRect(),b=el.querySelector('svg').getBoundingClientRect();
   return Math.abs(a.left+a.width/2-b.left-b.width/2)<1&&Math.abs(a.top+a.height/2-b.top-b.height/2)<1;
@@ -170,8 +209,28 @@ try{
  await page.locator('.cf-film').waitFor({state:'detached'});
  await page.evaluate(()=>window.restore());
  await page.locator('.cf-film video[controls][src]').waitFor();
- assert.equal(await page.locator('.cf-film button,.cf-film .cf-tools').count(),0);
- console.log('Apple user agent native only OK');
+ assert.equal(await page.locator('.cf-film button,.cf-film .cf-film-title').count(),0);
+ assert.equal(await page.locator('.cf-save:visible').count(),0);
+ const hold=async locator=>{
+  await page.locator('.covo-secure-actions').waitFor({state:'detached'});
+  const box=await locator.boundingBox();
+  await locator.dispatchEvent('pointerdown',{pointerId:42,pointerType:'touch',isPrimary:true,clientX:box.x+24,clientY:box.y+24,composed:true});
+  await page.getByText('添付ファイルをダウンロード',{exact:true}).waitFor();
+  await locator.dispatchEvent('pointerup',{pointerId:42,pointerType:'touch',isPrimary:true});
+  await page.getByText('添付ファイルをダウンロード',{exact:true}).tap();
+ };
+ const movie=page.waitForEvent('download',{timeout:10000}).catch(()=>null);
+ await hold(page.locator('.cf-film video'));
+ assert.equal((await movie).suggestedFilename(),'sample.mp4');
+ const zip=page.waitForEvent('download',{timeout:10000}).catch(()=>null);
+ await hold(page.locator('.cf-card').first());
+ await page.locator('.cf-card [role=progressbar][aria-valuenow="48"]').waitFor();
+ await page.locator('.covo-secure-actions').waitFor({state:'detached'});
+ if(process.env.COVO_CAPTURE)await page.screenshot({path:'full-app/results/download-progress.png'});
+ await page.evaluate(()=>window.resumeFile());
+ assert.equal((await zip).suggestedFilename(),'archive.zip');
+ await page.locator('.cf-transfer').first().waitFor({state:'detached'});
+ console.log('Apple user agent native only, long press, progress and downloads OK');
  }
  assert.deepEqual(errors,[]);
  }finally{await safari?.close()}

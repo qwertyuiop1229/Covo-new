@@ -192,7 +192,7 @@ export function downloadFor(s,line,call,valid,small=false,info=fileInfo(line.pay
  if(small&&recentAttachment(s,line.id)&&!s.recentAttachments.get(line.id).preview)return;
  const epoch=s.epoch;
  const key=JSON.stringify([epoch,line.id,info.token,small]);
- return async(signal)=>{
+ return async(signal,onProgress)=>{
   const check=()=>{if(!valid()||s.epoch!==epoch||!s.lines.some(row=>row.id===line.id))throw Error('membership')};
   signal?.throwIfAborted();
   check();
@@ -204,7 +204,7 @@ export function downloadFor(s,line,call,valid,small=false,info=fileInfo(line.pay
   let job=downloads.get(key);
   if(!job){
    const controller=new AbortController();
-   const run={controller,users:0,result:null};
+   const run={controller,users:0,result:null,listeners:new Set(),fraction:0};
    downloads.set(key,run);
    run.result=(async()=>{
     if(small){
@@ -217,11 +217,18 @@ export function downloadFor(s,line,call,valid,small=false,info=fileInfo(line.pay
      }finally{clearTimeout(timeout)}
     }
     const parts=[];
+    let completed=0;
+    const onBytes=n=>{
+     const fraction=Math.min(.99,(completed+n)/(info.total+16*info.meta.length));
+     if(fraction<=run.fraction)return;
+     run.fraction=fraction;
+     for(const listener of run.listeners)listener(fraction);
+    };
     for(let i=0;i<info.meta.length;i++){
      controller.signal.throwIfAborted();
      check();
      const timeout=setTimeout(()=>controller.abort(new DOMException('Request timeout','TimeoutError')),90000);
-     try{parts.push(await readAttachmentPart(call,{room:s.room,epoch,id:line.id,part:i},controller.signal))}
+     try{parts.push(await readAttachmentPart(call,{room:s.room,epoch,id:line.id,part:i,onBytes},controller.signal));completed+=parts[i].byteLength}
      finally{clearTimeout(timeout)}
     }
     controller.signal.throwIfAborted();
@@ -231,10 +238,12 @@ export function downloadFor(s,line,call,valid,small=false,info=fileInfo(line.pay
    job=run;
   }
   job.users++;
+  if(onProgress){job.listeners.add(onProgress);onProgress(job.fraction)}
   let released=false;
   const release=()=>{
    if(released)return;
    released=true;
+   job.listeners.delete(onProgress);
    if(--job.users===0&&downloads.get(key)===job){
     downloads.delete(key);
     job.controller.abort();

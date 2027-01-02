@@ -27,6 +27,7 @@ import {ChatTimeline,leaveTimeline,type PreviousPage,type JumpOrigin,type Timeli
 import {AvatarWithStatus} from '../src/components/AvatarWithStatus';
 import {AttachmentBatchDraft,AttachmentBatchPicker} from '../src/components/DmAttachmentDraft';
 import {AttachmentZoomImage,closePhotoViewer,dismissPhotoBackdrop,useImageZoom} from '../src/components/AttachmentZoomImage';
+import {useTransfer,saveFile,type Progress} from './Transfer';
 import {AttachmentFile,Outgoing} from './AttachmentFile';
 import {attachmentPreviewType} from '../src/utils/attachmentPreview';
 import {SafeTextLinks} from '../src/components/SafeTextLinks';
@@ -44,7 +45,7 @@ import {attributes,load,useDisplay} from './display';
 
 type Gap={cursor:string;load():Promise<boolean>;forward():Promise<boolean>};
 type Row={gap?:Gap,actor?:string,id:string,seq:number,readSeq?:number,mine:boolean,name:string,body:string,reply?:string,read:string[],likes:string[],pinned?:boolean,
- posted?:number,pending?:boolean,duration?:number,bytes?:number,uploading?:string,open?:(signal?:AbortSignal)=>Promise<Blob>,thumbnail?:(signal?:AbortSignal)=>Promise<Blob>,remove?:()=>Promise<boolean>,pin?:()=>void,batch?:string,album?:Row[],masks?:[string,number][],react?:(bit:number,on:boolean)=>Promise<boolean>};
+ posted?:number,pending?:boolean,duration?:number,bytes?:number,uploading?:string,open?:(signal?:AbortSignal,progress?:Progress)=>Promise<Blob>,thumbnail?:(signal?:AbortSignal)=>Promise<Blob>,remove?:()=>Promise<boolean>,pin?:()=>void,batch?:string,album?:Row[],masks?:[string,number][],react?:(bit:number,on:boolean)=>Promise<boolean>};
 type Model={linkCard?:import('../src/security/linkCard').FetchCard,history?:HistorySource,older?:PreviousPage,nameColors?:Record<string,string|undefined>,profiles?:Record<string,Partial<User>|undefined>,loadPins?:PinPageSource,archive?:LegacyHistorySource,backup?:()=>void,retry?:()=>void,decryptFailed?:boolean,recoveryNote?:string,rights?:number,manage?:boolean,epoch?:number,viewScope?:number,art?:ExpressionScope["call"],title?:string,nav?:(name:string)=>void,uid:string,room:string,direct:boolean,me:string,selfName?:string,peer?:{uid:string;name:string;profile?:Partial<User>},readThrough?:number,rows:Row[],locked:boolean,observer:IntersectionObserver,
  send?:(body:string,files:File[],reply?:string,id?:string,attachmentStatus?:true | ((position:number,total:number,percent?:number)=>void))=>Promise<boolean|'pending'|'attachments-sent'>,waiting:boolean,attachmentWarning?:string,waitingFiles?:{name:string,remove:()=>void}[]};
 function createAutomaticPreviews(){
@@ -167,6 +168,21 @@ function MessageContent({row,observer,image,children}:{row:Row,observer:Intersec
 }
 function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<typeof createAutomaticPreviews>,imageCache:ReturnType<typeof createImagePreviewCache>}){
  const [url,set]=useState(''),[busy,lock]=useState(false),[broken,fail]=useState(false);
+ const transfer=useTransfer(row.body);
+ const saving=useRef<AbortController|null>(null);
+ useLayoutEffect(()=>()=>{saving.current?.abort();saving.current=null},[]);
+ async function downloadOriginal(){
+  if(saving.current||!row.open)return;
+  const controller=saving.current=new AbortController();
+  transfer.start();
+  try{
+   const file=imageCache.get(row.id,false)??await imageCache.read(row.id,false,signal=>row.open!(signal,transfer.update));
+   if(controller.signal.aborted)return;
+   if(!file)throw Error('empty');
+   saveFile(file,row.body);transfer.finish(true);
+  }catch{if(!controller.signal.aborted){transfer.finish(false);fail(true)}}
+  finally{if(saving.current===controller)saving.current=null}
+ }
  const [thumbnailUrl,setThumbnail]=useState('');
  const [opened,show]=useState(false),[ready,setReady]=useState(false);
  const [awaitingUpload,setAwaitingUpload]=useState(false);
@@ -214,6 +230,8 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
   if(request.current||address.current||!row.open)return;
   const controller=new AbortController();
   const current=request.current={controller,automatic};
+  let success=false;
+  if(!automatic)transfer.start();
   lock(true);failed.current=undefined;fail(false);setAwaitingUpload(false);
   try{
    if(automatic&&row.thumbnail&&Date.now()>=thumbnailRetryAt.current){
@@ -234,20 +252,21 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
     // A stale or missing preview should never make the original unavailable.
    }
    const cached=image?imageCache.get(row.id,false):undefined;
-   const blob=cached??await (image?imageCache.read(row.id,false,signal=>row.open!(signal)):row.open(controller.signal));
+   const blob=cached??await (image?imageCache.read(row.id,false,signal=>row.open!(signal,automatic?undefined:transfer.update)):row.open(controller.signal,transfer.update));
    if(!blob)throw Error('empty image');
    if(controller.signal.aborted||!button.current?.isConnected)return;
 
    const source=image&&!cached?await decodeSource(blob,false,controller.signal):objectUrl(blob,false);
    if(!source){if(!controller.signal.aborted)imageCache.remove(row.id,false);throw Error('invalid image')}
    showSource(source,false);
+   success=true;
    if(image&&!automatic)show(true);
   }catch(error){if(!controller.signal.aborted){
    failed.current=automatic?'automatic':'manual';
    setAwaitingUpload(error instanceof Error&&error.message==='attachment-pending');
    fail(true);
   }}finally{
-   if(request.current===current){request.current=null;lock(false)}
+   if(request.current===current){if(!automatic)transfer.finish(success);request.current=null;lock(false)}
   }
  }
  useLayoutEffect(()=>{
@@ -342,6 +361,8 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
     if(!address.current)void load(true);
    }}/>:null}{gif&&<canvas ref={frame} hidden={!still} className="cf-still"/>}</>:'プレビュー'}
   </button>
+  <button hidden data-file-download="" type="button" onClick={()=>void downloadOriginal()}/>
+  {!opened&&transfer.overlay}
   {gif&&ready&&<button type="button" className="cf-gif" aria-label={still?'GIFを再生':'GIFを一時停止'} onClick={()=>{
    if(!still&&frame.current&&inlineImage.current)frame.current.getContext('2d')?.drawImage(inlineImage.current,0,0,frame.current.width,frame.current.height);
    freeze(!still);
@@ -351,8 +372,9 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
   {url&&image&&opened&&<dialog onClose={()=>show(false)} ref={dialog} className="covo-attachment-preview covo-photo-viewer" aria-label={row.body}
     onCancel={e=>{e.preventDefault();closePhotoViewer(e.currentTarget)}} onClick={dismissPhotoBackdrop}>
    <header className="covo-photo-viewer-header"><h2 className="flex-1 truncate text-sm font-semibold">{row.body}</h2>
-    <a className="covo-icon" href={url} download={row.body} aria-label="表示中のファイルを保存"><Download size={17}/></a>
+    <a className="covo-icon" onClick={()=>{transfer.start();transfer.finish(true)}} href={url} download={row.body} aria-label="表示中のファイルを保存"><Download size={17}/></a>
     <button type="button" autoFocus className="covo-icon" aria-label="プレビューを閉じる" onClick={()=>closePhotoViewer(dialog.current)}><X size={18}/></button></header>
+   {transfer.overlay}
    <AttachmentZoomImage source={url} name={row.body} onError={originalUnavailable}/>
   </dialog>}
  </div>
@@ -824,7 +846,7 @@ function Thread({m,painted,imageCache}:{m:Model,painted:()=>void,imageCache:Retu
     const content=()=>r.uploading?<span className="covo-thread-attachment-pending">{r.uploading}</span>
      :r.open&&attachmentPreviewType(r.body)?.kind!=='image'?<AttachmentFile key={r.id} row={r} bubbles={bubbles}
        cached={()=>imageCache.get(r.id,false)} position={()=>imageCache.position(r.id)} remember={n=>imageCache.remember(r.id,n)}
-       read={signal=>imageCache.read(r.id,false,inner=>r.open!(AbortSignal.any([inner,signal])))}
+       read={(signal,progress)=>imageCache.read(r.id,false,inner=>r.open!(AbortSignal.any([inner,signal]),progress))}
        poster={r.thumbnail?async()=>imageCache.get(r.id,true)??imageCache.read(r.id,true,signal=>r.thumbnail!(signal)):undefined}/>
      :r.open?<Media key={r.id} row={r} queuePreview={queuePreview} imageCache={imageCache}/>
      :<SafeTextLinks message linkCard={ignored||r.pending||policy?.attachment||policy?.fileGet?undefined:m.linkCard} text={r.body}
@@ -846,7 +868,7 @@ function Thread({m,painted,imageCache}:{m:Model,painted:()=>void,imageCache:Retu
       <SecureReactions reactions={reacts} uid={m.me} busy={!r.react||disabled} toggle={react}/>
      </div>
      <span className="covo-swipe-reply" aria-hidden="true"><CornerUpLeft size={21}/></span>
-     {!r.pending&&(m.send||r.remove)&&<SecureMessageControls reactionPaused={m.direct?policy?.dmReaction:policy?.reaction} busy={busy||m.locked||draftLoading} direct={m.direct} readOnly={!m.send} pinned={!!r.pinned} onPin={(m.direct?policy?.dmPins:policy?.pins)?undefined:r.pin}
+     {!r.pending&&(m.send||r.remove||r.open)&&<SecureMessageControls reactionPaused={m.direct?policy?.dmReaction:policy?.reaction} busy={busy||m.locked||draftLoading} direct={m.direct} readOnly={!m.send} pinned={!!r.pinned} onPin={(m.direct?policy?.dmPins:policy?.pins)?undefined:r.pin}
       attachmentRemoval={r.open?'storage':undefined} onRetract={!removePaused&&r.remove?()=>void retract(r):undefined}
       onReply={()=>{answer(r.id);focusChatComposer(input.current)}} onReact={react}/>}
     </article>;

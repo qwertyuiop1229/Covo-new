@@ -40,10 +40,12 @@ function listenForHolds() {
   window.addEventListener('pointerdown', event => {
     clear();
     const origin = event.composedPath()[0];
-    if (!event.isPrimary || event.pointerType !== 'touch' || !(origin instanceof Element) || origin.closest(skip)) return;
+    if (!event.isPrimary || event.pointerType !== 'touch' || !(origin instanceof Element)) return;
+    const file=origin.closest('.cf-file,.covo-preview-frame');
+    if(origin.closest(skip)&&!(file&&origin.matches('audio,video,canvas')))return;
     const target = origin.closest(selector);
     const button = origin.closest('button');
-    if (!target || (button && button !== target && !button.matches('.covo-directory-row'))) return;
+    if (!target || (button && button !== target && !file && !button.matches('.covo-directory-row'))) return;
     const next: Hold = { target, id: event.pointerId, x: event.clientX, y: event.clientY, opened: false };
     hold = next;
     timer = window.setTimeout(() => openHold(next), 480);

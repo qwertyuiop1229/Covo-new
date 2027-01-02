@@ -1,5 +1,5 @@
 import { MessageReportDialog, type MessageReportDraft } from './MessageReportDialog';
-import { CornerUpLeft, EyeOff, Flag, Pin, PinOff, SmilePlus, Trash2, X } from 'lucide-react';
+import { Download, CornerUpLeft, EyeOff, Flag, Pin, PinOff, SmilePlus, Trash2, X } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAnimatedValue } from '../src/components/AnimatedPresence';
@@ -28,7 +28,8 @@ export function SecureMessageControls({ pinned, busy, readOnly, onReply, onPin, 
     if (!row) return;
     const allow = (target: EventTarget | null) => target instanceof Element && !target.closest('a,input,textarea,video,audio');
     const context = (event: MouseEvent) => {
-      if (!allow(event.target) || window.getSelection()?.toString()) return;
+      const attachment=event.target instanceof Element&&event.target.closest('.cf-file[data-apple=true]');
+      if ((!attachment&&!allow(event.target)) || window.getSelection()?.toString()) return;
       event.preventDefault();
       if (!busy) { row.dataset.menuPointer = ''; show(event.clientX, event.clientY, touchContextEvents.has(event) || (event as PointerEvent).pointerType === 'touch'); }
     };
@@ -153,6 +154,10 @@ export function SecureMessageControls({ pinned, busy, readOnly, onReply, onPin, 
         {pinned ? <PinOff size={17} aria-hidden="true" /> : <Pin size={17} aria-hidden="true" />}
         {pinned ? 'ピン留めを外す' : 'ピン留め'}
       </button>}</>}
+      {attachmentRemoval&&holder.current?.closest('article.covo-message')?.querySelector('[data-file-download]')&&
+        <button type="button" disabled={busy} className="covo-secure-action" onClick={()=>choose(()=>{
+          holder.current?.closest('article.covo-message')?.querySelector<HTMLButtonElement>('[data-file-download]')?.click();
+        })}><Download size={17} aria-hidden="true"/>添付ファイルをダウンロード</button>}
       {onHide && <button type="button" disabled={busy} className="covo-secure-action" onClick={() => choose(onHide)}>
         <EyeOff size={17} aria-hidden="true" />自分の画面から削除
       </button>}

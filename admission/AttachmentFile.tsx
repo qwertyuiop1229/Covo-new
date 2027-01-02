@@ -1,9 +1,10 @@
+import {saveFile,useTransfer,type Progress} from './Transfer';
 import {MediaPlayer,useApplePlayer} from './MediaPlayer';
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {Download,FileArchive,FileText,File as FileIcon,Music,LoaderCircle,X,Minus,Plus,ChevronLeft,ChevronRight} from 'lucide-react';
 import {attachmentPreviewType,readAttachmentText,ATTACHMENT_TEXT_LIMIT} from '../src/utils/attachmentPreview';
 
-type Source={body:string,duration?:number,bytes?:number,open?:(signal?:AbortSignal)=>Promise<Blob>,thumbnail?:(signal?:AbortSignal)=>Promise<Blob>};
+type Source={body:string,duration?:number,bytes?:number,open?:(signal?:AbortSignal,progress?:Progress)=>Promise<Blob>,thumbnail?:(signal?:AbortSignal)=>Promise<Blob>};
 const size=(n:number)=>n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':(n/1048576).toFixed(2)+' MB';
 function useSource(blob?:Blob){
  const [url,set]=useState('');
@@ -87,36 +88,45 @@ function DocumentView({blob,name,pdf,close}:{blob:Blob,name:string,pdf:boolean,c
  </dialog>
 }
 type Props={row:Source,bubbles:boolean,poster?:()=>Promise<Blob|undefined>,cached?:()=>Blob|undefined,
- read?:(signal:AbortSignal)=>Promise<Blob|undefined>,position?:()=>number,remember?:(n:number)=>void};
+ read?:(signal:AbortSignal,progress:Progress)=>Promise<Blob|undefined>,position?:()=>number,remember?:(n:number)=>void};
 export function AttachmentFile({row,bubbles,poster:fetchPoster,cached,read,position,remember}:Props){
  const name=row.body,format=attachmentPreviewType(name),kind=/\.pdf$/i.test(name)?'pdf':format?.kind;
+ const transfer=useTransfer(name);
  const apple=useApplePlayer(),isVideo=kind==='video';
  const [blob,setBlob]=useState<Blob>(),[poster,setPoster]=useState<Blob>(),[busy,wait]=useState(false);
  const [error,fail]=useState(''),[opened,show]=useState(false),[broken,markBroken]=useState(false);
  const root=useRef<HTMLDivElement>(null),request=useRef<AbortController|null>(null);
+ const saveRequested=useRef(false);
  const auto=useRef(false),offset=useRef(position?.()??0);
  const url=useSource(blob),cover=useSource(poster);
  const source=useRef({row,read,fetchPoster});
  useLayoutEffect(()=>{source.current={row,read,fetchPoster}});
  async function open(save=false,background=false){
-  if(request.current||!source.current.row.open)return;
+  if(!source.current.row.open)return;
+  if(request.current){
+   if(save&&!saveRequested.current){saveRequested.current=true;transfer.start()}
+   return;
+  }
+  saveRequested.current=save;
   const controller=request.current=new AbortController();
-  wait(true);if(!save)fail('');
+  let success=false;
+  if(!background)transfer.start();
+  wait(true);fail('');
   try{
    const {row,read}=source.current;
-   const file=blob??cached?.()??await (read?read(controller.signal):row.open!(controller.signal));
+   const report=(n:number)=>{if(!background||saveRequested.current)transfer.update(n)};
+   const file=blob??cached?.()??await (read?read(controller.signal,report):row.open!(controller.signal,report));
    if(controller.signal.aborted||!file)return;
    if(!blob)setBlob(file.slice(0,file.size,format&&'mime' in format?format.mime:'application/octet-stream'));
-   if(save){
-    const a=document.createElement('a');
-    a.href=URL.createObjectURL(file.slice(0,file.size,'application/octet-stream'));a.download=name;
-    a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+   if(saveRequested.current){
+    saveFile(file,name);
    }else{
     auto.current=!background;
     if(!background)show(true);
    }
+   success=true;
   }catch{if(!controller.signal.aborted)fail('取得できませんでした。もう一度お試しください。')}
-  finally{if(request.current===controller){request.current=null;wait(false)}}
+  finally{if(request.current===controller){if(!background||saveRequested.current)transfer.finish(success);saveRequested.current=false;request.current=null;wait(false)}}
  }
  useEffect(()=>{
   if(!isVideo||blob||!root.current)return;
@@ -146,16 +156,17 @@ export function AttachmentFile({row,bubbles,poster:fetchPoster,cached,read,posit
   return ()=>{auto.current=false;request.current?.abort();request.current=null};
  },[]);
  const unsupported=()=>{fail('この端末では再生できません。保存して開いてください。');markBroken(true)};
- const download=<button type="button" className="cf-save" disabled={busy} aria-label={'保存する '+name} onClick={()=>void open(true)}><Download size={19}/></button>;
+ const download=<button type="button" className="cf-save" data-file-download="" hidden={apple} disabled={busy&&!apple} aria-label={'保存する '+name} onClick={()=>void open(true)}><Download size={19}/></button>;
  const label=kind?'プレビュー '+name:'ダウンロード '+name;
  const Icon=kind==='audio'?Music:kind?FileText:/\.(zip|7z|rar|gz)$/i.test(name)?FileArchive:FileIcon;
- return <div className="cf-file" ref={root} data-bubble={bubbles} aria-busy={busy}>
-  {isVideo&&!broken?<MediaPlayer video name={name} src={url} cover={cover} seconds={row.duration} loading={busy} playOnLoad={auto.current}
+ return <div className="cf-file" data-apple={apple} ref={root} data-bubble={bubbles} aria-busy={busy}>
+  {apple&&isVideo&&!broken&&download}
+  {isVideo&&!broken?<MediaPlayer video name={name} src={url} cover={cover} progress={transfer.overlay} loading={busy} playOnLoad={auto.current}
    position={offset.current} remember={n=>{offset.current=n;remember?.(n)}} download={download} load={()=>void open()} unsupported={unsupported}/>:<>
    <div className="cf-card"><button type="button" aria-label={broken?name:label} disabled={busy} onClick={()=>void open(!kind||broken)}>
-    <span>{busy?<LoaderCircle className="cf-spin"/>:<Icon size={25}/>}</span>
+    <span><Icon size={25}/></span>
     <div><strong dir="auto" title={name}>{name}</strong><small>{row.bytes?size(row.bytes):''}</small></div>
-   </button>{download}</div>
+   </button>{download}{transfer.overlay}</div>
    {opened&&url&&kind==='audio'&&!broken&&<MediaPlayer video={false} src={url} name={name} cover="" loading={busy} playOnLoad={auto.current}
     download={null} load={()=>void open()} position={offset.current} remember={n=>{offset.current=n;remember?.(n)}} unsupported={unsupported}/>}
    {opened&&blob&&(kind==='pdf'||kind==='text')&&<DocumentView blob={blob} name={name} pdf={kind==='pdf'} close={()=>show(false)}/>}
