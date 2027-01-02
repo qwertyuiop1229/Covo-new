@@ -79,10 +79,10 @@ export function AttachmentBatchDraft({ draft, disabled }: { draft: Pick<ReturnTy
   if (!draft.files.length) return draft.notice
     ? <p role="status" className="w-full px-1 text-xs text-[var(--dc-text-secondary)]">{draft.notice}</p> : null;
   return <section aria-label="送信する添付ファイル" className="covo-draft-attachments w-full min-w-0">
-    <div className="covo-draft-attachment-strip">
+    {!draft.processing&&<div className="covo-draft-attachment-strip">
       {draft.files.map(entry => <AttachmentDraftThumbnail key={entry.id} file={entry.file} locked={disabled}
         remove={() => draft.remove(entry.id)} />)}
-    </div>
+    </div>}
     <div className="flex min-h-8 items-center justify-between gap-2">
       <span role="status" className="text-xs text-[var(--dc-text-secondary)]">{draft.processing || `${draft.files.length}/${CHAT_ATTACHMENT_BATCH} 件`}</span>
       {draft.files.some(({ file }) => attachmentMediaKind(file)) &&

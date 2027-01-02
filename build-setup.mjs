@@ -22,6 +22,15 @@ const admission=await build({metafile:true,jsx:'automatic',entryPoints:['admissi
  minify:true,define:{LOCAL:'false',TRUSTED_PIN:JSON.stringify(pin)},legalComments:'inline'});
 auditUI(admission.metafile,process.argv.includes('--check'));
 const complete=process.argv.includes('--full');
+// The document reader is fetched only when a PDF is opened.
+for(const worker of ['', '.worker']){
+ const target='site/pdf'+(worker?'-worker':'')+'-5.4.624.js';
+ if(complete){
+  const bytes=await readFile('node_modules/pdfjs-dist/build/pdf'+worker+'.min.mjs');
+  if(process.argv.includes('--check'))assert.deepEqual(await readFile(target),bytes);
+  else await writeFile(target,bytes);
+ }else if(!process.argv.includes('--check')&&(await readdir('site')).includes(target.slice(5)))await unlink(target);
+}
 const candidate=complete?await (await import('./full-app/candidate.mjs')).releaseCandidate(pin):null;
 const shell=candidate?.files;
 if(!process.argv.includes('--check')){

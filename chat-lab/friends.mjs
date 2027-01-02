@@ -8,7 +8,7 @@ import {retryFinish} from '../admission/retry-finish.ts';
 import {decodeSecureMessageAction} from '../src/utils/secureMessageActions.ts';
 import {roomCode} from '../full-app/history-key.ts';
 import {openPost} from './channel-crypto.mjs';
-import {downloadFor,sender,attachmentPicker,attachmentView,upload,attachmentPending,uploadingAttachment} from './channel-file-ui.mjs';
+import {attachmentFields,sender,attachmentPicker,attachmentView,upload,attachmentPending} from './channel-file-ui.mjs';
 import {fileInfo,label} from './media-file.mjs';
 import {guildUI} from './guild-ui.mjs';
 import {archiveFor} from './direct-archive.mjs';
@@ -1252,11 +1252,9 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
        if(!active()||store.lines!==s.lines)return;
        await call('dmAction',{room:peer.room,client,epoch:s.epoch,cmd:'pin',id:line.id,on:!pinned});
        await draw(peer,await sync(peer));
-      }),batch:fileInfo(line.body)?.batch,masks:(s.reactions??[]).filter(r=>r.post===line.id).map(r=>[r.uid,r.mask]),body:label(line.body),actor:line.mine?uid:peer.uid,name:line.mine?me.name:peer.name,
+      }),masks:(s.reactions??[]).filter(r=>r.post===line.id).map(r=>[r.uid,r.mask]),body:label(line.body),actor:line.mine?uid:peer.uid,name:line.mine?me.name:peer.name,
        read:line.mine&&line.seq<=seen(peer.uid)?[peer.uid]:[],likes,
-       uploading:uploadingAttachment(store,line.id),
-       open:fileInfo(line.body)?downloadFor(store,{...line,payload:line.body},call,active):undefined,
-       thumbnail:fileInfo(line.body)?.thumb?downloadFor(store,{...line,payload:line.body},call,active,true):undefined,
+       ...attachmentFields(store,line,call,active,line.body),
        react:(bit,on)=>mutate(async()=>{
         if(!active())throw Error('channelChanged');
         await call('dmAction',{room:peer.room,client,epoch:s.epoch,cmd:'heart',id:line.id,bit,on});

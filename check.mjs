@@ -29,7 +29,7 @@ assert.ok(entries.every(entry=>entry.isFile()));
 const files=entries.map(e=>e.name).sort();
 const full=process.argv.includes('--full');
 const chunks=full?Object.keys(await (await import('./full-app/candidate.mjs')).candidate(load('admission/reviewer.pub').trim())).filter(name=>/^app-[A-Z0-9]{8}\.js$/.test(name)):[];
-assert.deepEqual(files,[...chunks,...(full?['shell.css','apple-touch-icon.png','pwa-192x192.png','pwa-512x512.png','pwa-maskable-512x512.png','manifest.webmanifest','release.json']:[]),'account.css','admission.css','admission.html','covo-splash-mark.png','covo.png','firebase-messaging-sw.js','next-push.js','index.html','login.css','setup.html','setup.js','start.js','welcome.css',...paths].sort());
+assert.deepEqual(files,[...chunks,...(full?['pdf-5.4.624.js','pdf-worker-5.4.624.js','shell.css','apple-touch-icon.png','pwa-192x192.png','pwa-512x512.png','pwa-maskable-512x512.png','manifest.webmanifest','release.json']:[]),'account.css','admission.css','admission.html','covo-splash-mark.png','covo.png','firebase-messaging-sw.js','next-push.js','index.html','login.css','setup.html','setup.js','start.js','welcome.css',...paths].sort());
 const live=process.argv.includes('--live');
 if (!live) {
   assert.equal(process.env.FIRESTORE_EMULATOR_HOST,'127.0.0.1:8793');

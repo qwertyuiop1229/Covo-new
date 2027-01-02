@@ -1243,3 +1243,77 @@ button.covo-notice-main { cursor:pointer; min-height:32px; display:grid; align-c
   gap: 8px;
   font-size: 13px;
 }
+
+/* Conversation attachments */
+.cf-file,.cf-out { width:min(21rem,100%); min-width:0; white-space:normal; line-height:1.4; }
+.cf-file { width:min(23rem,100%); }
+.cf-file strong,.cf-doc strong { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:14px; font-weight:600; }
+.cf-card,.cf-card button,.cf-doc header,.cf-doc header div,.cf-film-title { display:flex; align-items:center; gap:10px; min-width:0; }
+.cf-card { padding:10px 12px; background:color-mix(in srgb,currentColor 5%,transparent); border:1px solid color-mix(in srgb,currentColor 13%,transparent); border-radius:12px; }
+.cf-file[data-bubble=true] .cf-card { padding:2px; border:0; background:none; gap:5px; }
+.cf-card button:first-child { flex:1; text-align:left; }
+.cf-card button>div { min-width:0; }
+.cf-card button>span,.cf-save,.cf-doc button { display:grid; place-items:center; width:38px; height:38px; border-radius:10px; flex:none; }
+.cf-card button>span { background:color-mix(in srgb,currentColor 9%,transparent); }
+.cf-card small { display:block; font-size:12px; opacity:.75; margin-top:3px; }
+.cf-save,.cf-doc button { transition:background .16s; }
+.cf-save:hover,.cf-doc button:hover,.cf-card button:first-child:hover>span { background:color-mix(in srgb,currentColor 15%,transparent); }
+.cf-card button:first-child:hover strong { text-decoration:underline; }
+.cf-file audio { display:block; margin-top:8px; width:100%; max-width:100%; height:42px; }
+.cf-file p { padding:8px; font-size:13px; }
+.cf-film,.cf-out { position:relative; isolation:isolate; border-radius:15px; overflow:hidden; background:linear-gradient(140deg,#27364a,#111622); color:white; }
+.cf-film { aspect-ratio:16/9; min-height:132px; }
+.cf-film video,.cf-film img,.cf-out img,.cf-out video { display:block; width:100%; height:100%; object-fit:contain; }
+.cf-film:has(video) { aspect-ratio:auto; }
+.cf-film video { height:auto; max-height:55vh; min-height:145px; background:#08090b; }
+.cf-film-title { position:absolute; inset:0 0 auto; padding:3px 6px 10px 13px; background:linear-gradient(#000a,transparent); transition:opacity .18s; }
+.cf-film-title strong { flex:1; font-size:12px; text-align:left; }
+.cf-play,.cf-out>div,.cf-sending { display:flex; flex-direction:column; align-items:center; justify-content:center; }
+.cf-play { position:absolute; top:50%; left:50%; translate:-50% -50%; width:74px; height:74px; border-radius:50%; color:white; background:#0004; filter:drop-shadow(0 2px 5px #0005); font:600 13px system-ui; transition:background .18s; }
+.cf-play:hover { background:#0008; }
+.cf-film:has(video) .cf-play { top:43%; height:58px; width:58px; }
+.cf-film:has(video) .cf-play span { display:none; }
+.cf-spin { animation:cf-spin .9s linear infinite; }
+.cf-sending { align-items:flex-end; gap:6px; flex:none; margin-block:6px; }
+.cf-sending:empty { display:none; }
+.cf-out { height:clamp(150px,28vh,252px); }
+.cf-out[data-media=false] { height:86px; padding:12px; text-align:left; }
+.cf-out>div { position:absolute; inset:0; background:#0007; }
+.cf-out svg { fill:none; stroke:white; stroke-width:3; stroke-linecap:round; rotate:-90deg; }
+.cf-out svg[data-wait=true] { animation:cf-spin 1s linear infinite; }
+.cf-out circle { transition:stroke-dasharray .22s ease; }
+.cf-out b { position:absolute; font-size:12px; }
+.cf-notice { position:fixed; top:12px; left:50%; translate:-50%; background:#20242e; color:white; padding:12px; border-radius:14px; z-index:99; }
+.cf-doc[open] { display:flex; flex-direction:column; width:min(960px,96vw); height:92dvh; margin:auto; border:0; padding:0; border-radius:16px; background:var(--dc-bg-primary,#222631); color:var(--dc-text-primary,#fff); animation:cf-rise .17s ease-out; }
+.cf-doc::backdrop { background:#070916aa; }
+.cf-doc header { padding:8px 14px; flex-wrap:wrap; font:13px system-ui; gap:6px; }
+.cf-doc header div { gap:4px; }
+.cf-doc header strong { flex:1; }
+.cf-doc button:disabled { opacity:.35; }
+.cf-doc button svg { width:18px; }
+.cf-doc section { flex:1; overflow:auto; overscroll-behavior:contain; padding:14px; background:#0002; position:relative; }
+.cf-doc section svg { margin:20px auto; }
+.cf-doc canvas { max-width:none; display:block; margin:auto; background:white; }
+.cf-doc pre { white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.65; }
+@media(max-width:550px){
+ .cf-doc header { justify-content:space-between; padding:6px 9px; }
+ .cf-doc header div { order:2; }
+ .cf-doc header strong { flex-basis:calc(100% - 48px); }
+ .cf-doc section { padding:6px; }
+}
+@media(hover:hover){
+ .cf-film:not(:hover,:focus-within) .cf-film-title { opacity:0; }
+}
+@keyframes cf-spin { to { transform:rotate(360deg) } }
+@keyframes cf-rise { from { opacity:0; transform:translateY(6px) } }
+@media(prefers-reduced-motion:reduce){
+ .cf-doc[open],.cf-spin,.cf-out svg { animation:none!important; }
+}
+
+.cf-still { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; background:var(--dc-bg-input); }
+.covo-inline-image:has(.cf-still:not([hidden])) img { visibility:hidden; }
+.cf-gif { position:absolute; z-index:2; top:8px; left:8px; color:white; background:#111a; padding:6px 10px; border-radius:8px; font:600 12px system-ui; }
+
+.covo-thread-surface .covo-receipted-content:has(.cf-card) > [data-id] { width:23rem; max-width:100%; }
+.covo-thread-surface[data-bubbles] .covo-receipted-content:has(.cf-card) > [data-id] { width:17rem; }
+.cf-file[data-bubble=true] .cf-save { border-radius:50%; background:color-mix(in srgb,currentColor 8%,transparent); }

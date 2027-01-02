@@ -344,6 +344,8 @@ fn main() {
                 && !(tray && std::env::args().nth(1).as_deref() == Some("--tray"));
             let mut view =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                    // Let WebView2 deliver File objects to the chat drop zone.
+                    .disable_drag_drop_handler()
                     .title(PRODUCT)
                     .decorations(false)
                     // Keep the WebView flush with the physical window corners.

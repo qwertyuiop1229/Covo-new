@@ -3893,7 +3893,7 @@ async function verifyAttachmentRace(sender,recipient){
  const endpoint='http://127.0.0.1:8795/direct';
  const name='upload-race.png';
  const release=Promise.withResolvers();
- const intercepted=Promise.withResolvers();
+ const intercepted=Promise.withResolvers(),continued=Promise.withResolvers();
  const isFile=(request,cmd)=>{
   if(request.method()!=='POST'||request.url()!==endpoint)return false;
   const header=request.headers()['x-file'];
@@ -3904,7 +3904,7 @@ async function verifyAttachmentRace(sender,recipient){
   if(!isFile(route.request(),'put'))return route.fallback();
   intercepted.resolve();
   await release.promise;
-  return route.continue();
+  try{await route.continue()}finally{continued.resolve()}
  };
  await sender.route(endpoint,intercept);
  try{
@@ -3916,8 +3916,10 @@ async function verifyAttachmentRace(sender,recipient){
   await sender.getByRole('button',{name:'オリジナル',exact:true}).click();
   await sender.locator('.covo-send').click();
   await Promise.race([intercepted.promise,waiting]);
-  await sender.getByText('添付を送信中',{exact:true}).waitFor();
+  await sender.getByRole('log').getByRole('progressbar',{name:'送信中 '+name}).locator('img').waitFor();
   assert.equal(await sender.getByRole('button',{name:'送信待ちから外す'}).count(),0);
+  // A just-deleted item can leave the recipient scrolled away from the bottom.
+  await recipient.getByRole('button',{name:'プレビュー '+name,exact:true}).scrollIntoViewIfNeeded({timeout:10000});
   await waiting;
   release.resolve();
   for(const page of [sender,recipient]){
@@ -3926,7 +3928,7 @@ async function verifyAttachmentRace(sender,recipient){
    assert.equal(await page.getByText('開けませんでした。',{exact:false}).count(),0);
   }
   console.log('DM attachment pending, retry and live preview passed on both devices');
- }finally{release.resolve();await sender.unroute(endpoint,intercept)}
+ }finally{release.resolve();await Promise.race([continued.promise,new Promise(done=>setTimeout(done,1000))]);await sender.unroute(endpoint,intercept)}
 }
 async function verifyMediaTransport(sender,recipient,liveTest,operator){
  const downloads=new Map();
@@ -3968,13 +3970,14 @@ async function verifyMediaTransport(sender,recipient,liveTest,operator){
   if(original){await quality.click();await sender.getByRole('button',{name:'オリジナル',exact:true}).click()}
   await sender.locator('.covo-send').click();
   await quality.waitFor({state:'hidden'});
+  if(!original)await sender.getByLabel('システム通知').getByText('圧縮できなかったファイルはオリジナルで送信しました。',{exact:true}).waitFor();
   for(const [index,file] of files.entries()){
    const element=samples[index]?.element??'img';
    const preview=recipient.getByRole('log').getByRole('button',{name:new RegExp('^プレビュー '+file.name.split('.')[0]+'\\.')});
    await preview.scrollIntoViewIfNeeded();
    const id=await preview.evaluate(el=>el.closest('[data-id]').dataset.id);
    if(element!=='img'){assert.equal(downloads.get(id)??0,0);await preview.click();}
-   const media=preview.locator('../..').locator(element);
+   const media=recipient.locator('[data-id="'+id+'"]').locator(element);
    await media.waitFor();
    if(original&&index===0&&liveTest){
     assert.equal(previewGets.get(id),1);
@@ -4029,7 +4032,6 @@ async function verifyMediaTransport(sender,recipient,liveTest,operator){
    }
   }
   await quality.waitFor({state:'hidden'});
-  if(!original)await sender.getByText('圧縮できなかったファイルはオリジナルで送信しました。',{exact:true}).waitFor();
  }
  if(liveTest){
   const file=/^プレビュー qa-compressed-fallback\./;
@@ -4155,22 +4157,28 @@ async function verifyUploadResume(sender,recipient,liveTest){
     await send.click();
     assert.ok((await completed).ok());
     await sender.getByText(/^ファイルを送信中/).waitFor({state:'hidden'});
-    const retry=transfers.slice(firstAttempt);
+    // The last original response can precede a separate poster upload.
+    // Wait until the sender replaces the pending row with this exact card.
+    await sender.getByRole('log').locator('[data-id="'+post+'"] .cf-file').waitFor({state:'attached'});
+    const retry=transfers.slice(firstAttempt).filter(x=>x.part>=0);
+    const posters=transfers.filter(x=>x.part===-1);
+    assert.equal(posters.length,Number(name.endsWith('.webm')));
+    for(const part of posters)assert.ok(part.cmd==='put'&&part.bytes<=32768+16);
     const expected=beforeChange?['put']:['status'];
     if(cut===0||!commit&&!beforeChange)expected.push('put');
     assert.deepEqual(retry.map(x=>x.cmd),expected,name);
     assert.equal(retry.filter(x=>x.cmd==='put'&&x.part===cut).length,Number(!commit||beforeChange),name);
     const recoveredMs=Math.round(performance.now()-start);
-    assert.equal((await budget())-used,2);
+    assert.equal((await budget())-used,2+posters.length);
     const stored=await liveTest.db.prepare("SELECT count(*) n FROM channel_parts WHERE post=? AND ready=1").bind(post).first('n');
-    assert.equal(stored,2);
+    assert.equal(stored,2+posters.length);
     console.log('attachment resume',JSON.stringify({name,commit,requests:transfers.length,retryRequests:retry.length,
      binaryBytes:transfers.filter(x=>x.cmd==='put').reduce((n,x)=>n+x.bytes,0),
-     retryBytes:retry.reduce((n,x)=>n+x.bytes,0),recoveredMs,kvPuts:2}));
+     retryBytes:retry.reduce((n,x)=>n+x.bytes,0),recoveredMs,kvPuts:2+posters.length,posterBytes:posters[0]?.bytes??0}));
     const preview=recipient.getByRole('log').getByRole('button',{name:'プレビュー '+name,exact:true});
     await preview.scrollIntoViewIfNeeded();
     await preview.click();
-    const player=preview.locator('..').locator(name.endsWith('.wav')?'audio':'video');
+    const player=recipient.locator('.cf-file').filter({hasText:name}).locator(name.endsWith('.wav')?'audio':'video');
     await player.waitFor();
     const actual=await player.evaluate(async el=>{
      const bytes=await (await fetch(el.src)).arrayBuffer();

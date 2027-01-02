@@ -27,7 +27,8 @@ import {ChatTimeline,leaveTimeline,type PreviousPage,type JumpOrigin,type Timeli
 import {AvatarWithStatus} from '../src/components/AvatarWithStatus';
 import {AttachmentBatchDraft,AttachmentBatchPicker} from '../src/components/DmAttachmentDraft';
 import {AttachmentZoomImage,closePhotoViewer,dismissPhotoBackdrop,useImageZoom} from '../src/components/AttachmentZoomImage';
-import {attachmentPreviewType,ATTACHMENT_TEXT_LIMIT,readAttachmentText} from '../src/utils/attachmentPreview';
+import {AttachmentFile,Outgoing} from './AttachmentFile';
+import {attachmentPreviewType} from '../src/utils/attachmentPreview';
 import {SafeTextLinks} from '../src/components/SafeTextLinks';
 import {useAttachmentSelection} from '../src/hooks/useAttachmentSelection';
 import {attachmentMediaKind,attachmentOriginalNotice,prepareAttachmentMedia} from '../src/utils/attachmentMedia';
@@ -43,9 +44,9 @@ import {attributes,load,useDisplay} from './display';
 
 type Gap={cursor:string;load():Promise<boolean>;forward():Promise<boolean>};
 type Row={gap?:Gap,actor?:string,id:string,seq:number,readSeq?:number,mine:boolean,name:string,body:string,reply?:string,read:string[],likes:string[],pinned?:boolean,
- posted?:number,pending?:boolean,uploading?:string,open?:(signal?:AbortSignal)=>Promise<Blob>,thumbnail?:(signal?:AbortSignal)=>Promise<Blob>,remove?:()=>Promise<boolean>,pin?:()=>void,batch?:string,album?:Row[],masks?:[string,number][],react?:(bit:number,on:boolean)=>Promise<boolean>};
+ posted?:number,pending?:boolean,duration?:number,bytes?:number,uploading?:string,open?:(signal?:AbortSignal)=>Promise<Blob>,thumbnail?:(signal?:AbortSignal)=>Promise<Blob>,remove?:()=>Promise<boolean>,pin?:()=>void,batch?:string,album?:Row[],masks?:[string,number][],react?:(bit:number,on:boolean)=>Promise<boolean>};
 type Model={linkCard?:import('../src/security/linkCard').FetchCard,history?:HistorySource,older?:PreviousPage,nameColors?:Record<string,string|undefined>,profiles?:Record<string,Partial<User>|undefined>,loadPins?:PinPageSource,archive?:LegacyHistorySource,backup?:()=>void,retry?:()=>void,decryptFailed?:boolean,recoveryNote?:string,rights?:number,manage?:boolean,epoch?:number,viewScope?:number,art?:ExpressionScope["call"],title?:string,nav?:(name:string)=>void,uid:string,room:string,direct:boolean,me:string,selfName?:string,peer?:{uid:string;name:string;profile?:Partial<User>},readThrough?:number,rows:Row[],locked:boolean,observer:IntersectionObserver,
- send?:(body:string,files:File[],reply?:string,id?:string,attachmentStatus?:true | ((position:number,total:number)=>void))=>Promise<boolean|'pending'|'attachments-sent'>,waiting:boolean,attachmentWarning?:string,waitingFiles?:{name:string,remove:()=>void}[]};
+ send?:(body:string,files:File[],reply?:string,id?:string,attachmentStatus?:true | ((position:number,total:number,percent?:number)=>void))=>Promise<boolean|'pending'|'attachments-sent'>,waiting:boolean,attachmentWarning?:string,waitingFiles?:{name:string,remove:()=>void}[]};
 function createAutomaticPreviews(){
  const pending=new Set<()=>Promise<void>>();
  let active=0;
@@ -162,13 +163,15 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
  const [url,set]=useState(''),[busy,lock]=useState(false),[broken,fail]=useState(false);
  const [thumbnailUrl,setThumbnail]=useState('');
  const [opened,show]=useState(false),[ready,setReady]=useState(false);
- const [textPreview,setTextPreview]=useState<ReturnType<typeof readAttachmentText>|null>();
  const [awaitingUpload,setAwaitingUpload]=useState(false);
  useEffect(()=>{if(opened&&!dialog.current?.open)dialog.current?.showModal()},[opened]);
  const dialog=useRef<HTMLDialogElement>(null),button=useRef<HTMLButtonElement>(null);
  const request=useRef<{controller:AbortController;automatic:boolean}|null>(null);
  const format=attachmentPreviewType(row.body),image=format?.kind==='image';
  const inlineImage=useRef<HTMLImageElement>(null);
+ const gif=/\.gif$/i.test(row.body);
+ const [still,freeze]=useState(()=>gif&&matchMedia('(prefers-reduced-motion: reduce)').matches);
+ const frame=useRef<HTMLCanvasElement>(null);
  const inlineZoom=useImageZoom(button,inlineImage,image?thumbnailUrl||url:undefined,true);
  const address=useRef(''),smallAddress=useRef('');
  const thumbnailRetryAt=useRef(0);
@@ -228,11 +231,7 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
    const blob=cached??await (image?imageCache.read(row.id,false,signal=>row.open!(signal)):row.open(controller.signal));
    if(!blob)throw Error('empty image');
    if(controller.signal.aborted||!button.current?.isConnected)return;
-   if(format?.kind==='text'){
-    const text=await blob.slice(0,ATTACHMENT_TEXT_LIMIT+1).arrayBuffer().then(readAttachmentText).catch(()=>null);
-    if(controller.signal.aborted||!button.current?.isConnected)return;
-    setTextPreview(text);
-   }
+
    const source=image&&!cached?await decodeSource(blob,false,controller.signal):objectUrl(blob,false);
    if(!source){if(!controller.signal.aborted)imageCache.remove(row.id,false);throw Error('invalid image')}
    showSource(source,false);
@@ -317,7 +316,15 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
   <div className={image?'covo-preview-frame':undefined}>
   <button ref={button} type="button" className={image?'covo-inline-image':'covo-secondary'} aria-label={'プレビュー '+row.body} aria-busy={busy} data-ready={ready||undefined} disabled={busy||image&&!ready}
    onClick={()=>{if(!url)void load();else if(image)show(true)}}>
-   {image?<><span aria-hidden="true" className={"covo-inline-image-placeholder"+(busy?" covo-chat-loading-rows":"")}/>{thumbnailUrl||url?<img ref={inlineImage} data-cached-image={row.id} style={inlineZoom.style} data-wheel-zoom={inlineZoom.animate||undefined} src={thumbnailUrl||url} onLoad={()=>setReady(true)} alt={row.body} onError={()=>{
+   {image?<><span aria-hidden="true" className={"covo-inline-image-placeholder"+(busy?" covo-chat-loading-rows":"")}/>{thumbnailUrl||url?<img ref={inlineImage} data-cached-image={row.id} style={inlineZoom.style} data-wheel-zoom={inlineZoom.animate||undefined} src={thumbnailUrl||url} onLoad={e=>{
+     setReady(true);
+     if(gif&&frame.current){
+      const img=e.currentTarget,ratio=Math.min(1,720/Math.max(img.naturalWidth,img.naturalHeight));
+      frame.current.width=Math.max(1,Math.round(img.naturalWidth*ratio));
+      frame.current.height=Math.max(1,Math.round(img.naturalHeight*ratio));
+      frame.current.getContext('2d')?.drawImage(img,0,0,frame.current.width,frame.current.height);
+     }
+    }} alt={row.body} onError={()=>{
     imageCache.remove(row.id,!!thumbnailUrl);
     setReady(false);
     if(!thumbnailUrl){
@@ -327,15 +334,14 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
     URL.revokeObjectURL(smallAddress.current);smallAddress.current='';setThumbnail('');
     thumbnailRetryAt.current=Infinity;
     if(!address.current)void load(true);
-   }}/>:null}</>:'プレビュー'}
+   }}/>:null}{gif&&<canvas ref={frame} hidden={!still} className="cf-still"/>}</>:'プレビュー'}
   </button>
-  {broken&&<p role="status">{awaitingUpload?'添付の準備ができていません。':'添付を取得できませんでした。'}{!url&&<button type="button" disabled={busy} onClick={()=>{thumbnailRetryAt.current=0;void load(!!image)}}>再試行</button>}</p>}
+  {gif&&ready&&<button type="button" className="cf-gif" aria-label={still?'GIFを再生':'GIFを一時停止'} onClick={()=>{
+   if(!still&&frame.current&&inlineImage.current)frame.current.getContext('2d')?.drawImage(inlineImage.current,0,0,frame.current.width,frame.current.height);
+   freeze(!still);
+  }}>GIF {still?'▶':'Ⅱ'}</button>}
+  {broken&&<p role="status">{awaitingUpload?'添付の準備ができていません。':'添付を取得できませんでした。'}{!url&&<button type="button" disabled={busy} onClick={()=>{thumbnailRetryAt.current=0;void load()}}>再試行</button>}</p>}
   </div>
-  {!image&&<div className="flex items-center gap-2"><span className="truncate">{row.body}</span>{url&&<a href={url} download={row.body} aria-label="保存する"><Download size={16}/></a>}</div>}
-  {url&&format?.kind==='text'&&(textPreview?
-   <div className="mt-1"><pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all text-xs">{textPreview.text}</pre>
-    {textPreview.partial&&<span className="text-xs text-[var(--dc-text-muted)]">先頭128 KiBを表示中</span>}</div>:
-   <p className="text-xs text-[var(--dc-text-muted)]">このファイルは文字として表示できません。</p>)}
   {url&&image&&opened&&<dialog onClose={()=>show(false)} ref={dialog} className="covo-attachment-preview covo-photo-viewer" aria-label={row.body}
     onCancel={e=>{e.preventDefault();closePhotoViewer(e.currentTarget)}} onClick={dismissPhotoBackdrop}>
    <header className="covo-photo-viewer-header"><h2 className="flex-1 truncate text-sm font-semibold">{row.body}</h2>
@@ -343,8 +349,6 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
     <button type="button" autoFocus className="covo-icon" aria-label="プレビューを閉じる" onClick={()=>closePhotoViewer(dialog.current)}><X size={18}/></button></header>
    <AttachmentZoomImage source={url} name={row.body} onError={originalUnavailable}/>
   </dialog>}
-  {url&&format?.kind==='video'&&<video src={url} controls playsInline preload="metadata"/>}
-  {url&&format?.kind==='audio'&&<audio src={url} controls preload="metadata"/>}
  </div>
 }
 function profile(name:string,id=name):User{
@@ -514,6 +518,15 @@ function Thread({m,painted,imageCache}:{m:Model,painted:()=>void,imageCache:Retu
  const fallbackPending=useRef(false);
  const attachmentDraft=useAttachmentSelection(()=>!hold.current&&!m.waiting&&!m.locked,setAttachmentError,()=>setAttachmentNotice(''),id=>prepared.current.delete(id));
  const {files,original}=attachmentDraft;
+ const [transfer,setTransfer]=useState<number[]>([]);
+ const sending=transfer.length>0;
+ useLayoutEffect(()=>{
+  const el=scroll.current;
+  if(el&&sending)el.scrollTop=el.scrollHeight;
+ },[sending]);
+ function notifyOriginal(){
+  if(window.dispatchEvent(new CustomEvent('next-system-notice',{cancelable:true,detail:{uid:m.uid,message:attachmentOriginalNotice}})))setAttachmentNotice(attachmentOriginalNotice);
+ }
  useLayoutEffect(()=>{
   // Activity preserves refs when a tab is parked. Renew the controller on resume.
   const lifetime=new AbortController();
@@ -535,6 +548,7 @@ function Thread({m,painted,imageCache}:{m:Model,painted:()=>void,imageCache:Retu
  const display:Row[]=[];
  const albumIds=new Map<string,string>();
  for(const row of rows){
+  if(sending&&row.uploading&&row.mine)continue;
   const prev=display.at(-1);
   const image=(x:Row)=>x.open&&attachmentPreviewType(x.body)?.kind==='image';
   if(prev&&!row.gap&&typeof row.batch==='string'&&row.batch.length===36&&prev.batch===row.batch&&prev.name===row.name&&prev.mine===row.mine&&(openingRead.current===undefined||(prev.seq<=openingRead.current)===(row.seq<=openingRead.current))&&image(row)&&image(prev)&&(prev.album?.length??1)<5){
@@ -576,7 +590,7 @@ function Thread({m,painted,imageCache}:{m:Model,painted:()=>void,imageCache:Retu
  },[arrival]);
  const byId=new Map(rows.map(r=>[r.id,r]));
  const target=reply?byId.get(reply):undefined;
- const batch={...attachmentDraft,qualityLocked:m.waiting,processing:attachmentStatus,notice:attachmentNotice};
+ const batch={...attachmentDraft,qualityLocked:m.waiting,processing:attachmentStatus,notice:''};
  const sendFailed=()=>{
   const message='送信できませんでした。接続と送信状況を確認してください。';
   if(abort.current.signal.aborted)window.dispatchEvent(new CustomEvent('next-send-failed',{detail:{uid:m.uid,message}}));
@@ -646,23 +660,29 @@ function Thread({m,painted,imageCache}:{m:Model,painted:()=>void,imageCache:Retu
    if(selected)sendText(selected,body?undefined:target,true);
    return;
   }
-  hold.current=true;setBusy(true);setAttachmentNotice('');setAttachmentError('');
+  hold.current=true;setBusy(true);setTransfer(files.map(()=>0));setAttachmentNotice('');setAttachmentError('');
   enqueue(async()=>{
    const out:File[]=[];
    let usedOriginal=m.waiting&&fallbackPending.current;
    const signal=abort.current.signal;
-   const progress=(position:number,total:number)=>setAttachmentStatus(`ファイルを送信中 ${position}/${total}`);
+   const progress=(position:number,total:number,percent=20)=>{
+    setAttachmentStatus(`ファイルを送信中 ${position}/${total}`);
+    setTransfer(values=>values.map((v,i)=>i===position-1?Math.max(v,percent):v));
+   };
    try{
     for(const [index,entry] of files.entries()){
      let item=prepared.current.get(entry.id);
      if(!item||item.original!==original){
       if(!original&&attachmentMediaKind(entry.file))setAttachmentStatus(`圧縮中 ${index+1}/${files.length}`);
-      item=await prepareAttachmentMedia(entry.file,original,signal);
+      item=await prepareAttachmentMedia(entry.file,original,signal,fraction=>{
+       if(!signal.aborted)setTransfer(values=>values.map((v,i)=>i===index?Math.max(v,Math.round(fraction*15)):v));
+      });
       prepared.current.set(entry.id,item);
      }
      signal.throwIfAborted();
      usedOriginal||=item.fallback;
      out.push(item.file);
+     setTransfer(values=>values.map((v,i)=>i===index?15:v));
     }
     if(out.length)progress(1,out.length);
     const result=await send(body,out,target?.id,undefined,progress);
@@ -672,18 +692,18 @@ function Thread({m,painted,imageCache}:{m:Model,painted:()=>void,imageCache:Retu
     }
     if(result===true){
      clearSentDraft();
-     if(usedOriginal)setAttachmentNotice(attachmentOriginalNotice);
+     if(usedOriginal)notifyOriginal();
      if(selected)sendText(selected,undefined,true);
     }else{
      setDraft(body);answer(target?.id);setSticker(selected);
-     if(usedOriginal&&result==='attachments-sent')setAttachmentNotice(attachmentOriginalNotice);
+     if(usedOriginal&&result==='attachments-sent')notifyOriginal();
      if(result!=='pending')warn(result==='attachments-sent'?'添付は送信済みです。本文の送信状況を確認してください。':'送信できませんでした。接続を確認してください。');
     }
    }catch{
     if(signal.aborted){sendFailed();return}
     setDraft(body);answer(target?.id);setSticker(selected);sendFailed();
    }
-   finally{hold.current=false;setBusy(false);setAttachmentStatus('')}
+   finally{hold.current=false;setBusy(false);setTransfer([]);setAttachmentStatus('')}
   });
  }
  async function retract(r:Row){
@@ -770,6 +790,7 @@ function Thread({m,painted,imageCache}:{m:Model,painted:()=>void,imageCache:Retu
     const displayName=m.direct?author.displayName:r.name;
     const ignored=isIgnored(r);
     const image=!ignored&&!!r.open&&attachmentPreviewType(r.body)?.kind==='image';
+    const visual=image||!!r.open&&attachmentPreviewType(r.body)?.kind==='video';
     const showProfile=(event:React.MouseEvent<HTMLButtonElement>)=>{
      event.currentTarget.dispatchEvent(new CustomEvent('covo-thread-profile',{bubbles:true,composed:true,
       detail:{uid:authorId,rect:event.currentTarget.getBoundingClientRect()}}));
@@ -795,6 +816,8 @@ function Thread({m,painted,imageCache}:{m:Model,painted:()=>void,imageCache:Retu
      </>}
     </div>;
     const content=()=>r.uploading?<span className="covo-thread-attachment-pending">{r.uploading}</span>
+     :r.open&&attachmentPreviewType(r.body)?.kind!=='image'?<AttachmentFile key={r.id} row={r} bubbles={bubbles}
+       poster={r.thumbnail?async()=>imageCache.get(r.id,true)??imageCache.read(r.id,true,signal=>r.thumbnail!(signal)):undefined}/>
      :r.open?<Media key={r.id} row={r} queuePreview={queuePreview} imageCache={imageCache}/>
      :<SafeTextLinks message linkCard={ignored||r.pending||policy?.attachment||policy?.fileGet?undefined:m.linkCard} text={r.body}
       renderText={text=>scope?<ServerExpressionText scope={scope} text={text}/>:<ChatEmojiText text={text}/>}/>;
@@ -803,8 +826,8 @@ function Thread({m,painted,imageCache}:{m:Model,painted:()=>void,imageCache:Retu
      {quote&&<div className="covo-thread-quote">{quote}</div>}
      <div className="min-w-0 flex-1" style={tile?{width:"100%",maxWidth:"100%"}:undefined}>
       {(!m.direct||!bubbles)&&!tile&&!grouped&&heading}
-      <div className="covo-receipted-content" data-image-preview={image||undefined}>
-       <MessageContent row={r} observer={m.observer} image={image}>
+      <div className="covo-receipted-content" data-image-preview={visual||undefined}>
+       <MessageContent row={r} observer={m.observer} image={visual}>
         {ignored?<IgnoredMessage>{content}</IgnoredMessage>:content()}
        </MessageContent>
        <div className="covo-thread-meta">
@@ -890,6 +913,8 @@ function Thread({m,painted,imageCache}:{m:Model,painted:()=>void,imageCache:Retu
     </div>;
    }}/> }
    </List>
+   {sending&&<div className="cf-sending">{files.map(({file,id},i)=>transfer[i]<100&&<Outgoing key={id} file={file} percent={transfer[i]}/>)}</div>}
+   {attachmentNotice&&<div className="cf-notice" role="status">{attachmentNotice}</div>}
   </div><ThreadScrollbar viewport={scroll} hasTimeline={showTimeline}/><div className="covo-scroll-day-track" aria-hidden="true"><div className="covo-scroll-day" ref={dateHeader}><span /></div></div></div>
   {typing&&<div className="covo-thread-typing" role="status"><span aria-hidden="true"><i/><i/><i/></span><b>{typing}</b></div>}
   {m.recoveryNote&&<p className="mx-4 my-3 text-sm text-[var(--dc-text-secondary)]" role="status">{m.recoveryNote}</p>}

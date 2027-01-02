@@ -1,6 +1,6 @@
 import {arrival,draftSignal,carry,receiptInterval,typingFallback,observeTyping,fullIndicator,receiptOffset} from './channel-traffic.mjs';
 import {prepareChannel} from './channel-auto.mjs';
-import {sender,downloadFor,attachmentPicker,attachmentView,upload,attachmentPending,uploadingAttachment} from './channel-file-ui.mjs';
+import {sender,attachmentFields,attachmentPicker,attachmentView,upload,attachmentPending} from './channel-file-ui.mjs';
 import {fileInfo,label} from './media-file.mjs';
 import {changes} from './channel-window.mjs';
 import {sealPost,openPost,postKeyCache} from './channel-crypto.mjs';
@@ -499,9 +499,7 @@ export function channelUI({desktop=false,receiptPaused=()=>false,secondary,profi
      },
      decryptFailed:s.lines.some(l=>!l.valid),...attachmentPending(s,valid,run),send:canSend?sender(s,valid,run,()=>s.repaint()):undefined,
      rows:s.lines.map(l=>({...l,gap:gaps.get(l.id),name:nickname(l.actor)||l.name,read:[...l.read],likes:[...l.likes],seq:l.valid?l.seq:0,
-      uploading:uploadingAttachment(s,l.id),
-      open:l.payload?downloadFor(s,l,call,valid):undefined,
-      thumbnail:l.payload?downloadFor(s,l,call,valid,true):undefined,
+      ...attachmentFields(s,l,call,valid),
       pin:l.valid&&manage?()=>run(async()=>{if(valid())await load(room,{edit:{cmd:'pin',id:l.id,on:!l.pinned}})}):undefined,
       remove:l.valid&&(manage||l.mine&&canSend)?act(()=>load(room,{edit:{cmd:'remove',id:l.id}})):undefined,
       react:l.valid&&canSend?(bit,on)=>act(async()=>{

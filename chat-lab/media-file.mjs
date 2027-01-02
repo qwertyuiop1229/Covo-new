@@ -3,7 +3,7 @@ import {ATTACHMENT_PREVIEW_MAX_BYTES,ATTACHMENT_TAG_BYTES,CHAT_ATTACHMENT_MAX_BY
 const chunk=24*1024*1024;
 const prefix='COVO-LAB-FILE/2\n';
 const domain=(room,slot,token,total,i)=>JSON.stringify(['lab-parts',room,slot,token,total,i]);
-export async function encodeFile(room,slot,file,thumbnail,batch){
+export async function encodeFile(room,slot,file,thumbnail,batch,duration){
  if(!Number.isInteger(slot)||slot<0||slot>=CHAT_ATTACHMENT_BATCH||!file.size||file.size>CHAT_ATTACHMENT_MAX_BYTES)
   throw Error('file size or slot');
  const token=crypto.randomUUID(),parts=[],meta=[];
@@ -19,7 +19,7 @@ export async function encodeFile(room,slot,file,thumbnail,batch){
   const x=await encryptAttachment(domain(room,slot,token,file.size,'preview'),new File([thumbnail],'preview.webp'));
   thumb=x.metadata;preview=x.ciphertext;
  }
- return {parts,preview,text:prefix+JSON.stringify({batch,token,total:file.size,slot,meta,thumb})};
+ return {parts,preview,text:prefix+JSON.stringify({batch,token,total:file.size,slot,meta,thumb,duration:duration?Math.ceil(duration):undefined})};
 }
 export function fileInfo(text){
  if(!text.startsWith(prefix))return;

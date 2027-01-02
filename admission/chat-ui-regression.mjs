@@ -690,7 +690,7 @@ for(const engine of [chromium,webkit]){
     return log.scrollTop>0&&log.scrollHeight-log.clientHeight-log.scrollTop<4;
    });
    assert.equal(await log.getByRole('button',{name:/過去のメッセージ/}).count(),0);
-   await log.evaluate(el=>{el.scrollTop-=30});
+   await log.evaluate(el=>{el.dispatchEvent(new WheelEvent('wheel',{deltaY:-30}));el.scrollTop-=30});
    await page.waitForFunction(()=>document.querySelector('[data-timeline]').shadowRoot.querySelector('[role=log]').hasAttribute('data-scrollbar-active'));
    const scrollBox=await log.boundingBox();
    await page.mouse.move(scrollBox.x+scrollBox.width-3,scrollBox.y+50);
@@ -932,12 +932,13 @@ for(const engine of [chromium,webkit]){
     if(width===375){
      const style=await quote.evaluate(el=>getComputedStyle(el).backgroundColor);
      await quote.hover();
-     assert.equal(await quote.evaluate(el=>getComputedStyle(el,'::before').borderTopColor),'rgb(255, 255, 255)');
+     assert.equal(await quote.evaluate(el=>getComputedStyle(el,'::before').borderTopColor),'rgb(149, 199, 255)');
      assert.equal(await quote.evaluate(el=>getComputedStyle(el).backgroundColor),style);
     }
     const target=layout.locator('#next-reference');
     const row=target.locator('[data-id="reference"]');
     if(bubble){
+     await layout.locator('[role=log]').evaluate(log=>Promise.allSettled(log.getAnimations({subtree:true}).filter(a=>a.effect?.getTiming().iterations===1).map(a=>a.finished)));
      const bounds=await layout.locator('[role=log]').evaluate(log=>{
       const rect=log.getBoundingClientRect();
       const peer=log.querySelector('#next-answer .covo-thread-profile-trigger').getBoundingClientRect();
@@ -1077,6 +1078,8 @@ async function verifyAttachments(page,videoSupport){
   await page.evaluate(()=>{window.pauseAttachment=true});
   await page.locator('.covo-send').click();
   await page.getByText('ファイルを送信中 5/5',{exact:true}).waitFor();
+  await page.getByRole('log').getByRole('progressbar').first().waitFor();
+  assert.equal(await page.getByRole('log').getByRole('progressbar').count(),5);
   assert.equal(await page.locator('.covo-send').isDisabled(),true);
   await page.evaluate(()=>{window.pauseAttachment=false;window.finishUpload()});
   await page.locator('.covo-draft-attachment').first().waitFor({state:'hidden'});

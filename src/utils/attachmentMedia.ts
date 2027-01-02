@@ -78,7 +78,44 @@ async function compressImage(file: File, signal: AbortSignal) {
   }
 }
 
-export async function createAttachmentThumbnail(file: File, signal: AbortSignal) {
+async function videoCover(file:File, signal:AbortSignal, duration?:(seconds:number)=>void){
+  const video=document.createElement('video');
+  const url=URL.createObjectURL(file);
+  video.muted=true;
+  video.playsInline=true;
+  try{
+    await new Promise<void>((resolve,reject)=>{
+      const stop=()=>{finish();reject(Error('preview unavailable'))};
+      const timer=setTimeout(stop,5000);
+      const finish=()=>{clearTimeout(timer);signal.removeEventListener('abort',stop)};
+      signal.addEventListener('abort',stop,{once:true});
+      video.onerror=stop;
+      video.onloadedmetadata=()=>{
+        if(Number.isFinite(video.duration))duration?.(video.duration);
+        if(Number.isFinite(video.duration))video.currentTime=Math.min(.12,video.duration/2)||0;
+      };
+      video.onloadeddata=()=>{if(!video.seeking){finish();resolve()}};
+      video.onseeked=()=>{finish();resolve()};
+      video.src=url;
+    });
+    signal.throwIfAborted();
+    const canvas=document.createElement('canvas');
+    for(const edge of [420,256]){
+      signal.throwIfAborted();
+      const scale=Math.min(1,edge/Math.max(video.videoWidth,video.videoHeight));
+      canvas.width=Math.round(video.videoWidth*scale);
+      canvas.height=Math.round(video.videoHeight*scale);
+      canvas.getContext('2d')!.drawImage(video,0,0,canvas.width,canvas.height);
+      const cover=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,'image/webp',edge===420?.7:.55));
+      if(cover?.type==='image/webp'&&cover.size<=ATTACHMENT_PREVIEW_MAX_BYTES&&cover.size<file.size)return cover;
+    }
+  }catch{signal.throwIfAborted()}
+  finally{video.removeAttribute('src');video.load();URL.revokeObjectURL(url)}
+}
+
+export async function createAttachmentThumbnail(file: File, signal: AbortSignal, duration?:(seconds:number)=>void) {
+  signal.throwIfAborted();
+  if(videoExtensions.test(file.name))return videoCover(file,signal,duration);
   if (file.size < 96 * 1024 || file.size > MEDIA_COMPRESSION_INPUT_LIMIT ||
       !/\.(?:jpe?g|png|webp)$/i.test(file.name)) return;
   signal.throwIfAborted();
@@ -113,12 +150,13 @@ type CapturableVideo = HTMLVideoElement & {
   mozCaptureStream?: () => MediaStream;
 };
 
-async function compressVideo(file: File, signal: AbortSignal, audioOnly = false) {
+async function compressVideo(file: File, signal: AbortSignal, audioOnly = false, progress?:(fraction:number)=>void) {
   const video = document.createElement('video') as CapturableVideo;
   const capture = video.captureStream ?? video.mozCaptureStream;
   const browserSupportsRecorder = typeof MediaRecorder !== 'undefined';
   if (!capture || !browserSupportsRecorder) throw new Error('このブラウザーでは動画の圧縮を利用できません。');
   const address = URL.createObjectURL(file);
+  video.ontimeupdate=()=>{if(video.duration&&Number.isFinite(video.duration))progress?.(video.currentTime/video.duration)};
   video.preload = 'auto';
   video.playsInline = true;
   video.muted = true;
@@ -171,6 +209,7 @@ async function compressVideo(file: File, signal: AbortSignal, audioOnly = false)
       video.src = address;
     });
   } finally {
+    video.ontimeupdate=null;
     window.clearTimeout(timeout);
     if (onAbort) signal.removeEventListener('abort', onAbort);
     video.pause();
@@ -182,20 +221,20 @@ async function compressVideo(file: File, signal: AbortSignal, audioOnly = false)
   }
 }
 
-export async function compressAttachmentMedia(file: File, signal: AbortSignal) {
+export async function compressAttachmentMedia(file: File, signal: AbortSignal, progress?:(fraction:number)=>void) {
   signal.throwIfAborted();
   if (file.size > MEDIA_COMPRESSION_INPUT_LIMIT) throw new Error('端末内で圧縮できる元ファイルは48 MiBまでです。');
   const kind = attachmentMediaKind(file);
-  return kind === 'audio' || kind === 'video' ? compressVideo(file, signal, kind === 'audio') : compressImage(file, signal);
+  return kind === 'audio' || kind === 'video' ? compressVideo(file, signal, kind === 'audio',progress) : compressImage(file, signal);
 }
 
 export const attachmentOriginalNotice = '圧縮できなかったファイルはオリジナルで送信しました。';
 
-export async function prepareAttachmentMedia(file: File, original: boolean, signal: AbortSignal) {
+export async function prepareAttachmentMedia(file: File, original: boolean, signal: AbortSignal, progress?:(fraction:number)=>void) {
   signal.throwIfAborted();
   if (original || !attachmentMediaKind(file)) return { file, original, fallback: false };
   try {
-    return { file: await compressAttachmentMedia(file, signal), original, fallback: false };
+    return { file: await compressAttachmentMedia(file, signal, progress), original, fallback: false };
   } catch {
     signal.throwIfAborted();
     return { file, original, fallback: true };

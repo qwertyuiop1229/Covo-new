@@ -308,7 +308,7 @@ export function useCovoSession(){
  useLayoutEffect(()=>{
   const failed=(event:Event)=>{
    const notice=(event as CustomEvent<{uid:string,message:string}>).detail;
-   if(notice?.uid===uid)raw({type:'SHOW_TOAST',message:notice.message});
+   if(notice?.uid===uid){event.preventDefault();raw({type:'SHOW_TOAST',message:notice.message})}
   };
   const events=['next-send-failed','next-system-notice'];
   for(const event of events)window.addEventListener(event,failed);

@@ -49,6 +49,7 @@ const protectedTest=process.env.COVO_PROTECTED_TEST==='1';
 if(protectedTest)assert.ok(full&&liveRoute);
 const setup=(await build({jsx:'automatic',entryPoints:['setup.ts'],format:'esm',bundle:true,write:false,define:{LOCAL:'true'}})).outputFiles[0].contents;
 const files={'/covo-splash-mark.png':['image/png','../site/covo-splash-mark.png'],'/account.css':['text/css','../site/account.css'],'/setup.html':['text/html; charset=utf-8','../site/setup.html'],'/':['text/html; charset=utf-8','index.html'],'/welcome.css':['text/css','../site/welcome.css'],'/covo.png':['image/png','../site/covo.png']};
+for(const name of ['pdf-5.4.624.js','pdf-worker-5.4.624.js'])files['/'+name]=['text/javascript','../node_modules/pdfjs-dist/build/'+(name.includes('worker')?'pdf.worker':'pdf')+'.min.mjs'];
 files['/login.css']=['text/css','../site/login.css'];
 for(const p of paths)files['/'+p]=[p.endsWith('.svg')?'image/svg+xml':p.endsWith('.png')?'image/png':'application/json','../site/'+p];
 const server=createServer((req,res)=>{

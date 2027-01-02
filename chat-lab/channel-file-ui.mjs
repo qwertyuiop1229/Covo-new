@@ -1,5 +1,5 @@
 import {encodeFile,openFile,openThumb,fileInfo} from './media-file.mjs';
-import {createAttachmentThumbnail} from '../src/utils/attachmentMedia.ts';
+import {attachmentMediaKind,createAttachmentThumbnail} from '../src/utils/attachmentMedia.ts';
 const max=48*1024*1024;
 const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
 const imageType=name=>({__proto__:null,png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp'})[name.split('.').pop().toLowerCase()];
@@ -90,9 +90,10 @@ export async function upload(s,call,publish,live){
  for(const [i,f] of s.files.entries()){
   f.index=i;
   if(!f.data){
-   const thumbnail=await createAttachmentThumbnail(f.file,signal).catch(()=>undefined);
+   const thumbnail=await createAttachmentThumbnail(f.file,signal,seconds=>{f.duration=seconds}).catch(()=>undefined);
    if(!live())throw Error('removed');
-   f.data=await encodeFile(s.room,i,f.file,thumbnail,batch);
+   if(attachmentMediaKind(f.file)==='video')f.previewBlob=thumbnail;
+   f.data=await encodeFile(s.room,i,f.file,thumbnail,batch,f.duration);
   }
   chunks.push(f.data.parts);
   if(f.data.preview)chunks.previews[i]=f.data.preview;
@@ -101,7 +102,8 @@ export async function upload(s,call,publish,live){
  const total=s.files.length;
  while(s.files.length){
   const f=s.files[0];
-  s.attachmentProgress?.(total-s.files.length+1,total);
+  const progress=percent=>s.attachmentProgress?.(total-s.files.length+1,total,percent);
+  progress(25);
 
   if(!f.post){await publish(f.data.text,f);await s.checkpoint()}
   if(!live()||!s.lines.some(x=>x.id===f.post.id))throw Error('removed');
@@ -113,7 +115,7 @@ export async function upload(s,call,publish,live){
    // A lost response can leave the part committed remotely and unconfirmed here.
    f.resumePart=true;
    if(!ready)await call('file',{cmd:'put',...fields},undefined,part);
-   f.next=i+1;await s.checkpoint();
+   f.next=i+1;progress(30+Math.round(65*f.next/f.data.parts.length));await s.checkpoint();
    f.resumePart=false;
   }
   if(f.data.preview&&live()){
@@ -125,14 +127,14 @@ export async function upload(s,call,publish,live){
    // An edge can briefly miss freshly written KV objects. Reuse the
    // sender's file once the original upload has been confirmed.
    const recent=s.recentAttachments??=new Map();
-   recent.set(f.post.id,{file:f.file,epoch:s.epoch,until:Date.now()+300000});
+   recent.set(f.post.id,{file:f.file,preview:f.previewBlob,epoch:s.epoch,until:Date.now()+300000});
    let bytes=[...recent.values()].reduce((total,entry)=>total+entry.file.size,0);
    for(const [id,entry] of recent){
     if(bytes<=max&&entry.until>Date.now()&&entry.epoch===s.epoch)break;
     recent.delete(id);bytes-=entry.file.size;
    }
   }
-  s.lastFile=f.post.id;s.files.shift();await s.checkpoint();s.draw();
+  progress(100);s.lastFile=f.post.id;s.files.shift();await s.checkpoint();s.draw();
  }
 }
 export function attachmentView(item,l,s,call,live){
@@ -175,16 +177,27 @@ function recentAttachment(s,id){
  if(entry&&entry.epoch===s.epoch&&entry.until>Date.now())return entry.file;
  s.recentAttachments?.delete(id);
 }
-export function downloadFor(s,line,call,valid,small=false){
- const info=fileInfo(line.payload);
- if(!info||small&&(!info.thumb||recentAttachment(s,line.id)))return;
+// Parse encrypted file metadata once per rendered row, including album entries.
+export function attachmentFields(s,line,call,valid,payload=line.payload){
+ const info=payload?fileInfo(payload):undefined;
+ const uploading=uploadingAttachment(s,line.id);
+ if(!info)return {uploading};
+ const source={payload,id:line.id};
+ return {batch:info.batch,duration:info.duration,bytes:info.total,uploading,
+  open:downloadFor(s,source,call,valid,false,info),
+  thumbnail:info.thumb?downloadFor(s,source,call,valid,true,info):undefined};
+}
+export function downloadFor(s,line,call,valid,small=false,info=fileInfo(line.payload)){
+ if(!info||small&&!info.thumb)return;
+ if(small&&recentAttachment(s,line.id)&&!s.recentAttachments.get(line.id).preview)return;
  const epoch=s.epoch;
  const key=JSON.stringify([epoch,line.id,info.token,small]);
  return async(signal)=>{
   const check=()=>{if(!valid()||s.epoch!==epoch||!s.lines.some(row=>row.id===line.id))throw Error('membership')};
   signal?.throwIfAborted();
   check();
-  const local=!small&&recentAttachment(s,line.id);
+  const original=recentAttachment(s,line.id);
+  const local=small?(original&&s.recentAttachments.get(line.id).preview):original;
   if(local)return local;
   let downloads=downloadsInProgress.get(s);
   if(!downloads)downloadsInProgress.set(s,downloads=new Map());
