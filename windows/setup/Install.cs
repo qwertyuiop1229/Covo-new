@@ -80,6 +80,34 @@ namespace Covo {
             if(Digest(File.ReadAllBytes(path))!=hash)throw new InvalidDataException();
             return path;
         }
+        static string DesktopFile {
+            get {
+#if LAB
+                string desktop=Root;
+#else
+                string desktop=Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+#endif
+                if(String.IsNullOrEmpty(desktop))throw new IOException();
+                return Path.Combine(desktop,Product+".lnk");
+            }
+        }
+        static bool DesktopShortcut(bool remove){
+            try{
+                string target=DesktopFile,source=Path.Combine(Menu,Shortcuts[0]+".lnk");
+                if(!File.Exists(target)){
+                    if(!remove)File.Copy(source,target,false);
+                    return true;
+                }
+                if((File.GetAttributes(target)&FileAttributes.ReparsePoint)!=0)return false;
+                dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+                dynamic link=shell.CreateShortcut(target);
+                try{
+                    if(!Launcher.Equals(link.TargetPath,StringComparison.OrdinalIgnoreCase)||link.Arguments!="")return false;
+                }finally{Marshal.FinalReleaseComObject(link);Marshal.FinalReleaseComObject(shell);}
+                if(remove)File.Delete(target);
+                return true;
+            }catch{return false;}
+        }
         static void Shortcut(int i){
             dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
             dynamic link=shell.CreateShortcut(Path.Combine(Menu,Shortcuts[i]+".lnk"));
@@ -328,6 +356,7 @@ namespace Covo {
                 }
                 EmptyFolder(versions);
             }
+            DesktopShortcut(true);
             if(report!=null)report("ショートカットを削除中",65);
             if(Directory.Exists(Menu)){
                 EnsureFolder(Menu);

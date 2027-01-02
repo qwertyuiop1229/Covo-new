@@ -8,6 +8,51 @@ using System.Windows.Forms;
 namespace Covo {
     internal sealed class Window : Form {
         public bool Farewell {get;set;}
+        // Keep native keyboard, accessibility and checked-state behavior.
+        sealed class ShortcutChoice : CheckBox {
+            bool hover;
+            public ShortcutChoice(){
+                SetStyle(ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
+                AccessibleRole=AccessibleRole.CheckButton;
+            }
+            protected override void OnMouseEnter(EventArgs e){base.OnMouseEnter(e);hover=true;Invalidate();}
+            protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);hover=false;Invalidate();}
+            protected override void OnCheckedChanged(EventArgs e){base.OnCheckedChanged(e);Invalidate();}
+            protected override void OnGotFocus(EventArgs e){base.OnGotFocus(e);Invalidate();}
+            protected override void OnLostFocus(EventArgs e){base.OnLostFocus(e);Invalidate();}
+            protected override void OnPaint(PaintEventArgs e){
+                var g=e.Graphics;
+                float scale=Height/42f;
+                int pad=(int)Math.Round(16*scale);
+                bool focus=Focused&&ShowFocusCues;
+                g.Clear(Checked?(hover?Color.FromArgb(53,77,104):Color.FromArgb(43,62,85)):
+                    (hover?Color.FromArgb(55,60,78):Color.FromArgb(39,43,54)));
+                using(var pen=new Pen(focus?Ink:Checked?Color.FromArgb(108,153,203):Color.FromArgb(62,68,84)))
+                    g.DrawRectangle(pen,0,0,Width-1,Height-1);
+                TextRenderer.DrawText(g,Text,Font,new Rectangle(pad,0,Width-pad*4,Height),Ink,
+                    TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPadding|
+                    TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis);
+                g.SmoothingMode=SmoothingMode.AntiAlias;
+                g.TranslateTransform(Width-23*scale,Height/2f);
+                g.ScaleTransform(scale,scale);
+                using(var box=new GraphicsPath()){
+                    box.AddArc(-10,-10,9,9,180,90);box.AddArc(1,-10,9,9,270,90);
+                    box.AddArc(1,1,9,9,0,90);box.AddArc(-10,1,9,9,90,90);box.CloseFigure();
+                    using(var fill=new SolidBrush(Checked?Color.FromArgb(164,204,247):Panel))
+                        g.FillPath(fill,box);
+                    using(var edge=new Pen(Checked?Color.FromArgb(164,204,247):Color.FromArgb(157,171,196),1.4f))
+                        g.DrawPath(edge,box);
+                }
+                if(Checked)using(var tick=new Pen(Color.FromArgb(25,44,69),2.3f)){
+                    tick.StartCap=tick.EndCap=LineCap.Round;tick.LineJoin=LineJoin.Round;
+                    g.DrawLines(tick,new[]{new Point(-5,0),new Point(-1,4),new Point(5,-4)});
+                }
+            }
+        }
+        readonly ShortcutChoice desktopLink=new ShortcutChoice();
+#if LAB
+        public void ToggleDesktopLink(){desktopLink.Checked=!desktopLink.Checked;}
+#endif
         readonly CheckBox purge=new CheckBox();
         public bool Purge {get{return purge.Checked;}}
         public bool Removing {get;set;}
@@ -166,7 +211,7 @@ namespace Covo {
             startup.FlatAppearance.MouseOverBackColor=Color.FromArgb(58,64,86);
             startup.FlatAppearance.MouseDownBackColor=Color.FromArgb(66,73,105);
             startup.TextAlign=ContentAlignment.MiddleLeft;startup.Padding=new Padding(12,0,0,0);
-            startup.SetBounds(60,281,400,41);startup.Cursor=Cursors.Hand;
+            startup.SetBounds(60,265,400,40);startup.Cursor=Cursors.Hand;
             startup.Click+=(s,e)=>{LayoutMenu();menu.Show(startup,0,startup.Height+WidthAt(3));};
             startup.Paint+=(s,e)=>{
                 int x=startup.Width-23,y=startup.Height/2;
@@ -177,6 +222,9 @@ namespace Covo {
             };
             startup.Disposed+=(s,e)=>menu.Dispose();
             Controls.Add(startup);
+            desktopLink.Text="デスクトップにショートカットを作成";
+            desktopLink.Visible=false;desktopLink.ForeColor=Ink;desktopLink.Cursor=Cursors.Hand;
+            desktopLink.SetBounds(60,312,400,42);Controls.Add(desktopLink);desktopLink.BringToFront();
             purge.Text="端末登録、ログイン情報、暗号鍵、キャッシュも削除する";
             purge.Visible=false;purge.ForeColor=Ink;purge.Cursor=Cursors.Hand;
             purge.SetBounds(40,274,440,64);Controls.Add(purge);purge.BringToFront();
@@ -228,19 +276,22 @@ namespace Covo {
             amount.Visible=true;
         }
         public bool UpToDate;
+        public bool DesktopLink {get{return desktopLink.Checked;}}
         public int Startup {get{return selected;}}
         public void Page(string caption,string message,string button,Action callback,int choice=-1,string back="キャンセル"){
             UpToDate=false;
             amount.Font=normal;amount.BackColor=BackColor;amount.ForeColor=Ink;
             amount.SetBounds(WidthAt(30),WidthAt(276),WidthAt(460),WidthAt(36));
             frames.Stop();time.Reset();toggle.Visible=false;amount.Visible=false;
-            title.SetBounds(WidthAt(14),WidthAt(174),WidthAt(492),WidthAt(42));
+            title.SetBounds(WidthAt(14),WidthAt(choice>=0?164:174),WidthAt(492),WidthAt(42));
+            detail.Top=WidthAt(choice>=0?208:218);
             purge.Visible=false;working=false;title.Text=caption.Replace("Covo ",Program.Product+" ");detail.Text=message;amount.Text="";
-            startup.Visible=choice>=0;SelectMode(choice);detail.Visible=true;
+            desktopLink.Visible=startup.Visible=choice>=0;SelectMode(choice);detail.Visible=true;
             primary.Visible=button!=null;primary.Text=button;action=callback;
             cancel.Visible=back!=null;cancel.Text=back;
             if(back==null)primary.SetBounds(WidthAt(60),WidthAt(354),WidthAt(400),WidthAt(46));
             else primary.SetBounds(WidthAt(212),WidthAt(354),WidthAt(248),WidthAt(46));
+            primary.Top=cancel.Top=WidthAt(choice>=0?366:354);
             primary.Focus();Invalidate();
         }
         int WidthAt(int value){return (int)Math.Round(value*ClientSize.Width/520.0);}
@@ -249,7 +300,7 @@ namespace Covo {
             if(!working){
                 last=shown=0;time.Restart();details=!motionAllowed;
                 purge.Visible=false;working=true;
-                detail.Visible=false;startup.Visible=primary.Visible=cancel.Visible=false;
+                detail.Visible=false;desktopLink.Visible=startup.Visible=primary.Visible=cancel.Visible=false;
                 title.SetBounds(WidthAt(14),WidthAt(350),WidthAt(492),WidthAt(42));
                 toggle.Visible=true;
             }

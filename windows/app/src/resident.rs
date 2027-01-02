@@ -63,6 +63,60 @@ pub fn launcher() -> Option<std::path::PathBuf> {
         .ok()?;
     (Path::new(&registered) == path).then_some(path)
 }
+fn copy_link(source: &Path, destination: &Path) -> io::Result<()> {
+    use std::fs;
+    let bytes = fs::read(source)?;
+    if bytes.is_empty() || bytes.len() > 1024 * 1024 {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    match fs::File::create_new(destination) {
+        Ok(mut file) => {
+            use std::io::Write;
+            if let Err(err) = file.write_all(&bytes) {
+                drop(file);
+                let _ = fs::remove_file(destination);
+                return Err(err);
+            }
+            Ok(())
+        }
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists
+            && fs::symlink_metadata(destination)?.is_file()
+            && fs::metadata(destination)?.len() == bytes.len() as u64
+            && fs::read(destination)? == bytes => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+pub fn desktop_shortcut(desktop: &Path) -> io::Result<()> {
+    use windows::Win32::{System::Com::CoTaskMemFree, UI::Shell::{SHGetKnownFolderPath, FOLDERID_Programs, KF_FLAG_DEFAULT}};
+    launcher().ok_or(io::ErrorKind::NotFound)?;
+    let programs = unsafe {
+        let ptr = SHGetKnownFolderPath(&FOLDERID_Programs, KF_FLAG_DEFAULT, None)
+            .map_err(|_| io::ErrorKind::NotFound)?;
+        let folder = ptr.to_hstring();
+        CoTaskMemFree(Some(ptr.0.cast()));
+        folder.to_os_string()
+    };
+    let name = format!("{}.lnk", crate::PRODUCT);
+    let menu = if crate::BETA { "Covo Beta" } else { "Covo Stable" };
+    copy_link(&Path::new(&programs).join(menu).join(&name), &desktop.join(name))
+}
+
+#[test]
+fn shortcut_never_overwrites() {
+    let dir = std::env::temp_dir().join(format!("covo-link-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let source = dir.join("menu.lnk");
+    let target = dir.join("desktop.lnk");
+    std::fs::write(&source, b"channel").unwrap();
+    copy_link(&source, &target).unwrap();
+    copy_link(&source, &target).unwrap();
+    std::fs::write(&target, b"private").unwrap();
+    assert!(copy_link(&source, &target).is_err());
+    assert_eq!(std::fs::read(&target).unwrap(), b"private");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 fn set_startup(mode: &str) -> io::Result<()> {
     let line = command(&launcher().unwrap_or(std::env::current_exe()?), mode)?;
     let run = RegKey::predef(HKEY_CURRENT_USER)

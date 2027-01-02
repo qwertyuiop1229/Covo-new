@@ -2,10 +2,10 @@ import {settleNavigation,pendingNavigation,previewTab,activateTab,clearDesktopSe
 import {ChatDraftRooms} from './ChatDraftRooms';
 import React, {useEffect, useRef, useState} from 'react';
 import {AvatarWithStatus} from './AvatarWithStatus';
-import {CornerDownLeft, Compass, Hash, Users, ArrowLeft, ArrowRight, Pin, MessageCircle, Minus, Plus, RefreshCw, Search, Square, X} from 'lucide-react';
+import {CornerDownLeft, Compass, Hash, Users, ArrowLeft, ArrowRight, Pin, MessageCircle, Minus, Plus, RefreshCw, Search, Copy, Check, Monitor, Square, X} from 'lucide-react';
 import type {CovoAction,CovoState} from '../state/covoReducer';
 
-type Host = {version: number; appVersion?:string; betaVersion?:string; checkUpdate?:()=>Promise<boolean>; window:(operation:string)=>Promise<boolean>};
+type Host = {captionState?:boolean; desktopShortcut?:boolean; version: number; appVersion?:string; betaVersion?:string; checkUpdate?:()=>Promise<boolean>; window:(operation:string)=>Promise<boolean>};
 export function desktopHost() {
   const host=(window as Window & {__COVO_DESKTOP__?:Host}).__COVO_DESKTOP__;
   return host?.version===1 ? host : undefined;
@@ -13,16 +13,59 @@ export function desktopHost() {
 export function nativeAction(action:string){
   void desktopHost()?.window(action).catch(()=>{ /* Keep browser controls usable during restart. */ });
 }
+export function DesktopShortcut(){
+  const host=desktopHost();
+  const [status,setStatus]=useState<'idle'|'creating'|'done'|'error'>('idle');
+  if(!host?.desktopShortcut)return null;
+  return <div className="grid gap-2">
+    <button type="button" className="covo-secondary min-h-11" disabled={status==='creating'} onClick={async()=>{
+      setStatus('creating');
+      const ok=await host.window('desktop-shortcut').catch(()=>false);
+      setStatus(ok?'done':'error');
+    }}>
+      {status==='done'?<Check size={17} aria-hidden="true"/>:<Monitor size={17} aria-hidden="true"/>}
+      {status==='creating'?'作成中…':'デスクトップにショートカットを作成'}
+    </button>
+    <div role="status" className="text-xs text-[var(--dc-text-secondary)] empty:hidden">
+      {status==='done'?'デスクトップにショートカットを用意しました。':status==='error'?'作成できませんでした。同名のファイルやデスクトップの書き込み権限を確認してください。':''}
+    </div>
+  </div>;
+}
 export function CaptionControls(){
+  const [maximized,setMaximized]=useState(false);
   useEffect(()=>{
     nativeAction('custom');
+    const host=desktopHost();
+    let seq=0, frame=0;
+    const sync=()=>{
+      if(!host?.captionState || frame)return;
+      frame=requestAnimationFrame(()=>{
+        frame=0;
+        const request=++seq;
+        void host.window('is-maximized').then(value=>{
+          if(request===seq)setMaximized(value);
+        }).catch(()=>{});
+      });
+    };
+    sync();
+    window.addEventListener('resize',sync);
+    window.addEventListener('focus',sync);
+    window.addEventListener('pageshow',sync);
     const leave=()=>nativeAction('standard');
     window.addEventListener('pagehide',leave);
-    return ()=>{window.removeEventListener('pagehide',leave);leave()};
+    return ()=>{
+      ++seq;
+      cancelAnimationFrame(frame);
+      window.removeEventListener('resize',sync);
+      window.removeEventListener('focus',sync);
+      window.removeEventListener('pageshow',sync);
+      window.removeEventListener('pagehide',leave);
+      leave();
+    };
   },[]);
   return <div className="covo-caption">
     <button aria-label="最小化" onClick={()=>nativeAction('minimize')}><Minus size={14}/></button>
-    <button aria-label="最大化または元に戻す" onClick={()=>nativeAction('maximize')}><Square size={12}/></button>
+    <button aria-label={maximized?'元に戻す':'最大化'} title={maximized?'元に戻す':'最大化'} onClick={()=>nativeAction('maximize')}>{maximized?<Copy size={14}/>:<Square size={12}/>}</button>
     <button aria-label="ウィンドウを閉じる" onClick={()=>nativeAction('close')}><X size={16}/></button>
   </div>;
 }

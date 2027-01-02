@@ -652,20 +652,29 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  const entry=()=>{serverButton=action(list,'サーバー',()=>servers.open(me));};
  let guilds,dirty=true,restore=true;
  const inviteTags=new Set();
+ const inviteTag=item=>noticeTag(uid,{room:item.room,id:item.ticket,epoch:0,seq:1});
+ async function syncInvites(rows){
+  await ledger.ready;
+  if(!ledger.invites.size||rows!==guilds||!canNotify())return;
+  const valid=new Set(await Promise.all(rows.filter(g=>g.ticket).map(inviteTag)));
+  if(rows===guilds&&canNotify())await ledger.pruneInvites(valid);
+ }
  async function announceInvite(item){
   if(!desktop||!canNotify())return;
-  const tag=await noticeTag(uid,{room:item.room,id:item.ticket,epoch:0,seq:1});
+  const tag=await inviteTag(item);
   if(!canNotify()||inviteTags.has(tag)||!guilds?.some(g=>g.ticket===item.ticket))return;
   inviteTags.add(tag);
   const {group,muted,preview,notifyOther}=desktopPrefs(uid);
   if(!group||muted.includes(item.room))return;
   const sender=me.profiles?.[item.senderId]?.value?.displayName||item.sender;
-  await host.notify({tag,preview,notifyOther,current:false,sender:preview==='hidden'?'':sender.slice(0,64),
+  const status=await host.notify({tag,preview,notifyOther,current:false,sender:preview==='hidden'?'':sender.slice(0,64),
    room:preview==='hidden'?'':item.title,text:preview==='detail'?'サーバーへの招待が届きました。受信ボックスをご確認ください。':''});
+  if(status==='submitted')await ledger.rememberInvite(tag,()=>guilds?.some(g=>g.ticket===item.ticket));
  }
  function updateGuilds(rows){
   const previous=guilds;
   guilds=rows;dirty=false;
+  if(desktop)void syncInvites(rows).catch(()=>{});
   if(previous)for(const item of rows)if(item.ticket&&!previous.some(old=>old.ticket===item.ticket))void announceInvite(item).catch(()=>{});
  }
  const lastKey='next-last/'+scope,lastDmKey='next-last-dm/'+scope;
@@ -1420,7 +1429,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  async function watch(){
   const c=stream=new AbortController();
   const deliver=desktop&&desktopDelivery({uid,host,current:activeRoom,remember:ledger.remember,known:ledger.known,covered:ledger.covered,
-   live:()=>live()&&stream===c&&!accessDenied,
+   live:()=>canNotify()&&stream===c,
    foreground:detail=>{
     if(!document.hidden&&document.hasFocus()&&canNotify())
      window.dispatchEvent(new CustomEvent('covo-foreground-preview',{detail:{account:uid,...detail}}));

@@ -93,12 +93,19 @@ fn trusted(url: &Url) -> bool {
         && url.password().is_none()
 }
 fn account_link(url: &Url) -> bool {
-    trusted(url)
-        && url.path() == "/"
-        && matches!(url.fragment(), Some("chat" | "talk"))
-        && url
-            .query_pairs()
-            .any(|(key, value)| key == "accountSlot" && matches!(value.as_ref(), "0" | "1" | "2"))
+    if !trusted(url) || url.path() != "/" || !matches!(url.fragment(), Some("chat" | "talk")) {
+        return false;
+    }
+    let mut slot = false;
+    let mut view = false;
+    for (key, value) in url.query_pairs() {
+        match (key.as_ref(), value.as_ref()) {
+            ("accountSlot", "0" | "1" | "2") if !slot => slot = true,
+            ("view", "chat") if !view => view = true,
+            _ => return false,
+        }
+    }
+    slot
 }
 fn removing() -> bool {
     std::env::args().nth(1).as_deref() == Some("--remove-device")
@@ -107,7 +114,7 @@ fn smoke() -> bool {
     std::env::args().nth(1).as_deref() == Some("--verify-login-screen")
 }
 #[tauri::command]
-fn desktop_window(window: WebviewWindow, action: String) -> Result<bool, String> {
+async fn desktop_window(window: WebviewWindow, action: String) -> Result<bool, String> {
     if window.label() != "main" || !trusted(&window.url().map_err(|e| e.to_string())?) {
         return Err("origin".into());
     }
@@ -179,6 +186,13 @@ fn desktop_window(window: WebviewWindow, action: String) -> Result<bool, String>
                 )
             };
             return Ok(result.0 as isize > 32);
+        }
+        "is-maximized" => return window.is_maximized().map_err(|e| e.to_string()),
+        "desktop-shortcut" => {
+            let desktop = window.path().desktop_dir().map_err(|e| e.to_string())?;
+            return tauri::async_runtime::spawn_blocking(move || {
+                resident::desktop_shortcut(&desktop).is_ok()
+            }).await.map_err(|e| e.to_string());
         }
         "check-update" => return update::open_check(true),
         "update" => return update::open(),
@@ -392,6 +406,8 @@ mod tests {
         for bad in [
             "https://example.org/?accountSlot=0#chat",
             "https://covo-talk.web.app/?accountSlot=3#talk",
+            "https://covo-talk.web.app/?accountSlot=0&accountSlot=1#talk",
+            "https://covo-talk.web.app/?view=manage&accountSlot=1#chat",
             "https://covo-talk.web.app/?accountSlot=2#manage",
         ] {
             assert!(!account_link(&Url::parse(bad).unwrap()));

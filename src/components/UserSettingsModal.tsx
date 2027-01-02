@@ -52,7 +52,7 @@ import { BadgePill } from './ModalsAndPopovers';
 import { DeviceLifecyclePanel } from './DeviceLifecyclePanel';
 import { lifecycleConfigured } from '../services/deviceLifecycleClient';
 import { version } from '../../package.json';
-import {desktopHost} from './DesktopBar';
+import {desktopHost,DesktopShortcut} from './DesktopBar';
 import { hasNewRelease, readRelease, releaseAvailableEvent } from '../utils/appRelease';
 import { requestPlatform } from '../services/platformControlClient';
 import { DeviceSecurityPanel } from './DeviceSecurityPanel';
@@ -1410,6 +1410,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                 </div>
               </div>
             </div>
+            <DesktopShortcut/>
             <div className="covo-settings-about-footer">
               <button type="button" className="covo-secondary" onClick={()=>{
                 const empty=window.dispatchEvent(new Event('covo-show-news',{cancelable:true}));

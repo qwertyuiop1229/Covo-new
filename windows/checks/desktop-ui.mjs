@@ -9,6 +9,7 @@ import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {ChatDraftRooms} from './src/components/ChatDraftRooms';
 import {DiscoverView} from './src/components/DiscoverNitroShop';
+import {DesktopShortcut} from './src/components/DesktopBar';
 import {TitleBar} from './src/components/TitleBar';
 import {ChatTimeline} from './admission/ChatTimeline';
 import {activeTabId} from './src/utils/desktopSession';
@@ -29,7 +30,7 @@ function Conversation(){
 function App(){
   const [room,setRoom]=React.useState('home');
   const state={servers:[{id:'s',name:'放課後',channels:[{id:'c',name:'連絡'},{id:'a',name:'一般',mentionCount:2},{id:'b',name:'部室'}]}],
-    currentUserId:'test',friends:[],dmThreads:[{id:'dm',userId:'peer',unreadCount:0}],users:{peer:{id:'peer',displayName:'yuki'}},
+    currentUserId:'test',messages:{},serverInvites:[{ticket:'invitation',title:'部活',sender:'ユキ'}],friends:[],dmThreads:[{id:'dm',userId:'peer',unreadCount:0}],users:{peer:{id:'peer',displayName:'yuki'}},
     activeNav:room==='home'||room==='dm'?'dm':room==='discover'?'discover':'server',
     activeServerId:'s',activeChannelId:room,dmSubView:room==='dm'?{threadId:'dm'}:'friends',appSettings:{unreadBadge:true}};
   function go(a){
@@ -37,7 +38,7 @@ function App(){
     setRoom(a.type==='OPEN_DM_WITH_USER'?'dm':a.type==='SELECT_DISCOVER'?'discover':
       a.type==='SELECT_SERVER'?'a':a.channelId||'home');
   }
-  return <><ChatDraftRooms.Provider value={new Set()}><TitleBar state={state} dispatch={go}/></ChatDraftRooms.Provider><output>{room}</output>{room==="discover"&&<DiscoverView state={state} dispatch={go}/>}{room==="dm"&&<Conversation/>}</>;
+  return <><ChatDraftRooms.Provider value={new Set()}><TitleBar state={state} dispatch={go}/></ChatDraftRooms.Provider><output>{room}</output><DesktopShortcut/>{room==="discover"&&<DiscoverView state={state} dispatch={go}/>}{room==="dm"&&<Conversation/>}</>;
 }
 createRoot(document.querySelector('main')).render(<App/>);
 `},plugins:[{name:'local-invite',setup(b){
@@ -62,6 +63,7 @@ try{
     const button=name=>page.getByRole('button',{name,exact:true});
     await button('受信ボックス').waitFor();
     assert.equal(await button('最小化').count(),Number(desktop));
+    assert.equal(await button('デスクトップにショートカットを作成').count(),0);
     assert.equal(await button('このタブを再読み込み').count(),Number(desktop));
     if(desktop){
       await page.evaluate(()=>{window.reloads=[];window.addEventListener('covo-tab-refresh',e=>window.reloads.push(e.detail.key))});
@@ -294,7 +296,17 @@ try{
       await page.addStyleTag({content:css});
       await page.evaluate(()=>{
         window.commands=[];
-        window.__COVO_DESKTOP__={version:1,window:async cmd=>window.commands.push(cmd)};
+        window.maximized=true;
+        window.__COVO_DESKTOP__={version:1,captionState:true,desktopShortcut:true,window:async cmd=>{
+          if(cmd==='desktop-shortcut')return ++window.shortcutAttempts===2;
+          if(cmd==='is-maximized')return window.maximized;
+          window.commands.push(cmd);
+          if(cmd==='maximize'){
+            window.maximized=!window.maximized;
+            window.dispatchEvent(new Event('resize'));
+          }
+          return true;
+        }};
       });
       await page.addScriptTag({content:bundle.outputFiles[0].text});
       await page.locator('output').getByText('b',{exact:true}).waitFor();
@@ -357,7 +369,25 @@ try{
       await page.locator('output').getByText('b',{exact:true}).waitFor();
       assert.equal(await tabs.count(),3);
       await page.waitForFunction(()=>window.commands.includes('restore'));
-      for(const name of ['最小化','最大化または元に戻す','ウィンドウを閉じる'])await button(name).click();
+      await button('元に戻す').locator('svg.lucide-copy').waitFor();
+      await page.evaluate(()=>{window.maximized=false;window.dispatchEvent(new Event('resize'))});
+      await button('最大化').locator('svg.lucide-square').waitFor();
+      await page.evaluate(()=>{window.shortcutAttempts=0});
+      const shortcut=button('デスクトップにショートカットを作成');
+      await shortcut.click();
+      await page.getByText(/作成できませんでした。同名/).waitFor();
+      await shortcut.click();
+      await page.getByText(/ショートカットを用意しました/).waitFor();
+      for(const uid of ['other','test']){
+        await page.evaluate(uid=>window.dispatchEvent(new CustomEvent('covo-open-inbox',{detail:{uid}})),uid);
+        await page.locator('[aria-label="受信ボックス"][aria-expanded="'+(uid==='test')+'"]').waitFor();
+      }
+      await page.getByText('ユキさんからのサーバー招待').waitFor();
+      await button('受信ボックス').click();
+      await button('最小化').click();
+      await button('最大化').click();
+      await button('元に戻す').locator('svg.lucide-copy').waitFor();
+      await button('ウィンドウを閉じる').click();
       assert.deepEqual(await page.evaluate(()=>window.commands.filter(x=>x!=='restore')),['custom','minimize','maximize','close']);
     }
     assert.deepEqual(errors,[]);

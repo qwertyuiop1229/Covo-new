@@ -164,9 +164,13 @@ namespace Covo {
                 if(status!=204){RetryApproval(mode,status);return;}
 #endif
                 ui.Progress("準備中",2);
-                await Task.Run(()=>Install(mode,ui.Progress));
+                bool shortcut=ui.DesktopLink;
+                bool linked=await Task.Run(()=>{
+                    Install(mode,ui.Progress);
+                    return !shortcut||DesktopShortcut(false);
+                });
                 await ui.FinishMotion();
-                ui.Page("インストールが完了しました","Covo で会話を始めましょう。","Covo を開く",()=>{
+                ui.Page("インストールが完了しました",linked?"Covo で会話を始めましょう。":"ショートカットを作成できませんでした。\nアプリ情報から再試行できます。","Covo を開く",()=>{
                     try{Start(Launcher,"");ui.Close();}
                     catch(Exception e){ui.Page("起動できませんでした",Reason(e),"閉じる",()=>ui.Close(),-1,null);}
                 },-1,"閉じる");

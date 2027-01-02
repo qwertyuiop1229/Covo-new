@@ -31,7 +31,14 @@ namespace Covo {
             return;
 #else
             var path=Active();
-            Check(Process.GetProcessesByName("CovoDesktop").Length==0&&Process.GetProcessesByName("covo-desktop").Length==0,"Close Covo before testing");
+            Check(Process.GetProcessesByName("covo-desktop").Length==0,"Close development build before testing");
+            // A separately installed channel uses a different single-instance ID.
+            string other=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Programs",Scheme=="covo"?"Covo Stable":"Covo","versions")+Path.DirectorySeparatorChar;
+            foreach(var process in Process.GetProcessesByName("CovoDesktop")){
+                using(process)Check(process.MainModule.FileName.StartsWith(other,StringComparison.OrdinalIgnoreCase),
+                    "Close this channel before testing");
+            }
             var info=new ProcessStartInfo(path,"--verify-resident"){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=Path.GetDirectoryName(path)};
             using(var first=Process.Start(info)){
                 try{
@@ -157,7 +164,9 @@ namespace Covo {
                 try{Arguments(new[]{"--link",bad});throw new Exception("invalid link");}catch(ArgumentException){}
             }
             using(ui=new Window()){
-                Configure();Capture("start");ui.CaptureMenu(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"startup-menu.png"));
+                Configure();Check(!ui.DesktopLink,"shortcut default");Capture("start");
+                ui.ToggleDesktopLink();Check(ui.DesktopLink,"shortcut enabled");Capture("shortcut");
+                ui.ToggleDesktopLink();ui.CaptureMenu(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"startup-menu.png"));
                 ui.Progress("インストール中",1);
                 ui.Sample(45,false);Capture("progress");ui.CheckSwitch();
                 ui.Sample(65,true);Capture("gauge");
@@ -220,6 +229,11 @@ namespace Covo {
                     Check(caught!=null&&caught.Message=="busy","concurrent installer");
                 });
                 Install(0,log);
+                Check(!File.Exists(DesktopFile),"desktop opt-in");
+                File.Copy(Path.Combine(Menu,Shortcuts[1]+".lnk"),DesktopFile);
+                Check(!DesktopShortcut(false)&&!DesktopShortcut(true)&&File.Exists(DesktopFile),"foreign shortcut protected");
+                File.Delete(DesktopFile);
+                Check(DesktopShortcut(false)&&DesktopShortcut(false)&&File.Exists(DesktopFile),"desktop shortcut");
                 string active=Active();
                 Check(Choice()==0&&File.Exists(active),"fresh install");
                 Environment.SetEnvironmentVariable("COVO_SETUP_INTERRUPT","1");

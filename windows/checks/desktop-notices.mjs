@@ -287,3 +287,40 @@ for(const change of ['cancel','withdraw','read','revoke']){
  routing.dispose();
 }
 console.log('Picker survives reconnect and respects dismissal, read, withdrawal and access revocation');
+
+{
+ const tag=await noticeTag(uid,{room:'server',id:'invite-token',epoch:0,seq:1});
+ os.add(tag);
+ const first=boot();
+ await first.rememberInvite(tag,()=>true);
+ assert.doesNotMatch(JSON.stringify(record),/invite-token/);
+ const restored=boot();
+ const inbox=[];
+ const listener=e=>inbox.push(e.detail.uid);
+ window.addEventListener('covo-open-inbox',listener);
+ let waiting=tag;
+ const routing=desktopRouting({uid,ledger:restored,live:()=>true,
+  host:{activation:async()=>{const value=waiting;waiting=null;return value}},
+  call:()=>assert.fail('invite should not request message details')});
+ await routing.reconcile();
+ window.dispatchEvent(new Event('covo-desktop-mounted'));
+ await settle();
+ assert.deepEqual(inbox,[uid]);
+ await restored.pruneInvites(new Set([tag]));
+ assert.ok(os.has(tag));
+ await restored.pruneInvites(new Set());
+ activate(tag);
+ assert.deepEqual(inbox,[uid]);
+ assert.deepEqual([...os],['unrelated']);
+ os.add(tag);
+ await restored.rememberInvite(tag,()=>true);
+ await restored.clear();
+ assert.deepEqual([...os],['unrelated']);
+ os.add(tag);
+ await restored.rememberInvite(tag,()=>true);
+ assert.deepEqual([...os],['unrelated']);
+ assert.deepEqual(record,{routes:[],dismissed:[]});
+ routing.dispose();
+ window.removeEventListener('covo-open-inbox',listener);
+ console.log('Invitation activation after restart, expiry, logout and late submission passed');
+}

@@ -3,8 +3,14 @@ param([switch]$ProtocolOnly)
 $ErrorActionPreference='Stop'
 $exe=(Resolve-Path -LiteralPath "$PSScriptRoot\covo-desktop.exe").Path
 $runner=(Resolve-Path -LiteralPath "$PSScriptRoot\CovoChecks.exe").Path
-if(Get-Process -Name 'covo-desktop','CovoDesktop' -ErrorAction SilentlyContinue){throw 'Another instance is running'}
 $protocol=if((Get-Content -LiteralPath "$PSScriptRoot/0.1.1.release")[1] -eq 'covo.windows.x64.stable.v1'){'covo-stable'}else{'covo'}
+$otherFolder=if($protocol -eq 'covo-stable'){'Covo'}else{'Covo Stable'}
+$otherRoot=Join-Path $env:LOCALAPPDATA "Programs\$otherFolder\versions\"
+foreach($process in Get-Process -Name 'covo-desktop','CovoDesktop' -ErrorAction SilentlyContinue){
+    if(!$process.Path -or !$process.Path.StartsWith($otherRoot,[StringComparison]::OrdinalIgnoreCase)){
+        throw 'Another instance of this channel or an unknown build is running'
+    }
+}
 $scheme="HKCU:\Software\Classes\$protocol"
 $toast='HKCU:\Software\Classes\AppUserModelId\dev.covo.test.banner.'+$PID
 if((Test-Path "Registry::HKEY_CLASSES_ROOT\$protocol") -or (Test-Path $scheme) -or (Test-Path $toast) -or

@@ -39,6 +39,17 @@ export const TitleBar: React.FC<TitleBarProps> = ({ state, dispatch }) => {
     return () => document.removeEventListener('mousedown', onDocClick);
   }, []);
 
+  React.useLayoutEffect(()=>{
+    if(!desktop)return;
+    const open=(event:Event)=>{
+      if((event as CustomEvent).detail?.uid!==state.currentUserId)return;
+      setInboxOpen(true);
+      setHelpOpen(false);
+    };
+    window.addEventListener('covo-open-inbox',open);
+    return ()=>window.removeEventListener('covo-open-inbox',open);
+  },[desktop,state.currentUserId]);
+
   const activeServer = state.servers.find((s) => s.id === state.activeServerId);
   const activeChannel = activeServer?.channels.find((c) => c.id === state.activeChannelId);
 

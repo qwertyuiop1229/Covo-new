@@ -46,13 +46,18 @@ for(const channel of ['chrome','msedge']){
   const prefer=page.getByRole('switch',{name:/この Windows/});
   await prefer.check();
   await page.waitForTimeout(350);
-  for(const theme of ['onyx','light']){
-   assert.deepEqual(await prefer.evaluate((node,theme)=>{
-    document.body.dataset.theme=theme;
-    const thumb=getComputedStyle(node,'::before'),rect=node.getBoundingClientRect();
-    const x=parseFloat(thumb.left)+new DOMMatrix(thumb.transform).m41;
-    return [rect.width-x-parseFloat(thumb.width),rect.height-parseFloat(thumb.top)-parseFloat(thumb.height)];
-   },theme),[4,4]);
+  for(const theme of ['onyx','light','midnight','ash','dark']){
+   await page.evaluate(theme=>document.body.dataset.theme=theme,theme);
+   for(const checked of [false,true]){
+    await prefer.setChecked(checked);
+    const state=await prefer.evaluate(node=>{
+     const style=getComputedStyle(node),rect=node.getBoundingClientRect();
+     return {width:rect.width,height:rect.height,image:style.backgroundImage,thumb:getComputedStyle(node,'::before').content};
+    });
+    assert.deepEqual([state.width,state.height,state.thumb],[40,24,'none']);
+    assert.ok(state.image.includes('circle at '+(checked?28:12)+'px 50%'),state.image);
+    assert.ok(state.image.includes('rgb(255, 255, 255) 7.5px'),state.image);
+   }
   }
   const pauses=page.getByRole('switch',{name:/優先する PC が/});
   assert.equal(await pauses.count(),5);

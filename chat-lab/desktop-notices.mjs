@@ -63,7 +63,13 @@ export function desktopRouting({uid,live,call,ledger,host}){
  let generation=0,opening;
  const activate=async({detail:tag})=>{
   const route=routes.get(tag);
-  if(!live()||!route)return;
+  if(!live())return;
+  if(ledger.invites?.has(tag)){
+   generation++;
+   window.dispatchEvent(new CustomEvent('covo-open-inbox',{detail:{uid}}));
+   return;
+  }
+  if(!route)return;
   const ticket=++generation;
   const attempt={tag,held:false};
   opening=attempt;
@@ -105,7 +111,7 @@ export function desktopRouting({uid,live,call,ledger,host}){
    await ledger.ready;
    if(disposed||!live())return;
    const tag=await host.activation();
-   if(!disposed&&tag&&routes.has(tag)){queued=tag;dispatch()}
+   if(!disposed&&tag&&(routes.has(tag)||ledger.invites?.has(tag))){queued=tag;dispatch()}
    return tag;
   }).catch(()=>{});
   return chain;
@@ -129,17 +135,19 @@ export function desktopRouting({uid,live,call,ledger,host}){
 // identifiers are recorded. A dismissed tag is never posted again on replay.
 export function noticeLedger({local,host,call,live}){
  const key='desktop-notices/v1';
- const routes=new Map(),dismissed=new Set();
+ const routes=new Map(),dismissed=new Set(),invites=new Set();
  let writes=Promise.resolve(),closed=false;
  const ready=(async()=>{
   const record=await local?.get(key);
   if(closed||!record)return;
   for(const [tag,route] of record.routes)routes.set(tag,route);
   for(const tag of record.dismissed)dismissed.add(tag);
+  for(const tag of record.invites??[])invites.add(tag);
  })().catch(()=>{});
  function save(){
   if(!local)return Promise.resolve();
   const snapshot={routes:[...routes],dismissed:[...dismissed]};
+  if(invites.size)snapshot.invites=[...invites];
   writes=writes.then(()=>local.save(key,snapshot)).catch(()=>{});
   return writes;
  }
@@ -213,13 +221,30 @@ export function noticeLedger({local,host,call,live}){
    await remove(page.filter(([tag,r],n)=>!result.keep.includes(n)&&routes.get(tag)===r));
   }
  }
+ async function rememberInvite(tag,stillPending){
+  await ready;
+  if(closed||!live()||!stillPending()){
+   await host?.history?.([tag]).catch(()=>{});
+   return;
+  }
+  invites.add(tag);
+  await save();
+ }
+ async function pruneInvites(valid){
+  await ready;
+  const stale=[...invites].filter(tag=>!valid.has(tag));
+  if(!stale.length)return;
+  for(let i=0;i<stale.length;i+=512)await host?.history?.(stale.slice(i,i+512));
+  for(const tag of stale)invites.delete(tag);
+  await save();
+ }
  async function clear(){
   await ready;
   closed=true;
-  await remove([...routes]);
+  await Promise.all([remove([...routes]),pruneInvites(new Set())]);
   dismissed.clear();
   await save();
  }
- return {ready,routes,remember,reconcile,clear,remove,read,covered,withdraw,
+ return {ready,routes,invites,rememberInvite,pruneInvites,remember,reconcile,clear,remove,read,covered,withdraw,
   known:tag=>dismissed.has(tag)||routes.has(tag)};
 }
