@@ -30,17 +30,17 @@ export async function social(store,notify,s,p){
  if(p.op==='palette'){
   if(!data)return invalid;
   if(data.page!==undefined){
-   if(!Number.isInteger(data.page)||data.page<0||data.page>64950)return invalid;
+   if(!Number.isInteger(data.page)||data.page<0||data.page>4147350)return invalid;
    const rows=await run(`SELECT DISTINCT json_extract(j.value,'$.id') id FROM next_folders f,json_each(f.definition,'$.items') j
     WHERE f.id='@palette' AND f.uid<>? AND json_extract(j.value,'$.share')=1
-    AND json_extract(j.value,'$.id')>=? ORDER BY 1 LIMIT 13`,uid,data.page);
+    AND json_extract(j.value,'$.id')>=? ORDER BY 1 LIMIT 13`,uid,Math.max(150,data.page));
    return {colors:rows.slice(0,12).map(x=>x.id),next:rows[12]?.id??null};
   }
   const {items,revision}=data;
   if(!Number.isSafeInteger(revision)||revision<0||!Array.isArray(items)||items.length>5||
-    items.some(x=>!Number.isInteger(x?.id)||x.id<0||x.id>=64950||typeof x.share!=='boolean')||
+    items.some(x=>!Number.isInteger(x?.id)||x.id<0||x.id>=4147350||typeof x.share!=='boolean')||
     new Set(items.map(x=>x.id)).size!==items.length)return invalid;
-  const book={items:items.map(({id,share})=>({id,share})),revision:revision+1};
+  const book={items:items.map(({id,share})=>({id,share:id>=150&&share})),revision:revision+1};
   const rows=await run(`INSERT INTO next_folders SELECT ?1,'@palette',0,?2 WHERE ?3=0 OR EXISTS(
    SELECT 1 FROM next_folders WHERE uid=?1 AND id='@palette')
    ON CONFLICT(uid,id) DO UPDATE SET definition=excluded.definition

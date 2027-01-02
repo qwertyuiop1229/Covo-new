@@ -793,7 +793,7 @@ dialog.covo-pair-sheet{position:fixed;inset:max(48px,env(safe-area-inset-top)) 0
 .color-scene i+i:after{width:54%;top:13px;opacity:.24}
 .color-scene i:last-of-type:before,.color-scene i:last-of-type:after{height:6px;left:6px;top:6px}
 .color-scene i:last-of-type:after{top:16px}
-.color-scene svg{position:absolute;top:6px;right:6px;padding:3px;color:white;background:var(--dc-brand);border-radius:50%}
+.color-scene svg,.covo-settings-themes .theme-tick{position:absolute;top:2px;right:2px;width:21px;height:21px;padding:3px;box-shadow:0 0 0 1px #fff6;color:white;background:var(--dc-brand);border-radius:50%}
 .color-sample{display:flex;gap:4px}
 .color-sample i{height:18px;flex:1;border-radius:6px;background:var(--dc-bg-frame);border:1px solid var(--dc-border-subtle)}
 .color-sample i:nth-child(2){background:var(--dc-bg-sidebar)}
@@ -803,8 +803,8 @@ dialog.covo-pair-sheet{position:fixed;inset:max(48px,env(safe-area-inset-top)) 0
 .color-gallery::backdrop,.covo-pair-sheet::backdrop{background:rgb(5 7 11/.62)}
 .color-gallery>div{padding:22px}
 .color-gallery p{margin:12px 0 20px;font-size:13px;color:var(--dc-text-secondary)}
-.color-pages{max-height:60dvh;overflow:auto;overscroll-behavior:contain}
-.color-pages .color-cards{direction:rtl;margin-bottom:12px}
+.color-pages{min-height:0;flex:1;overflow:auto;overscroll-behavior:contain}
+.color-pages .color-cards{direction:ltr;grid-template-columns:repeat(auto-fill,minmax(min(138px,100%),1fr));margin-bottom:12px}
 .color-pages button{direction:ltr}
 .color-studio{position:fixed;z-index:9999;bottom:max(14px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:min(540px,96vw);max-height:86dvh;overflow:auto;box-shadow:0 14px 60px #0006}
 .color-studio.minimized{transform:none;width:48px;height:48px;padding:0;border:none;border-radius:50%;box-shadow:0 4px 20px #0004,0 0 0 1px #10172733;overflow:hidden}
@@ -830,13 +830,26 @@ dialog.covo-pair-sheet{position:fixed;inset:max(48px,env(safe-area-inset-top)) 0
 .color-picker label{display:flex;align-items:center;gap:12px;color:var(--dc-text-secondary);font-size:12px}
 .color-picker input{flex:1;min-width:0;accent-color:var(--dc-text-link)}
 .color-hues svg{filter:drop-shadow(0 1px 1px #0004)}
-.color-studio .color-delete{justify-self:start;font-size:12px;color:var(--dc-text-secondary);border:0;background:transparent}
 .color-gallery header{display:flex;align-items:center;gap:10px;font-size:17px;font-weight:700}
 .color-gallery header button{margin-left:auto;border:1px solid var(--dc-border-strong);border-radius:10px;width:36px;height:36px}
 .gallery-empty{display:grid;justify-items:center;gap:8px;text-align:center;margin-top:18px;padding:32px 16px;border:1px solid var(--dc-border-subtle);border-radius:16px;background:var(--dc-bg-canvas)}
 .gallery-empty svg{margin-bottom:6px;color:var(--dc-text-link)}
 .gallery-empty span{font-size:13px;color:var(--dc-text-secondary)}
-.color-gallery:has(.gallery-empty){width:min(480px,94vw)}
+.color-gallery{width:min(1220px,94vw);height:min(90dvh,1050px);max-width:94vw;overflow:hidden}
+.color-gallery>div{height:100%;box-sizing:border-box;display:flex;flex-direction:column;min-height:0}
+.color-gallery header button+button{margin-left:0}
+.color-gallery header h3{flex:1}
+.color-pages .gallery-empty{min-height:75%;justify-content:center}
+.color-cards>button{touch-action:manipulation;user-select:none;-webkit-touch-callout:none}
+.color-picker label span{min-width:4ch;text-align:right;font-variant-numeric:tabular-nums}
+.color-menu{position:fixed;inset:auto;margin:0;width:168px;padding:5px;background:var(--dc-bg-floating);border:1px solid var(--dc-border-strong);color:var(--dc-text-primary);border-radius:14px;box-shadow:0 8px 26px #0003}
+.color-menu::backdrop{background:transparent}
+.color-menu button{display:flex;align-items:center;gap:10px;width:100%;min-height:42px;padding:8px 12px;border-radius:9px;font-size:14px;cursor:pointer}
+.color-menu button:is(:hover,:focus-visible){background:var(--dc-bg-modifier-hover)}
+.color-menu button:last-child{color:#ff8989}
+[data-theme=light] .color-menu button:last-child{color:#ae2233}
+@media(max-width:480px){.color-pages .color-cards{grid-template-columns:repeat(2,minmax(0,1fr))}.color-gallery header{font-size:15px}}
+
 .studio-range{display:grid;grid-template-columns:1fr auto;gap:6px;font-weight:600}
 .studio-range input{grid-column:1/-1;width:100%;accent-color:var(--dc-brand);cursor:pointer}
 .studio-range input[aria-label=色相]{appearance:none;height:15px;border-radius:12px;background:linear-gradient(90deg,#c45555,#bbbb54,#54b754,#54b7b7,#5454b7,#b754b7,#c45555)}

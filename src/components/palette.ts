@@ -73,16 +73,26 @@ if(typeof window!=='undefined')window.addEventListener('covo-palettes',e=>{
  const {uid,book:b}=(e as CustomEvent).detail;receive(uid,b);
 });
 // IDs 0..149 retain their original colors. Custom hues have bounded saturation and lightness.
-export const limit=64950;
-export const base=(id:number)=>id<150?Math.floor(id/30):Math.floor((id-150)/12960);
+// Keep all original IDs, packing the 252 intermediate steps after them.
+const legacy=64950;
+export const limit=150+5*360*256*9;
+const position=(id:number)=>Math.floor((id-legacy)/9);
+export const base=(id:number)=>id<150?Math.floor(id/30):id<legacy?Math.floor((id-150)/12960):Math.floor(position(id)/(360*252));
 export const tone=(id:number)=>id<150?Math.floor(id/3)%10:-1;
-export const hue=(id:number)=>id<150?200:Math.floor((id-150)/36)%360;
-export const saturation=(id:number)=>id<150?2:Math.floor((id-150)/9)%4;
+export const hue=(id:number)=>id<150?200:id<legacy?Math.floor((id-150)/36)%360:Math.floor(position(id)/252)%360;
+export const saturation=(id:number)=>{
+ if(id<150)return 170;
+ if(id<legacy)return Math.floor((id-150)/9)%4*85;
+ const n=position(id)%252;
+ return n+1+Math.floor(n/84);
+};
 export const accent=(id:number)=>id<150?0:Math.floor((id-150)/3)%3;
-export const custom=(b:number,h:number,s:number,a:number,d:number)=>150+((((b*360+h)*4+s)*3+a)*3+d);
+export const custom=(b:number,h:number,s:number,a:number,d:number)=>s%85===0
+ ?150+((b*360+h)*4+s/85)*9+a*3+d
+ :legacy+((b*360+h)*252+s-1-Math.floor(s/85))*9+a*3+d;
 export function tint(h:number,s:number){
  const k=(n:number)=>(n+h/30)%12;
- return '#'+[0,8,4].map(n=>Math.round(255*(.52-(.16+.05*s)*Math.max(-1,Math.min(k(n)-3,9-k(n),1)))).toString(16).padStart(2,'0')).join('');
+ return '#'+[0,8,4].map(n=>Math.round(255*(.52-(.16+.05*(s/85))*Math.max(-1,Math.min(k(n)-3,9-k(n),1)))).toString(16).padStart(2,'0')).join('');
 }
 export function paint(id?:number){
  const style:Record<string,string>={};

@@ -1,7 +1,7 @@
 {
   "name": "react-example",
   "private": true,
-  "version": "1.0.103",
+  "version": "1.0.104",
   "type": "module",
   "scripts": {
     "dev": "npm run build && npm run preview",

@@ -17,7 +17,7 @@ const app=await build({stdin:{resolveDir:import.meta.dirname,loader:'tsx',conten
  }
  createRoot(document.querySelector('main')).render(<><Chat/><div className="settings-shade">
  <ThemeStudio uid="uid0" theme="light"/></div><AccountSwitcher dock/></>);
- `},plugins:[{name:'fake-gallery',setup(b){b.onLoad({filter:/actions\.ts$/},()=>({contents:'export async function nextAction(){return {colors:[64949,64949,1],next:null}}'}))}}],
+ `},plugins:[{name:'fake-gallery',setup(b){b.onLoad({filter:/actions\.ts$/},()=>({contents:'export async function nextAction(op,data){if(data.items){window.writes=(window.writes||0)+1;window.shared=data.items[0]?.share;return {book:{revision:data.revision+1,items:data.items}}}window.loads=(window.loads||0)+1;if(window.loads>1)return {colors:Array.from({length:12},(_,i)=>64949+i+data.page),next:data.page<72?data.page+12:null};return {colors:[64949,64949,65000],next:null}}'}))}}],
  jsx:'automatic',bundle:true,write:false});
 for(const engine of [chromium,webkit]){
  const browser=await engine.launch();
@@ -63,6 +63,12 @@ for(const engine of [chromium,webkit]){
   }
   await p.waitForTimeout(80);
   assert(Math.abs(Number(await field.getAttribute('aria-valuenow'))-233)<10);
+  const values=new Set();
+  for(let y=10;y<50;y+=4){
+   await field.click({position:{x:80,y}});
+   values.add(await studio.locator('.color-picker input').inputValue());
+  }
+  assert.equal(values.size,10);
   await field.press('Home');
   assert.equal(await field.getAttribute('aria-valuenow'),'0');
   await studio.getByRole('button',{name:'隠す'}).click();
@@ -90,6 +96,61 @@ for(const engine of [chromium,webkit]){
   assert.equal(await gallery.locator('.color-cards button').count(),2);
   await gallery.getByRole('button',{name:'閉じる'}).click();
   await gallery.waitFor({state:'hidden'});
+  await p.getByText('ほかのユーザーが作ったテーマを見る').click();
+  await gallery.waitFor();
+  assert.equal(await p.evaluate(()=>window.loads),1);
+  await p.waitForTimeout(240);
+  const rect=await gallery.boundingBox();
+  assert(rect.width<=1221&&rect.width<=width&&rect.height>=640&&rect.height<=720);
+  const tile=await gallery.locator('.color-cards button').first().boundingBox();
+  assert(tile.x-rect.x<40);
+  await gallery.getByRole('button',{name:'一覧を更新'}).click();
+  await p.waitForFunction(()=>window.loads===2);
+  if(width===320){
+   const pane=gallery.locator('.color-pages');
+   for(let j=0;j<6;j++){
+    await gallery.getByText('続きを表示').click();
+    await p.waitForTimeout(80);
+    if(await pane.locator('.color-cards button').count()===84)break;
+   }
+   assert.equal(await pane.locator('.color-cards button').count(),84);
+   await pane.evaluate(el=>el.scrollTop=150);
+   await p.waitForTimeout(100);
+   await gallery.getByRole('button',{name:'閉じる'}).click();
+   await gallery.waitFor({state:'hidden'});
+   await p.getByText('ほかのユーザーが作ったテーマを見る').click();
+   await p.waitForTimeout(240);
+   assert.equal(await p.evaluate(()=>window.loads),8);
+   assert.equal(await pane.evaluate(el=>el.scrollTop),150);
+  }
+  await gallery.getByRole('button',{name:'閉じる'}).click();
+  await gallery.waitFor({state:'hidden'});
+  await p.getByText('テーマを作る').click();
+  await studio.getByText('保存して閉じる').click();
+  const mine=p.getByRole('button',{name:'マイテーマ 1'});
+  await mine.waitFor();
+  assert.equal(await p.evaluate(()=>window.shared),false);
+  await mine.click();
+  assert.equal(await studio.count(),0);
+  assert.equal(await p.evaluate(()=>window.writes),1);
+  if(engine===chromium){
+   const cdp=await p.context().newCDPSession(p);
+   const box=await mine.boundingBox();
+   await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:box.x+36,y:box.y+44}]});
+   await p.waitForTimeout(590);
+   await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+   await cdp.detach();
+  }else await mine.click({button:'right'});
+  const menu=p.locator('.color-menu');
+  await menu.waitFor();
+  await menu.getByText('編集').click();
+  await studio.waitFor();
+  assert.equal(await studio.getByText('削除').count(),0);
+  await studio.getByText('キャンセル').click();
+  await mine.click({button:'right'});
+  await menu.getByText('削除').click();
+  await mine.waitFor({state:'hidden'});
+  assert.equal(await p.evaluate(()=>window.writes),2);
   await p.locator('.covo-dock-switch-trigger').evaluate(el=>el.click());
   assert.equal(await p.locator('.covo-dock-switch-panel img').count(),1);
   await p.locator('.covo-dock-switch-manage').evaluate(el=>el.click());

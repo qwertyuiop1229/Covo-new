@@ -214,8 +214,8 @@ export function DisplaySettings({uid,me,tab}:{uid:string,me:User,tab:string}){
                             <div className="h-1.5 w-1/2 rounded opacity-25" style={{ backgroundColor: t.textBg }} />
                           </div>
                           {active && (
-                            <span className="absolute top-1.5 right-1.5 w-4 h-4 rounded-full bg-[var(--dc-brand)] text-white flex items-center justify-center">
-                              <Check className="w-2.5 h-2.5" />
+                            <span className="theme-tick rounded-full bg-[var(--dc-brand)] text-white flex items-center justify-center">
+                              <Check size={15} />
                             </span>
                           )}
                         </div>

@@ -385,8 +385,16 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
  await studio.getByRole('slider',{name:'チャット幅の上限',exact:true}).fill('960');
  await studio.getByText('デフォルトに戻す').click();
  await click(mail,'保存して閉じる');
- await dialog.locator('.color-cards button').first().click();
- await studio.getByText('削除',{exact:true}).click();
+ const mine=dialog.locator('.color-cards button').first();
+ await mine.click();
+ assert.equal(await studio.count(),0);
+ await mine.click({button:'right'});
+ await mail.locator('.color-menu').getByText('編集',{exact:true}).click();
+ await studio.waitFor();
+ assert.equal(await studio.getByText('削除',{exact:true}).count(),0);
+ await studio.getByText('キャンセル',{exact:true}).click();
+ await mine.click({button:'right'});
+ await mail.locator('.color-menu').getByText('削除',{exact:true}).click();
  await dialog.getByText(/マイテーマ.*0 \/ 5/).waitFor();
  console.log('palette saved, reopened and removed');
  if(process.env.COVO_STORAGE_QUOTA==='1'){
