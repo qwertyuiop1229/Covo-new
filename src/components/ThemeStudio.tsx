@@ -29,18 +29,49 @@ export function HistorySync({uid}:{uid:string}){
 const clamp=(x:number,max:number)=>Math.max(0,Math.min(max,x));
 const spectrum=Array.from({length:13},(_,i)=>tint(i*30,3)).join(',');
 function ColorField({h,s,update}:{h:number;s:number;update:(h:number,s:number)=>void}){
- function point(e:React.PointerEvent<HTMLDivElement>){
-  const el=e.currentTarget;
-  if(!el.hasPointerCapture(e.pointerId))return;
+ const frame=useRef(0);
+ const active=useRef<number|undefined>(undefined);
+ const latest=useRef([0,0]);
+ function stop(){
+  cancelAnimationFrame(frame.current);
+  frame.current=0;
+  active.current=undefined;
+ }
+ useLayoutEffect(()=>stop,[]);
+ function point(el:HTMLDivElement,clientX:number,clientY:number){
   const rect=el.getBoundingClientRect();
-  const x=clamp(Math.round((e.clientX-rect.left)*359/rect.width),359);
-  const y=3-clamp(Math.round((e.clientY-rect.top)*3/rect.height),3);
+  const x=clamp(Math.round((clientX-rect.left)*359/rect.width),359);
+  const y=3-clamp(Math.round((clientY-rect.top)*3/rect.height),3);
   if(x!==h||y!==s)update(x,y);
  }
  return <div className="color-picker">
   <div className="color-field" role="slider" aria-label="色相" tabIndex={0} aria-valuemin={0} aria-valuemax={359} aria-valuenow={h}
    aria-valuetext={h+'度、鮮やかさ '+(s+1)+'/4'} style={{background:'linear-gradient(transparent,#8585857b),linear-gradient(to right,'+spectrum+')'}}
-   onPointerDown={e=>{if(e.button===0){e.currentTarget.setPointerCapture(e.pointerId);point(e)}}} onPointerMove={point}
+   onPointerDown={e=>{
+    if(!e.isPrimary||e.button!==0||active.current!==undefined)return;
+    const el=e.currentTarget;
+    el.setPointerCapture(e.pointerId);
+    active.current=e.pointerId;
+    el.dataset.picking='';
+    point(el,e.clientX,e.clientY);
+   }}
+   onPointerMove={e=>{
+    if(active.current!==e.pointerId)return;
+    const el=e.currentTarget;
+    latest.current=[e.clientX,e.clientY];
+    if(!frame.current)frame.current=requestAnimationFrame(()=>{
+     frame.current=0;
+     point(el,latest.current[0],latest.current[1]);
+    });
+   }}
+   onPointerUp={e=>{
+    if(active.current!==e.pointerId)return;
+    stop();delete e.currentTarget.dataset.picking;
+    point(e.currentTarget,e.clientX,e.clientY);
+   }}
+   onLostPointerCapture={e=>{
+    if(active.current===e.pointerId){stop();delete e.currentTarget.dataset.picking}
+   }}
    onKeyDown={e=>{
     const step=e.shiftKey?10:1;
     if(e.key==='ArrowRight'||e.key==='ArrowLeft')update((h+(e.key==='ArrowRight'?step:-step)+360)%360,s);
@@ -48,7 +79,9 @@ function ColorField({h,s,update}:{h:number;s:number;update:(h:number,s:number)=>
     else if(e.key==='Home'||e.key==='End')update(e.key==='Home'?0:359,s);
     else return;
     e.preventDefault();
-   }}><i style={{left:h/359*100+'%',top:(3-s)/3*100+'%',background:tint(h,s)}}/></div>
+   }}><i style={{left:h/359*100+'%',top:(3-s)/3*100+'%',background:tint(h,s)}}/>
+   <span aria-hidden="true" className="color-loupe" style={{left:'clamp(20px, '+h/359*100+'%, 100% - 20px)',top:(3-s)/3*100+'%',background:tint(h,s)}}/>
+  </div>
   <label>鮮やかさ<input type="range" min={0} max={3} value={s} onChange={e=>update(h,+e.target.value)}/><span>{s+1}/4</span></label>
  </div>
 }

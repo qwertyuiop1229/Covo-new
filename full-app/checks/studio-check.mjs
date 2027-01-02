@@ -5,6 +5,8 @@ import {styles} from '../build.mjs';
 const css=await styles();
 const app=await build({stdin:{resolveDir:import.meta.dirname,loader:'tsx',contents:`
  import {createRoot} from 'react-dom/client';
+ import {useDisplay,attributes} from '../../admission/display';
+ function Chat(){return <article {...attributes(useDisplay('uid0'))}/> }
  import {ThemeStudio} from '../../src/components/ThemeStudio';
  import {AccountSwitcher} from '../../admission/AccountSwitcher';
  import {rememberProfile,rememberAccount} from '../../admission/account-slots';
@@ -13,7 +15,7 @@ const app=await build({stdin:{resolveDir:import.meta.dirname,loader:'tsx',conten
   rememberAccount(i,{uid:'uid'+i,email:'mail'+i+'@example.com'});
   rememberProfile('uid'+i,'handle'+i,{displayName:'Name '+i,avatarUrl:i?undefined:avatar});
  }
- createRoot(document.querySelector('main')).render(<><div className="settings-shade">
+ createRoot(document.querySelector('main')).render(<><Chat/><div className="settings-shade">
  <ThemeStudio uid="uid0" theme="light"/></div><AccountSwitcher dock/></>);
  `},plugins:[{name:'fake-gallery',setup(b){b.onLoad({filter:/actions\.ts$/},()=>({contents:'export async function nextAction(){return {colors:[64949,64949,1],next:null}}'}))}}],
  jsx:'automatic',bundle:true,write:false});
@@ -38,8 +40,26 @@ for(const engine of [chromium,webkit]){
   await p.waitForTimeout(250);
   const area=await field.boundingBox();
   {
-   await p.mouse.move(area.x+10,area.y+14);
-   await p.mouse.down();await p.mouse.move(area.x+area.width*.65,area.y+area.height*.65,{steps:5});await p.mouse.up();
+   const cdp=engine===chromium?await p.context().newCDPSession(p):null;
+   const drag=(type,x,y)=>cdp?cdp.send('Input.dispatchTouchEvent',{type,touchPoints:x==null?[]:[{x,y}]}):
+    type==='touchStart'?p.mouse.move(x,y).then(()=>p.mouse.down()):type==='touchEnd'?p.mouse.up():p.mouse.move(x,y);
+   await drag('touchStart',area.x+10,area.y+14);
+   const read=()=>p.evaluate(()=>{
+    const css=selector=>getComputedStyle(document.querySelector(selector));
+    return [css('.color-loupe').backgroundColor,css('article').getPropertyValue('--dc-bg-canvas')];
+   });
+   let previous=await read();
+   for(const fraction of [.25,.45,.65]){
+    await drag('touchMove',area.x+area.width*fraction,area.y+area.height*fraction);
+    await p.waitForFunction(x=>Math.abs(+document.querySelector('.color-field').ariaValueNow-x)<5,fraction*359);
+    const now=await read();
+    assert(now.every((value,i)=>value&&value!==previous[i]));
+    assert.equal(await field.locator('.color-loupe').evaluate(el=>getComputedStyle(el).backgroundColor===getComputedStyle(el.previousElementSibling).backgroundColor&&el.parentElement.hasAttribute('data-picking')),true);
+    previous=now;
+   }
+   await drag('touchEnd');
+   await cdp?.detach();
+   assert.equal(await field.getAttribute('data-picking'),null);
   }
   await p.waitForTimeout(80);
   assert(Math.abs(Number(await field.getAttribute('aria-valuenow'))-233)<10);

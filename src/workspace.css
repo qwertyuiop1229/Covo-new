@@ -824,6 +824,9 @@ dialog.covo-pair-sheet{position:fixed;inset:max(48px,env(safe-area-inset-top)) 0
 .color-picker{display:grid;gap:14px;padding:10px 8px 0}
 .color-field{position:relative;height:clamp(88px,16dvh,152px);border-radius:10px;touch-action:none;cursor:crosshair;user-select:none}
 .color-field i{position:absolute;translate:-50% -50%;width:18px;height:18px;border:3px solid white;box-shadow:0 0 0 1px #0005,0 2px 6px #0004;border-radius:50%;pointer-events:none}
+.color-field .color-loupe{position:absolute;pointer-events:none;z-index:2;width:40px;height:40px;border-radius:50%;border:3px solid white;box-shadow:0 0 0 1px #0003,0 4px 12px #0004;translate:-50% -80px;opacity:0;scale:.8}
+.color-field[data-picking] .color-loupe{opacity:1;scale:1}
+@media(prefers-reduced-motion:no-preference){[data-reduce-motion=false] .color-loupe{transition:opacity .1s,scale .1s}}
 .color-picker label{display:flex;align-items:center;gap:12px;color:var(--dc-text-secondary);font-size:12px}
 .color-picker input{flex:1;min-width:0;accent-color:var(--dc-text-link)}
 .color-hues svg{filter:drop-shadow(0 1px 1px #0004)}
