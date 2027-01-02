@@ -1,4 +1,5 @@
 import {noticeContent} from './noticeContent';
+import {setGoogleUnlock} from './auth-bridge';
 import {advanceSplash} from './splash';
 import {accountSlots,savedAccount,notificationAccount,selectedAccount,switchAccount} from './account-slots';
 import {openDeviceDialog,showDeviceActionNotice} from './device-dialog';
@@ -598,6 +599,24 @@ async function link(u:User,parent:Entry,provider:string,initial:Awaited<ReturnTy
     screen('この端末の登録を確認できません','登録済みの端末で設定を確認してください。手元にない場合は、Covo運営にお問い合わせください。');
     button('もう一度確認',refresh,true);leave();return;
    }
+   // Match the self-approved secondary device rule in gate.ts before requesting the app.
+   if(auth.currentUser!==u)return;
+   if(request.method==='admin'&&request.reviewer===u.uid){
+    setGoogleUnlock(u,true);
+    if(provider!=='google.com'){
+     screen('Googleでチャットを再開','この端末は運営権限で承認したため、ログイン中のアカウントで Google の本人確認が必要です。端末を登録し直す必要はありません。','choose');
+     button('Googleで本人確認して開く',async()=>{
+      if(auth.currentUser!==u)return;
+      await reauthenticateWithPopup(u,google);
+      if(auth.currentUser!==u)return;
+      const verified=await u.getIdTokenResult(true);
+      if(auth.currentUser!==u)return;
+      if(verified.signInProvider!=='google.com'){alert.textContent='Google の本人確認を完了できませんでした。';return}
+      await refresh();
+     },true);
+     leave();return;
+    }
+   }else setGoogleUnlock(u,false);
    advanceSplash(44);
    const unlocked=await unlockDeviceVault(local,await openGeneratedDeviceSecret(namespace,local));
    if(auth.currentUser!==u)return;
@@ -1067,6 +1086,7 @@ async function refresh(){
  if(!vault || !deviceKeysEqual(vault.publicKeys,entry.keys)){
   return link(u,entry,token.signInProvider!,vault);
  }
+ setGoogleUnlock(u,false);
  const release=beginApprovedChat();
  try{
   const unlocked=await unlockDeviceVault(vault,await openGeneratedDeviceSecret(namespace,vault));

@@ -772,6 +772,18 @@ walkthrough: try{
    await click(mine,'今すぐロック');
    const unlock=mine.getByRole('button',{name:'Googleで本人確認して開く',exact:true});
    await unlock.waitFor();
+   const lockCard=mine.locator('.covo-lock-card');
+   const viewport=mine.viewportSize();
+   for(const [width,height] of [[2560,1392],[320,568],[568,320]]){
+    await mine.setViewportSize({width,height});
+    await lockCard.evaluate(el=>Promise.all(el.getAnimations().map(animation=>animation.finished)));
+    const rect=await lockCard.boundingBox();
+    assert.ok(Math.abs(rect.x+rect.width/2-width/2)<2);
+    if(rect.height+32<=height)assert.ok(Math.abs(rect.y+rect.height/2-height/2)<2);
+    assert.ok(await lockCard.evaluate(el=>el.scrollWidth<=el.clientWidth&&el.parentElement.clientHeight===innerHeight));
+    assert.ok((await unlock.boundingBox()).width>=240);
+   }
+   await mine.setViewportSize(viewport);
    await mine.evaluate(()=>{
     window.__COVO_DESKTOP__.google=async cancel=>{
      if(cancel){window.cancelGoogle('late');return ''}
@@ -1015,7 +1027,38 @@ walkthrough: try{
    console.log('Newly approved device opened previous posts, no repeated transfer after reload');
    break walkthrough;
   }
-  const oldPhone=await adminPhone(false),replacement=await adminPhone(true);
+  const oldPhone=await adminPhone(false);
+  if(process.env.COVO_REVIEWER_UNLOCK==='1'){
+   await api(admin+'update',{localId,password:'Only-for-local-test-352'});
+   await oldPhone.evaluate(()=>window.mockPassword('reviewer@example.com','Only-for-local-test-352'));
+   const responses=[];
+   oldPhone.on('response',res=>{
+    const req=res.request();
+    if(req.method()==='POST'&&req.url().endsWith('/direct')&&req.postDataJSON()?.op==='app')responses.push(res.status());
+   });
+   await oldPhone.reload();
+   await see(oldPhone,'Googleでチャットを再開');
+   assert.deepEqual(responses,[]);
+   await oldPhone.reload();
+   await see(oldPhone,'Googleでチャットを再開');
+   assert.deepEqual(responses,[]);
+   await selectGoogle(oldPhone,'Googleで本人確認して開く','reviewer@example.com');
+   await oldPhone.locator('.covo-app-shell').first().waitFor();
+   assert.deepEqual(responses,[200]);
+   await oldPhone.setViewportSize({width:1280,height:800});
+   await oldPhone.locator('.covo-app-shell').getByLabel('ユーザー設定',{exact:true}).click();
+   await click(oldPhone,'セキュリティセンター');
+   await oldPhone.getByText('チャットのロックと暗証番号',{exact:true}).click();
+   await click(oldPhone,'今すぐロック');
+   await oldPhone.getByRole('button',{name:'Googleで本人確認して開く'}).waitFor();
+   assert.equal(await oldPhone.getByRole('button',{name:'パスワードで本人確認する'}).count(),0);
+   await oldPhone.reload();
+   await oldPhone.getByRole('button',{name:'Googleで本人確認して開く'}).waitFor();
+   assert.equal(await oldPhone.getByRole('button',{name:'パスワードで本人確認する'}).count(),0);
+   console.log('self-approved secondary recovered without logout, startup responses',responses);
+   break walkthrough;
+  }
+  const replacement=await adminPhone(true);
   await reviewer.setViewportSize({width:1280,height:800});
   await oldPhone.locator('.covo-app-shell').first().waitFor({state:'detached'});
   await mine.reload();await mine.locator('.covo-app-shell').first().waitFor();

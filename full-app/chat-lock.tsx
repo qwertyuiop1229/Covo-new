@@ -2,7 +2,7 @@ import {releaseAsset} from '../src/utils/appRelease';
 import {useLayoutEffect} from 'react';
 import {createRoot,type Root} from 'react-dom/client';
 import type {User} from 'firebase/auth';
-import {auth,registerLockGate} from '../admission/auth-bridge';
+import {auth,needsGoogleUnlock,registerLockGate} from '../admission/auth-bridge';
 import {ChatLockPanel} from '../src/components/ChatLockPanel';
 import {useChatLock,readChatLock} from '../src/security/chatLock';
 import {useChatAutoLock} from '../src/security/chatAutoLock';
@@ -27,11 +27,11 @@ function Gate({user,stop,resume}:{user:User;stop:()=>void;resume:()=>void}){
   }
  },[marker,failed,user,stop,resume]);
  if(!marker&&!failed)return null;
- return <div {...attributes(prefs)} className="dc-theme-surface h-full overflow-auto">
- <main className="covo-surface min-w-0 max-w-md mx-auto p-4">
+ return <div {...attributes(prefs)} className="dc-theme-surface covo-surface covo-lock-screen">
+ <main className="covo-lock-card">
  {failed?<p>ロックを確認できません。ブラウザーの保存設定を確認してください。</p>:
- <ChatLockPanel key={marker!} user={user} marker={marker}/>}
- <button className="covo-secondary mt-3" onClick={()=>void auth.signOut()}>ログアウト</button>
+ <ChatLockPanel key={marker!} user={user} marker={marker} googleOnly={needsGoogleUnlock(user)}/>}
+ <button className="covo-lock-signout" onClick={()=>void auth.signOut()}>ログアウト</button>
  </main></div>;
 }
 registerLockGate((user,stop,resume)=>{

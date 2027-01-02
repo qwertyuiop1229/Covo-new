@@ -7,7 +7,7 @@ import { finishChatUnlock, lockChat } from '../security/chatLock';
 import { autoLockMinutes, setAutoLockMinutes, useAutoLockMinutes } from '../security/chatAutoLock';
 import { chatPinStore, isChatPin } from '../security/chatPin';
 
-export function ChatLockPanel({ user, marker }: { user: User; marker: string | null }) {
+export function ChatLockPanel({ user, marker, googleOnly = false }: { user: User; marker: string | null; googleOnly?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [pinStatus, setPinStatus] = useState<'unset' | 'ready' | 'blocked'>();
@@ -17,7 +17,7 @@ export function ChatLockPanel({ user, marker }: { user: User; marker: string | n
   const running = useRef(false);
   const [usePassword,setUsePassword]=useState(()=>prefersPassword(user));
   const hasGoogle = user.providerData.some(({ providerId }) => providerId === 'google.com');
-  const password = Boolean(user.email && user.providerData.some(({ providerId }) => providerId === 'password'));
+  const password = !googleOnly && Boolean(user.email && user.providerData.some(({ providerId }) => providerId === 'password'));
   const google=hasGoogle && !(password && usePassword);
   useEffect(() => {
     if (!google && !password) return;
@@ -86,11 +86,11 @@ export function ChatLockPanel({ user, marker }: { user: User; marker: string | n
 
   return <section className="covo-section w-full max-w-md space-y-3" aria-label="暗号化チャットのロック">
     <h2 className="flex items-center gap-2 font-bold"><LockKeyhole size={18} aria-hidden="true" />
-      {marker ? '暗号化チャットをロック中' : '暗号化チャットのロック'}
+      {marker ? 'チャットをロック中' : '暗号化チャットのロック'}
     </h2>
     <p className="text-sm text-[var(--dc-text-secondary)]">
-      {marker ? 'このブラウザーでチャットを開くには、PINまたはログインの本人確認を使います。'
-        : 'このブラウザーのすべてのタブで暗号化DMとサーバーチャットを閉じます。'}
+      {marker ? (pinStatus === 'ready' ? 'PIN またはログイン時のアカウントで解除できます。' : 'ログイン中のアカウントで本人確認すると、チャットに戻れます。')
+        : '席を離れるときに、ログインしたままこの端末の Covo で会話を隠せます。再開には本人確認が必要です。'}
     </p>
     {password && hasGoogle && (marker || editingPin) && <button type="button" className="covo-secondary min-h-11" disabled={busy}
       onClick={()=>{setUsePassword(google);setError('');}}>{google?'パスワードで本人確認する':'Googleで本人確認する'}</button>}
@@ -105,7 +105,7 @@ export function ChatLockPanel({ user, marker }: { user: User; marker: string | n
       {marker && !google && <label className="grid gap-1 text-sm">ログインパスワード
         <input name="password" className="covo-field" type="password" autoComplete="current-password" required disabled={busy} />
       </label>}
-      <button value={marker ? 'account' : 'lock'} className="covo-secondary min-h-11 justify-self-start" disabled={busy}>
+      <button value={marker ? 'account' : 'lock'} className={marker && pinStatus !== 'ready' ? 'covo-primary min-h-11' : 'covo-secondary min-h-11 justify-self-start'} disabled={busy}>
         {busy ? '確認中…' : marker ? (google ? 'Googleで本人確認して開く' : '本人確認して開く') : '今すぐロック'}
       </button>
     </form>
