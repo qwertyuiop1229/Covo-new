@@ -5,6 +5,7 @@ mod notification;
 mod pairing;
 mod resident;
 mod update;
+mod view_recovery;
 use tauri::{
     webview::NewWindowResponse, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
@@ -348,6 +349,9 @@ fn main() {
                 let _ = taskbar_launch(windows::Win32::Foundation::HWND(hwnd.0), false);
             }
             install_tab_edge(&main);
+            if !check && !verify_tray && !removing() {
+                view_recovery::watch(&main);
+            }
             // Offline bootstrap cannot invoke commands reserved for the hosted application.
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_secs(9));
@@ -367,7 +371,7 @@ fn main() {
                 update::signal_ready();
             }
             if !check && !verify_tray && !removing() && matches!(event, tauri::RunEvent::Exit) {
-                update::finish();
+                if !view_recovery::is_restarting() { update::finish(); }
             }
         });
 }

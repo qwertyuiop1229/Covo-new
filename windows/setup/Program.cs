@@ -236,7 +236,13 @@ namespace Covo {
                         Exclusive(ApplyPending);
                         return 0;
                     }catch{return 2;}
-                    finally{if(args[0]=="--idle")Start(Launcher,"--tray");}
+                    finally{
+                        if(args[0]=="--idle"){
+                            bool show=Environment.GetEnvironmentVariable("COVO_RESTORE_VIEW")=="1";
+                            Environment.SetEnvironmentVariable("COVO_RESTORE_VIEW",null);
+                            Start(Launcher,show?"":"--tray");
+                        }
+                    }
                 }else{
                     var command=Arguments(args);
                     Launch(command);
