@@ -79,6 +79,14 @@ try{
       const homeTab=page.getByRole('tab').first();
       const firstBox=await homeTab.boundingBox(),opBox=await consoleTab.boundingBox();
       assert.ok(Math.abs(firstBox.width-opBox.width)<2);
+      // Exercise the exact top pixel, including the area above the tab close button.
+      await page.mouse.move(firstBox.x+firstBox.width/2,0);
+      assert.equal(await homeTab.evaluate(el=>el.matches(':hover')),true);
+      await page.mouse.down();await page.mouse.up();
+      await page.getByText('console fixture').waitFor({state:'hidden'});
+      await page.mouse.click(opBox.x+20,0);
+      await page.getByText('console fixture').waitFor();
+      console.log('top edge click passed',width,scale);
       await page.mouse.move(opBox.x+20,opBox.y+10);
       await page.mouse.down();
       await page.mouse.move(firstBox.x+20,firstBox.y+10,{steps:10});

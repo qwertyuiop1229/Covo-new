@@ -258,7 +258,7 @@ export async function channel(store,notify,s,p){
  const bound=seek?"min(?,(SELECT seq+16 FROM channel_posts WHERE room=? AND id=? AND body<>'' AND epoch>=? AND json_extract(boxes,?1) IS NOT NULL))":"?";
  const historySql=`SELECT (SELECT json_group_array(json_array(lh.name,l.mask)) FROM channel_likes l JOIN handles lh ON lh.uid=l.uid WHERE l.room=t.room AND l.seq=t.seq) likes,t.posted,t.likes_version,t.seq,t.reply,t.pinned,t.id,t.device,t.body,t.epoch,t.sig,k.pub,k.uid,h.name,json_extract(t.boxes,?) box${cmd==='pins'?'':",CASE WHEN k.uid=? THEN t.boxes END receiptBoxes"}
   FROM channel_posts t JOIN channel_keys k ON k.device=t.device JOIN handles h ON h.uid=k.uid
-  WHERE t.room=? ${cmd==='pins'?"AND t.pinned=1 AND json_extract(t.boxes,?1) IS NOT NULL":''} AND t.body<>'' AND t.epoch>=? AND t.seq${after?'>':'<'}${bound}${floor?' AND t.seq>=?':''} AND EXISTS(${access} AND epoch=? AND since=?)
+  WHERE t.room=? ${cmd==='pins'?"AND t.pinned=1":''} AND json_extract(t.boxes,?1) IS NOT NULL AND t.body<>'' AND t.epoch>=? AND t.seq${after?'>':'<'}${bound}${floor?' AND t.seq>=?':''} AND EXISTS(${access} AND epoch=? AND since=?)
   ORDER BY t.seq ${ascending?'ASC':'DESC'} LIMIT ${limit+1}`;
  const historyArgs=['$."'+device+'"',...(cmd==='pins'?[]:[uid]),room,since,after||before||Number.MAX_SAFE_INTEGER,...(seek?[room,p.around,since]:floor?[floor]:[]),...self,epoch,since];
  // An older page needs per-post reader evidence, but already-open clients

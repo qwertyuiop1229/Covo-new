@@ -63,55 +63,91 @@ function createAutomaticPreviews(){
   return ()=>{pending.delete(load)};
  };
 }
-const imageCacheLimit=24*1024*1024;
-const imageCacheLifetime=(inDesktop()?30:3)*60_000;
-function createImagePreviewCache(){
- const entries=new Map<string,{id:string,blob:Blob,expires:number,parked?:string}>();
- let bytes=0;
- function remove(key:string){
-  const entry=entries.get(key);
-  if(entry?.parked)URL.revokeObjectURL(entry.parked);
-  if(entry)bytes-=entry.blob.size;
-  entries.delete(key);
- }
+// A retained view may temporarily drop older rows while restoring its cursor.
+// Only rows with a live attachment capability may consume a cached blob.
+const previewPool=new Map<string,ReturnType<typeof makePreviewCache>>();
+// A chat tree may be evicted well before its images. Retain only the bounded
+// blob cache, never the old model, DOM or attachment capabilities.
+const detachedScopes=new Set<string>();
+const recent=new Map<()=>void,number>();
+let previewBytes=0;
+function createImagePreviewCache(scope:string){
+ let cache=previewPool.get(scope);
+ if(!cache){cache=makePreviewCache(scope);previewPool.set(scope,cache)}
+ detachedScopes.delete(scope);
+ cache.refs++;
+ return cache;
+}
+function makePreviewCache(scope:string){
+ const entries=new Map<string,{blob:Blob,parked?:string,evict:()=>void}>();
+ const pending=new Map<string,{abort:AbortController,task:Promise<Blob|undefined>}>();
  const key=(id:string,small:boolean)=>JSON.stringify([id,small]);
+ function remove(slot:string){
+  pending.get(slot)?.abort.abort();pending.delete(slot);
+  entries.get(slot)?.evict();
+ }
+ function clear(){
+  for(const slot of pending.keys())remove(slot);
+  for(const slot of entries.keys())remove(slot);
+ }
+ window.addEventListener('pagehide',clear);
+ window.addEventListener('covo-clear-media',clear);
  return {
-  get(id:string,small:boolean){
-   const slot=key(id,small),entry=entries.get(slot);
-   if(!entry)return;
-   if(entry.expires<=Date.now()){remove(slot);return}
-   entries.delete(slot);entries.set(slot,entry);
-   return entry.blob;
+  refs:0,
+  release(discard=false){
+   if(--this.refs)return;
+   if(discard||(!entries.size&&!pending.size)){this.dispose();return}
+   detachedScopes.add(scope);
+   if(detachedScopes.size>16){
+    const oldest=detachedScopes.values().next().value!;
+    previewPool.get(oldest)?.dispose();
+   }
   },
-  // Transfer ownership only for an already decoded, unexpired image.
+  dispose(){
+   detachedScopes.delete(scope);
+   window.removeEventListener('pagehide',clear);
+   window.removeEventListener('covo-clear-media',clear);
+   clear();previewPool.delete(scope);
+  },
+  get(id:string,small:boolean){
+   const entry=entries.get(key(id,small));
+   if(entry){recent.delete(entry.evict);recent.set(entry.evict,entry.blob.size)}
+   return entry?.blob;
+  },
   park(id:string,small:boolean,url:string){
    if(!url)return;
    const entry=entries.get(key(id,small));
-   if(!entry||entry.expires<=Date.now()||entry.parked)URL.revokeObjectURL(url);
+   if(!entry||entry.parked)URL.revokeObjectURL(url);
    else entry.parked=url;
   },
   url(id:string,small:boolean,take=false){
    const entry=entries.get(key(id,small));
-   if(!entry||entry.expires<=Date.now())return;
+   if(!entry)return;
    const url=entry.parked;
    if(take)delete entry.parked;
    return url;
   },
-  put(row:Row,small:boolean,blob:Blob){
-   if(document.hidden||!blob.size||blob.size>imageCacheLimit)return;
-   const now=Date.now();
-   // The attachment service expires uploads after 3 days. Do not cache old posts
-   // in the last hour, since an upload can begin before its post is published.
-   const expires=now+imageCacheLifetime;
-   if(expires<=now)return;
-   const slot=key(row.id,small);
-   remove(slot);
-   while(entries.size&&(entries.size>=32||bytes+blob.size>imageCacheLimit))remove(entries.keys().next().value!);
-   entries.set(slot,{id:row.id,blob,expires});bytes+=blob.size;
+  read(id:string,small:boolean,fetch:(signal:AbortSignal)=>Promise<Blob|undefined>){
+   const slot=key(id,small),existing=pending.get(slot);
+   if(existing)return existing.task;
+   const abort=new AbortController();
+   const task=Promise.resolve().then(()=>fetch(abort.signal)).then(blob=>{
+    if(abort.signal.aborted)throw Error('attachment cancelled');
+    if(!blob?.size||blob.size>24*1024*1024)return blob;
+    entries.get(slot)?.evict();
+    const evict=()=>{
+     const item=entries.get(slot);
+     if(item?.parked)URL.revokeObjectURL(item.parked);
+     entries.delete(slot);recent.delete(evict);previewBytes-=blob.size;
+    };
+    entries.set(slot,{blob,evict});recent.set(evict,blob.size);previewBytes+=blob.size;
+    while(recent.size>512||previewBytes>96*1024*1024)recent.keys().next().value!();
+    return blob;
+   }).finally(()=>{if(pending.get(slot)?.abort===abort)pending.delete(slot)});
+   pending.set(slot,{abort,task});return task;
   },
   remove:(id:string,small:boolean)=>remove(key(id,small)),
-  prune(ids:Set<string>){for(const [slot,entry] of entries)if(!ids.has(entry.id)||entry.expires<=Date.now())remove(slot)},
-  clear(){for(const slot of entries.keys())remove(slot)},
+  clear
  };
 }
 function MessageContent({row,observer,image,children}:{row:Row,observer:IntersectionObserver,image:boolean,children:React.ReactNode}){
@@ -172,23 +208,25 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
   lock(true);failed.current=undefined;fail(false);setAwaitingUpload(false);
   try{
    if(automatic&&row.thumbnail&&Date.now()>=thumbnailRetryAt.current){
-    const thumb=await row.thumbnail(controller.signal).catch(()=>undefined);
+    const thumb=imageCache.get(row.id,true)??await imageCache.read(row.id,true,signal=>row.thumbnail!(signal)).catch(()=>undefined);
     if(controller.signal.aborted||!button.current?.isConnected)return;
     // A preview can be absent during upload or skipped by the storage budget.
     if(!thumb)thumbnailRetryAt.current=Date.now()+15000;
     if(thumb){
      const source=await decodeSource(thumb,true,controller.signal);
      if(source){
-      imageCache.put(row,true,thumb);
+
       showSource(source,true);
       return;
      }
      if(controller.signal.aborted)return;
     }
+    if(thumb)imageCache.remove(row.id,true);
     // A stale or missing preview should never make the original unavailable.
    }
    const cached=image?imageCache.get(row.id,false):undefined;
-   const blob=cached??await row.open(controller.signal);
+   const blob=cached??await (image?imageCache.read(row.id,false,signal=>row.open!(signal)):row.open(controller.signal));
+   if(!blob)throw Error('empty image');
    if(controller.signal.aborted||!button.current?.isConnected)return;
    if(format?.kind==='text'){
     const text=await blob.slice(0,ATTACHMENT_TEXT_LIMIT+1).arrayBuffer().then(readAttachmentText).catch(()=>null);
@@ -196,8 +234,7 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
     setTextPreview(text);
    }
    const source=image&&!cached?await decodeSource(blob,false,controller.signal):objectUrl(blob,false);
-   if(!source)throw Error('invalid image');
-   if(image&&!cached)imageCache.put(row,false,blob);
+   if(!source){if(!controller.signal.aborted)imageCache.remove(row.id,false);throw Error('invalid image')}
    showSource(source,false);
    if(image&&!automatic)show(true);
   }catch(error){if(!controller.signal.aborted){
@@ -219,7 +256,7 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
    else set('');
    if(small)showSource(imageCache.url(row.id,true,true)??objectUrl(small,true),true);
    else setThumbnail('');
-   // Both cache entries have already passed decodeSource. Restoring a parked
+   // The inline image error handler validates reused blobs. Restoring a parked
    // element may not fire a second load event when its URL is unchanged.
    setReady(!!(small||original));
   }
@@ -240,7 +277,7 @@ function Media({row,queuePreview,imageCache}:{row:Row,queuePreview:ReturnType<ty
   }
   const io=new IntersectionObserver(entries=>{
    if(document.hidden||!entries.some(e=>e.isIntersecting)){
-    cancelAutomatic();
+    cancelScheduled();
     return;
    }
    cancelScheduled();
@@ -392,18 +429,10 @@ function Thread({m,painted,imageCache}:{m:Model,painted:()=>void,imageCache:Retu
   return ()=>window.removeEventListener('covo-dm-profile-state',update);
  },[m.direct,m.room]);
  const [queuePreview]=useState(createAutomaticPreviews);
- useLayoutEffect(()=>imageCache.prune(new Set(m.rows.filter(row=>row.open).map(row=>row.id))),[imageCache,m.rows]);
- useEffect(()=>{
-  const clear=()=>imageCache.clear();
-  const visibility=()=>{if(document.hidden)clear()};
-  document.addEventListener('visibilitychange',visibility);
-  window.addEventListener('pagehide',clear);
-  return ()=>{
-   // Activity disconnects effects while the authorized tab is parked.
-   if(!inDesktop()&&document.hidden)clear();
-   document.removeEventListener('visibilitychange',visibility);window.removeEventListener('pagehide',clear);
-  };
- },[imageCache]);
+ useLayoutEffect(()=>{
+  if(m.locked){imageCache.clear();return}
+  for(const row of m.rows)if(!row.open){imageCache.remove(row.id,true);imageCache.remove(row.id,false)}
+ },[imageCache,m.rows,m.locked]);
  useLayoutEffect(painted,[painted]);
  useEffect(attachTouchMenus,[]);
  const policy=useThreadPolicy(m.uid);
@@ -960,15 +989,15 @@ export function renderThread(log:HTMLElement,m:Model){
  shadow.addEventListener('scroll',event=>{
   if(host.isConnected&&host.clientHeight&&event.target instanceof HTMLElement&&event.target.matches('[role=log]'))top=event.target.scrollTop;
  },true);
- let imageCache=createImagePreviewCache(),cacheScope=scope(m);
+ let cacheScope=scope(m),imageCache=createImagePreviewCache(cacheScope);
  const preview=()=>({surface:el.querySelector<HTMLElement>('.covo-thread-surface'),top,token,
   source:(id:string)=>imageCache.url(id,true)??imageCache.url(id,false),
   image:(id:string)=>imageCache.get(id,true)??imageCache.get(id,false)});
 
- const dispose=()=>{imageCache.clear();cleanup.disconnect();detachScrollbars();root.unmount();placeholder.unmount()};
+ const dispose=()=>{imageCache.release();cleanup.disconnect();detachScrollbars();root.unmount();placeholder.unmount()};
  const paint=(model:Model,hidden=false)=>{
   if(scope(model)!==cacheScope){
-   imageCache.clear();imageCache=createImagePreviewCache();cacheScope=scope(model);
+   imageCache.release(true);cacheScope=scope(model);imageCache=createImagePreviewCache(cacheScope);
   }
   const thread=<Thread imageCache={imageCache} key={cacheScope} m={{...model,nav}} painted={painted}/>;
   root.render(<Activity mode={hidden?'hidden':'visible'}>{thread}</Activity>);

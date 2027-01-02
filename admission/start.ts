@@ -1189,6 +1189,12 @@ function maintenanceScreen(user:User,service: {serverNow:number; maintenanceUnti
   const choice=document.createElement('button');
   choice.type='button';
   choice.textContent=saved?.name||saved?.email||('アカウント '+(slot+1)+' でログイン');
+  if(saved?.avatar&&/^data:image\/(png|webp|jpeg);base64,/.test(saved.avatar)){
+   const icon=document.createElement('img');
+   icon.alt='';icon.width=icon.height=28;
+   icon.style.cssText='display:inline-block;border-radius:50%;object-fit:cover;margin-right:8px;vertical-align:middle';
+   icon.onerror=()=>icon.remove();icon.src=saved.avatar;choice.prepend(icon);
+  }
   choice.onclick=()=>switchAccount(slot);
   picker.append(choice);
  }

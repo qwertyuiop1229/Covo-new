@@ -7,7 +7,21 @@ const prefix = 'covo-saved-account/';
 const selected = 'covo-account-slot';
 export const accountChanges = 'covo-accounts-change';
 
-type SavedAccount = {uid:string; name:string; email:string};
+type SavedAccount = {uid:string; name:string; email:string; handle?:string; avatar?:string};
+export function rememberProfile(uid:string,handle:string,profile?:{displayName?:string;avatarUrl?:string}){
+ if(!handle)return;
+ for(const slot of accountSlots){
+  const saved=savedAccount(slot);
+  if(!saved||saved.uid!==uid)continue;
+  const avatar=profile?.avatarUrl;
+  const next={...saved,handle,...(profile?{name:profile.displayName||handle,avatar:avatar&&avatar.length<=200000&&/^data:image\/(png|webp|jpeg);base64,/.test(avatar)?avatar:undefined}:{})};
+  try{
+   if(JSON.stringify(saved)===JSON.stringify(next))continue;
+   localStorage.setItem(prefix+slot,JSON.stringify(next));
+   window.dispatchEvent(new Event(accountChanges));
+  }catch{/* A full cache must not interrupt the signed-in session. */}
+ }
+}
 export function savedAccount(slot: AccountSlot): SavedAccount | undefined {
   try {
     const value = JSON.parse(localStorage.getItem(prefix + slot) ?? 'null');
@@ -17,7 +31,9 @@ export function savedAccount(slot: AccountSlot): SavedAccount | undefined {
 export function rememberAccount(slot: AccountSlot, user: User | null) {
   try {
     const key = prefix + slot;
-    const value = user ? JSON.stringify({uid:user.uid, name:user.displayName || user.email || 'Covo アカウント', email:user.email || ''}) : null;
+    const prior=savedAccount(slot);
+    const same=user&&prior?.uid===user.uid?prior:undefined;
+    const value = user ? JSON.stringify({...same,uid:user.uid, name:same?.handle&&same.name||user.displayName || user.email || 'Covo アカウント', email:user.email || ''}) : null;
     if (localStorage.getItem(key) === value) return;
     if (value === null) localStorage.removeItem(key);
     else localStorage.setItem(key, value);

@@ -23,6 +23,7 @@ import {createContext,useContext,useReducer,useRef,useCallback,useLayoutEffect,u
 import App from '../src/App';
 import {covoReducer,type CovoAction} from '../src/state/covoReducer';
 import {mountDirectory,type WorkspaceProps as Props} from '../admission/workspace';
+import {rememberProfile} from '../admission/account-slots';
 import {load,useDisplay} from '../admission/display';
 import {hydrate} from './directory';
 export const Session=createContext<Props|null>(null);
@@ -232,6 +233,8 @@ export function useCovoSession(){
   }catch{}
   return {...s,folders,theme:prefs.theme,density:prefs.density,fontSize:prefs.fontSize,appSettings:{...s.appSettings,...prefs.appSettings}};
  });
+ const handle=index.users[uid]?.username;
+ useLayoutEffect(()=>{if(handle)rememberProfile(uid,handle,own?.value)},[uid,handle,own?.version,own?.value]);
  const displayPrefs=useDisplay(uid);
  const [folded,toggle]=useReducer((ids:Set<string>,id:string)=>{
   const next=new Set(ids);
@@ -521,7 +524,7 @@ export function useCovoSession(){
    const next=covoReducer({...ui,...load(uid)},a);
    const {theme,density,fontSize,appSettings}=next;
    try{
-    localStorage.setItem('next-display/'+uid,JSON.stringify({theme,density,fontSize,appSettings,selectedTint:a.type==='SET_THEME'?undefined:load(uid).selectedTint}));
+    localStorage.setItem('next-display/'+uid,JSON.stringify({theme,density,fontSize,appSettings,chatWidth:load(uid).chatWidth,selectedTint:a.type==='SET_THEME'?undefined:load(uid).selectedTint}));
     window.dispatchEvent(new Event('next-display'));
    }catch{return raw({type:'SHOW_TOAST',message:'設定を保存できませんでした。'})}
    return raw(a);

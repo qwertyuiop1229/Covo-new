@@ -86,9 +86,11 @@ export async function dispatch(store,notify,s,p){
     if(!known){
      await registerChannelKey(store,s);
      if(child||p.syncHistory)notify(uid,'channel-sync/'+device,p.client);
+     if(p.syncHistory&&child)me.historyPending=true;
     }else if(known.newer!=='[]'&&p.syncHistory){
      const result=await syncHistory(store,notify,s,p.client);
      if(result.targets.length)me.historyTargets=result.targets;
+     if(result.pending)me.historyPending=true;
     }else if(known.newer!=='[]')me.historyTargets=JSON.parse(known.newer);
    }
    const rows=await store.run(`SELECT f.room,h.name,h.uid,h.device,d.pub,f.sender=? outgoing,f.welcome IS NOT NULL accepted,d.revoked OR u.disabled inactive,j.joinedAt

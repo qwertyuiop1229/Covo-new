@@ -251,6 +251,12 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
   if(op==='syncHistory'){
    const result=await call('channel',{cmd:'syncHistory',client},signal);
    for(const target of result.targets??[])prepareChannels(target);
+   // A completed transfer can predate our watch connection. Recheck the active
+   // channel from its latest window, even when no envelopes remain to copy.
+   if(result.targets&&live()){
+    servers.invalidateOverview();invalidatePreview();
+    if(servers.active)await servers.restoreHistory();
+   }
    return result;
   }
   if(op==='palette')return call(op,{data,client},signal);
@@ -565,7 +571,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  };
  const servers=guildUI({desktop,receiptPaused:()=>isPaused('channel',{cmd:'seen'}),secondary:!!parent,profiles:()=>me.profiles,local,leave:()=>{if(socket?.readyState===1)socket.send("leave")},uid,client,call,keys,agreement,sign,live,run,action,form,header,list,chat,hint,back:refresh,navigate:showServer,
   connection:()=>stream?.ready&&!document.hidden&&navigator.onLine?stream:undefined});
- let serverButton,registeredForChannels=false;
+ let serverButton,registeredForChannels=false,historyPending=false;
  const pendingTargets=new Set();
  let transferring=false;
  function prepareChannels(target){
@@ -854,6 +860,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    cached:cached.length?cached:undefined,activeGuild});check(live());
   me=directory;
   if(me.palette)window.dispatchEvent(new CustomEvent('covo-palettes',{detail:{uid,book:me.palette}}));
+  if(me.historyPending)historyPending=true;
   for(const target of me.historyTargets??[])prepareChannels(target);
   prepareChannels();
   publishPolicy(me.serviceStatus);
@@ -1416,6 +1423,14 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
    let carry='';const decoder=new TextDecoder();
    for(;;){
     const {done,value}=await r.read();if(done)break;
+    // Another device can finish a handoff between the directory request
+    // and the first watch frame. A delta from the last sequence misses it.
+    if(!c.ready&&historyPending&&live()&&stream===c){
+     historyPending=false;
+     servers.invalidateOverview();invalidatePreview();
+     const room=servers.reconnectRequest()?.history?.room;
+     if(room)invalidate(new Set(['restored/'+room]));
+    }
     if(!c.ready){if(desktop)void routing.reconcile().catch(()=>{});c.ready=true;c.opened=Date.now();sentStatus=undefined;syncFocus()}
     if(Date.now()-c.opened>=15000)failures=0;
     carry+=decoder.decode(value,{stream:true});

@@ -14,36 +14,45 @@ fn install_tab_edge(window: &WebviewWindow) {
     use windows::{
         core::w,
         Win32::{
-            Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+            Foundation::{HWND, LPARAM, LRESULT, WPARAM, RECT},
+            Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, GetWindowRgn, SetWindowRgn, RGN_DIFF},
             UI::{
                 Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
-                WindowsAndMessaging::{
-                    FindWindowExW, HTTOP, HTTRANSPARENT, WM_NCDESTROY, WM_NCHITTEST,
-                },
+                WindowsAndMessaging::{FindWindowExW, GetClientRect, WM_NCDESTROY, WM_SIZE, WM_DPICHANGED},
             },
         },
     };
+    // HTTRANSPARENT only forwards to windows on the same thread. Exclude
+    // the strip from Tauri's grip region so WebView2 receives real mouse input.
+    unsafe fn clip(parent: HWND) {
+        let Ok(child) = FindWindowExW(Some(parent), None,
+            w!("TAURI_DRAG_RESIZE_BORDERS"), w!("TAURI_DRAG_RESIZE_WINDOW")) else {return};
+        let mut rect = RECT::default();
+        if GetClientRect(child, &mut rect).is_err() || rect.right <= 80 {return}
+        let grip = CreateRectRgn(0,0,0,0);
+        let tabs = CreateRectRgn(40,0,rect.right-40,48);
+        if GetWindowRgn(child,grip).0 == 0 ||
+           CombineRgn(Some(grip),Some(grip),Some(tabs),RGN_DIFF).0 == 0 ||
+           SetWindowRgn(child,Some(grip),true) == 0 {
+            let _ = DeleteObject(grip.into());
+        }
+        let _ = DeleteObject(tabs.into());
+    }
     unsafe extern "system" fn edge(
         hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, id: usize, _: usize,
     ) -> LRESULT {
         if msg == WM_NCDESTROY {
             let _ = RemoveWindowSubclass(hwnd, Some(edge), id);
         }
-        let hit = DefSubclassProc(hwnd, msg, wp, lp);
-        if msg == WM_NCHITTEST && hit.0 == HTTOP as isize {
-            LRESULT(HTTRANSPARENT as isize)
-        } else {
-            hit
-        }
+        let result = DefSubclassProc(hwnd, msg, wp, lp);
+        if msg == WM_SIZE || msg == WM_DPICHANGED {clip(hwnd)}
+        result
     }
     if let Ok(parent) = window.hwnd() {
         unsafe {
-            if let Ok(child) = FindWindowExW(
-                Some(HWND(parent.0)), None,
-                w!("TAURI_DRAG_RESIZE_BORDERS"), w!("TAURI_DRAG_RESIZE_WINDOW"),
-            ) {
-                let _ = SetWindowSubclass(child, Some(edge), 1, 0);
-            }
+            let hwnd=HWND(parent.0);
+            let _ = SetWindowSubclass(hwnd, Some(edge), 0x434f564f, 0);
+            clip(hwnd);
         }
     }
 }

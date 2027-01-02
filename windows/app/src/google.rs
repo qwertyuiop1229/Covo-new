@@ -94,7 +94,12 @@ fn read_callback(stream: &mut TcpStream, host: &str, state: &str) -> Option<Resu
         len += n;
         if data[..len].windows(4).any(|v| v == b"\r\n\r\n") {
             let result = callback(std::str::from_utf8(&data[..len]).ok()?, host, state)?;
-            let _=stream.write_all("HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'\r\nConnection: close\r\n\r\nこのタブを閉じて Covo に戻ってください。".as_bytes());
+            let page = if result.is_ok() {
+                include_str!("signed-in.html")
+            } else {
+                "<!doctype html><meta charset=utf-8><title>Covo</title><p>ログインをキャンセルしました。Windows 版に戻ってください。</p>"
+            };
+            let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'\r\nConnection: close\r\n\r\n{page}");
             return Some(result);
         }
     }

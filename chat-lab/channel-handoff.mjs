@@ -48,5 +48,5 @@ export async function syncHistory(store,notify,s,client){
  AND NOT EXISTS(SELECT 1 FROM guild_channel_types WHERE id=a.room)`,s.uid,s.device,s.pub);
  const pending=rows.some(row=>row.incoming);
  if(pending)notify(s.uid,'channel-sync/'+s.device,client);
- return {targets:[...new Set(rows.filter(row=>row.outgoing).map(row=>row.device))],pending,peers:rows.length>0};
+ return {sources:[...new Set(rows.filter(row=>row.incoming).map(row=>row.device))],targets:[...new Set(rows.filter(row=>row.outgoing).map(row=>row.device))],pending,peers:rows.length>0};
 }

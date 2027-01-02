@@ -51,6 +51,9 @@ await isolated(async(store,mf,restart)=>{
  await list(phone);
  const sync=x=>dispatch(store,(...args)=>events.push(args),x.s,{op:'channel',cmd:'syncHistory'});
  assert.equal((await sync(phone)).pending,true);
+ assert.deepEqual((await sync(phone)).sources,[a.s.device]);
+ const login=x=>dispatch(store,()=>{},x.s,{op:'list',channels:true,syncHistory:true});
+ assert.equal((await login(phone)).historyPending,true);
  assert.deepEqual((await dispatch(store,()=>{},a.s,{op:'list',channels:true,syncHistory:true})).historyTargets,[phone.s.device]);
  assert(events.some(e=>e[1]==='channel-sync/'+phone.s.device));
  assert.deepEqual((await list(a)).historyTargets,[phone.s.device]);
@@ -68,6 +71,8 @@ await isolated(async(store,mf,restart)=>{
  console.log('One-post transfer including one denied cross-user write',store.reads,store.writes,JSON.stringify(batch).length,JSON.stringify(items).length);
  assert.equal((await send({room,items})).written,0);
  assert.deepEqual((await send({})).rooms,[]);
+ assert.equal((await login(phone)).historyPending,undefined);
+ assert.equal((await login(a)).historyTargets,undefined);
  const view=await api(phone,'history');
  assert.equal(await phone.open(view.page[0]),'端末追加前の投稿');
  for(const part of parts){

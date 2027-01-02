@@ -72,30 +72,45 @@ export function receive(uid:string,b:Book){
 if(typeof window!=='undefined')window.addEventListener('covo-palettes',e=>{
  const {uid,book:b}=(e as CustomEvent).detail;receive(uid,b);
 });
-export const base=(id:number)=>Math.floor(id/30);
-export const tone=(id:number)=>Math.floor(id/3)%10;
-export const label=(id:number)=>names[base(id)]+' · '+hues[tone(id)]+' '+['淡','標準','深'][id%3];
+// IDs 0..149 retain their original colors. Custom hues have bounded saturation and lightness.
+export const limit=64950;
+export const base=(id:number)=>id<150?Math.floor(id/30):Math.floor((id-150)/12960);
+export const tone=(id:number)=>id<150?Math.floor(id/3)%10:-1;
+export const hue=(id:number)=>id<150?200:Math.floor((id-150)/36)%360;
+export const saturation=(id:number)=>id<150?2:Math.floor((id-150)/9)%4;
+export const accent=(id:number)=>id<150?0:Math.floor((id-150)/3)%3;
+export const custom=(b:number,h:number,s:number,a:number,d:number)=>150+((((b*360+h)*4+s)*3+a)*3+d);
+export function tint(h:number,s:number){
+ const k=(n:number)=>(n+h/30)%12;
+ return '#'+[0,8,4].map(n=>Math.round(255*(.52-(.16+.05*s)*Math.max(-1,Math.min(k(n)-3,9-k(n),1)))).toString(16).padStart(2,'0')).join('');
+}
 export function paint(id?:number){
  const style:Record<string,string>={};
- if(id===undefined||!Number.isInteger(id)||id<0||id>=150)return style;
- const color=colors[tone(id)],light=base(id)===4;
- const mix=(a:string,p:number)=>'#'+[1,3,5].map(i=>Math.round(parseInt(a.slice(i,i+2),16)*(1-p)+parseInt(color.slice(i,i+2),16)*p).toString(16).padStart(2,'0')).join('');
+ if(id===undefined||!Number.isInteger(id)||id<0||id>=limit)return style;
+ const color=colors[tone(id)]??tint(hue(id),saturation(id)),light=base(id)===4;
+ const mix=(a:string,p:number,c=color)=>'#'+[1,3,5].map(i=>Math.round(parseInt(a.slice(i,i+2),16)*(1-p)+parseInt(c.slice(i,i+2),16)*p).toString(16).padStart(2,'0')).join('');
  for(const [name,value] of Object.entries(bases[base(id)])){
   style['--dc-bg-'+name]=mix(value,[.07,.13,.19][id%3]);
  }
- style['--dc-brand']=mix('#233850',.32);
+ const detail=accent(id)?tint((hue(id)+(accent(id)===1?35:190))%360,saturation(id)):color;
+ style['--dc-brand']=mix('#233850',.32,detail);
+ style['--dc-border-strong']=light?'#17294855':'#e9eeff50';
+ style['--dc-bg-modifier-hover']=light?'#11234516':'#eef3ff16';
+ style['--dc-tab-active']=mix(light?'#c5cad2':bases[base(id)].composer,.19,detail);
  style['--dc-text-primary']=light?'#101421':'#fafbff';
  style['--dc-text-secondary']=light?'#303849':'#e4e8f3';
  style['--dc-text-muted']=light?'#42495b':'#cbd2e1';
- style['--dc-text-link']=mix(light?'#102955':'#ffffff',.26);
+ style['--dc-text-link']=mix(light?'#102955':'#ffffff',.26,detail);
  style['--dc-border-subtle']=light?'#17294830':'#e9eeff30';
  style['--dc-bg-modifier-selected']=light?'#11234522':'#eef3ff26';
  return style;
 }
-let draft:{uid:string;id:number}|undefined;
-export function preview(uid:string,id?:number){
+export type Layout={fontSize:number;width:number;gap:number};
+let draft:{uid:string;id:number;layout?:Layout}|undefined;
+export const trial=(uid:string)=>draft?.uid===uid?draft.layout:undefined;
+export function preview(uid:string,id?:number,layout?:Layout){
  if(id===undefined&&draft?.uid!==uid)return;
- draft=id===undefined?undefined:{uid,id};
+ draft=id===undefined?undefined:{uid,id,layout};
  window.dispatchEvent(new Event('next-display'));
 }
 export function displayColor(uid:string,slot?:number){

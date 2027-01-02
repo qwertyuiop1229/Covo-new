@@ -41,3 +41,9 @@
 }
 @keyframes covo-switch-enter { from { opacity:0; transform:translateY(8px) scale(.985); } }
 @media(prefers-reduced-motion:reduce) { .covo-account-switch-dialog[open] { animation:none; } }
+
+.covo-switch-avatar{overflow:hidden}
+.covo-switch-avatar img{width:100%;height:100%;object-fit:cover}
+.covo-account-switch-list .covo-switch-avatar{width:42px;height:42px;border-radius:50%}
+.covo-account-switch-list button{min-width:0;line-height:1.45}
+.covo-account-switch-list{grid-template-columns:minmax(0,1fr)}

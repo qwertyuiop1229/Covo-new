@@ -379,7 +379,12 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
  await mail.locator('.covo-app-shell[style*="--dc-bg-canvas"]').first().waitFor({state:'visible'});
  await studio.getByText('隠す').click();
  await click(mail,'パレットを表示');
- await click(mail,'保存して使う');
+ await click(mail,'自由な色');
+ await studio.getByRole('slider',{name:'色相',exact:true}).fill('176');
+ await studio.getByText('次へ',{exact:true}).click();
+ await studio.getByRole('slider',{name:'チャット幅の上限',exact:true}).fill('960');
+ await studio.getByText('デフォルトに戻す').click();
+ await click(mail,'保存して閉じる');
  await dialog.locator('.color-cards button').first().click();
  await studio.getByText('削除',{exact:true}).click();
  await dialog.getByText(/マイテーマ.*0 \/ 5/).waitFor();
@@ -1001,6 +1006,12 @@ export async function exercise({mail,g,click,open:newBrowser,verifyReviewer,host
  if(process.env.COVO_DESKTOP_CHECK==='1'){
   const intro=mail.getByRole('dialog',{name:'通知の受け取り方'});
   await intro.getByText('通知を受け取る',{exact:true}).first().waitFor({timeout:12000});
+  const lead= intro.getByRole('switch').first();
+  assert(await lead.isChecked());
+  await lead.click();assert(!await lead.isChecked());
+  await lead.click();assert(await lead.isChecked());
+  const bounds=await intro.boundingBox();
+  assert(Math.abs(bounds.y+bounds.height/2-mail.viewportSize().height/2)<25);
   await intro.getByRole('button',{name:'スキップ'}).click();
  }
  console.log('Reload keeps splash visible until the restored DM is rendered');
@@ -3946,7 +3957,7 @@ async function verifyMediaTransport(sender,recipient,liveTest,operator){
    await preview.scrollIntoViewIfNeeded();
    const id=await preview.evaluate(el=>el.closest('[data-id]').dataset.id);
    if(element!=='img'){assert.equal(downloads.get(id)??0,0);await preview.click();}
-   const media=preview.locator('..').locator(element);
+   const media=preview.locator('../..').locator(element);
    await media.waitFor();
    if(original&&index===0&&liveTest){
     assert.equal(previewGets.get(id),1);

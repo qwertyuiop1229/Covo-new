@@ -62,7 +62,7 @@ export function Routes({uid,close}:Props&{close?:()=>void}){
    const here=rows.find(r=>r.current)?.id;
    if(!here||here!==result.device)throw Error();
    const saved=result.route as Route|undefined;
-   const lead=rows.some(r=>r.id===saved?.lead)?saved!.lead:'';
+   const lead=rows.some(r=>r.id===saved?.lead)?saved!.lead:!saved&&host()?here:'';
    const devices=rows.map(({id:key})=>saved?.devices.find(d=>d.key===key)??{key,enabled:true,pause:key!==here});
    setModel({rows,here,web:result.web,route:{version:saved?.version??0,lead,dm:saved?.dm??true,group:saved?.group??true,devices}});
   }).catch(()=>{if(active)setNote('端末を取得できませんでした。')});
@@ -92,7 +92,7 @@ export function Routes({uid,close}:Props&{close?:()=>void}){
   <header><BellRing size={18}/><strong>{close?'通知の受け取り方':'端末ごとの通知'}</strong></header>
   {route&&model?<fieldset disabled={busy}>
    {(win||route.lead)&&<>
-    <Toggle label={win?'この Windows 版が応答したら、ほかの端末の通知を止める':'Windows 版を優先する'} value={active} change={on=>update({lead:on?lead:'',devices:route.devices.map(d=>on&&d.key===lead?{...d,enabled:true}:d)})}/>
+    <Toggle label={win?'この Windows 版を優先する':'Windows 版を優先する'} value={active} change={on=>update({lead:on?lead:'',devices:route.devices.map(d=>on&&d.key===lead?{...d,enabled:true}:d)})}/>
     {active&&<div className="covo-route-priority">
      <p>{model.rows.find(r=>r.id===lead)?.label} が受け取ったときだけ、下で選んだ端末の通知を止めます。</p>
      <Toggle label="個チャ" value={route.dm} change={dm=>update({dm})}/>

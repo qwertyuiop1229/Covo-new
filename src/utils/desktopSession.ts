@@ -81,6 +81,7 @@ export function settleNavigation(value:Navigation){
   if(value===pendingNav)publishNav();
 }
 export function clearDesktopSession(){
+  window.dispatchEvent(new Event('covo-clear-media'));
   publishNav();
   dismissPreview?.();
   selectedTab='';

@@ -1358,11 +1358,11 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
 
           {tab === 'security' && (
             <section className="space-y-5" aria-labelledby="security-center-heading">
-              <div>
+              <div className="rounded-xl border border-[var(--dc-border-subtle)] bg-[var(--dc-bg-sidebar)] p-4">
                 <h2 id="security-center-heading" className="text-xl font-bold">セキュリティセンター</h2>
-                <HistorySync uid={state.currentUserId}/>
-                <p className="mt-1 text-sm text-[var(--dc-text-secondary)]">使える端末、機種変更に備える回復コード、このブラウザーのチャットロックを管理できます。</p>
+                <p className="mt-2 text-sm text-[var(--dc-text-secondary)]">使える端末、機種変更に備える回復コード、このブラウザーのチャットロックを管理できます。</p>
               </div>
+              <HistorySync uid={state.currentUserId}/>
 
               {!chatLock && (isFirebaseMode && firebaseUser && deviceEnrollment ? (!managedDevice && (
                 <DeviceSecurityPanel key={'vault-' + firebaseUser.uid} enrollment={deviceEnrollment}

@@ -9,7 +9,7 @@ function lum(hex){
  },.05);
 }
 let min=Infinity;
-for(let i=0;i<150;i++){
+for(let i=0;i<64950;i++){
  const p=paint(i);
  for(const [key,bg] of Object.entries(p))if(key.startsWith('--dc-bg-')&&bg.length===7){
   for(const t of ['primary','secondary','link','muted']){

@@ -128,6 +128,15 @@ for(const engine of [chromium,webkit])for(const desktop of [true,false]){
   await retry.click();
   await page.locator('.covo-inline-image[data-ready]').waitFor({timeout:5000});
   assert.equal(await page.evaluate(()=>window.count),4);
+  if(!desktop){
+   // Evict the original React trees (only four web conversations are parked).
+   for(const id of ['c','d','e','f','g','a']){
+    await page.evaluate(id=>window.switchTo(id),id);
+    await page.locator('.covo-inline-image[data-ready]').waitFor({timeout:5000});
+   }
+   assert.equal(await page.evaluate(()=>window.count),9,'evicting the tree must retain its image');
+   assert.equal(await page.locator('img[data-cached-image]').getAttribute('src'),urls.a);
+  }
   console.log(engine.name(),desktop?"desktop":"web",tops,'10 displays, 2 images, 1 stylesheet');
  }finally{await browser.close()}
 }

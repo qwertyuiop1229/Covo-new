@@ -1,4 +1,4 @@
-import {paint,displayColor,book} from '../src/components/palette';
+import {paint,displayColor,book,trial} from '../src/components/palette';
 import {ThemeStudio} from '../src/components/ThemeStudio';
 import {getMessageGroupSpacing,INITIAL_APP_SETTINGS} from '../src/data/defaultAppSettings';
 import React from 'react';
@@ -112,7 +112,7 @@ function SettingsSwitchRow({ label, description, checked, onChange }: {
   );
 }
 const initial={theme:'ash' as ThemeId,density:'default' as UiDensity,fontSize:15,appSettings:{...INITIAL_APP_SETTINGS,bubbleMessageMode:false}};
-type Display=typeof initial & {selectedTint?:number;tint?:number};
+type Display=typeof initial & {selectedTint?:number;tint?:number;chatWidth?:number};
 const key=(uid:string)=>'next-display/'+uid;
 export function load(uid:string):Display{
  try{
@@ -139,11 +139,12 @@ export function useDisplay(uid:string){
  },[uid]);
  const index=book(uid).items.findIndex(x=>x.id===prefs.selectedTint);
  const slot=index<0?undefined:index;
- return {...prefs,slot,...displayColor(uid,slot)};
+ const temp=trial(uid);
+ return {...prefs,slot,...displayColor(uid,slot),...(temp?{chatWidth:temp.width,fontSize:temp.fontSize,appSettings:{...prefs.appSettings,messageGroupSpacing:temp.gap,bubbleMessageGroupSpacing:temp.gap}}:{})};
 }
 export function attributes(p:Display){
  return {'data-theme':p.theme,'data-density':p.density,'data-reduce-motion':String(p.appSettings.reduceMotion),
-  style:{...paint(p.tint),'--covo-message-font':p.fontSize+'px','--covo-message-gap':getMessageGroupSpacing(p.appSettings)+'px','--covo-bottom-adjust':(p.appSettings.bottomSpacing??0)+'px'} as React.CSSProperties};
+  style:{...paint(p.tint),'--covo-chat-width':p.chatWidth&&p.chatWidth>=520&&p.chatWidth<=1640?p.chatWidth+'px':'100%','--covo-message-font':p.fontSize+'px','--covo-message-gap':getMessageGroupSpacing(p.appSettings)+'px','--covo-bottom-adjust':(p.appSettings.bottomSpacing??0)+'px'} as React.CSSProperties};
 }
 export function DisplaySettings({uid,me,tab}:{uid:string,me:User,tab:string}){
 
