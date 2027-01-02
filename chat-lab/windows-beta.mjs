@@ -1,5 +1,5 @@
-export const version='0.1.19';
-const digest='2ef13a9b020c3b87de465a441ccf89206239244f6ed571f9ba3d206c55adcffa';
+export const version='0.1.20';
+const digest='e6ebbedee1868cc22517785240ea672f23ab4d559c644c59126ba6ba7de587ac';
 const internal='https://signals.internal/beta/';
 const valid=value=>typeof value==='string'&&/^[0-9a-f]{64}$/.test(value);
 const hex=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),n=>n.toString(16).padStart(2,'0')).join('');

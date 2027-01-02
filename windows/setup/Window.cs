@@ -51,6 +51,7 @@ namespace Covo {
         }
         readonly ShortcutChoice desktopLink=new ShortcutChoice();
 #if LAB
+        public bool DesktopChoiceVisible {get{return desktopLink.Visible;}}
         public void ToggleDesktopLink(){desktopLink.Checked=!desktopLink.Checked;}
 #endif
         readonly CheckBox purge=new CheckBox();
@@ -254,7 +255,9 @@ namespace Covo {
             AutoScaleDimensions=new SizeF(96,96);
             AutoScaleMode=AutoScaleMode.Dpi;
         }
+        bool updating;
         public void UpdateChoices(){
+            updating=true;
 #if BETA
             choices[0]="自動でベータ版を確認して通知";
             menu.Items[1].Available=false;
@@ -283,15 +286,17 @@ namespace Covo {
             amount.Font=normal;amount.BackColor=BackColor;amount.ForeColor=Ink;
             amount.SetBounds(WidthAt(30),WidthAt(276),WidthAt(460),WidthAt(36));
             frames.Stop();time.Reset();toggle.Visible=false;amount.Visible=false;
-            title.SetBounds(WidthAt(14),WidthAt(choice>=0?164:174),WidthAt(492),WidthAt(42));
-            detail.Top=WidthAt(choice>=0?208:218);
+            bool installing=choice>=0&&!updating;
+            title.SetBounds(WidthAt(14),WidthAt(installing?164:174),WidthAt(492),WidthAt(42));
+            detail.Top=WidthAt(installing?208:218);
             purge.Visible=false;working=false;title.Text=caption.Replace("Covo ",Program.Product+" ");detail.Text=message;amount.Text="";
-            desktopLink.Visible=startup.Visible=choice>=0;SelectMode(choice);detail.Visible=true;
+            desktopLink.Visible=installing;startup.Visible=choice>=0;
+            startup.Top=WidthAt(installing?265:281);SelectMode(choice);detail.Visible=true;
             primary.Visible=button!=null;primary.Text=button;action=callback;
             cancel.Visible=back!=null;cancel.Text=back;
             if(back==null)primary.SetBounds(WidthAt(60),WidthAt(354),WidthAt(400),WidthAt(46));
             else primary.SetBounds(WidthAt(212),WidthAt(354),WidthAt(248),WidthAt(46));
-            primary.Top=cancel.Top=WidthAt(choice>=0?366:354);
+            primary.Top=cancel.Top=WidthAt(installing?366:354);
             primary.Focus();Invalidate();
         }
         int WidthAt(int value){return (int)Math.Round(value*ClientSize.Width/520.0);}

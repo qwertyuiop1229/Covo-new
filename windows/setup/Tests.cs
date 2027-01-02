@@ -100,7 +100,7 @@ namespace Covo {
                 Check(!ui.Visible,"close no update");
             }
             try{Install(0,log);throw new Exception("downgrade");}catch(InvalidDataException){}
-            using(ui=new Window()){UpdatePage();Capture("update");ui.CaptureMenu(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"update-menu.png"));}
+            using(ui=new Window()){UpdatePage();Capture("update");Check(!ui.DesktopChoiceVisible,"no shortcut in update policy");ui.CaptureMenu(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"update-menu.png"));}
             using(ui=new Window()){
                 CheckFailed(true);Capture("check-failed");
                 ((System.Windows.Forms.Button)ui.CancelButton).PerformClick();
@@ -164,7 +164,7 @@ namespace Covo {
                 try{Arguments(new[]{"--link",bad});throw new Exception("invalid link");}catch(ArgumentException){}
             }
             using(ui=new Window()){
-                Configure();Check(!ui.DesktopLink,"shortcut default");Capture("start");
+                Configure();Check(!ui.DesktopLink,"shortcut default");Capture("start");Check(ui.DesktopChoiceVisible,"shortcut setup only");
                 ui.ToggleDesktopLink();Check(ui.DesktopLink,"shortcut enabled");Capture("shortcut");
                 ui.ToggleDesktopLink();ui.CaptureMenu(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"startup-menu.png"));
                 ui.Progress("インストール中",1);
