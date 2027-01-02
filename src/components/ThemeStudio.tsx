@@ -65,10 +65,19 @@ function PaletteHandle({show,point}:{show:()=>void;point:React.MutableRefObject<
  useLayoutEffect(()=>{
   const el=ref.current!.parentElement!;
   const place=()=>move(point.current[0]??16,point.current[1]??innerHeight-132);
+  const button=ref.current!;
+  // Some touch browsers suppress the next synthetic click after a captured drag.
+  const tap=(event:TouchEvent)=>{
+   if(!event.cancelable||event.touches.length||event.changedTouches.length!==1)return;
+   event.preventDefault();
+   if(drag.current[4]===0)button.click();
+  };
+  button.addEventListener('touchend',tap,{passive:false});
   place();window.addEventListener('resize',place);
-  return ()=>{window.removeEventListener('resize',place);for(const prop of ['top','left','bottom'])el.style.removeProperty(prop)};
+  return ()=>{button.removeEventListener('touchend',tap);window.removeEventListener('resize',place);for(const prop of ['top','left','bottom'])el.style.removeProperty(prop)};
  },[]);
  return <button ref={ref} aria-label="パレットを表示" title="ドラッグで移動" onPointerDown={e=>{
+  if(!e.isPrimary){drag.current[4]=1;return}
   if(e.button!==0)return;
   e.currentTarget.setPointerCapture(e.pointerId);
   drag.current=[e.clientX,e.clientY,...point.current,0];
@@ -77,7 +86,7 @@ function PaletteHandle({show,point}:{show:()=>void;point:React.MutableRefObject<
   const d=drag.current,dx=e.clientX-d[0],dy=e.clientY-d[1];
   if(!d[4]&&Math.hypot(dx,dy)<5)return;
   d[4]=1;move(d[2]+dx,d[3]+dy);
- }} onClick={e=>{if(!e.detail||!drag.current[4])show()}}><Palette size={23}/></button>
+ }} onPointerCancel={()=>{drag.current[4]=1}} onClick={e=>{if(!e.detail||!drag.current[4])show()}}><Palette size={23}/></button>
 }
 export function ThemeStudio({uid,theme,slot}:{uid:string;theme:ThemeId;slot?:number}){
  const point=useRef<number[]>([]);

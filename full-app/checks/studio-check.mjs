@@ -21,7 +21,7 @@ for(const engine of [chromium,webkit]){
  const browser=await engine.launch();
  try{
  for(const width of [320,390,1280]){
-  const p=await browser.newPage({viewport:{width,height:720}});
+  const p=await browser.newPage({viewport:{width,height:720},hasTouch:engine===chromium});
   p.setDefaultTimeout(4000);
   await p.route('https://test.invalid/',r=>r.fulfill({contentType:'text/html',body:'<!doctype html><main data-theme="light"></main>'}));
   await p.goto('https://test.invalid/');
@@ -50,12 +50,21 @@ for(const engine of [chromium,webkit]){
   await handle.waitFor();
   await p.waitForTimeout(200);
   const box=await handle.boundingBox();
+  if(engine===chromium){
+   const session=await p.context().newCDPSession(p);
+   const touch=(type,x,y)=>session.send('Input.dispatchTouchEvent',{type,touchPoints:x==null?[]:[{x,y}]});
+   await touch('touchStart',box.x+24,box.y+24);
+   for(let i=1;i<=7;i++)await touch('touchMove',box.x+24+(width-66-box.x)*i/7,box.y+24+(68-box.y)*i/7);
+   await touch('touchEnd');
+   await session.detach();
+  }else{
   await p.mouse.move(box.x+24,box.y+24);
   await p.mouse.down();
   await p.mouse.move(width-42,92,{steps:6});
   await p.mouse.up();
+  }
   assert((await handle.boundingBox()).x>width-86);
-  await handle.click();
+  if(engine===chromium)await handle.tap();else await handle.click();
   await studio.getByText('キャンセル').click();
   await gallery.waitFor();
   assert.equal(await gallery.locator('.color-cards button').count(),2);
