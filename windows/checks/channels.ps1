@@ -29,6 +29,25 @@ function Test-CovoChannel([string]$folder,[string]$channel) {
     try{
         if([BitConverter]::ToString($sha.ComputeHash($gzip)).Replace('-','') -ne $lines[6]){throw "$channel executable mismatch"}
     }finally{$sha.Dispose();$gzip.Dispose();$stream.Dispose()}
+    # A version number alone cannot distinguish two builds of the same release.
+    # Check the embedded payload against the exact files in this candidate.
+    $setup=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes($exe))
+    if($setup.GetName().Version.ToString(3) -cne $lines[2]){throw "$channel installer version mismatch"}
+    $expected=@{
+        release=(Get-FileHash -LiteralPath (Join-Path $folder 'windows.release')).Hash
+        app=$lines[5]
+        launcher=$lines[8]
+        trust=(Get-FileHash -LiteralPath (Join-Path $PSScriptRoot '../setup/update-public.txt')).Hash
+    }
+    foreach($name in $expected.Keys){
+        $resource=$setup.GetManifestResourceStream($name)
+        if(!$resource){throw "$channel installer missing $name"}
+        try{
+            if((Get-FileHash -InputStream $resource -Algorithm SHA256).Hash -ne $expected[$name]){
+                throw "$channel installer $name mismatch"
+            }
+        }finally{$resource.Dispose()}
+    }
     return @{Version=$lines[2];Native=$lines[6];Launcher=$lines[8];Installer=(Get-FileHash -LiteralPath $exe).Hash}
 }
 $stableBuild=Test-CovoChannel $Stable 'stable'
