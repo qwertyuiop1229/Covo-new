@@ -19,16 +19,14 @@ export async function expireDirect(store,room,appended=false){
   if(probe.ready!==1)return 0;
  }
  const rows=await store.run(`WITH
- due AS MATERIALIZED (
-   SELECT seq,id FROM events INDEXED BY dm_due WHERE room=?1 AND dm_posted>0 AND wire<>''
-    AND dm_posted<=unixepoch()-604800 AND seq<=(SELECT max(seq)-100 FROM events WHERE room=?1)
-    AND seq<(SELECT seq FROM events WHERE room=?1 AND kind='post' AND wire<>'' ORDER BY seq DESC LIMIT 1 OFFSET 99)
- ),
  victims AS MATERIALIZED (
-   SELECT d.id,d.seq FROM due d
-   WHERE NOT EXISTS(SELECT 1 FROM next_dm_pins WHERE room=?1 AND post=d.id)
-   AND NOT EXISTS(SELECT 1 FROM events INDEXED BY dm_children WHERE room=?1 AND kind='post' AND target<>'' AND wire<>'' AND target=d.id)
-   ORDER BY d.seq LIMIT 32
+   SELECT d.id,d.seq FROM events d INDEXED BY dm_due
+   WHERE d.room=?1 AND d.dm_posted>0 AND d.wire<>'' AND d.dm_posted<=unixepoch()-604800
+    AND d.seq<=(SELECT max(seq)-100 FROM events WHERE room=?1)
+    AND d.seq<(SELECT seq FROM events WHERE room=?1 AND kind='post' AND wire<>'' ORDER BY seq DESC LIMIT 1 OFFSET 99)
+    AND NOT EXISTS(SELECT 1 FROM next_dm_pins WHERE room=?1 AND post=d.id)
+    AND NOT EXISTS(SELECT 1 FROM events INDEXED BY dm_children WHERE room=?1 AND kind='post' AND target<>'' AND wire<>'' AND target=d.id)
+   ORDER BY d.dm_posted,d.seq LIMIT 32
  ),
  base AS MATERIALIZED (SELECT head FROM room_head WHERE room=?1)
  INSERT INTO events(seq,room,raw_id,actor,epoch,kind,target,wire)

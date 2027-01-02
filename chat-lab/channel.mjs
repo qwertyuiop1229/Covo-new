@@ -183,7 +183,7 @@ export async function channel(store,notify,s,p){
  if(p.seen&&cmd==='publish')await activity(run,me,p);
  const wipe="reply='',body='',boxes='{}',sig='',pinned=0,posted=0";
  const sweepCandidate=expiryCandidate('?1');
- const sweep=async()=>!(await run(sweepCandidate+' LIMIT 1',room)).length?[]:run(`UPDATE channel_posts INDEXED BY channel_due SET ${wipe}
+ const sweep=async(due=false)=>!due&&!(await run(sweepCandidate+' LIMIT 1',room)).length?[]:run(`UPDATE channel_posts INDEXED BY channel_due SET ${wipe}
   WHERE room=?1 AND pinned=0 AND body<>'' AND posted<=unixepoch()-604800
   AND seq<(SELECT seq FROM channel_posts WHERE room=?1 AND body<>'' ORDER BY seq DESC LIMIT 1 OFFSET 99)
   AND NOT EXISTS(SELECT 1 FROM channel_posts c INDEXED BY channel_children WHERE c.room=?1 AND c.reply<>'' AND c.body<>'' AND c.reply=channel_posts.id)
@@ -203,7 +203,8 @@ export async function channel(store,notify,s,p){
    AND EXISTS(${access} AND epoch=? AND (role IN ('owner','mod') ${cmd==='remove'?"OR (role='member' AND channel_posts.device IN (SELECT device FROM channel_keys WHERE uid=?))":''}))
    RETURNING seq`,room,p.id,since,'$."'+device+'"',p.revision,...self,epoch,...(cmd==='remove'?[uid]:[]));
   if(!result.length)return changed;
-  await sweep();await announce();
+  if(cmd==='remove'||!p.on)await sweep();
+  await announce();
  }
  let roster;
  if(cmd==='publish'||epoch!==p.epoch){
@@ -240,11 +241,11 @@ export async function channel(store,notify,s,p){
  // A read-only history load can get the expiry check and revision
  // together. If expiry work is due, re-read after any pruning commits.
  let revision;
- if(cmd==='history'){
+ if(!edit){
   const [snapshot]=await run('SELECT EXISTS('+sweepCandidate+') due,coalesce((SELECT revision FROM channel_versions WHERE room=?1),0) revision',room);
-  if(snapshot.due){if((await sweep()).length)await announce()}
+  if(snapshot.due){if((await sweep(true)).length)await announce()}
   else revision=snapshot.revision;
- }else if(!edit&&(await sweep()).length)await announce();
+ }
  revision??=await version();
  const reset=p.revision!==undefined&&(revision!==p.revision||p.epoch!==epoch);
  const after=cmd!=='pins'&&!reset&&p.since===since&&Number.isSafeInteger(p.after)&&p.after>0?p.after:0;

@@ -9,6 +9,32 @@ use tauri::{
     webview::NewWindowResponse, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
 
+// A taskbar pin must follow the verified launcher across updates and rollbacks.
+fn taskbar_launch(hwnd: windows::Win32::Foundation::HWND, clear: bool) -> windows::core::Result<()> {
+    use windows::Win32::{
+        Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_AppUserModel_RelaunchCommand,
+            PKEY_AppUserModel_RelaunchDisplayNameResource, PKEY_AppUserModel_RelaunchIconResource},
+        System::Com::StructuredStorage::PROPVARIANT,
+        UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow},
+    };
+    let path = if clear { String::new() } else {
+        let Some(path) = resident::launcher() else { return Ok(()) };
+        path.to_string_lossy().into_owned()
+    };
+    let store: IPropertyStore = unsafe { SHGetPropertyStoreForWindow(hwnd)? };
+    // Set the ID last, once Explorer can resolve the complete relaunch command.
+    for (key, text) in [
+        (PKEY_AppUserModel_RelaunchCommand, format!("\"{path}\"")),
+        (PKEY_AppUserModel_RelaunchDisplayNameResource, PRODUCT.to_owned()),
+        (PKEY_AppUserModel_RelaunchIconResource, format!("{path},0")),
+        (PKEY_AppUserModel_ID, APP_ID.to_owned()),
+    ] {
+        let value = if clear { PROPVARIANT::default() } else { PROPVARIANT::from(text.as_str()) };
+        unsafe { store.SetValue(&key, &value)? };
+    }
+    Ok(())
+}
+
 // Keep Tauri's corner and side grips, but pass top-edge clicks to the tab strip.
 fn install_tab_edge(window: &WebviewWindow) {
     use windows::{
@@ -42,6 +68,7 @@ fn install_tab_edge(window: &WebviewWindow) {
         hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, id: usize, _: usize,
     ) -> LRESULT {
         if msg == WM_NCDESTROY {
+            let _ = taskbar_launch(hwnd, true);
             let _ = RemoveWindowSubclass(hwnd, Some(edge), id);
         }
         let result = DefSubclassProc(hwnd, msg, wp, lp);
@@ -317,6 +344,9 @@ fn main() {
                 });
             }
             let main = view.build()?;
+            if let Ok(hwnd) = main.hwnd() {
+                let _ = taskbar_launch(windows::Win32::Foundation::HWND(hwnd.0), false);
+            }
             install_tab_edge(&main);
             // Offline bootstrap cannot invoke commands reserved for the hosted application.
             std::thread::spawn(move || {

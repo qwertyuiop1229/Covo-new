@@ -46,9 +46,11 @@ CREATE TABLE events(seq INTEGER NOT NULL, room TEXT REFERENCES rooms, raw_id TEX
  grouped INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(room,seq)) WITHOUT ROWID;
 CREATE UNIQUE INDEX by_event ON events(room,id) WHERE grouped=0;
 CREATE INDEX related ON events(room,target) WHERE kind='reaction';
-CREATE TRIGGER erase AFTER INSERT ON events WHEN NEW.kind='remove' BEGIN
+CREATE TRIGGER erase_indexed AFTER INSERT ON events WHEN NEW.kind='remove' BEGIN
  UPDATE events SET wire='' WHERE room=NEW.room AND id=NEW.target AND grouped=0 AND kind='post';
- UPDATE events SET wire='' WHERE room=NEW.room AND target=NEW.target AND kind='reaction';
+ UPDATE events SET wire='' WHERE room=NEW.room AND seq IN (
+  SELECT seq FROM events INDEXED BY related WHERE room=NEW.room AND target=NEW.target AND kind='reaction'
+ );
 END;
 
 -- One small lookup page per 64 events. Never include message bodies.

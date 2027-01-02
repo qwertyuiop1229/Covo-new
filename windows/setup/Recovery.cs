@@ -111,6 +111,7 @@ namespace Covo {
             try{
                 Exclusive(()=>{try{ApplyPending();}catch{ /* use last intact release */ }});
                 var before=Installed(Pointer);
+                if(command==""||File.Exists(Trial))RepairPins();
                 if(Recover(command,Monitor,Download)){
                     var after=Installed(Pointer);
                     if(after.Hash!=before.Hash&&!File.Exists(Trial)){

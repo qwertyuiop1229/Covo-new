@@ -89,7 +89,39 @@ namespace Covo {
                 link.IconLocation=Launcher+",0";link.Save();
             }finally{Marshal.FinalReleaseComObject(link);Marshal.FinalReleaseComObject(shell);}
         }
+        // Only migrate existing, plain Covo shortcuts. Never create a pin or
+        // rewrite links to another channel, executable, or custom command.
+        static void RepairPins(){
+#if LAB
+            string pins=Path.Combine(Root,"TestPins");
+#else
+            string pins=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
+#endif
+            try{
+                if(!Directory.Exists(pins)||(File.GetAttributes(pins)&FileAttributes.ReparsePoint)!=0)return;
+                foreach(var file in Directory.GetFiles(pins,"Covo*.lnk")){
+                    try{
+                        if((File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0)continue;
+                        dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+                        dynamic link=null;
+                        try{
+                            link=shell.CreateShortcut(file);
+                            string target=link.TargetPath;
+                            if(!String.IsNullOrEmpty((string)link.Arguments)||String.IsNullOrEmpty(target))continue;
+                            var hash=Path.GetFileName(Path.GetDirectoryName(target));
+                            if(!Regex.IsMatch(hash,@"\A[a-f0-9]{64}\z")||!String.Equals(target,Payload(hash),StringComparison.OrdinalIgnoreCase))continue;
+                            link.TargetPath=Launcher;link.WorkingDirectory=Root;link.IconLocation=Launcher+",0";link.Save();
+                        }finally{
+                            if(link!=null)Marshal.FinalReleaseComObject(link);
+                            Marshal.FinalReleaseComObject(shell);
+                        }
+                    }catch{/* A locked or unrelated shortcut cannot block an update. */}
+                }
+            }catch{/* Explorer profiles may not have a writable pins directory. */}
+        }
         static void Register(int startup,string version){
+            RepairPins();
 #if BETA && !LAB
             bool upgrading=Read(Remove,"CovoOwner")==Launcher;
 #endif

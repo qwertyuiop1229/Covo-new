@@ -235,6 +235,18 @@ namespace Covo {
                     Check(File.Exists(Path.Combine(Menu,Product+".lnk")),"channel shortcut");
                     Check(Read(Protocol,"")=="URL:"+Product,"channel protocol");
                 }
+                var pins=Path.Combine(Root,"TestPins");
+                Directory.CreateDirectory(pins);
+                var pin=Path.Combine(pins,"Covo.lnk");
+                dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+                dynamic link=shell.CreateShortcut(pin);
+                link.TargetPath=Payload(new string('a',64));link.Save();
+                RepairPins();
+                Check(shell.CreateShortcut(pin).TargetPath==Launcher,"repair old version pin");
+                link.TargetPath=Payload(new string('b',64));link.Arguments="--custom";link.Save();
+                RepairPins();
+                Check(shell.CreateShortcut(pin).TargetPath==Payload(new string('b',64)),"preserve custom command");
+                File.Delete(pin);Directory.Delete(pins);
                 File.WriteAllText(active,"damaged");
                 try{Active();throw new Exception("damage not detected");}catch(InvalidDataException){}
                 Install(1,log);Check(Active()==active,"repair");

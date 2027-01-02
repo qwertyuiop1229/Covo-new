@@ -8,6 +8,20 @@ await isolated(async store=>{
  const run=(...a)=>store.run(...a);
  const setup=sql('direct').slice(sql('direct').indexOf('CREATE TABLE handles'))+'\n'+sql('direct-archive')+'\n'+sql('direct-history')+'\n'+sql('dm-retention');
  for(const q of setup.split(/;\s*(?=CREATE |ALTER |$)/).filter(q=>q.trim()))await run(q);
+ // A batch must not rescan all historical events for each reaction removal.
+ const sample='dm/budget';
+ await run("INSERT INTO rooms VALUES(?,NULL,1,0)",sample);
+ await run(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1000)
+ INSERT INTO events(seq,room,raw_id,actor,epoch,kind,target,wire,dm_posted)
+ SELECT i,?,'event'||i,'a',1,'post','','data',unixepoch()-604801 FROM n`,sample);
+ await run("INSERT INTO events(seq,room,raw_id,actor,epoch,kind,target,wire) VALUES(1001,?1,'r1','a',1,'reaction','event1','x'),(1002,?1,'r2','a',1,'reaction','event1000','y')",sample);
+ store.reset();
+ assert.equal(await expireDirect(store,sample),32);
+ console.log('1000 posts with reactions, first 32 removals',store.reads,store.writes);
+ assert.ok(store.reads<3000);
+ assert.deepEqual((await run("SELECT wire FROM events WHERE room=? AND kind='reaction' ORDER BY seq",sample)).map(x=>x.wire),['','y']);
+ await run("DELETE FROM events WHERE room=?",sample);
+ await run("DELETE FROM rooms WHERE id=?",sample);
  const room='dm/multi/test';
  await run("INSERT INTO rooms VALUES(?,NULL,1,0)",room);
  await run("INSERT INTO users(uid) VALUES('a'),('b')");
