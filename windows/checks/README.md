@@ -126,3 +126,15 @@ $desktopJson はリポジトリ外のデスクトップ用設定 JSON のパス�
 - `COVO_FULL`、`COVO_PROTECTED_TEST`、`COVO_DEVICE_SYNC_CHECK`、`COVO_REMOVE_WINDOWS` をそれぞれ 1 にして `./admission/try-friends.ps1 -LiveCheck` を実行する。エミュレーターで追加端末の自己解除、成功応答、元の端末での投稿を確認する。Windows 側の終了要求だけを模擬する。
 - `./windows/setup/build.ps1 -Lab -FilesOnly` は使用中の Covo を停止せず確認できる。テスト用プロファイルの削除再開と隣接ファイルの保持を確認する。常駐時の通知リンク試験は省略されるため、一般配布前には通常の -Lab も実行する。
 - 実際の削除試験では使い捨ての Windows ユーザーと試験用アカウントを使う。既定では保存データが残る。削除を選ぶとアプリで対象を再確認し、追加端末の解除成功後に Windows 版の WebView2 プロファイルを削除する。ほかのブラウザーやサーバー上の会話は対象外。承認端末や複数アカウントでは処理を止める。
+
+## タイトルバー両端の操作判定
+
+`channels.ps1` で署名と内容を照合した候補を使い、一般版とベータ版の両方で次の試験を行う。
+
+```powershell
+./windows/checks/title-edge.ps1 -Candidate $stableCandidate
+./windows/checks/title-edge.ps1 -Candidate $betaCandidate
+node windows/checks/desktop-ui.mjs
+```
+
+最初の2件は候補の本体を展開してハッシュを照合し、専用プロファイルの非表示ログイン画面を起動する。初期サイズとリサイズ後の2サイズで、子ウィンドウのサイズ変更領域、親の WM_NCHITTEST、画面端までの余白を調べる。左右と下辺のサイズ変更も確認する。最後の試験はブラウザーでタイトルバー両端のクリックを確認する。実機の最大化、複数ディスプレイ間の移動、タッチ操作は別途確認する。

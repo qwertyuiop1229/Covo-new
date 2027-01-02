@@ -36,12 +36,15 @@ fn taskbar_launch(hwnd: windows::Win32::Foundation::HWND, clear: bool) -> window
     Ok(())
 }
 
+fn title_height(dpi: u32) -> i32 {
+    (38 * dpi.max(96)).div_ceil(96) as i32
+}
+
 // The entire 38 CSS px title bar belongs to WebView2, including both corners.
 // Subtract from Tauri's own region to preserve its side and bottom resize grips.
 unsafe fn exclude_title_bar(grip: windows::Win32::Graphics::Gdi::HRGN, width: i32, dpi: u32) -> bool {
     use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, RGN_DIFF};
-    let height = (38 * dpi.max(96)).div_ceil(96) as i32;
-    let bar = CreateRectRgn(0, 0, width, height);
+    let bar = CreateRectRgn(0, 0, width, title_height(dpi));
     if bar.0.is_null() { return false; }
     let ok = CombineRgn(Some(grip), Some(grip), Some(bar), RGN_DIFF).0 != 0;
     let _ = DeleteObject(bar.into());
@@ -57,7 +60,9 @@ fn install_tab_edge(window: &WebviewWindow) {
             UI::HiDpi::GetDpiForWindow,
             UI::{
                 Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
-                WindowsAndMessaging::{FindWindowExW, GetClientRect, WM_NCDESTROY, WM_SIZE, WM_DPICHANGED},
+                WindowsAndMessaging::{FindWindowExW, GetClientRect, GetWindowRect,
+                    WM_NCDESTROY, WM_SIZE, WM_DPICHANGED, WM_NCHITTEST,
+                    HTCLIENT},
             },
         },
     };
@@ -83,6 +88,24 @@ fn install_tab_edge(window: &WebviewWindow) {
             let _ = RemoveWindowSubclass(hwnd, Some(edge), id);
         }
         let result = DefSubclassProc(hwnd, msg, wp, lp);
+        // Tao also handles WM_NCHITTEST on the parent. Its top/corner result
+        // survives clipping the child and can still intercept caption controls.
+        // DefWindowProc can also report caption/system buttons inside this strip.
+        if msg == WM_NCHITTEST && result.0 > HTCLIENT as isize {
+            let mut frame = RECT::default();
+            let mut client = RECT::default();
+            let x = lp.0 as i16 as i32;
+            let y = (lp.0 >> 16) as i16 as i32;
+            if GetWindowRect(hwnd, &mut frame).is_ok()
+                // A decorated offline/recovery window still needs its OS frame.
+                && GetClientRect(hwnd, &mut client).is_ok()
+                && client.bottom == frame.bottom - frame.top
+                && (frame.left..frame.right).contains(&x)
+                && (0..title_height(GetDpiForWindow(hwnd))).contains(&(y - frame.top))
+            {
+                return LRESULT(HTCLIENT as isize);
+            }
+        }
         if msg == WM_SIZE || msg == WM_DPICHANGED {clip(hwnd)}
         result
     }
@@ -312,6 +335,8 @@ fn main() {
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                     .title(PRODUCT)
                     .decorations(false)
+                    // Keep the WebView flush with the physical window corners.
+                    .shadow(false)
                     .inner_size(1200., 800.)
                     .min_inner_size(800., 480.)
                     .visible(visible)
