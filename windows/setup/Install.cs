@@ -14,9 +14,15 @@ namespace Covo {
     internal static partial class Program {
 #if LAB
         static readonly string Lab=Environment.GetEnvironmentVariable("COVO_SETUP_LAB");
-        static readonly string Root=Path.Combine(Path.GetTempPath(),"CovoTest-"+Lab);
         static readonly string Scope=@"Software\CovoTest\"+Lab+@"\";
+        static readonly string LabHome=Path.Combine(Path.GetTempPath(),"CovoTest-"+Lab);
+#if COEXISTENCE
+        static readonly string Root=Path.Combine(LabHome,"Programs",Folder);
+        static readonly string Menu=Path.Combine(LabHome,"Menu",MenuFolder);
+#else
+        static readonly string Root=LabHome;
         static readonly string Menu=Path.Combine(Root,"Menu");
+#endif
 #else
         static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs",Folder);
         const string Scope="";
@@ -83,7 +89,7 @@ namespace Covo {
         static string DesktopFile {
             get {
 #if LAB
-                string desktop=Root;
+                string desktop=LabHome;
 #else
                 string desktop=Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
 #endif
@@ -120,7 +126,9 @@ namespace Covo {
         // Only migrate existing, plain Covo shortcuts. Never create a pin or
         // rewrite links to another channel, executable, or custom command.
         static void RepairPins(){
-#if LAB
+#if LAB && COEXISTENCE
+            string pins=Path.Combine(LabHome,"TestPins");
+#elif LAB
             string pins=Path.Combine(Root,"TestPins");
 #else
             string pins=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
