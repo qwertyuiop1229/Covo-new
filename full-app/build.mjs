@@ -154,7 +154,7 @@ export function AccountDeletionPanel`)
     });
     b.onLoad({filter:/[\\/]src[\\/]components[\\/]UserSettingsModal\.tsx$/},a=>{
      const source=read(a.path);
-     const next=source.replace(/\{isFirebaseMode && hasLoginProof\(firebaseUser\) && \(chatLock[^]*?<\/details>\)\}/,m=>m.replace('hasLoginProof(firebaseUser)','nextAuth.currentUser').replaceAll('firebaseUser','nextAuth.currentUser'))
+     const next=source.replace(/\{isFirebaseMode && hasLoginProof\(firebaseUser\) && <ChatLockPanel [^\n]*?\/>\}/,m=>m.replace('hasLoginProof(firebaseUser)','nextAuth.currentUser').replaceAll('firebaseUser','nextAuth.currentUser'))
       .replace('使える端末、機種変更に備える回復コード、このブラウザーのチャットロックを管理できます。','登録済みの端末を確認し、紛失や機種変更に備えられます。')
       .replace('デモプレビューを終了してログイン画面に戻りますか？',admitted?'ログアウトしてログイン画面に戻ります。この端末の登録は残ります。':'デモプレビューを終了してログイン画面に戻りますか？')
       .replace(/<p className="text-sm text-\[var\(--dc-text-secondary\)\]">\s*端末鍵の登録と確認は、メールを確認済みのアカウントで利用できます。\s*<\/p>/,'null')

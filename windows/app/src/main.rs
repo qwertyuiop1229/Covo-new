@@ -36,13 +36,25 @@ fn taskbar_launch(hwnd: windows::Win32::Foundation::HWND, clear: bool) -> window
     Ok(())
 }
 
-// Keep Tauri's corner and side grips, but pass top-edge clicks to the tab strip.
+// The entire 38 CSS px title bar belongs to WebView2, including both corners.
+// Subtract from Tauri's own region to preserve its side and bottom resize grips.
+unsafe fn exclude_title_bar(grip: windows::Win32::Graphics::Gdi::HRGN, width: i32, dpi: u32) -> bool {
+    use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, RGN_DIFF};
+    let height = (38 * dpi.max(96)).div_ceil(96) as i32;
+    let bar = CreateRectRgn(0, 0, width, height);
+    if bar.0.is_null() { return false; }
+    let ok = CombineRgn(Some(grip), Some(grip), Some(bar), RGN_DIFF).0 != 0;
+    let _ = DeleteObject(bar.into());
+    ok
+}
+
 fn install_tab_edge(window: &WebviewWindow) {
     use windows::{
         core::w,
         Win32::{
             Foundation::{HWND, LPARAM, LRESULT, WPARAM, RECT},
-            Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, GetWindowRgn, SetWindowRgn, RGN_DIFF},
+            Graphics::Gdi::{CreateRectRgn, DeleteObject, GetWindowRgn, SetWindowRgn},
+            UI::HiDpi::GetDpiForWindow,
             UI::{
                 Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
                 WindowsAndMessaging::{FindWindowExW, GetClientRect, WM_NCDESTROY, WM_SIZE, WM_DPICHANGED},
@@ -55,15 +67,13 @@ fn install_tab_edge(window: &WebviewWindow) {
         let Ok(child) = FindWindowExW(Some(parent), None,
             w!("TAURI_DRAG_RESIZE_BORDERS"), w!("TAURI_DRAG_RESIZE_WINDOW")) else {return};
         let mut rect = RECT::default();
-        if GetClientRect(child, &mut rect).is_err() || rect.right <= 80 {return}
+        if GetClientRect(child, &mut rect).is_err() || rect.right <= 0 {return}
         let grip = CreateRectRgn(0,0,0,0);
-        let tabs = CreateRectRgn(40,0,rect.right-40,48);
         if GetWindowRgn(child,grip).0 == 0 ||
-           CombineRgn(Some(grip),Some(grip),Some(tabs),RGN_DIFF).0 == 0 ||
+           !exclude_title_bar(grip, rect.right, GetDpiForWindow(parent)) ||
            SetWindowRgn(child,Some(grip),true) == 0 {
             let _ = DeleteObject(grip.into());
         }
-        let _ = DeleteObject(tabs.into());
     }
     unsafe extern "system" fn edge(
         hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, id: usize, _: usize,
@@ -393,6 +403,26 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn title_corners_are_clickable_and_lower_grips_still_resize() {
+        use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, PtInRegion};
+        for (width, dpi) in [(800, 96), (1440, 120), (1920, 144), (2560, 192)] {
+            unsafe {
+                let grip = CreateRectRgn(0, 0, width, 640);
+                assert!(exclude_title_bar(grip, width, dpi));
+                let bottom = (38 * dpi).div_ceil(96) as i32;
+                for x in 0..width {
+                    assert!(!PtInRegion(grip, x, 0).as_bool());
+                    assert!(!PtInRegion(grip, x, bottom - 1).as_bool());
+                }
+                for x in [0, width - 1] {
+                    assert!(PtInRegion(grip, x, bottom).as_bool());
+                    assert!(PtInRegion(grip, x, 639).as_bool());
+                }
+                let _ = DeleteObject(grip.into());
+            }
+        }
+    }
     #[test]
     fn account_routes() {
         for n in 0..=2 {

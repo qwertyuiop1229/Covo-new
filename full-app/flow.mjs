@@ -3736,16 +3736,12 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
  await mail.bringToFront();
  await click(mail,'セキュリティセンター');
  console.log('before lock');
- await mail.getByText('チャットのロックと暗証番号',{exact:true}).click({timeout:5000});
  const lockPanel=mail.getByRole('region',{name:'暗号化チャットのロック'});
- if(process.env.COVO_PIN==='1'){
-  await lockPanel.getByRole('button',{name:'チャットのPINを設定'}).click();
-  await lockPanel.locator('input[name=pin]').fill('530761');
-  await lockPanel.locator('input[name=confirmPin]').fill('530761');
-  await lockPanel.locator('input[name=password]').fill('Only-for-local-test-352');
-  await lockPanel.getByRole('button',{name:'本人確認してPINを保存'}).click();
-  await lockPanel.getByRole('button',{name:'チャットのPINを変更・解除'}).waitFor();
- }
+ await click(mail,'PINを設定してロックを使う');
+ await lockPanel.locator('input[name=pin]').fill('530761');
+ await lockPanel.locator('input[name=confirmPin]').fill('530761');
+ await click(mail,'PINを保存');
+ await lockPanel.getByText('今すぐロック').waitFor();
  if(process.env.COVO_AUTO==='1'){
   await mail.getByRole('region',{name:'暗号化チャットのロック'}).locator('select').selectOption('1');
   for(const elapsed of [58000,61000]){
@@ -3763,10 +3759,10 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
   console.log('auto-lock threshold tested');
  }else await click(mail,'今すぐロック');
  for(const p of [mail,sibling]){
-  await p.getByRole('button',{name:'本人確認して開く'}).waitFor({timeout:7000});
+  await p.getByRole('button',{name:'PINで開く'}).waitFor({timeout:7000});
   assert.equal(await p.locator('.covo-app-shell').count(),0);
  }
- if(process.env.COVO_PIN==='1'){
+ {
   const pin=mail.getByLabel('チャットのPIN',{exact:true});
   await pin.fill('530762');
   await click(mail,'PINで開く');
@@ -3774,9 +3770,6 @@ async function guild({open,send,mail,g,click,verifyReviewer,newBrowser,liveTest,
   assert.equal(await mail.locator('.covo-app-shell').count(),0);
   await pin.fill('530761');
   await click(mail,'PINで開く');
- }else{
-  await mail.getByLabel('ログインパスワード',{exact:true}).fill('Only-for-local-test-352');
-  await click(mail,'本人確認して開く');
  }
  for(const p of [mail,sibling])await p.locator('.covo-app-shell').waitFor({timeout:12000});
  console.log('lock/unlock both tabs');

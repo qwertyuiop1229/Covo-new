@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import { firebaseConfig } from '../firebase';
-import { lockChat, readChatLock } from './chatLock';
+import { readChatLock } from './chatLock';
+import { chatPinStore } from './chatPin';
 
 export const autoLockMinutes = [0, 1, 5, 15] as const;
 type AutoLockMinutes = typeof autoLockMinutes[number];
@@ -85,7 +86,7 @@ export function useChatAutoLock(uid: string | undefined, marker: string | null) 
       }
       cover();
       checking = true;
-      void lockChat(accountId, () => active && getAutoLockMinutes(accountId) === minutes).then(() => {
+      void chatPinStore(accountId).lock(() => active && getAutoLockMinutes(accountId) === minutes).then(() => {
         if (!active) return;
         clearBackgroundTime();
         if (!readChatLock(accountId)) reveal();

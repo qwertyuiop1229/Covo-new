@@ -71,6 +71,12 @@ try{
     assert.equal(await button('デスクトップにショートカットを作成').count(),0);
     assert.equal(await button('このタブを再読み込み').count(),Number(desktop));
     if(desktop){
+      for (const y of [0, 1, 18, 36]) {
+        await page.mouse.move(width-1,y);
+        assert.ok(await button('ウィンドウを閉じる').evaluate(el=>el.matches(':hover')));
+        await page.mouse.click(width-1,y);
+        assert.equal(await page.evaluate(()=>window.commands.pop()),'close');
+      }
       await page.evaluate(()=>{window.reloads=[];window.addEventListener('covo-tab-refresh',e=>window.reloads.push(e.detail.key))});
       await page.emulateMedia({reducedMotion:'reduce'});
       await button('このタブを再読み込み').click();
@@ -90,6 +96,12 @@ try{
       await page.mouse.move(firstBox.x+firstBox.width/2,0);
       assert.equal(await homeTab.evaluate(el=>el.matches(':hover')),true);
       await page.mouse.down();await page.mouse.up();
+      await page.getByText('console fixture').waitFor({state:'hidden'});
+      await page.mouse.click(opBox.x+20,0);
+      await page.getByText('console fixture').waitFor();
+      await page.mouse.move(0,0);
+      assert.ok(await button('戻る').evaluate(el=>el.matches(':hover')));
+      await page.mouse.click(0,0);
       await page.getByText('console fixture').waitFor({state:'hidden'});
       await page.mouse.click(opBox.x+20,0);
       await page.getByText('console fixture').waitFor();

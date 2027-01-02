@@ -1,6 +1,9 @@
 .covo-desktop-bar{height:38px;padding:0 0 0 5px;gap:4px;color:var(--dc-text-secondary)}
 .covo-desktop-bar .covo-nav,.covo-caption,.covo-tab-strip{display:flex;align-items:center;gap:2px}
 .covo-tab-strip{min-width:0}
+.covo-desktop-bar .covo-nav>button{position:relative}
+.covo-desktop-bar .covo-nav>button::before{content:"";position:absolute;inset:-4px 0}
+.covo-desktop-bar .covo-nav>button:first-child::before{left:-5px}
 .covo-desktop-bar :is(.covo-nav,.covo-caption,.covo-tab-strip)>button{cursor:pointer;display:flex;align-items:center;justify-content:center;width:31px;height:30px;border-radius:7px;flex-shrink:0}
 .covo-desktop-bar :is(.covo-nav,.covo-caption,.covo-tab-strip)>button:hover:not(:disabled),.covo-desktop-search button:hover{background:var(--dc-bg-modifier-hover);color:var(--dc-text-primary)}
 .covo-desktop-bar button:disabled{opacity:.36}

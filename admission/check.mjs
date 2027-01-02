@@ -768,8 +768,79 @@ walkthrough: try{
    await mine.locator('.covo-app-shell').getByLabel('ユーザー設定',{exact:true}).click();
    await click(mine,'セキュリティセンター');
    await see(mine,'チャットのロックと暗証番号');
-   await mine.getByText('チャットのロックと暗証番号',{exact:true}).click();
-   await click(mine,'今すぐロック');
+   const panel=mine.getByRole('region',{name:'暗号化チャットのロック'});
+   assert.equal(await panel.locator('summary').count(),0);
+   assert.equal(await panel.getByText('今すぐロック').count(),0);
+   const calls=[];
+   const track=req=>{if(req.method()==='POST')calls.push(new URL(req.url()).pathname)};
+   mine.on('request',track);
+   await click(mine,'PINを設定してロックを使う');
+   const setPin=async (pin,confirm=pin)=>{
+    await panel.locator('[name=pin]').fill(pin);
+    await panel.locator('[name=confirmPin]').fill(confirm);
+    await click(mine,'PINを保存');
+   };
+   await setPin('0012','0013');
+   await panel.getByRole('alert').waitFor();
+   for(const invalid of ['123','1a34']){
+    await panel.locator('[name=pin]').fill(invalid);
+    assert.equal(await panel.locator('[name=pin]').evaluate(el=>el.validity.valid),false);
+   }
+   await setPin('0012');
+   await click(mine,'PINを変更');
+   await panel.locator('[name=currentPin]').fill('0012');
+   await setPin('01234567');
+   const sibling=await mine.context().newPage();
+   await sibling.goto(mine.url());
+   await sibling.locator('.covo-app-shell').first().waitFor();
+   await mine.bringToFront();
+   await panel.locator('select').selectOption('1');
+   await mine.evaluate(()=>{
+    window.dispatchEvent(new Event('pagehide'));
+    const now=Date.now;
+    Date.now=()=>now()+61000;
+    try {window.dispatchEvent(new Event('pageshow'))} finally {Date.now=now}
+   });
+   await sibling.getByText('PINで開く').waitFor({timeout:6000});
+   assert.equal(await sibling.locator('.covo-app-shell').count(),0);
+   const unlockPin=mine.getByLabel('チャットのPIN',{exact:true});
+   await unlockPin.fill('0012');
+   assert.equal(await panel.getByText(/本人確認/).count(),0);
+   await click(mine,'PINで開く');
+   await panel.getByRole('alert').waitFor();
+   console.log('PIN setup/change/lock/wrong POSTs',calls);
+   assert.ok(calls.every(path=>path.includes('Firestore/Listen/channel')));
+   mine.off('request',track);
+   const lockKey=await mine.evaluate(()=>Object.keys(localStorage).find(k=>k.includes('covo-chat-lock')&&localStorage.getItem(k).startsWith('pin:')));
+   assert.ok(lockKey);
+   for(let attempt=2;attempt<=5;attempt++){
+    await unlockPin.fill('0012');
+    await click(mine,'PINで開く');
+    await panel.getByRole('alert').filter({hasText:attempt===5?/秒後/:/一致/}).waitFor();
+    await panel.getByRole('button',{name:'PINで開く'}).evaluate(el=>{if(el.disabled)throw Error('busy')});
+   }
+   await mine.reload();
+   await unlockPin.fill('01234567');
+   await click(mine,'PINで開く');
+   await panel.getByRole('alert').filter({hasText:/秒後/}).waitFor();
+   assert.equal(await mine.locator('.covo-app-shell').count(),0);
+   await mine.evaluate(()=>{window.realNow=Date.now;Date.now=()=>window.realNow()+31000});
+   await unlockPin.fill('01234567');
+   await click(mine,'PINで開く');
+   await mine.locator('.covo-app-shell').getByLabel('ユーザー設定',{exact:true}).click();
+   await click(mine,'セキュリティセンター');
+   await sibling.locator('.covo-app-shell').first().waitFor({timeout:10000});
+   await sibling.close();
+   await mine.evaluate(()=>{Date.now=window.realNow});
+   await click(mine,'ロックをオフにする');
+   for(const value of ['0012','01234567']){
+    await panel.locator('[name=currentPin]').fill(value);
+    await click(mine,'PINを削除してオフにする');
+    if(value==='0012')await panel.getByRole('alert').waitFor();
+   }
+   await panel.getByText('PINを設定してロックを使う').waitFor();
+   // Simulate a pre-upgrade marker without a PIN.
+   await mine.evaluate(key=>{localStorage.setItem(key,crypto.randomUUID());window.dispatchEvent(new Event('storage'))},lockKey);
    const unlock=mine.getByRole('button',{name:'Googleで本人確認して開く',exact:true});
    await unlock.waitFor();
    const lockCard=mine.locator('.covo-lock-card');
@@ -1048,13 +1119,21 @@ walkthrough: try{
    await oldPhone.setViewportSize({width:1280,height:800});
    await oldPhone.locator('.covo-app-shell').getByLabel('ユーザー設定',{exact:true}).click();
    await click(oldPhone,'セキュリティセンター');
-   await oldPhone.getByText('チャットのロックと暗証番号',{exact:true}).click();
+   await click(oldPhone,'PINを設定してロックを使う');
+   const settings=oldPhone.getByRole('region',{name:'暗号化チャットのロック'});
+   await settings.locator('input[name=pin]').fill('01234');
+   await settings.locator('input[name=confirmPin]').fill('01234');
+   await click(oldPhone,'PINを保存');
    await click(oldPhone,'今すぐロック');
-   await oldPhone.getByRole('button',{name:'Googleで本人確認して開く'}).waitFor();
-   assert.equal(await oldPhone.getByRole('button',{name:'パスワードで本人確認する'}).count(),0);
+   await oldPhone.getByText('PINで開く').waitFor();
    await oldPhone.reload();
-   await oldPhone.getByRole('button',{name:'Googleで本人確認して開く'}).waitFor();
-   assert.equal(await oldPhone.getByRole('button',{name:'パスワードで本人確認する'}).count(),0);
+   await oldPhone.getByText('PINで開く').waitFor();
+   for(const [width,height] of [[320,568],[568,320],[2560,1392]]){
+    await oldPhone.setViewportSize({width,height});
+    assert.ok(await oldPhone.locator('.covo-lock-card').evaluate(el=>el.scrollWidth<=el.clientWidth));
+    assert.ok(await settings.locator('input').evaluate(el=>el.getBoundingClientRect().right<=innerWidth));
+   }
+   assert.equal(await settings.getByText(/本人確認/).count(),0);
    console.log('self-approved secondary recovered without logout, startup responses',responses);
    break walkthrough;
   }

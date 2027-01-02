@@ -7,7 +7,7 @@ const storageKey = (uid: string) => prefix + ':' + uid;
 
 export function readChatLock(uid: string) {
   try { return window.localStorage.getItem(storageKey(uid)); }
-  catch { return null; }
+  catch { return 'pin:storage-unavailable'; }
 }
 
 function subscribe(refresh: () => void) {
@@ -32,7 +32,7 @@ export async function lockChat(uid: string, shouldLock?: () => boolean) {
   const key = storageKey(uid);
   await navigator.locks.request(key, () => {
     if (shouldLock && (window.localStorage.getItem(key) || !shouldLock())) return;
-    window.localStorage.setItem(key, crypto.randomUUID());
+    window.localStorage.setItem(key, 'pin:' + crypto.randomUUID());
     window.dispatchEvent(new Event(eventName));
   });
 }

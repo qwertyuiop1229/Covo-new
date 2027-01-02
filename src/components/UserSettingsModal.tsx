@@ -1376,12 +1376,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
               {!chatLock && isFirebaseMode && hasLoginProof(firebaseUser) && <PublicContactCard key={firebaseUser.uid} user={firebaseUser}/>}
               {!chatLock && isFirebaseMode && hasLoginProof(firebaseUser) && <TrustedDevicePanel key={'trusted-' + firebaseUser.uid + '-' + directoryOwner + '-' + managedDevice} user={firebaseUser} />}
               {isFirebaseMode && lifecycleConfigured && hasLoginProof(firebaseUser) && <SessionRevocationPanel user={firebaseUser} />}
-              {isFirebaseMode && hasLoginProof(firebaseUser) && (chatLock
-                ? <ChatLockPanel key={firebaseUser.uid + ':' + chatLock} user={firebaseUser} marker={chatLock} />
-                : <details className="covo-section">
-                    <summary className="covo-safety-summary">チャットのロックと暗証番号</summary>
-                    <ChatLockPanel key={firebaseUser.uid} user={firebaseUser} marker={chatLock} />
-                  </details>)}
+              {isFirebaseMode && hasLoginProof(firebaseUser) && <ChatLockPanel key={firebaseUser.uid + ':' + chatLock} user={firebaseUser} marker={chatLock} />}
               {state.appMode === 'demo' && (
                 <p className="text-xs text-[var(--dc-text-secondary)]">
                   デモの会話はサンプルです。送信操作はこの画面だけで動作します。
