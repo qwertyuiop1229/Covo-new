@@ -112,6 +112,17 @@ fn install_tab_edge(window: &WebviewWindow) {
     if let Ok(parent) = window.hwnd() {
         unsafe {
             let hwnd=HWND(parent.0);
+            // Opt into native rounding without Tao's extra resize frame.
+            // DWM keeps snapped/maximized windows flush and scales the curve for DPI.
+            // Older systems can reject this preference without affecting hit testing.
+            use windows::Win32::Graphics::Dwm::{
+                DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+            };
+            let corners = DWMWCP_ROUND;
+            let _ = DwmSetWindowAttribute(
+                hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, std::ptr::from_ref(&corners).cast(),
+                std::mem::size_of_val(&corners) as u32,
+            );
             let _ = SetWindowSubclass(hwnd, Some(edge), 0x434f564f, 0);
             clip(hwnd);
         }

@@ -17,6 +17,12 @@ public static class CovoEdgeProbe {
     [DllImport("user32", CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr last, string cls, string name);
     [DllImport("user32")] static extern bool GetClientRect(IntPtr hwnd, out Rect rect);
     [DllImport("user32")] static extern int GetWindowRgn(IntPtr hwnd,IntPtr rgn);
+    [DllImport("dwmapi")] static extern int DwmGetWindowAttribute(IntPtr hwnd,int attr,out int value,int size);
+    static void CheckCorners(IntPtr hwnd) {
+        int preference;
+        if(DwmGetWindowAttribute(hwnd,33,out preference,4)!=0 || preference!=2)
+            throw new Exception("Missing Windows 11 rounded corner preference");
+    }
     [DllImport("user32")] static extern int GetDpiForWindow(IntPtr hwnd);
     [DllImport("user32")] static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32")] static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int w, int h, uint flags);
@@ -136,6 +142,7 @@ public static class CovoEdgeProbe {
                    !PtInRegion(region,0,r.Bottom/2) || !PtInRegion(region,r.Right-1,r.Bottom/2) ||
                    !PtInRegion(region,r.Right/2,r.Bottom-1))
                     throw new Exception("Missing side or bottom grip");
+                CheckCorners(main);
                 sizes+=" "+r.Right+"x"+r.Bottom;
             }
             if(desktop!=IntPtr.Zero) {
@@ -154,6 +161,7 @@ public static class CovoEdgeProbe {
                         throw new Exception("Maximized title corners intercepted");
                     sizes+=" max:"+zoom.Right+"x"+zoom.Bottom;
                     ShowWindow(main,9); // SW_RESTORE
+                    CheckCorners(main);
                     Rect restored;
                     if(IsZoomed(main) || !GetWindowRect(main,out restored) ||
                        restored.Right-restored.Left!=normal.Right-normal.Left ||

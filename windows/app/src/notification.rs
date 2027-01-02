@@ -373,6 +373,19 @@ mod tests {
         let app_id = format!("dev.covo.test.notices.{test_id}");
         let app = app_id.as_str();
         let history = Toast::History()?;
+        let peer = format!("{app}.peer");
+        // Simulate the same account receiving identical tags in two release channels.
+        struct Cleanup<'a>(&'a str, &'a str);
+        impl Drop for Cleanup<'_> {
+            fn drop(&mut self) {
+                if let Ok(history) = Toast::History() {
+                    for id in [self.0, self.1] {
+                        let _ = history.ClearWithId(&id.into());
+                    }
+                }
+            }
+        }
+        let _cleanup = Cleanup(app, &peer);
         let msg = Arrival {
             sender: "Alice",
             room: "Club",
@@ -396,6 +409,7 @@ mod tests {
             let quiet =
                 protocol_xml(&xml, &tag).replace("</toast>", r#"<audio silent="true"/></toast>"#);
             assert_eq!(submit(app, &tag, &quiet, true, None)?, "submitted");
+            assert_eq!(submit(&peer, &tag, &quiet, true, None)?, "submitted");
             let mut content = None;
             for _ in 0..50 {
                 std::thread::sleep(std::time::Duration::from_millis(60));
@@ -419,6 +433,24 @@ mod tests {
             assert_eq!(value.contains("Club"), i <= 1);
             assert_eq!(value.contains("private"), i == 0);
         }
+        let expected = (0..4)
+            .map(|i| format!("CovoTest{i:08}"))
+            .collect::<Vec<_>>();
+        fn expect_tags(id: &str, expected: &[String]) -> windows::core::Result<()> {
+            for attempt in 0..50 {
+                let mut found = tags(id)?;
+                found.sort();
+                if found == expected {
+                    return Ok(());
+                }
+                if attempt == 49 {
+                    assert_eq!(found, expected, "Unexpected history for {id}");
+                }
+                std::thread::sleep(std::time::Duration::from_millis(30));
+            }
+            Ok(())
+        }
+        expect_tags(&peer, &expected)?;
         for i in [1, 3, 0, 2] {
             let tag = format!("CovoTest{:08}", i);
             let mut before = tags(app)?;
@@ -427,21 +459,24 @@ mod tests {
             before.sort();
             let started = std::time::Instant::now();
             remove_tag(app, &tag)?;
-            for _ in 0..50 {
-                if !tags(app)?.contains(&tag) {
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(30));
-            }
-            let mut after = tags(app)?;
-            after.sort();
-            assert_eq!(before, after);
+            expect_tags(app, &before)?;
+            expect_tags(&peer, &expected)?;
             println!(
                 "History item {i} removed in {:?}, {} remaining",
                 started.elapsed(),
-                after.len()
+                before.len()
             );
         }
+        // Clear a populated history as on exit, not just an already empty list.
+        let xml = r#"<toast><visual><binding template="ToastGeneric"><text>Test</text></binding></visual><audio silent="true"/></toast>"#;
+        assert_eq!(submit(app, &expected[0], xml, true, None)?, "submitted");
+        expect_tags(app, &expected[..1])?;
+        history.ClearWithId(&app.into())?;
+        expect_tags(app, &[])?;
+        expect_tags(&peer, &expected)?;
+        history.ClearWithId(&peer.as_str().into())?;
+        expect_tags(&peer, &[])?;
+        println!("Peer retained all four tags until its own clear");
         Ok(())
     }
 
