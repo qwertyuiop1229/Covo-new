@@ -177,11 +177,19 @@ namespace Covo {
                 ui.Close();Application.DoEvents();
                 Check(ui.Visible,"manual close while applying");
                 ui.Progress("更新が完了しました",100);
-                var animation=ui.FinishMotion();
+                // Close on the UI continuation just like RestartNow. A nested
+                // system-menu loop can prevent DoEvents from returning.
                 var limit=Stopwatch.StartNew();
-                while(!animation.IsCompleted&&limit.ElapsedMilliseconds<3000){Application.DoEvents();System.Threading.Thread.Sleep(10);}
-                Check(animation.Status==System.Threading.Tasks.TaskStatus.RanToCompletion,"finish animation timeout");
-                ui.CompleteUpdate();Application.DoEvents();
+                ui.BeginInvoke(new Action(async ()=>{
+                    await ui.FinishMotion();
+                    ui.CompleteUpdate();
+                }));
+                using(var timeout=new Timer {Interval=3000}){
+                    timeout.Tick+=(s,e)=>ui.CompleteUpdate();
+                    timeout.Start();
+                    Application.Run(ui);
+                }
+                Check(limit.ElapsedMilliseconds<3000,"finish animation timeout");
                 Check(!ui.Visible&&ui.IsDisposed,"update window must close");
                 using(var motion=new MarkMotion())
                 using(var bitmap=new Bitmap(520,432))
