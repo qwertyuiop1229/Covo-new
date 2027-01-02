@@ -38,7 +38,7 @@ const boot=()=>noticeLedger({local,host,live,call:async(op,{data})=>{
  return {keep:data.items.flatMap((item,i)=>item.room==='dm/a'?[i]:[])};
 }});
 const delivery=ledger=>desktopDelivery({uid,host,live,current:()=>false,resolve:async()=>({}),
- report:({status})=>assert.equal(status,'submitted'),remember:ledger.remember,known:ledger.known,covered:ledger.covered});
+ report:({status})=>assert.equal(status,'submitted'),ledger});
 try{
  const tags=await Promise.all(events.map(e=>noticeTag(uid,e)));
  async function check(label,indices,action){

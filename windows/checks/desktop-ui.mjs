@@ -467,7 +467,7 @@ try{
           }});
           window.mountAccount(uid);
           await until(()=>document.querySelector('output')?.dataset.uid===uid);
-          const deliver=desktopDelivery({uid,host,live,remember:ledger.remember,known:ledger.known,
+          const deliver=desktopDelivery({uid,host,live,ledger,
             current:()=>false,resolve:async()=>({sender:'sender',text:uid}),report:()=>{},
             acknowledge:()=>receipts.push(uid)});
           await deliver(post);

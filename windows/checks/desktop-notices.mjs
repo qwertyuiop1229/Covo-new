@@ -58,6 +58,55 @@ assert.equal(sent.length,4);
 assert.doesNotMatch(JSON.stringify(reports),/Alice|General|private/);
 console.log('Desktop arrival dedup, per-account tags, muted destinations, privacy and expired sessions passed');
 
+
+{
+ const tag=await noticeTag(uid,fixture);
+ for(const mode of ['startup','reconnect','retry']){
+  let reads=0,submits=0;
+  const gate=Promise.withResolvers();
+  const started=Promise.withResolvers();
+  const ledger=noticeLedger({live:()=>true,local:{get:async()=>mode==='startup'?gate.promise:null,save:async()=>{}}});
+  const queued=Promise.withResolvers();
+  let arrivals=0;
+  const enqueue=ledger.deliverOnce;
+  ledger.deliverOnce=(...args)=>{
+   const result=enqueue(...args);
+   if(++arrivals===2)queued.resolve();
+   return result;
+  };
+  const watch=()=>make({ledger,resolve:async()=>{reads++;return preview},
+   host:{notify:async()=>{
+    submits++;
+    if(submits===1&&mode!=='startup'){
+     started.resolve();
+     await gate.promise;
+     if(mode==='retry')throw Error('temporary OS failure');
+    }
+    return 'submitted';
+   }}});
+  const first=watch()(fixture);
+  if(mode!=='startup')await started.promise;
+  const second=watch()(fixture);
+  await queued.promise;
+  gate.resolve({routes:[[tag,fixture]],dismissed:[]});
+  await Promise.all([ledger.ready,first,second]);
+  console.log(mode,{reads,submits});
+  const expected=mode==='startup'?0:mode==='retry'?2:1;
+  assert.deepEqual([reads,submits],[expected,expected]);
+  assert.ok(ledger.known(tag));
+ }
+}
+
+
+for(const status of ['in-app','reading']){
+ const ledger=noticeLedger({live:()=>true});
+ let calls=0;
+ const watch=()=>make({ledger,resolve:async()=>preview,host:{notify:async()=>{calls++;return status}}});
+ await watch()(fixture);
+ await watch()(fixture);
+ assert.equal(calls,1,status+' replay');
+ assert.equal(ledger.routes.size,0);
+}
 globalThis.window=new EventTarget();
 let active=true;
 const pending=[],opened=[];
@@ -164,7 +213,7 @@ assert.ok(readLedger.covered({room:'dm/1',seq:2}));
 await readLedger.read([{room:'chn/1',seq:2},{room:'chn/2',seq:3}]);
 assert.deepEqual([...activeTags],['dm/1-3','chn/1-3']);
 const late=desktopDelivery({uid,host:{notify:()=>assert.fail('late delivery')},live:()=>true,current:()=>false,
- resolve:async()=>{await readLedger.read([{room:'chn/1',seq:4}]);return preview},report:r=>reports.push(r),covered:readLedger.covered});
+ resolve:async()=>{await readLedger.read([{room:'chn/1',seq:4}]);return preview},report:r=>reports.push(r),ledger:readLedger});
 await late({...fixture,room:'chn/1',seq:4});
 assert.equal(reports.at(-1).status,'read');
 activeTags.add('dm/1-2');
@@ -179,8 +228,8 @@ for(const room of ['dm/1','chn/1']){
  const group=[...('ABCD')].map((id,index)=>({room:id==='D'?'other':room,id,seq:index+1,epoch:1,actor:'peer'}));
  const tags=await Promise.all(group.map(e=>noticeTag(uid,e)));
  const check=expected=>assert.deepEqual(tags.flatMap((tag,i)=>shown.has(tag)?[group[i].id]:[]).join(''),expected);
- const make=resolve=>desktopDelivery({uid,live:()=>true,resolve,current:()=>false,known:routes.known,covered:routes.covered,
-  remember:routes.remember,report:()=>{},host:{notify:async({tag})=>{shown.add(tag);delivered.push(tag);return 'submitted'}}});
+ const make=resolve=>desktopDelivery({uid,live:()=>true,resolve,current:()=>false,ledger:routes,
+  report:()=>{},host:{notify:async({tag})=>{shown.add(tag);delivered.push(tag);return 'submitted'}}});
  const send=make(async()=>preview);
  for(const event of group)await send(event);
  check('ABCD');

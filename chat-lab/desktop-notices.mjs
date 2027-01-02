@@ -20,18 +20,24 @@ export async function noticeTag(uid,{room,id,seq,epoch}){
  return btoa(String.fromCharCode(...bytes.slice(0,12))).replaceAll('+','-').replaceAll('/','_');
 }
 
-export function desktopDelivery({uid,host,live,current,resolve,report,foreground,acknowledge,remember,known,covered}){
+export function desktopDelivery({uid,host,live,current,resolve,report,foreground,acknowledge,ledger}){
  const sent=new Set();
  return async event=>{
-  const {room,seq,id,epoch,actor,server}=event;
+  const {room,seq,id,epoch,actor}=event;
   if(!live()||!room||!id||actor===uid||!Number.isSafeInteger(seq)||seq<=0||!Number.isSafeInteger(epoch))return;
   const tag=await noticeTag(uid,event);
-  if(!live()||known?.(tag)||sent.has(tag))return;
+  if(!live()||sent.has(tag))return;
+  if(ledger)return ledger.deliverOnce(tag,()=>submit(event,tag));
+  return submit(event,tag);
+ };
+ async function submit(event,tag){
+  const {room,seq,id,server}=event;
+  if(!live()||sent.has(tag))return;
   sent.add(tag);
   if(sent.size>512)sent.delete(sent.values().next().value);
   const finish=status=>report({tag,seq,status});
   const allowed=p=>(room.startsWith('dm/')?p.dm:p.group)&&!p.muted.includes(room)&&!p.muted.includes(server);
-  if(covered?.(event))return finish('read');
+  if(ledger?.covered(event))return finish('read');
   const initial=desktopPrefs(uid);
   if(!allowed(initial))return finish('muted');
   let data={};
@@ -41,7 +47,7 @@ export function desktopDelivery({uid,host,live,current,resolve,report,foreground
    if(!data)return finish('stale');
   }
   if(!live())return finish('expired');
-  if(covered?.(event))return finish('read');
+  if(ledger?.covered(event))return finish('read');
   const prefs=desktopPrefs(uid);
   if(!allowed(prefs))return finish('muted');
   const {preview,notifyOther}=prefs;
@@ -52,8 +58,9 @@ export function desktopDelivery({uid,host,live,current,resolve,report,foreground
     sender:preview==='hidden'?'':clip(data.sender,64),room:preview==='hidden'?'':clip(data.title,80),
     text:preview==='detail'?clip(data.text,240):''});
    if(live()&&event.receipt&&['reading','in-app','submitted'].includes(status))acknowledge?.(event.receipt);
-   if(status==='submitted')await remember?.(tag,event);
+   if(status==='submitted')await ledger?.remember(tag,event);
    finish(status);
+   return status;
   }catch{sent.delete(tag);finish('os-error')}
  };
 }
@@ -135,6 +142,25 @@ export function desktopRouting({uid,live,call,ledger,host}){
 // identifiers are recorded. A dismissed tag is never posted again on replay.
 export function noticeLedger({local,host,call,live}){
  const key='desktop-notices/v1';
+ // Reconnecting replaces the stream, but not this account's encrypted ledger.
+ // Wait only for the same tag. A failed submission must not block its retry.
+ const deliveries=new Map(),foregroundHandled=new Set();
+ async function deliverOnce(tag,submit){
+  const previous=deliveries.get(tag);
+  const work=(previous?.catch(()=>{})??ready).then(()=>{
+   if(closed||!live()||routes.has(tag)||dismissed.has(tag)||foregroundHandled.has(tag))return;
+   return submit().then(status=>{
+    // Reading and in-app events have no OS route. Keep only their opaque tags in memory.
+    if(!closed&&(status==='reading'||status==='in-app')){
+     foregroundHandled.add(tag);
+     if(foregroundHandled.size>512)foregroundHandled.delete(foregroundHandled.values().next().value);
+    }
+   });
+  });
+  deliveries.set(tag,work);
+  try{await work}
+  finally{if(deliveries.get(tag)===work)deliveries.delete(tag)}
+ }
  const routes=new Map(),dismissed=new Set(),invites=new Set();
  let writes=Promise.resolve(),closed=false;
  const ready=(async()=>{
@@ -243,8 +269,9 @@ export function noticeLedger({local,host,call,live}){
   closed=true;
   await Promise.all([remove([...routes]),pruneInvites(new Set())]);
   dismissed.clear();
+  foregroundHandled.clear();
   await save();
  }
- return {ready,routes,invites,rememberInvite,pruneInvites,remember,reconcile,clear,remove,read,covered,withdraw,
+ return {ready,routes,invites,deliverOnce,rememberInvite,pruneInvites,remember,reconcile,clear,remove,read,covered,withdraw,
   known:tag=>dismissed.has(tag)||routes.has(tag)};
 }

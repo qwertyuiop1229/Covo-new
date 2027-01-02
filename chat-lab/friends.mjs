@@ -1428,7 +1428,7 @@ export async function enter(user,keys,key,box,live,agreement,parent,directory,bi
  let failures=0,reconnect;
  async function watch(){
   const c=stream=new AbortController();
-  const deliver=desktop&&desktopDelivery({uid,host,current:activeRoom,remember:ledger.remember,known:ledger.known,covered:ledger.covered,
+  const deliver=desktop&&desktopDelivery({uid,host,current:activeRoom,ledger,
    live:()=>canNotify()&&stream===c,
    foreground:detail=>{
     if(!document.hidden&&document.hasFocus()&&canNotify())
